@@ -1,3 +1,5 @@
+import { getForwardBufferSeconds } from '@/features/play/lib/nextEpisodePreload';
+
 // 准备阶段、媒体加载与页面判定共用前台时钟，后台挂起不消耗 W/T。
 const VOD_FOREGROUND_GRACE_MS = 1000;
 let clockListening = false;
@@ -177,6 +179,35 @@ interface ReadyFrameVideo {
     start(index: number): number;
     end(index: number): number;
   };
+}
+
+const STARTUP_FORWARD_BUFFER_SECONDS = 2;
+const STARTUP_END_TOLERANCE_SECONDS = 0.1;
+
+export function hasStartupForwardBuffer(
+  video:
+    | (Pick<ReadyFrameVideo, 'currentTime' | 'buffered'> & { duration: number })
+    | null
+    | undefined,
+): boolean {
+  if (!video) return false;
+  const currentTime = Number.isFinite(video.currentTime)
+    ? video.currentTime
+    : 0;
+  const remaining =
+    Number.isFinite(video.duration) && video.duration > 0
+      ? Math.max(0, video.duration - currentTime)
+      : Infinity;
+  const required = Math.min(STARTUP_FORWARD_BUFFER_SECONDS, remaining);
+  const tolerance =
+    remaining < STARTUP_FORWARD_BUFFER_SECONDS
+      ? STARTUP_END_TOLERANCE_SECONDS
+      : 0;
+  // 合并 0.5 秒内的区间缝隙，音视频轨对齐留下的细缝不能让门禁永远不达标
+  return (
+    getForwardBufferSeconds({ currentTime, buffered: video.buffered }) >=
+    required - tolerance
+  );
 }
 
 export function shouldDismissLoadingFromReadyFrame(

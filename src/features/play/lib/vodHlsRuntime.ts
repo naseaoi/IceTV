@@ -145,6 +145,7 @@ const CACHED_FRAGMENT_MAX_LOAD_MS = 50;
 
 export const VOD_ROUTE_CHANGING_EVENT = 'icetv:vod-route-changing';
 export const VOD_ROUTE_STARTED_EVENT = 'icetv:vod-route-started';
+export const VOD_BUFFER_UPDATED_EVENT = 'icetv:vod-buffer-updated';
 
 const vodRuntimeSourceUrls = new WeakMap<HTMLVideoElement, string>();
 
@@ -556,7 +557,8 @@ export function createVodM3u8Loader({
     const restoreAutoplay = () => {
       if (!autoplaySuppressed) return;
       autoplaySuppressed = false;
-      video.autoplay = true;
+      // 复用换集先重置起播会话；旧线路清理不能重新开启新一集的 autoplay。
+      video.autoplay = loadingSessionRef.current.playbackStartNotified;
       video.removeEventListener('play', restoreAutoplay);
     };
     const suppressAutoplayUntilPlay = () => {
@@ -802,7 +804,7 @@ export function createVodM3u8Loader({
         art.video !== video ||
         getVodRuntimeSourceUrl(video) !== url ||
         (playbackIntentRef && playbackIntentRef.current !== intent) ||
-        video.paused ||
+        (video.paused && loadingSessionRef.current.playbackStartNotified) ||
         video.ended ||
         hls.loadingEnabled
       )
@@ -1146,6 +1148,7 @@ export function createVodM3u8Loader({
 
     const onHlsFragBuffered = function () {
       qualityController.handleBufferUpdated();
+      video.dispatchEvent(new Event(VOD_BUFFER_UPDATED_EVENT));
     };
 
     const onHlsLevelLoaded = function (_: unknown, data: any) {

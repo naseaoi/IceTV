@@ -38,6 +38,7 @@ import { clearPlaybackStartState } from '@/features/play/lib/playbackStartState'
 import {
   type PlayerLoadingSessionState,
   hasReachedResumeTarget,
+  hasStartupForwardBuffer,
   markPlayerLoadingSessionStarted,
   registerStartupStateDescriber,
   resetPlayerLoadingSessionState,
@@ -66,6 +67,7 @@ import {
   isVodRuntimeWaitingForResource,
   pauseIfVodRuntimeReleased,
   registerVodNativeRuntime,
+  VOD_BUFFER_UPDATED_EVENT,
   VOD_ROUTE_CHANGING_EVENT,
   VOD_ROUTE_STARTED_EVENT,
 } from '@/features/play/lib/vodHlsRuntime';
@@ -338,8 +340,9 @@ export async function initializeArtPlayer(
         lastPlaybackRateRef.current,
       );
       const reusedPlayer = artPlayerRef.current;
-      // 停靠起播时创建的播放器关闭了自动播放，复用时按本次起播状态恢复
-      if (reusedPlayer.video) reusedPlayer.video.autoplay = !isStartHeld();
+      // 每集重新经过起播门禁；先暂停旧集，避免 switchUrl 在 canplay 按旧播放态自行 play。
+      if (reusedPlayer.video) reusedPlayer.video.autoplay = false;
+      reusedPlayer.pause();
       registerStartupDiagnostics(reusedPlayer, () => ({
         initPath: 'reused',
         carriedResumeTarget,
@@ -434,10 +437,13 @@ export async function initializeArtPlayer(
         screenshot: mediaKind === 'hls',
         moreVideoAttr: {
           crossOrigin: mediaKind === 'hls' ? 'anonymous' : null,
+          // 关闭 autoplay 后原生媒体仍需继续预载，才能达到起播缓冲门禁。
+          preload: 'auto',
         },
         fastForward: false,
       }),
-      ...(isStartHeld() ? { autoplay: false } : {}),
+      // 首次播放只由前向缓冲达标后的 requestInitialPlayback 发起。
+      autoplay: false,
       type: mediaKind === 'native' && isVodMp4Url(videoUrl) ? 'mp4' : '',
       customType: {
         m3u8: m3u8Loader,
@@ -659,6 +665,7 @@ export async function initializeArtPlayer(
       }
 
       try {
+        if (!sessionStarted) player.pause();
         waitForDanmakuPlayerSwitch(player, player.switchUrl(fallbackUrl));
         player.once('video:loadedmetadata', () => {
           if (isStalePlayerSession()) return;
@@ -671,7 +678,7 @@ export async function initializeArtPlayer(
           ensureVideoSource(activeVideo, fallbackUrl);
           if (userPaused) {
             activeVideo.pause();
-          } else {
+          } else if (sessionStarted) {
             void activeVideo.play().catch(() => {});
           }
         }
@@ -1100,6 +1107,11 @@ export async function initializeArtPlayer(
         return;
       }
       if (!isInitialPlaybackPositionReady()) return;
+      if (
+        !loadingSessionRef.current.playbackStartNotified &&
+        !hasStartupForwardBuffer(player.video)
+      )
+        return;
       loadingSessionRef.current.pendingInitialResumeTarget = null;
 
       const firstStart = markPlayerLoadingSessionStarted(
@@ -1111,6 +1123,7 @@ export async function initializeArtPlayer(
       setRealtimeLoadSpeed('');
       reportPlayerRouteStarted();
       if (!firstStart) return;
+      player.video.autoplay = !isStartHeld();
 
       // 进入页面后的首次起播与切集续播时提示；去广告重建、换源各自有提示或无需提示。
       // 复用播放器换集时续播点在 loadedmetadata 落地，不经过 initialResumeApplied，按起播位置判断
@@ -1141,8 +1154,8 @@ export async function initializeArtPlayer(
       if (
         !video ||
         initialPlaybackRequestInFlight ||
-        isParked() ||
-        params.startStateRef?.current.pendingDuration
+        isStartHeld() ||
+        !hasStartupForwardBuffer(video)
       ) {
         return;
       }
@@ -1160,7 +1173,8 @@ export async function initializeArtPlayer(
           if (
             error instanceof DOMException &&
             error.name === 'NotAllowedError' &&
-            shouldDismissLoadingFromReadyFrame(video)
+            shouldDismissLoadingFromReadyFrame(video) &&
+            hasStartupForwardBuffer(video)
           ) {
             finishInitialLoading();
             getManagedVideo(video).hls?.stopLoad?.();
@@ -1323,7 +1337,8 @@ export async function initializeArtPlayer(
         finishInitialLoading(true);
       } else if (
         shouldDismissLoadingFromReadyFrame(activeVideo) &&
-        !loadingSessionRef.current.playbackStartNotified
+        !loadingSessionRef.current.playbackStartNotified &&
+        hasStartupForwardBuffer(activeVideo)
       ) {
         // 起播后播放与暂停由用户决定，就绪事件不再代为播放
         requestInitialPlayback(activeVideo);
@@ -1448,6 +1463,18 @@ export async function initializeArtPlayer(
 
     player.on('video:loadeddata', finishInitialLoadingIfMediaReady);
     player.on('video:progress', finishInitialLoadingIfMediaReady);
+    // MSE 追加缓冲不保证派发原生 progress；复用播放器换集时此监听继续服务新运行时。
+    const loadingVideo = player.video as HTMLVideoElement;
+    loadingVideo.addEventListener(
+      VOD_BUFFER_UPDATED_EVENT,
+      finishInitialLoadingIfMediaReady,
+    );
+    player.on('destroy', () => {
+      loadingVideo.removeEventListener(
+        VOD_BUFFER_UPDATED_EVENT,
+        finishInitialLoadingIfMediaReady,
+      );
+    });
 
     let introSettledUrl: string | null = null;
     let outroSettledUrl: string | null = null;

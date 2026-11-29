@@ -562,10 +562,16 @@ describe('vodHlsRuntime 运行时释放', () => {
     now = 4000;
     hls.emit(FakeHls.Events.FRAG_LOADED, FRAG_LOADED);
     expect(progress.lastProgressAt).toBe(4000);
+    // 起播仍暂停等第二片，新的分片统计对象继续为无进展窗口续期。
+    const nextFrag = { stats: { loaded: 100 } };
+    hls.inFlightFragments.main = { frag: nextFrag, state: 'FRAG_LOADING' };
+    now = 4500;
+    expect(getVodStartupProgress(video)?.lastProgressAt).toBe(4500);
+    expect(progress.startedAt).toBe(0);
     runManagedVideoCleanup(video);
     now = 5000;
     hls.emit(FakeHls.Events.FRAG_LOADED, FRAG_LOADED);
-    expect(progress.lastProgressAt).toBe(4000);
+    expect(progress.lastProgressAt).toBe(4500);
     expect(getVodStartupProgress(video)).toBeNull();
   });
 
@@ -1550,11 +1556,30 @@ describe('点播迟到 loader 与离线恢复', () => {
     expect(getFakeHls(video)).toBe(hls);
   });
 
-  it('离线 fatal 联网后只补拉停止的当前运行时，暂停和清理后不补拉', () => {
+  it('首次起播等缓冲时保持暂停，离线 fatal 联网后仍补拉', () => {
     const online = jest
       .spyOn(navigator, 'onLine', 'get')
       .mockReturnValue(false);
     const { load } = setupRuntime();
+    const video = createVideo();
+    video.play = jest.fn(() => Promise.resolve());
+    Object.defineProperty(video, 'paused', { value: true });
+    load(video, EPISODE_1);
+    const hls = getFakeHls(video);
+    hls.loadingEnabled = false;
+    hls.emit(FakeHls.Events.ERROR, fatalFragError(5));
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event('online'));
+    expect(hls.startLoad).toHaveBeenCalledTimes(1);
+    expect(video.play).not.toHaveBeenCalled();
+  });
+
+  it('离线 fatal 联网后只补拉停止的当前运行时，暂停和清理后不补拉', () => {
+    const online = jest
+      .spyOn(navigator, 'onLine', 'get')
+      .mockReturnValue(false);
+    const { load, options } = setupRuntime();
+    options.loadingSessionRef.current.playbackStartNotified = true;
     const video = createVideo();
     let paused = false;
     Object.defineProperty(video, 'paused', { get: () => paused });
@@ -1652,6 +1677,17 @@ describe('已起播会话的线路回落', () => {
 
     runManagedVideoCleanup(video);
     expect(video.autoplay).toBe(true);
+  });
+
+  it('暂停回落后复用换集，旧运行时清理保持新会话 autoplay 关闭', () => {
+    const { runtime, video, hls } = loadStartedEpisode({ paused: true });
+    hls.emit(FakeHls.Events.ERROR, FATAL_MANIFEST_ERROR);
+    expect(video.autoplay).toBe(false);
+    runtime.options.loadingSessionRef.current.playbackStartNotified = false;
+    runtime.load(video, EPISODE_2);
+    expect(video.autoplay).toBe(false);
+    video.dispatchEvent(new Event('play'));
+    expect(video.autoplay).toBe(false);
   });
 
   it('两路都已尝试时分片失败交给恢复流程，恢复耗尽才判源失败', () => {

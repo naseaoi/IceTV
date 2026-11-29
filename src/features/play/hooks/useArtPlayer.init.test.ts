@@ -81,7 +81,7 @@ type MockArtplayerOption = {
   url: string;
   autoplay?: boolean;
   screenshot?: boolean;
-  moreVideoAttr?: { crossOrigin?: string | null };
+  moreVideoAttr?: { crossOrigin?: string | null; preload?: string };
   customType: { m3u8: (video: HTMLVideoElement, url: string) => void };
 };
 
@@ -116,6 +116,7 @@ class MockArtplayer {
     // 与真实 Artplayer 一致：MSE 播放时 url 读到的是 blob 地址而非清单地址
     this.url = 'blob:http://localhost/mock-media-source';
     Object.assign(this.video, option.moreVideoAttr);
+    this.video.autoplay = option.autoplay ?? false;
     // jsdom 把 nullable crossOrigin 的 null 错转为字符串，浏览器实际会移除属性。
     if (option.moreVideoAttr?.crossOrigin === null) {
       this.video.removeAttribute('crossorigin');
@@ -311,13 +312,13 @@ function findPromptButton(player: MockArtplayer, label: string) {
 }
 
 // 首帧已就绪但尚未播放，满足起播条件
-function makeFirstFrameReady(video: HTMLVideoElement) {
+function makeFirstFrameReady(video: HTMLVideoElement, start = 0, end = 10) {
   Object.defineProperties(video, {
     readyState: { configurable: true, get: () => 4 },
     videoWidth: { configurable: true, get: () => 1280 },
     buffered: {
       configurable: true,
-      get: () => ({ length: 1, start: () => 0, end: () => 10 }),
+      get: () => ({ length: 1, start: () => start, end: () => end }),
     },
   });
 }
@@ -584,6 +585,32 @@ describe('initializeArtPlayer 拉流控制', () => {
       expect(params.setError).not.toHaveBeenCalledWith('当前源加载失败');
     },
   );
+
+  it('原生媒体首次起播前切线路仍等待前向缓冲，不直接播放', async () => {
+    jest.mocked(resolveSourcePlaybackRoute).mockResolvedValueOnce({
+      useServerProxy: false,
+      directManifest: true,
+      allowAutoFallback: true,
+    });
+    const params = createParams();
+    params.videoUrl = 'https://cdn.example/movie.mp4';
+    const { player, video } = await setupPlayer(params);
+    player.switchUrl.mockImplementation(() => Promise.resolve());
+    video.play = jest.fn(() => Promise.resolve());
+    Object.defineProperty(video, 'error', { value: { code: 2 } });
+    player.emit('video:error', new Error('network'));
+    expect(player.switchUrl).toHaveBeenCalledTimes(1);
+    expect(video.play).not.toHaveBeenCalled();
+    expect(video.autoplay).toBe(false);
+    makeFirstFrameReady(video, 0, 0.36);
+    player.emit('video:progress');
+    expect(video.play).not.toHaveBeenCalled();
+    makeFirstFrameReady(video);
+    player.emit('video:progress');
+    await flushMicrotasks();
+    expect(video.play).toHaveBeenCalledTimes(1);
+    expect(video.autoplay).toBe(true);
+  });
 
   it('原生暂停中回落保持暂停，不开页面加载等待', async () => {
     jest.mocked(resolveSourcePlaybackRoute).mockResolvedValueOnce({
@@ -1592,7 +1619,42 @@ describe('initializeArtPlayer 拉流控制', () => {
       );
     });
 
-    it('restores autoplay when switching episodes after a parked start', async () => {
+    it('WebKit 换集重建播放器，原生媒体事件可驱动起播门禁', async () => {
+      const key = 'webkitConvertPointFromNodeToPage';
+      const previous = Object.getOwnPropertyDescriptor(window, key);
+      Object.defineProperty(window, key, {
+        configurable: true,
+        value: () => undefined,
+      });
+      try {
+        const { params, player, rerender } = await mountHook();
+        params.currentEpisodeIndexRef.current = 1;
+        rerender({ ...params, videoUrl: EPISODE_2, currentEpisodeIndex: 1 });
+        await act(flushMicrotasks);
+        expect(player.switchUrl).not.toHaveBeenCalled();
+        expect(MockArtplayer.instances).toHaveLength(2);
+        const nextPlayer = MockArtplayer.instances[1];
+        const video = nextPlayer.video;
+        createdVideos.push(video);
+        video.pause = jest.fn();
+        video.play = jest.fn(() => Promise.resolve());
+        nextPlayer.option.customType.m3u8(video, EPISODE_2);
+        expect(video.autoplay).toBe(false);
+        makeFirstFrameReady(video, 0, 0.36);
+        nextPlayer.emit('video:canplay');
+        expect(video.play).not.toHaveBeenCalled();
+        makeFirstFrameReady(video);
+        nextPlayer.emit('video:progress');
+        await act(flushMicrotasks);
+        expect(video.play).toHaveBeenCalledTimes(1);
+        expect(video.autoplay).toBe(true);
+      } finally {
+        if (previous) Object.defineProperty(window, key, previous);
+        else Reflect.deleteProperty(window, key);
+      }
+    });
+
+    it('停靠起播后换集先等缓冲，起播确认才恢复 autoplay', async () => {
       const params = createParams();
       params.startStateRef = {
         current: { parked: true, pendingDuration: null },
@@ -1605,6 +1667,17 @@ describe('initializeArtPlayer 拉流控制', () => {
       rerender({ ...params, videoUrl: EPISODE_2, currentEpisodeIndex: 1 });
       await act(flushMicrotasks);
       expect(player.switchUrl).toHaveBeenCalledWith(EPISODE_2);
+      expect(player.video.autoplay).toBe(false);
+      expect(player.pause).toHaveBeenCalled();
+      player.video.play = jest.fn(() => Promise.resolve());
+      makeFirstFrameReady(player.video, 0, 0.36);
+      player.emit('video:canplay');
+      expect(player.video.play).not.toHaveBeenCalled();
+      makeFirstFrameReady(player.video);
+      const hls = getManagedVideo(player.video).hls as unknown as MockHls;
+      hls.emit(MockHls.Events.FRAG_BUFFERED, {});
+      await act(flushMicrotasks);
+      expect(player.video.play).toHaveBeenCalledTimes(1);
       expect(player.video.autoplay).toBe(true);
     });
 
@@ -1726,7 +1799,7 @@ describe('initializeArtPlayer 拉流控制', () => {
       player.emit('pause');
       expect(params.setIsVideoLoading).toHaveBeenLastCalledWith(true);
 
-      makeFirstFrameReady(video);
+      makeFirstFrameReady(video, 0, 0.36);
       player.emit('video:progress');
       expect(params.setIsVideoLoading).toHaveBeenLastCalledWith(false);
     });
@@ -1752,6 +1825,85 @@ describe('initializeArtPlayer 拉流控制', () => {
   });
 
   describe('起播', () => {
+    it.each([false, true])(
+      '续播分片末尾等第二片写入才播放并收起遮罩（自动播放被拒：%s）',
+      async (blocked) => {
+        const params = createParams();
+        params.resumeTimeRef.current = 1436;
+        params.resumeModeRef.current = 'forced';
+        params.onPlaybackStarted = jest.fn();
+        const { player, video, hls, loadingSessionRef } =
+          await setupPlayer(params);
+        player.duration = 1800;
+        video.currentTime = 1436;
+        makeFirstFrameReady(video, 1432.47, 1436.36);
+        video.play = jest.fn(() =>
+          blocked
+            ? Promise.reject(new DOMException('blocked', 'NotAllowedError'))
+            : Promise.resolve(),
+        );
+        expect(video.autoplay).toBe(false);
+        for (const event of [
+          'video:loadeddata',
+          'video:canplay',
+          'video:progress',
+        ]) {
+          player.emit(event);
+        }
+        hls.emit(MockHls.Events.FRAG_BUFFERED, {});
+        jest.advanceTimersByTime(500);
+        expect(video.play).not.toHaveBeenCalled();
+        expect(params.setIsVideoLoading).not.toHaveBeenCalledWith(false);
+        expect(params.resumeTimeRef.current).toBe(1436);
+        expect(loadingSessionRef.current.playbackStartNotified).toBe(false);
+        expect(hls.stopLoad).not.toHaveBeenCalled();
+
+        makeFirstFrameReady(video, 1432.47, 1440.25);
+        // 不派发 progress/canplay，模拟 MSE 仅通过分片追加通知缓冲增长。
+        hls.emit(MockHls.Events.FRAG_BUFFERED, {});
+        expect(video.play).toHaveBeenCalledTimes(1);
+        expect(params.setIsVideoLoading).not.toHaveBeenCalledWith(false);
+        await flushMicrotasks();
+        expect(video.autoplay).toBe(true);
+        expect(params.setIsVideoLoading).toHaveBeenLastCalledWith(false);
+        expect(params.onPlaybackStarted).toHaveBeenCalledTimes(1);
+        expect(player.currentTime).toBe(1436);
+        expect(hls.startLoad).not.toHaveBeenCalled();
+        expect(hls.stopLoad).toHaveBeenCalledTimes(blocked ? 1 : 0);
+      },
+    );
+
+    it('首次 playing 与 timeupdate 也须经过前向缓冲门禁', async () => {
+      const { player, video, params, loadingSessionRef } = await setupPlayer();
+      makeFirstFrameReady(video, 0, 0.36);
+      Object.defineProperty(video, 'paused', { get: () => false });
+      player.emit('video:playing');
+      player.emit('video:timeupdate');
+      expect(loadingSessionRef.current.playbackStartNotified).toBe(false);
+      expect(params.setIsVideoLoading).not.toHaveBeenCalledWith(false);
+      expect(video.autoplay).toBe(false);
+    });
+
+    it.each(['https://cdn.example/movie.mp4', EPISODE_1])(
+      '%s 原生媒体事件在缓冲达标后主动请求起播',
+      async (url) => {
+        const params = createParams();
+        params.videoUrl = url;
+        const { player, video } = await setupPlayer(params);
+        expect(video.preload).toBe('auto');
+        expect(video.autoplay).toBe(false);
+        video.play = jest.fn(() => Promise.resolve());
+        makeFirstFrameReady(video, 0, 0.36);
+        player.emit('video:loadeddata');
+        expect(video.play).not.toHaveBeenCalled();
+        makeFirstFrameReady(video);
+        player.emit('video:progress');
+        await flushMicrotasks();
+        expect(video.play).toHaveBeenCalledTimes(1);
+        expect(video.autoplay).toBe(true);
+      },
+    );
+
     it.each([EPISODE_1, 'https://cdn.example/movie.mp4'])(
       '%s 从头播在定时检查与 progress 时保留遮罩，首帧起播后才关闭',
       async (url) => {
