@@ -1183,9 +1183,12 @@ div[data-media-provider] video {
    ========================================================================== */
 
 /* --- 播放器容器圆角：跟随外层容器（移动端通栏无圆角，桌面 rounded-xl） --- */
+/* 视频与内部图层（z-index 10–120）须关在播放器内，否则会盖住其后的站内状态遮罩，加载期只剩黑屏；
+   网页全屏时根节点移到 body 并带默认 z-index 9999，隔离随根节点走，不影响覆盖整页 */
 .art-video-player {
   border-radius: inherit !important;
   overflow: hidden !important;
+  isolation: isolate;
 }
 
 /* --- 缓冲指示与中央播放按钮：与站内 Spinner 同款，移动端缩小 --- */
@@ -1209,9 +1212,11 @@ div[data-media-provider] video {
   height: 32px;
 }
 
-/* 站内状态遮罩（PlayerStateOverlay）显示期间隐藏内置缓冲指示，避免叠出两个转圈；
-   以播放器外壳为锚点，遮罩外包裹层的变化不影响匹配 */
-[data-player-video]:has([data-player-overlay]) .art-loading {
+/* 遮罩退场时仍保留挂载，按 aria-hidden 排除，避免继续隐藏内置缓冲指示；
+   原生全屏只有播放器子树可见，须保留内置指示，其余遮罩可见时避免双转圈 */
+[data-player-video]:has([data-player-overlay]:not([aria-hidden]))
+  .art-video-player:not(.art-fullscreen)
+  .art-loading {
   visibility: hidden !important;
 }
 
@@ -1861,11 +1866,8 @@ div[data-media-provider] video {
 }
 
 /* --- 全屏模式下取消圆角 --- */
-.art-video-player[data-fullscreen] {
-  border-radius: 0 !important;
-}
-
-.art-video-player[data-fullscreen-web] {
+.art-video-player.art-fullscreen,
+.art-video-player.art-fullscreen-web {
   border-radius: 0 !important;
 }
 
