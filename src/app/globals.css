@@ -1220,6 +1220,13 @@ div[data-media-provider] video {
   visibility: hidden !important;
 }
 
+/* 续播 seek 结束时 ArtPlayer 亮出中央播放按钮，起播后再放大淡出，会透过退场中的遮罩露出；
+   遮罩挂载期间（含退场）不显示也不过渡，卸载后若仍暂停（如自动播放受限）照常淡入 */
+[data-player-video]:has([data-player-overlay]) .art-video-player .art-state {
+  opacity: 0 !important;
+  transition: none !important;
+}
+
 /* --- 右键菜单 --- */
 .art-contextmenus {
   background: rgba(0, 0, 0, 0.9) !important;

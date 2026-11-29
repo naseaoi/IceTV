@@ -161,8 +161,12 @@ export function useListLayoutMotion<T extends HTMLElement>(
     const appendOnly =
       removed.length === 0 &&
       previousKeys.every((key, index) => nextKeys[index] === key);
+    // 前后没有共同项是整表替换：按子元素顺序对应时骨架也算列表项，骨架换成数据若照常播放，
+    // 新卡片会在入场延迟里透明几帧
+    const replacedAll = next.size > 0 && removed.length === previous.size;
     if (
       appendOnly ||
+      replacedAll ||
       removed.length > MAX_ANIMATED_CHANGES ||
       added.length > MAX_ANIMATED_CHANGES
     ) {

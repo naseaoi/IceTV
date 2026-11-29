@@ -9,8 +9,9 @@ import {
 } from '@/lib/db.client';
 import type { PlayRecord, PlayRecordPage } from '@/lib/types';
 
+const mockAuth = { username: 'tester' };
 jest.mock('@/lib/auth.client', () => ({
-  getAuthInfoFromBrowserCookie: () => ({ username: 'tester' }),
+  getAuthInfoFromBrowserCookie: () => ({ username: mockAuth.username }),
 }));
 jest.mock('@/lib/db.client', () => ({
   getCachedPlayRecordsSnapshot: jest.fn(),
@@ -65,7 +66,10 @@ async function flushCount() {
 beforeEach(() => {
   jest.useFakeTimers();
   jest.clearAllMocks();
+  // 上一用例留下的展示记忆随写入事件作废，再清空订阅表
+  listeners.get('playRecordsUpdated')?.forEach((listener) => listener({}));
   listeners.clear();
+  mockAuth.username = 'tester';
   mockSnapshot.mockReturnValue(null);
   mockPage.mockResolvedValue({ items: records, total: 1, nextCursor: null });
   mockSubscribe.mockImplementation((event, callback) => {
@@ -224,6 +228,8 @@ it('新状态使在途计数作废，卸载取消在途请求和事件订阅', a
   await flushCount();
   unmount();
   expect(pending[1].signal.aborted).toBe(true);
+  // 展示记忆的订阅在卸载后保留，写入事件使其作废并退订，剩下的只可能是组件泄漏的订阅
+  emit('playRecordsUpdated');
   expect(
     [...listeners.values()].every((callbacks) => callbacks.size === 0),
   ).toBe(true);
@@ -240,4 +246,43 @@ it('卸载清除尚未执行的计数防抖任务', async () => {
       ([, , options]) => options?.filter === 'updated',
     ),
   ).toHaveLength(0);
+});
+
+it('首页路由回退没有种子时直接渲染上次展示的记录与更新数', () => {
+  const { unmount } = render(
+    <ContinueWatching
+      initialRecords={records}
+      initialUpdateCount={1}
+      initialFetchedAt={Date.now()}
+    />,
+  );
+  unmount();
+
+  render(<ContinueWatching initialSkeletonCount={3} refreshOnMount={false} />);
+  expect(screen.getByText('作品')).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: '1 部有更新' })).toBeInTheDocument();
+});
+
+it.each([
+  ['播放记录写入后', () => emit('recentPlayRecordsUpdated')],
+  [
+    '换了账号',
+    () => {
+      mockAuth.username = 'other';
+    },
+  ],
+])('%s不再沿用上次展示的记录', (_, change) => {
+  const { unmount } = render(
+    <ContinueWatching
+      initialRecords={records}
+      initialUpdateCount={1}
+      initialFetchedAt={Date.now()}
+    />,
+  );
+  unmount();
+  change();
+
+  render(<ContinueWatching initialSkeletonCount={3} refreshOnMount={false} />);
+  expect(screen.queryByText('作品')).not.toBeInTheDocument();
+  expect(screen.getByRole('link', { name: '更多' })).toBeInTheDocument();
 });
