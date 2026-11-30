@@ -6,7 +6,7 @@ import {
   waitFor,
 } from '@testing-library/react';
 
-import { MyDanmakuSection } from './MyDanmakuSection';
+import { MyDanmakuList } from './MyDanmakuList';
 
 const mockFetch = jest.fn();
 const mockDelete = jest.fn();
@@ -37,10 +37,19 @@ const props = {
   episodeIndex: 0,
   scopeKey: 'source:video:0',
   refreshToken: 0,
+  onBack: jest.fn(),
 };
 beforeEach(() => {
   mockFetch.mockReset();
   mockDelete.mockReset().mockResolvedValue(undefined);
+});
+it('空列表显示空状态，返回按钮回到弹幕设置', async () => {
+  mockFetch.mockResolvedValueOnce({ items: [], nextCursor: null });
+  const onBack = jest.fn();
+  render(<MyDanmakuList {...props} onBack={onBack} />);
+  expect(await screen.findByText('本集还没有发送过弹幕')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '返回弹幕设置' }));
+  expect(onBack).toHaveBeenCalledTimes(1);
 });
 
 it('独立查询本人弹幕、分页、删除并响应发送事件', async () => {
@@ -48,7 +57,7 @@ it('独立查询本人弹幕、分页、删除并响应发送事件', async () =
     .mockResolvedValueOnce({ items: [item('old')], nextCursor: 'next' })
     .mockResolvedValueOnce({ items: [item('older')], nextCursor: null });
   const onDeleted = jest.fn();
-  render(<MyDanmakuSection {...props} onDeleted={onDeleted} />);
+  render(<MyDanmakuList {...props} onDeleted={onDeleted} />);
   expect(await screen.findByText('本人弹幕old')).toBeInTheDocument();
   expect(mockFetch).toHaveBeenCalledWith(
     'dandan:123',
@@ -83,7 +92,7 @@ it('首页失败可重试，换集隔离迟到响应', async () => {
   mockFetch
     .mockRejectedValueOnce(new Error('failed'))
     .mockResolvedValueOnce({ items: [item('a')], nextCursor: null });
-  const { rerender } = render(<MyDanmakuSection {...props} />);
+  const { rerender } = render(<MyDanmakuList {...props} />);
   expect(await screen.findByRole('alert')).toHaveTextContent('弹幕加载失败');
   fireEvent.click(screen.getByRole('button', { name: '重试' }));
   expect(await screen.findByText('本人弹幕a')).toBeInTheDocument();
@@ -94,11 +103,11 @@ it('首页失败可重试，换集隔离迟到响应', async () => {
         finish = resolve;
       }),
   );
-  rerender(<MyDanmakuSection {...props} episodeIndex={1} />);
+  rerender(<MyDanmakuList {...props} episodeIndex={1} />);
   await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(3));
   expect(screen.queryByText('本人弹幕a')).not.toBeInTheDocument();
   mockFetch.mockResolvedValueOnce({ items: [item('c')], nextCursor: null });
-  rerender(<MyDanmakuSection {...props} episodeIndex={2} />);
+  rerender(<MyDanmakuList {...props} episodeIndex={2} />);
   expect(await screen.findByText('本人弹幕c')).toBeInTheDocument();
   await act(async () => finish({ items: [item('late')], nextCursor: null }));
   expect(screen.queryByText('本人弹幕late')).not.toBeInTheDocument();

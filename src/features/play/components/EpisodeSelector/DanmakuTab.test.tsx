@@ -13,6 +13,19 @@ jest.mock(
   }),
 );
 
+jest.mock('@/features/play/components/EpisodeSelector/MyDanmakuList', () => ({
+  MyDanmakuList: ({ onBack }: { onBack: () => void }) => (
+    <button type='button' onClick={onBack}>
+      测试返回
+    </button>
+  ),
+}));
+
+const mockRuntimeConfig = jest.fn();
+jest.mock('@/lib/runtime-config', () => ({
+  getRuntimeConfig: () => mockRuntimeConfig(),
+}));
+
 const props = {
   source: 'test',
   videoId: 'video',
@@ -23,6 +36,27 @@ const props = {
 describe('DanmakuTab reload controls', () => {
   beforeEach(() => {
     localStorage.clear();
+    mockRuntimeConfig.mockReturnValue(undefined);
+  });
+
+  it('opens my danmaku as a full panel view and returns to settings', () => {
+    mockRuntimeConfig.mockReturnValue({ ENABLE_USER_DANMAKU: true });
+    render(<DanmakuTab {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: '管理' }));
+    expect(
+      screen.queryByRole('heading', { name: '弹幕匹配' }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '测试返回' }));
+    expect(
+      screen.getByRole('heading', { name: '弹幕匹配', level: 3 }),
+    ).toBeInTheDocument();
+  });
+
+  it('hides the my danmaku entry when user danmaku is disabled', () => {
+    render(<DanmakuTab {...props} />);
+    expect(
+      screen.queryByRole('button', { name: '管理' }),
+    ).not.toBeInTheDocument();
   });
 
   it('reloads data explicitly and disables repeated clicks while pending', async () => {

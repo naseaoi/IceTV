@@ -5,6 +5,7 @@ import type { MutableRefObject } from 'react';
 import { usePlayerKeyboard } from '@/hooks/usePlayerKeyboard';
 import {
   isPlayerFastForwarding,
+  PLAYER_LONG_PRESS_FAST_FORWARD_MS,
   restorePlayerPlaybackRate,
 } from '@/lib/player-runtime';
 import { setPlayerShortcutsSuspended } from '@/lib/player-shortcuts';
@@ -13,7 +14,6 @@ function createPlayerHarness(
   options: {
     playbackRate?: number;
     playing?: boolean;
-    fastForwardTime?: number;
     fastForwardValue?: number;
   } = {},
 ) {
@@ -60,7 +60,6 @@ function createPlayerHarness(
 
   const player = {
     constructor: {
-      FAST_FORWARD_TIME: options.fastForwardTime ?? 1_000,
       FAST_FORWARD_VALUE: options.fastForwardValue ?? 3,
     },
     currentTime: 50,
@@ -308,7 +307,7 @@ describe('usePlayerKeyboard', () => {
       const down = dispatchShortcut('ArrowRight');
       const repeat1 = dispatchShortcut('ArrowRight', { repeat: true });
       act(() => {
-        jest.advanceTimersByTime(500);
+        jest.advanceTimersByTime(PLAYER_LONG_PRESS_FAST_FORWARD_MS - 100);
       });
       const repeat2 = dispatchShortcut('ArrowRight', { repeat: true });
       dispatchKeyUp('ArrowRight');
@@ -332,7 +331,7 @@ describe('usePlayerKeyboard', () => {
 
       dispatchShortcut('ArrowRight');
       act(() => {
-        jest.advanceTimersByTime(999);
+        jest.advanceTimersByTime(PLAYER_LONG_PRESS_FAST_FORWARD_MS - 1);
       });
       expect(player.playbackRate).toBe(1.5);
       expect(isPlayerFastForwarding(player)).toBe(false);
@@ -390,7 +389,7 @@ describe('usePlayerKeyboard', () => {
 
       dispatchShortcut('ArrowRight');
       act(() => {
-        jest.advanceTimersByTime(1_000);
+        jest.advanceTimersByTime(PLAYER_LONG_PRESS_FAST_FORWARD_MS);
       });
       expect(player.playbackRate).toBe(3);
 
@@ -435,7 +434,7 @@ describe('usePlayerKeyboard', () => {
 
       dispatchShortcut('ArrowRight');
       act(() => {
-        jest.advanceTimersByTime(1_000);
+        jest.advanceTimersByTime(PLAYER_LONG_PRESS_FAST_FORWARD_MS);
       });
       expect(player.playbackRate).toBe(3);
       expect(persistedRates).toEqual([]);
@@ -455,7 +454,7 @@ describe('usePlayerKeyboard', () => {
 
       dispatchShortcut('l', { ctrlKey: true });
       act(() => {
-        jest.advanceTimersByTime(1_000);
+        jest.advanceTimersByTime(PLAYER_LONG_PRESS_FAST_FORWARD_MS);
       });
       expect(player.playbackRate).toBe(3);
       expect(
@@ -477,7 +476,7 @@ describe('usePlayerKeyboard', () => {
 
       dispatchShortcut('ArrowRight');
       act(() => {
-        jest.advanceTimersByTime(1_000);
+        jest.advanceTimersByTime(PLAYER_LONG_PRESS_FAST_FORWARD_MS);
       });
       expect(player.playbackRate).toBe(3);
 
@@ -502,7 +501,7 @@ describe('usePlayerKeyboard', () => {
       ) => {
         dispatchShortcut('ArrowRight');
         act(() => {
-          jest.advanceTimersByTime(1_000);
+          jest.advanceTimersByTime(PLAYER_LONG_PRESS_FAST_FORWARD_MS);
         });
         expect(harness.player.playbackRate).toBe(3);
         expect(
@@ -540,7 +539,7 @@ describe('usePlayerKeyboard', () => {
       );
       dispatchShortcut('ArrowRight');
       act(() => {
-        jest.advanceTimersByTime(1_000);
+        jest.advanceTimersByTime(PLAYER_LONG_PRESS_FAST_FORWARD_MS);
       });
       expect(destroyHarness.player.playbackRate).toBe(3);
       act(() => {
@@ -602,7 +601,7 @@ describe('usePlayerKeyboard', () => {
 
         dispatchShortcut('ArrowRight');
         act(() => {
-          jest.advanceTimersByTime(1_000);
+          jest.advanceTimersByTime(PLAYER_LONG_PRESS_FAST_FORWARD_MS);
         });
         expect(
           playerElement.querySelector('.ice-fast-forward-notice')?.textContent,
@@ -653,7 +652,7 @@ describe('usePlayerKeyboard', () => {
 
       dispatchShortcut('ArrowRight');
       act(() => {
-        jest.advanceTimersByTime(400);
+        jest.advanceTimersByTime(PLAYER_LONG_PRESS_FAST_FORWARD_MS - 100);
       });
 
       // 长按计时期间父组件重渲染并传入新的 episodeHandlers 对象
@@ -663,7 +662,7 @@ describe('usePlayerKeyboard', () => {
       });
 
       act(() => {
-        jest.advanceTimersByTime(600);
+        jest.advanceTimersByTime(100);
       });
       expect(player.playbackRate).toBe(3);
       expect(isPlayerFastForwarding(player)).toBe(true);
@@ -717,7 +716,7 @@ describe('usePlayerKeyboard', () => {
       // 场景 1：复用播放器切集 / 自动连播调用 restorePlayerPlaybackRate
       dispatchShortcut('ArrowRight');
       act(() => {
-        jest.advanceTimersByTime(1_000);
+        jest.advanceTimersByTime(PLAYER_LONG_PRESS_FAST_FORWARD_MS);
       });
       expect(player.playbackRate).toBe(3);
       expect(
@@ -736,7 +735,7 @@ describe('usePlayerKeyboard', () => {
       // 场景 2：短按等待期内被外部复位后，松键不应对新集补快进
       dispatchShortcut('ArrowRight');
       act(() => {
-        jest.advanceTimersByTime(300);
+        jest.advanceTimersByTime(PLAYER_LONG_PRESS_FAST_FORWARD_MS - 100);
         restorePlayerPlaybackRate(player, 1.25);
       });
       dispatchKeyUp('ArrowRight');
@@ -745,7 +744,7 @@ describe('usePlayerKeyboard', () => {
       // 场景 3：播放结束（video:ended）自动退出倍速并移除常驻提示
       dispatchShortcut('ArrowRight');
       act(() => {
-        jest.advanceTimersByTime(1_000);
+        jest.advanceTimersByTime(PLAYER_LONG_PRESS_FAST_FORWARD_MS);
       });
       expect(player.playbackRate).toBe(3);
       act(() => {
@@ -759,7 +758,7 @@ describe('usePlayerKeyboard', () => {
       // 场景 4：按住期间快捷键切集，立即退出倍速
       dispatchShortcut('ArrowRight');
       act(() => {
-        jest.advanceTimersByTime(1_000);
+        jest.advanceTimersByTime(PLAYER_LONG_PRESS_FAST_FORWARD_MS);
       });
       dispatchShortcut('ArrowRight', { altKey: true });
       expect(handleNextEpisode).toHaveBeenCalledTimes(1);
@@ -779,7 +778,7 @@ describe('usePlayerKeyboard', () => {
 
       dispatchShortcut('.', { code: 'Period' });
       act(() => {
-        jest.advanceTimersByTime(1_000);
+        jest.advanceTimersByTime(PLAYER_LONG_PRESS_FAST_FORWARD_MS);
       });
       expect(player.playbackRate).toBe(3);
       expect(
@@ -803,7 +802,7 @@ describe('usePlayerKeyboard', () => {
 
       dispatchShortcut('ArrowRight', { code: 'ArrowRight' });
       act(() => {
-        jest.advanceTimersByTime(1_000);
+        jest.advanceTimersByTime(PLAYER_LONG_PRESS_FAST_FORWARD_MS);
       });
       expect(player.playbackRate).toBe(3);
 
@@ -815,7 +814,7 @@ describe('usePlayerKeyboard', () => {
 
       dispatchShortcut('ArrowRight', { code: 'ArrowRight' });
       act(() => {
-        jest.advanceTimersByTime(1_000);
+        jest.advanceTimersByTime(PLAYER_LONG_PRESS_FAST_FORWARD_MS);
       });
       expect(player.playbackRate).toBe(3);
 
@@ -836,7 +835,7 @@ describe('usePlayerKeyboard', () => {
 
       dispatchShortcut('ArrowRight');
       act(() => {
-        jest.advanceTimersByTime(1_000);
+        jest.advanceTimersByTime(PLAYER_LONG_PRESS_FAST_FORWARD_MS);
       });
       expect(player.playbackRate).toBe(3);
 
@@ -868,7 +867,7 @@ describe('usePlayerKeyboard', () => {
       // 场景 1：长按 3x 期间按 x（降速），基于原 1.5x 降为 1.4x 且松键不回写
       dispatchShortcut('ArrowRight');
       act(() => {
-        jest.advanceTimersByTime(1_000);
+        jest.advanceTimersByTime(PLAYER_LONG_PRESS_FAST_FORWARD_MS);
       });
       expect(player.playbackRate).toBe(3);
 
@@ -886,7 +885,7 @@ describe('usePlayerKeyboard', () => {
       // 场景 2：长按 3x 期间外部面板切速为 2.0x，退出常驻提示、持久化且松键不覆盖
       dispatchShortcut('ArrowRight');
       act(() => {
-        jest.advanceTimersByTime(1_000);
+        jest.advanceTimersByTime(PLAYER_LONG_PRESS_FAST_FORWARD_MS);
       });
       expect(player.playbackRate).toBe(3);
 
@@ -937,7 +936,7 @@ describe('usePlayerKeyboard', () => {
       });
       dispatchShortcut('ArrowRight');
       act(() => {
-        jest.advanceTimersByTime(1_000);
+        jest.advanceTimersByTime(PLAYER_LONG_PRESS_FAST_FORWARD_MS);
       });
       expect(player.playbackRate).toBe(3);
       expect(player.notice.show).toBe('已装载10条弹幕');

@@ -19,7 +19,7 @@ import {
   SortableContext,
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
-import { SearchX, Video } from 'lucide-react';
+import { AlertTriangle, SearchX, Video } from 'lucide-react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -533,11 +533,6 @@ const VideoSourceConfig = ({
           {actionError}
         </p>
       )}
-      {proxyStutterNotice && (
-        <p role='status' className='text-sm text-amber-700 dark:text-amber-300'>
-          {proxyStutterNotice}
-        </p>
-      )}
       <AdminListToolbar
         search={
           <AdminSearchField
@@ -646,12 +641,26 @@ const VideoSourceConfig = ({
             onChange={(e) => handleSelectAll(e.target.checked)}
             className={checkboxStyles}
           />
-          <span className='tabular-nums'>
+          <span className='shrink-0 tabular-nums'>
             {selectedSources.size > 0
               ? `已选 ${selectedSources.size} 个`
               : `共 ${visibleRows.length} 个`}
           </span>
-          <div className='ml-auto'>
+          {/* 放进定高表头，健康数据晚到时不推动列表 */}
+          {proxyStutterNotice && (
+            <p
+              role='status'
+              title={proxyStutterNotice}
+              className='flex min-w-0 items-center gap-1.5 text-amber-700 dark:text-amber-300'
+            >
+              <AlertTriangle
+                aria-hidden='true'
+                className='h-3.5 w-3.5 shrink-0'
+              />
+              <span className='truncate'>{proxyStutterNotice}</span>
+            </p>
+          )}
+          <div className='ml-auto shrink-0'>
             {selectedSources.size > 0 && (
               <BatchSourceMenu
                 selectedCount={selectedSources.size}

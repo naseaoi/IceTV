@@ -5,7 +5,7 @@ import { toDisplayText } from '@/lib/display-text';
 import {
   enterPlayerFastForward,
   exitPlayerFastForward,
-  getPlayerFastForwardTime,
+  PLAYER_LONG_PRESS_FAST_FORWARD_MS,
   subscribePlayerFastForwardReset,
 } from '@/lib/player-runtime';
 import {
@@ -452,7 +452,7 @@ export function usePlayerKeyboard({
           hold.player,
           handle.fastForwardRate,
         );
-      }, getPlayerFastForwardTime(player));
+      }, PLAYER_LONG_PRESS_FAST_FORWARD_MS);
     };
 
     const handleKeyboardShortcuts = (e: KeyboardEvent) => {

@@ -38,7 +38,6 @@ type HoverControlsArtPlayer = {
 type MobileControlsArtPlayer = HoverControlsArtPlayer & {
   constructor?: {
     DBCLICK_TIME?: number;
-    FAST_FORWARD_TIME?: number;
     FAST_FORWARD_VALUE?: number;
   };
   isLock?: boolean;
@@ -70,8 +69,9 @@ const PLAYER_HOVER_CONTROLS_IDLE_HIDE_MS = 2_000;
 const PLAYER_SETTING_HOVER_CLOSE_MS = 250;
 const PLAYER_MOBILE_TOUCH_MOVE_THRESHOLD_PX = 10;
 const PLAYER_MOBILE_CLICK_SUPPRESS_MS = 700;
-const PLAYER_DEFAULT_FAST_FORWARD_TIME_MS = 1_000;
 const PLAYER_DEFAULT_FAST_FORWARD_VALUE = 3;
+// 键盘长按与触屏长按共用；点按通常在 150ms 内松开，超过即视为长按
+export const PLAYER_LONG_PRESS_FAST_FORWARD_MS = 300;
 const PLAYER_DOUBLE_TAP_SEEK_ZONE_RATIO = 0.35;
 const PLAYER_DOUBLE_TAP_FEEDBACK_MS = 800;
 const SEEK_BACKWARD_ICON =
@@ -319,13 +319,6 @@ function setPlayerPlaybackRate(
   }
 
   art.playbackRate = playbackRate;
-}
-
-export function getPlayerFastForwardTime(artPlayer: unknown): number {
-  const art = artPlayer as MobileControlsArtPlayer | null | undefined;
-  return (
-    art?.constructor?.FAST_FORWARD_TIME ?? PLAYER_DEFAULT_FAST_FORWARD_TIME_MS
-  );
 }
 
 export function getPlayerFastForwardRate(artPlayer: unknown): number {
@@ -645,7 +638,7 @@ export function bindPlayerMobileControls(
       previousPlaybackRate = handle.previousPlaybackRate;
       suppressClickUntil = Date.now() + PLAYER_MOBILE_CLICK_SUPPRESS_MS;
       hidePlayerControls(art);
-    }, getPlayerFastForwardTime(art));
+    }, PLAYER_LONG_PRESS_FAST_FORWARD_MS);
   };
 
   const handleTouchMove = (event: TouchEvent) => {

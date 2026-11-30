@@ -5,8 +5,8 @@ import {
   enterPlayerFastForward,
   exitPlayerFastForward,
   getPlayerFastForwardRate,
-  getPlayerFastForwardTime,
   isPlayerFastForwarding,
+  PLAYER_LONG_PRESS_FAST_FORWARD_MS,
   prefetchM3U8,
   restorePlayerPlaybackRate,
   subscribePlayerFastForwardReset,
@@ -257,7 +257,6 @@ function createMobileControlsHarness({ mobile = true } = {}) {
   const art = {
     constructor: {
       DBCLICK_TIME: 300,
-      FAST_FORWARD_TIME: 1_000,
       FAST_FORWARD_VALUE: 3,
     },
     controls: {
@@ -520,7 +519,7 @@ describe('player runtime mobile controls', () => {
     bindPlayerMobileControls(harness.art);
 
     harness.video.dispatchEvent(createTouchEvent('touchstart', 10, 10));
-    jest.advanceTimersByTime(1_000);
+    jest.advanceTimersByTime(PLAYER_LONG_PRESS_FAST_FORWARD_MS);
 
     expect(harness.playbackRate).toBe(3);
     expect(harness.controlsVisible).toBe(false);
@@ -560,7 +559,7 @@ describe('player runtime mobile controls', () => {
     bindPlayerMobileControls(harness.art);
 
     harness.video.dispatchEvent(createTouchEvent('touchstart', 10, 10));
-    jest.advanceTimersByTime(999);
+    jest.advanceTimersByTime(PLAYER_LONG_PRESS_FAST_FORWARD_MS - 1);
     document.dispatchEvent(createTouchEvent('touchend'));
     harness.video.dispatchEvent(new MouseEvent('click', { bubbles: true }));
 
@@ -681,11 +680,10 @@ describe('player runtime mobile controls', () => {
     expect(harness.art.__icetvFastForwardActive).toBe(false);
   });
 
-  it('shares fast-forward entry and exit helpers using ArtPlayer defaults', () => {
+  it('shares fast-forward entry and exit helpers', () => {
     const harness = createMobileControlsHarness();
     harness.art.playbackRate = 1.25;
 
-    expect(getPlayerFastForwardTime(harness.art)).toBe(1_000);
     expect(getPlayerFastForwardRate(harness.art)).toBe(3);
 
     const state = enterPlayerFastForward(harness.art);
