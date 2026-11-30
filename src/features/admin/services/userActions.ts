@@ -32,6 +32,7 @@ import { db } from '@/lib/db';
 import { getOwnerUsername } from '@/lib/env.server';
 import { isLinuxDoConfigured } from '@/lib/linuxdo-config.server';
 import { validateAccountPassword } from '@/lib/password-policy';
+import { type UserAccess, canManageUserAccess } from '@/lib/user-access';
 import { assertValidUsername, normalizeUsername } from '@/lib/username';
 
 const ACTIONS = [
@@ -46,6 +47,9 @@ const ACTIONS = [
   'userGroup',
   'updateUserGroups',
   'batchUpdateUserGroups',
+  'batchBanUsers',
+  'batchUnbanUsers',
+  'batchDeleteUsers',
   'setLinuxDo',
   'setLinuxDoCredentials',
   'setRegisterChannels',
@@ -62,6 +66,9 @@ const ACTIONS = [
 const TARGETLESS_ACTIONS = [
   'userGroup',
   'batchUpdateUserGroups',
+  'batchBanUsers',
+  'batchUnbanUsers',
+  'batchDeleteUsers',
   'setLinuxDo',
   'setLinuxDoCredentials',
   'setRegisterChannels',
@@ -100,6 +107,74 @@ function toActionResponse(
   init?: { status?: number; headers?: Record<string, string> },
 ): AdminUserActionResponse {
   return actionResponse(body, init?.status, init?.headers);
+}
+
+type BatchUserSelection = {
+  selection?: unknown;
+  usernames?: unknown;
+};
+
+async function resolveBatchUserTargets(
+  { selection, usernames }: BatchUserSelection,
+  operatorUsername: string,
+  operatorRole: AdminUserActionContext['operatorRole'],
+  validationError?: string,
+): Promise<
+  | { response: AdminUserActionResponse }
+  | { targets: string[]; eligible: UserAccess[] }
+> {
+  // 仅旧版 usernames 字段整批拒绝越权目标；selection 中的无权目标计入跳过
+  if (!selection && Array.isArray(usernames) && operatorRole !== 'owner') {
+    for (const raw of usernames) {
+      if (typeof raw !== 'string')
+        return {
+          response: actionResponse({ error: '用户名列表格式错误' }, 400),
+        };
+      const target = await db.getUserAccess(normalizeUsername(raw));
+      if (target?.role === 'owner')
+        return {
+          response: actionResponse(
+            { error: `管理员无法操作站长 ${target.username}` },
+            403,
+          ),
+        };
+      if (target?.role === 'admin' && target.username !== operatorUsername)
+        return {
+          response: actionResponse(
+            { error: `管理员无法操作其他管理员 ${target.username}` },
+            403,
+          ),
+        };
+    }
+  }
+  // 保留用户组操作先查越权、再校验参数、最后查询目标的错误优先级。
+  if (validationError)
+    return { response: actionResponse({ error: validationError }, 400) };
+  let query;
+  try {
+    query = selectionQuery(
+      selection || { mode: 'explicit', usernames },
+      operatorUsername,
+    );
+  } catch (error) {
+    return {
+      response: actionResponse({ error: (error as Error).message }, 400),
+    };
+  }
+  const targets = await matchingUsernames(query);
+  const entries = await Promise.all(
+    targets.map((target) => db.getUserAccess(target)),
+  );
+  const eligible = entries.filter(
+    (user): user is UserAccess =>
+      !!user &&
+      canManageUserAccess(user, {
+        operatorUsername,
+        operatorRole,
+        excludeSelf: true,
+      }),
+  );
+  return { targets, eligible };
 }
 
 export async function handleAdminUserAction(
@@ -526,63 +601,25 @@ async function runAdminUserAction(
         break;
       }
       case 'batchUpdateUserGroups': {
-        const { selection, usernames, userGroups, dryRun } = body as {
-          selection?: unknown;
-          usernames?: unknown;
+        const { userGroups, dryRun } = body as {
           userGroups?: unknown;
           dryRun?: boolean;
         };
-        if (
-          !selection &&
-          Array.isArray(usernames) &&
-          operatorRole !== 'owner'
-        ) {
-          for (const raw of usernames) {
-            if (typeof raw !== 'string')
-              return actionResponse({ error: '用户名列表格式错误' }, 400);
-            const target = await db.getUserAccess(normalizeUsername(raw));
-            if (target?.role === 'owner')
-              return actionResponse(
-                { error: `管理员无法操作站长 ${target.username}` },
-                403,
-              );
-            if (target?.role === 'admin' && target.username !== username)
-              return actionResponse(
-                { error: `管理员无法操作其他管理员 ${target.username}` },
-                403,
-              );
-          }
-        }
-        if (
+        const invalidGroups =
           !Array.isArray(userGroups) ||
           userGroups.some(
             (group) =>
               typeof group !== 'string' ||
               !adminConfig.UserConfig.Tags?.some((tag) => tag.name === group),
-          )
-        ) {
-          return actionResponse({ error: '用户组不存在' }, 400);
-        }
-        let query;
-        try {
-          query = selectionQuery(
-            selection || { mode: 'explicit', usernames },
-            username,
           );
-        } catch (error) {
-          return actionResponse({ error: (error as Error).message }, 400);
-        }
-        const targets = await matchingUsernames(query);
-        const entries = await Promise.all(
-          targets.map((target) => db.getUserAccess(target)),
+        const resolved = await resolveBatchUserTargets(
+          body as BatchUserSelection,
+          username,
+          operatorRole,
+          invalidGroups ? '用户组不存在' : undefined,
         );
-        const eligible = entries.filter(
-          (user) =>
-            user &&
-            user.username !== username &&
-            user.role !== 'owner' &&
-            (operatorRole === 'owner' || user.role !== 'admin'),
-        );
+        if ('response' in resolved) return resolved.response;
+        const { targets, eligible } = resolved;
         const skippedCount = targets.length - eligible.length;
         if (dryRun)
           return actionResponse({
@@ -590,7 +627,7 @@ async function runAdminUserAction(
             skippedCount,
           });
         const processedCount = await db.updateUserAccess(
-          eligible.map((user) => user!.username),
+          eligible.map((user) => user.username),
           { tags: userGroups as string[] },
           { operatorUsername: username, operatorRole, excludeSelf: true },
         );
@@ -598,6 +635,75 @@ async function runAdminUserAction(
           ok: true,
           processedCount,
           skippedCount: targets.length - processedCount,
+        });
+      }
+      case 'batchBanUsers':
+      case 'batchUnbanUsers':
+      case 'batchDeleteUsers': {
+        const resolved = await resolveBatchUserTargets(
+          body as BatchUserSelection,
+          username,
+          operatorRole,
+        );
+        if ('response' in resolved) return resolved.response;
+        const { targets, eligible } = resolved;
+        const banned = action === 'batchBanUsers';
+        const affected =
+          action === 'batchDeleteUsers'
+            ? eligible
+            : eligible.filter((user) => !!user.banned !== banned);
+        let skippedCount = targets.length - affected.length;
+        if ((body as { dryRun?: boolean }).dryRun)
+          return actionResponse({
+            affectedCount: affected.length,
+            skippedCount,
+          });
+        const guard = {
+          operatorUsername: username,
+          operatorRole,
+          excludeSelf: true,
+        };
+        if (action !== 'batchDeleteUsers') {
+          const processedCount = await db.updateUserAccess(
+            affected.map((user) => user.username),
+            { banned },
+            guard,
+          );
+          return actionResponse(
+            {
+              ok: true,
+              processedCount,
+              skippedCount: targets.length - processedCount,
+              failedCount: 0,
+            },
+            undefined,
+            { 'Cache-Control': 'no-store' },
+          );
+        }
+        let processedCount = 0;
+        let failedCount = 0;
+        for (const user of affected) {
+          try {
+            await db.deleteUser(user.username, guard);
+            processedCount += 1;
+          } catch (error) {
+            // 两种存储均以此固定错误表示事务内权限复核未通过。
+            if (
+              error instanceof Error &&
+              error.message === '用户权限已变化，请刷新后重试'
+            ) {
+              skippedCount += 1;
+            } else {
+              console.error('批量删除用户失败:', user.username, error);
+              failedCount += 1;
+            }
+          }
+        }
+        return actionResponse({
+          ok: true,
+          processedCount,
+          skippedCount,
+          failedCount,
         });
       }
       case 'previewInactiveUsers':

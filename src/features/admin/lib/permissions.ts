@@ -61,6 +61,17 @@ export function getSelectableUsers<T extends ManagedUser>(
   return users.filter((user) => canConfigureUser(user, context));
 }
 
+export function canChangeUserAdminRole(
+  user: ManagedUser,
+  context: PermissionContext,
+): boolean {
+  return (
+    isOwner(context.role) &&
+    user.username !== context.currentUsername &&
+    user.role !== 'owner'
+  );
+}
+
 export function isOwner(role: AdminRole): role is 'owner' {
   return role === 'owner';
 }

@@ -6,6 +6,8 @@ import {
   type InviteCode,
   MAX_INVITE_CODES,
 } from '@/features/admin/services/inviteCodes';
+import type { AdminUserStorageQuery } from '@/features/admin/services/userQueryStorage';
+import type { UserAccess } from '@/lib/user-access';
 import type { AdminConfig } from '@/types/admin';
 
 jest.mock('crypto', () => ({
@@ -173,6 +175,291 @@ describe('批量用户组服务端选择', () => {
     });
     expect(result.status).toBe(400);
     expect(mockSaveConfig).not.toHaveBeenCalled();
+  });
+});
+
+describe('批量封禁、解封和删除用户', () => {
+  const actions = [
+    'batchBanUsers',
+    'batchUnbanUsers',
+    'batchDeleteUsers',
+  ] as const;
+  const allSelection = { mode: 'all', filter: {}, excluded: [] };
+  let users: UserAccess[];
+  const act = (
+    body: Record<string, unknown>,
+    operatorRole: 'owner' | 'admin' = 'admin',
+  ) =>
+    handleAdminUserAction({
+      operatorUsername: 'OPERATOR',
+      operatorRole,
+      body,
+    });
+
+  beforeEach(() => {
+    users = [
+      { username: 'owner', role: 'owner' },
+      { username: 'manager', role: 'admin', banned: false },
+      { username: 'operator', role: 'admin', banned: true },
+      { username: 'alice', role: 'user' },
+      { username: 'bob', role: 'user', banned: true },
+    ];
+    const config = makeConfig([]);
+    config.UserConfig.Tags = [{ name: 'VIP', enabledApis: [] }];
+    mockGetConfig.mockResolvedValue(config);
+    (db.getUserAccess as jest.Mock).mockImplementation(
+      async (username: string) =>
+        users.find((user) => user.username === username) || null,
+    );
+    (db.getAdminUserPage as jest.Mock).mockImplementation(
+      async (query: AdminUserStorageQuery) => {
+        const items = users.filter(
+          (user) =>
+            (!query.usernames || query.usernames.includes(user.username)) &&
+            !query.excluded?.includes(user.username),
+        );
+        return { items, total: items.length, nextCursor: null };
+      },
+    );
+  });
+
+  it.each([
+    ['batchBanUsers', 'admin', 1, 4],
+    ['batchUnbanUsers', 'admin', 1, 4],
+    ['batchDeleteUsers', 'admin', 2, 3],
+    ['batchBanUsers', 'owner', 2, 3],
+    ['batchUnbanUsers', 'owner', 1, 4],
+    ['batchDeleteUsers', 'owner', 3, 2],
+  ] as const)(
+    '%s 预览按 %s 权限与当前封禁状态计数',
+    async (action, role, affectedCount, skippedCount) => {
+      const result = await act(
+        { action, selection: allSelection, dryRun: true },
+        role,
+      );
+      expect(result.status).toBeUndefined();
+      expect(result.body).toEqual({ affectedCount, skippedCount });
+      expect(db.updateUserAccess).not.toHaveBeenCalled();
+      expect(db.deleteUser).not.toHaveBeenCalled();
+      expect(mockSaveConfig).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['batchBanUsers', true, ['manager', 'alice']],
+    ['batchUnbanUsers', false, ['bob']],
+  ] as const)(
+    '%s 只更新状态需要改变的账号并携带守卫',
+    async (action, banned, names) => {
+      const result = await act({ action, selection: allSelection }, 'owner');
+      expect(result.body).toEqual({
+        ok: true,
+        processedCount: names.length,
+        skippedCount: users.length - names.length,
+        failedCount: 0,
+      });
+      expect(result.headers).toEqual({ 'Cache-Control': 'no-store' });
+      expect(db.updateUserAccess).toHaveBeenCalledTimes(1);
+      expect(db.updateUserAccess).toHaveBeenCalledWith(
+        names,
+        { banned },
+        {
+          operatorUsername: 'operator',
+          operatorRole: 'owner',
+          excludeSelf: true,
+        },
+      );
+      expect(callOrder).toEqual(['invalidateConfigCache', 'getConfig']);
+      expect(mockSaveConfig).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['batchBanUsers', 'batchUnbanUsers'])(
+    '%s 将事务内权限变化导致的未更新计入跳过',
+    async (action) => {
+      (db.updateUserAccess as jest.Mock).mockResolvedValueOnce(0);
+      expect((await act({ action, selection: allSelection })).body).toEqual({
+        ok: true,
+        processedCount: 0,
+        skippedCount: 5,
+        failedCount: 0,
+      });
+    },
+  );
+
+  it.each(actions)('%s 支持全部匹配选择的排除项', async (action) => {
+    const result = await act({
+      action,
+      selection: { ...allSelection, excluded: [' ALICE ', 'BOB'] },
+    });
+    expect(result.body).toEqual({
+      ok: true,
+      processedCount: 0,
+      skippedCount: 3,
+      failedCount: 0,
+    });
+    expect(db.getAdminUserPage).toHaveBeenCalledWith(
+      expect.objectContaining({ excluded: ['alice', 'bob'] }),
+    );
+    expect(db.deleteUser).not.toHaveBeenCalled();
+    if (action !== 'batchDeleteUsers')
+      expect(db.updateUserAccess).toHaveBeenCalledWith(
+        [],
+        { banned: action === 'batchBanUsers' },
+        expect.objectContaining({ excludeSelf: true }),
+      );
+  });
+
+  describe.each([...actions, 'batchUpdateUserGroups'])(
+    '%s 显式选择权限',
+    (action) => {
+      it.each(['manager', 'owner'])(
+        'selection 名单里的 %s 计入跳过，不处理',
+        async (target) => {
+          const result = await act({
+            action,
+            selection: {
+              mode: 'explicit',
+              usernames: ['alice', target.toUpperCase()],
+            },
+            userGroups: ['VIP'],
+          });
+          expect(result.status).toBeUndefined();
+          for (const [names] of (db.updateUserAccess as jest.Mock).mock.calls)
+            expect(names).not.toContain(target);
+          expect(db.deleteUser).not.toHaveBeenCalledWith(
+            target,
+            expect.anything(),
+          );
+        },
+      );
+
+      it.each(['manager', 'owner'])(
+        '拒绝旧 usernames 名单里的 %s',
+        async (target) => {
+          const usernames = ['alice', target.toUpperCase()];
+          const result = await act({ action, usernames, userGroups: ['VIP'] });
+          expect(result.status).toBe(403);
+          expect(result.body).toEqual({
+            error:
+              target === 'owner'
+                ? '管理员无法操作站长 owner'
+                : '管理员无法操作其他管理员 manager',
+          });
+          expect(db.getAdminUserPage).not.toHaveBeenCalled();
+          expect(db.updateUserAccess).not.toHaveBeenCalled();
+          expect(db.deleteUser).not.toHaveBeenCalled();
+        },
+      );
+    },
+  );
+
+  it.each(actions)(
+    '%s 显式选择本人时跳过而继续处理普通用户',
+    async (action) => {
+      const result = await act({
+        action,
+        selection: {
+          mode: 'explicit',
+          usernames: ['OPERATOR', 'alice', 'bob'],
+        },
+        dryRun: true,
+      });
+      expect(result.body).toEqual({
+        affectedCount: action === 'batchDeleteUsers' ? 2 : 1,
+        skippedCount: action === 'batchDeleteUsers' ? 1 : 2,
+      });
+    },
+  );
+
+  it.each(actions)('%s 兼容旧 usernames 字段', async (action) => {
+    const result = await act({
+      action,
+      usernames: ['ALICE', 'BOB'],
+      dryRun: true,
+    });
+    expect(result.body).toEqual({
+      affectedCount: action === 'batchDeleteUsers' ? 2 : 1,
+      skippedCount: action === 'batchDeleteUsers' ? 0 : 1,
+    });
+  });
+
+  it.each(actions)('%s 拒绝缺少筛选条件的全部匹配选择', async (action) => {
+    const result = await act({
+      action,
+      selection: { mode: 'all', excluded: [] },
+    });
+    expect(result.status).toBe(400);
+    expect(db.getAdminUserPage).not.toHaveBeenCalled();
+    expect(db.updateUserAccess).not.toHaveBeenCalled();
+    expect(db.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it('批量删除复用单个删除入口并携带权限守卫', async () => {
+    const result = await act(
+      { action: 'batchDeleteUsers', selection: allSelection },
+      'owner',
+    );
+    expect(result.body).toEqual({
+      ok: true,
+      processedCount: 3,
+      skippedCount: 2,
+      failedCount: 0,
+    });
+    expect(db.deleteUser).toHaveBeenCalledTimes(3);
+    for (const [index, name] of ['manager', 'alice', 'bob'].entries())
+      expect(db.deleteUser).toHaveBeenNthCalledWith(index + 1, name, {
+        operatorUsername: 'operator',
+        operatorRole: 'owner',
+        excludeSelf: true,
+      });
+    expect(db.updateUserAccess).not.toHaveBeenCalled();
+    expect(mockSaveConfig).not.toHaveBeenCalled();
+  });
+
+  it('逐个等待删除，权限变化计跳过，其他失败记录日志后继续', async () => {
+    users.push(
+      { username: 'charlie', role: 'user' },
+      { username: 'dave', role: 'user' },
+    );
+    const order: string[] = [];
+    const failure = new Error('private database failure');
+    const log = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+    (db.deleteUser as jest.Mock).mockImplementation(async (name: string) => {
+      order.push(`start:${name}`);
+      await Promise.resolve();
+      order.push(`end:${name}`);
+      if (name === 'bob') throw failure;
+      if (name === 'charlie') throw new Error('用户权限已变化，请刷新后重试');
+    });
+    try {
+      const result = await act({
+        action: 'batchDeleteUsers',
+        selection: allSelection,
+      });
+      expect(result.body).toEqual({
+        ok: true,
+        processedCount: 2,
+        skippedCount: 4,
+        failedCount: 1,
+      });
+      expect(order).toEqual([
+        'start:alice',
+        'end:alice',
+        'start:bob',
+        'end:bob',
+        'start:charlie',
+        'end:charlie',
+        'start:dave',
+        'end:dave',
+      ]);
+      expect(log).toHaveBeenCalledTimes(1);
+      expect(log).toHaveBeenCalledWith('批量删除用户失败:', 'bob', failure);
+    } finally {
+      log.mockRestore();
+    }
   });
 });
 

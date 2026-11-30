@@ -31,8 +31,12 @@ import {
   useRefreshAdminAlerts,
 } from '@/features/admin/components/AdminAlertsProvider';
 import AdminListToolbar from '@/features/admin/components/AdminListToolbar';
-import AdminSaveBar from '@/features/admin/components/AdminSaveBar';
+import {
+  AdminFloatingDock,
+  AdminSaveBarPanel,
+} from '@/features/admin/components/AdminSaveBar';
 import AdminSearchField from '@/features/admin/components/AdminSearchField';
+import AdminSelectionBar from '@/features/admin/components/AdminSelectionBar';
 import { BatchSourceMenu } from '@/features/admin/components/tabs/video-source/BatchSourceMenu';
 import { SortableSourceRow } from '@/features/admin/components/tabs/video-source/SortableSourceRow';
 import {
@@ -629,7 +633,7 @@ const VideoSourceConfig = ({
       />
 
       <div
-        className='overflow-hidden rounded-xl ring-1 ring-gray-200 dark:ring-white/[0.06] [&:has([role=listbox])]:overflow-visible [&:has([role=menu])]:overflow-visible'
+        className='overflow-hidden rounded-xl ring-1 ring-gray-200 dark:ring-white/[0.06] [&:has([role=listbox])]:overflow-visible'
         data-list='source-list'
       >
         <div className='flex h-10 items-center gap-3 rounded-t-xl bg-gray-50 px-3 text-xs text-gray-500 dark:bg-white/[0.03] dark:text-gray-400'>
@@ -642,9 +646,7 @@ const VideoSourceConfig = ({
             className={checkboxStyles}
           />
           <span className='shrink-0 tabular-nums'>
-            {selectedSources.size > 0
-              ? `已选 ${selectedSources.size} 个`
-              : `共 ${visibleRows.length} 个`}
+            共 {visibleRows.length} 个
           </span>
           {/* 放进定高表头，健康数据晚到时不推动列表 */}
           {proxyStutterNotice && (
@@ -660,45 +662,6 @@ const VideoSourceConfig = ({
               <span className='truncate'>{proxyStutterNotice}</span>
             </p>
           )}
-          <div className='ml-auto shrink-0'>
-            {selectedSources.size > 0 && (
-              <BatchSourceMenu
-                selectedCount={selectedSources.size}
-                isEnableLoading={isLoading('batchSource_batch_enable')}
-                isDisableLoading={isLoading('batchSource_batch_disable')}
-                isDeleteLoading={isLoading('batchSource_batch_delete')}
-                isValidationLoading={isValidating}
-                isBrowserRouteLoading={isLoading(
-                  'batchSource_batch_set_proxy_mode_browser',
-                )}
-                isServerRouteLoading={isLoading(
-                  'batchSource_batch_set_proxy_mode_server',
-                )}
-                isRelayRouteLoading={isLoading(
-                  'batchSource_batch_set_proxy_mode_relay',
-                )}
-                isAutoRouteLoading={isLoading(
-                  'batchSource_batch_set_proxy_mode_auto',
-                )}
-                isAdminOnlyLoading={isLoading(
-                  'batchSource_batch_set_admin_only_on',
-                )}
-                isPublicLoading={isLoading(
-                  'batchSource_batch_set_admin_only_off',
-                )}
-                onEnable={() => requestBatchOperation('batch_enable')}
-                onDisable={() => requestBatchOperation('batch_disable')}
-                onDelete={() => requestBatchOperation('batch_delete')}
-                onValidate={handleBatchValidation}
-                onSetProxyMode={(proxyMode) =>
-                  requestBatchOperation('batch_set_proxy_mode', { proxyMode })
-                }
-                onSetAdminOnly={(adminOnly) =>
-                  requestBatchOperation('batch_set_admin_only', { adminOnly })
-                }
-              />
-            )}
-          </div>
         </div>
         <DndContext
           sensors={sensors}
@@ -768,14 +731,60 @@ const VideoSourceConfig = ({
         </DndContext>
       </div>
 
-      {orderChanged && (
-        <AdminSaveBar
-          message='排序已更改'
-          saveLabel='保存排序'
-          saving={isLoading('saveSourceOrder')}
-          onSave={handleSaveOrder}
-          onDiscard={resetOrder}
-        />
+      {(selectedSources.size > 0 || orderChanged) && (
+        <AdminFloatingDock>
+          {selectedSources.size > 0 && (
+            <AdminSelectionBar
+              message={`已选 ${selectedSources.size} 个视频源`}
+              onClear={clearSelection}
+            >
+              <BatchSourceMenu
+                selectedCount={selectedSources.size}
+                isEnableLoading={isLoading('batchSource_batch_enable')}
+                isDisableLoading={isLoading('batchSource_batch_disable')}
+                isDeleteLoading={isLoading('batchSource_batch_delete')}
+                isValidationLoading={isValidating}
+                isBrowserRouteLoading={isLoading(
+                  'batchSource_batch_set_proxy_mode_browser',
+                )}
+                isServerRouteLoading={isLoading(
+                  'batchSource_batch_set_proxy_mode_server',
+                )}
+                isRelayRouteLoading={isLoading(
+                  'batchSource_batch_set_proxy_mode_relay',
+                )}
+                isAutoRouteLoading={isLoading(
+                  'batchSource_batch_set_proxy_mode_auto',
+                )}
+                isAdminOnlyLoading={isLoading(
+                  'batchSource_batch_set_admin_only_on',
+                )}
+                isPublicLoading={isLoading(
+                  'batchSource_batch_set_admin_only_off',
+                )}
+                onEnable={() => requestBatchOperation('batch_enable')}
+                onDisable={() => requestBatchOperation('batch_disable')}
+                onDelete={() => requestBatchOperation('batch_delete')}
+                onValidate={handleBatchValidation}
+                onSetProxyMode={(proxyMode) =>
+                  requestBatchOperation('batch_set_proxy_mode', { proxyMode })
+                }
+                onSetAdminOnly={(adminOnly) =>
+                  requestBatchOperation('batch_set_admin_only', { adminOnly })
+                }
+              />
+            </AdminSelectionBar>
+          )}
+          {orderChanged && (
+            <AdminSaveBarPanel
+              message='排序已更改'
+              saveLabel='保存排序'
+              saving={isLoading('saveSourceOrder')}
+              onSave={handleSaveOrder}
+              onDiscard={resetOrder}
+            />
+          )}
+        </AdminFloatingDock>
       )}
 
       <SourceValidationModal
