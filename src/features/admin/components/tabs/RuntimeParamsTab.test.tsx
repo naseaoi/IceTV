@@ -45,7 +45,7 @@ describe('RuntimeParamsTab', () => {
     const { container } = setup();
     const danmaku = screen.getByRole('region', { name: '弹幕' });
     expect(within(danmaku).getByLabelText('单集弹幕条数上限')).toHaveValue(
-      3000,
+      10000,
     );
     expect(within(danmaku).getByLabelText('弹幕上游请求超时')).toHaveValue(12);
     expect(within(danmaku).getByText('站点未开启')).toBeInTheDocument();
@@ -74,10 +74,10 @@ describe('RuntimeParamsTab', () => {
     const input = screen.getByLabelText('单集弹幕条数上限');
 
     expect(input).toHaveAccessibleDescription(
-      '超出后按时间均匀抽稀，条数越多播放越吃性能。',
+      '超出后按时间均匀抽稀；条数越多，服务端缓存占用与单集加载流量越大。',
     );
     const reset = screen.getByRole('button', {
-      name: '单集弹幕条数上限恢复默认值 3000',
+      name: '单集弹幕条数上限恢复默认值 10000',
     });
     expect(reset).toHaveClass('invisible');
 
@@ -86,7 +86,7 @@ describe('RuntimeParamsTab', () => {
     expect(onDirtyChange).toHaveBeenLastCalledWith(true);
 
     fireEvent.click(reset);
-    expect(input).toHaveValue(3000);
+    expect(input).toHaveValue(10000);
     expect(onDirtyChange).toHaveBeenLastCalledWith(false);
   });
 
@@ -104,7 +104,7 @@ describe('RuntimeParamsTab', () => {
     expect(adminPost).toHaveBeenCalledWith(
       '/api/admin/runtime',
       expect.objectContaining({
-        DanmakuEpisodeLimit: 3000,
+        DanmakuEpisodeLimit: 10000,
         DanmakuRequestTimeoutSeconds: 25,
         SearchDownstreamMaxPage:
           IMPORT_ADMIN_CONFIG.SiteConfig.SearchDownstreamMaxPage,
