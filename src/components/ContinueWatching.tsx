@@ -63,6 +63,50 @@ function sortPlayRecords(
     .sort((a, b) => b.save_time - a.save_time);
 }
 
+const PLAY_RECORD_EVENTS = [
+  'playRecordsUpdated',
+  'recentPlayRecordsUpdated',
+  'playRecordStatesUpdated',
+] as const;
+
+// 本标签页最近一次展示的记录与更新数：首页路由回退（loading.tsx）没有服务端种子，靠它直接渲染卡片，
+// 否则回首页时先闪一遍骨架再换成同样的卡片。播放记录一有写入即作废，回退改用骨架
+interface ShownContinueWatching {
+  records: PlayRecordWithKey[];
+  updateCount: number;
+}
+
+let shownMemory: (ShownContinueWatching & { username: string }) | null = null;
+let releaseShownMemory: (() => void) | null = null;
+
+function forgetShown() {
+  releaseShownMemory?.();
+  releaseShownMemory = null;
+  shownMemory = null;
+}
+
+function readShown(): ShownContinueWatching | null {
+  if (!shownMemory) return null;
+  return getAuthInfoFromBrowserCookie()?.username === shownMemory.username
+    ? shownMemory
+    : null;
+}
+
+function rememberShown(shown: ShownContinueWatching) {
+  const username = getAuthInfoFromBrowserCookie()?.username;
+  if (!username || shown.records.length === 0) {
+    forgetShown();
+    return;
+  }
+  shownMemory = { username, ...shown };
+  if (releaseShownMemory) return;
+  const unsubscribers = PLAY_RECORD_EVENTS.map((event) =>
+    subscribeToDataUpdates(event, forgetShown),
+  );
+  releaseShownMemory = () =>
+    unsubscribers.forEach((unsubscribe) => unsubscribe());
+}
+
 function readInitialState(limit: number, fallbackSkeletonCount = 0) {
   if (typeof window === 'undefined') {
     return {
@@ -88,6 +132,11 @@ function readInitialState(limit: number, fallbackSkeletonCount = 0) {
       loading: false,
       skeletonCount: 0,
     };
+  }
+
+  const shown = readShown();
+  if (shown) {
+    return { playRecords: shown.records, loading: false, skeletonCount: 0 };
   }
 
   const cachedCount = Math.max(
@@ -127,18 +176,21 @@ export default function ContinueWatching({
         : null,
     [initialRecords, continueWatchingLimit],
   );
+  // 记忆只在客户端写入，水合时总为空，不会与服务端输出不一致
+  const [shown] = useState(() => (seededRecords ? null : readShown()));
+  const startRecords = seededRecords ?? shown?.records ?? null;
   const [playRecords, setPlayRecords] = useState<PlayRecordWithKey[]>(
-    seededRecords ?? [],
+    startRecords ?? [],
   );
   const [loading, setLoading] = useState(
-    !seededRecords && normalizedInitialSkeletonCount > 0,
+    !startRecords && normalizedInitialSkeletonCount > 0,
   );
   const [skeletonCount, setSkeletonCount] = useState(
-    seededRecords ? 0 : normalizedInitialSkeletonCount,
+    startRecords ? 0 : normalizedInitialSkeletonCount,
   );
   const seededUpdateCount =
     initialUpdateCount === undefined
-      ? 0
+      ? (shown?.updateCount ?? 0)
       : Math.max(0, Math.floor(initialUpdateCount));
   const [updateCount, setUpdateCount] = useState(seededUpdateCount);
 
@@ -184,13 +236,9 @@ export default function ContinueWatching({
       getCachedPlayRecordsSnapshot()
     )
       refreshCount();
-    const unsubscribers = (
-      [
-        'playRecordsUpdated',
-        'recentPlayRecordsUpdated',
-        'playRecordStatesUpdated',
-      ] as const
-    ).map((event) => subscribeToDataUpdates(event, refreshCount));
+    const unsubscribers = PLAY_RECORD_EVENTS.map((event) =>
+      subscribeToDataUpdates(event, refreshCount),
+    );
 
     return () => {
       clearTimeout(timer);
@@ -215,7 +263,8 @@ export default function ContinueWatching({
     if (loading) return;
 
     writeContinueWatchingCount(playRecords.length);
-  }, [loading, playRecords.length]);
+    rememberShown({ records: playRecords, updateCount });
+  }, [loading, playRecords, updateCount]);
 
   useIsomorphicLayoutEffect(() => {
     if (seededRecords) {

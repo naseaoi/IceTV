@@ -143,6 +143,10 @@ const HLS_LOAD_IN_PROGRESS_STATES: ReadonlySet<string | undefined> = new Set([
 // 运行时释放时同步移除；页面层据此确认挂在 video 上的运行时仍属于当前播放地址
 const CACHED_FRAGMENT_MAX_LOAD_MS = 50;
 
+export const VOD_ROUTE_CHANGING_EVENT = 'icetv:vod-route-changing';
+export const VOD_ROUTE_STARTED_EVENT = 'icetv:vod-route-started';
+export const VOD_BUFFER_UPDATED_EVENT = 'icetv:vod-buffer-updated';
+
 const vodRuntimeSourceUrls = new WeakMap<HTMLVideoElement, string>();
 
 export function getVodRuntimeSourceUrl(video: HTMLVideoElement): string | null {
@@ -411,7 +415,9 @@ export function createVodM3u8Loader({
       buildVodProxyUrl({
         rawUrl,
         useServerProxy,
-        directManifest: !useServerProxy,
+        directManifest: playbackRoute.allowAutoFallback
+          ? !useServerProxy
+          : playbackRoute.directManifest,
         sourceKey,
         playbackRequestMode: playbackRequestModeRef.current || 'initial',
       });
@@ -551,7 +557,8 @@ export function createVodM3u8Loader({
     const restoreAutoplay = () => {
       if (!autoplaySuppressed) return;
       autoplaySuppressed = false;
-      video.autoplay = true;
+      // 复用换集先重置起播会话；旧线路清理不能重新开启新一集的 autoplay。
+      video.autoplay = loadingSessionRef.current.playbackStartNotified;
       video.removeEventListener('play', restoreAutoplay);
     };
     const suppressAutoplayUntilPlay = () => {
@@ -581,6 +588,7 @@ export function createVodM3u8Loader({
       attempt.routeSwitched = true;
       attempt.triedRoutes.add(routeKey(nextServer));
       reportRouteStat(false);
+      video.dispatchEvent(new Event(VOD_ROUTE_CHANGING_EVENT));
       currentUseServerProxy = nextServer;
       fallbackAwaitingProgress = true;
       targetUrl = buildTargetUrl(url, nextServer);
@@ -755,6 +763,15 @@ export function createVodM3u8Loader({
       attempt.startedAt = null;
       clearStallConfirmation();
     };
+    const onRouteStarted = () => {
+      if (
+        resourceWaitAt !== null ||
+        videoRuntimeCleaned ||
+        (playbackIntentRef && playbackIntentRef.current !== intent)
+      )
+        return;
+      reportRouteStat(true);
+    };
     const onTimeUpdate = () => {
       if (resourceWaitAt !== null) return;
       recoveryController.handlePlaybackProgress(video.currentTime);
@@ -787,7 +804,7 @@ export function createVodM3u8Loader({
         art.video !== video ||
         getVodRuntimeSourceUrl(video) !== url ||
         (playbackIntentRef && playbackIntentRef.current !== intent) ||
-        video.paused ||
+        (video.paused && loadingSessionRef.current.playbackStartNotified) ||
         video.ended ||
         hls.loadingEnabled
       )
@@ -816,6 +833,7 @@ export function createVodM3u8Loader({
       video.removeEventListener('waiting', onWaiting);
       video.removeEventListener('stalled', onStalled);
       video.removeEventListener('playing', onPlaying);
+      video.removeEventListener(VOD_ROUTE_STARTED_EVENT, onRouteStarted);
       video.removeEventListener('timeupdate', onTimeUpdate);
       video.removeEventListener('loadeddata', tryReportVideoInfo);
     };
@@ -825,6 +843,7 @@ export function createVodM3u8Loader({
     video.addEventListener('waiting', onWaiting);
     video.addEventListener('stalled', onStalled);
     video.addEventListener('playing', onPlaying);
+    video.addEventListener(VOD_ROUTE_STARTED_EVENT, onRouteStarted);
     video.addEventListener('timeupdate', onTimeUpdate);
 
     const tryRefreshForbiddenUrl = (
@@ -1076,14 +1095,14 @@ export function createVodM3u8Loader({
         resourceWaitAt === null &&
         recoveryController.handleFragmentLoaded(data?.frag)
       ) {
-        reportRouteStat(true);
+        // 下载完成只确认网络恢复；线路成功由播放器共用的起播门禁确认。
         if (currentUseServerProxy) {
           serverFailureTracker.reset();
           if (fallbackAwaitingProgress)
             rememberSourceServerProxy(sourceKey, url);
         } else {
           browserFailureTracker.reset();
-          clearSourceProxyOverride(sourceKey, url);
+          if (allowAutoFallback) clearSourceProxyOverride(sourceKey, url);
         }
         fallbackAwaitingProgress = false;
       }
@@ -1129,6 +1148,7 @@ export function createVodM3u8Loader({
 
     const onHlsFragBuffered = function () {
       qualityController.handleBufferUpdated();
+      video.dispatchEvent(new Event(VOD_BUFFER_UPDATED_EVENT));
     };
 
     const onHlsLevelLoaded = function (_: unknown, data: any) {

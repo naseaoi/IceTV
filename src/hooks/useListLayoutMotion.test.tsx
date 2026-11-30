@@ -110,6 +110,25 @@ describe('useListLayoutMotion', () => {
     expect(Element.prototype.animate).not.toHaveBeenCalled();
   });
 
+  it('switches directly when no item survives, such as skeletons replaced by data', () => {
+    const { getByTestId, rerender } = render(
+      <OrderedList items={['skeleton-0', 'skeleton-1', 'skeleton-2']} />,
+    );
+    rerender(<OrderedList items={['a', 'b']} />);
+    expect(
+      getByTestId('list').querySelector('[data-list-motion-ghost]'),
+    ).toBeNull();
+    expect(Element.prototype.animate).not.toHaveBeenCalled();
+  });
+
+  it('still fades out the last remaining item', () => {
+    const { getByTestId, rerender } = render(<KeyedList items={['a']} />);
+    rerender(<KeyedList items={[]} />);
+    expect(
+      getByTestId('list').querySelector('[data-list-motion-ghost]'),
+    ).toHaveTextContent('a');
+  });
+
   it('fades in items inserted before existing ones', () => {
     const { rerender } = render(<KeyedList items={['b', 'c']} />);
     rerender(<KeyedList items={['a', 'b', 'c']} />);
