@@ -385,18 +385,19 @@ export function bindDanmakuSettingPersistence(
   on('ready', syncHeatmapVisibility);
   on('artplayerPluginDanmuku:loaded', syncHeatmapVisibility);
 
+  // 事件携带完整配置；只写入与已存值不同的项，否则改任意一项都会把其余项的默认值固化下来
   on('artplayerPluginDanmuku:config', (option) => {
-    if (typeof option?.opacity === 'number')
-      if (!writeDanmakuOpacity(option.opacity))
-        showToast('设置未能保存，刷新后会恢复', 'error', {
-          key: 'local-preference-save',
-        });
-    if (typeof option?.fontSize === 'number') {
-      if (!writeDanmakuFontSize(option.fontSize))
-        showToast('设置未能保存，刷新后会恢复', 'error', {
-          key: 'local-preference-save',
-        });
-    }
+    const saved =
+      (typeof option?.opacity !== 'number' ||
+        option.opacity === readDanmakuOpacity() ||
+        writeDanmakuOpacity(option.opacity)) &&
+      (typeof option?.fontSize !== 'number' ||
+        option.fontSize === readDanmakuFontSize() ||
+        writeDanmakuFontSize(option.fontSize));
+    if (!saved)
+      showToast('设置未能保存，刷新后会恢复', 'error', {
+        key: 'local-preference-save',
+      });
   });
 
   on('artplayerPluginDanmuku:show', () => {

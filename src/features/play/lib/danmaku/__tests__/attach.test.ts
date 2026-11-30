@@ -11,6 +11,9 @@ import {
   loadDanmakuForEpisode,
 } from '@/features/play/lib/danmaku/resolve';
 import {
+  DANMAKU_DEFAULT_FONT_SIZE,
+  DANMAKU_DEFAULT_OPACITY,
+  DANMAKU_OPACITY_STORAGE_KEY,
   readDanmakuFontSize,
   readDanmakuHeatmapEnabled,
   writeDanmakuHeatmapEnabled,
@@ -63,6 +66,24 @@ describe('bindDanmakuSettingPersistence', () => {
       expect(readDanmakuFontSize()).toBe(30);
     },
   );
+
+  it('其他配置项变化时不把默认字号与透明度写入本地', () => {
+    const { player, handlers } = createPlayerWithHandlers();
+    bindDanmakuSettingPersistence(player, { enabledRef: { current: true } });
+    const onConfig = handlers.get(
+      'artplayerPluginDanmuku:config',
+    ) as unknown as (option: { fontSize: number; opacity: number }) => void;
+
+    onConfig({
+      fontSize: DANMAKU_DEFAULT_FONT_SIZE,
+      opacity: DANMAKU_DEFAULT_OPACITY,
+    });
+    expect(window.localStorage.length).toBe(0);
+
+    onConfig({ fontSize: 20, opacity: DANMAKU_DEFAULT_OPACITY });
+    expect(readDanmakuFontSize()).toBe(20);
+    expect(window.localStorage.getItem(DANMAKU_OPACITY_STORAGE_KEY)).toBeNull();
+  });
 
   it('从关闭切换到开启时持久化并触发一次重载', () => {
     const reload = jest.fn();

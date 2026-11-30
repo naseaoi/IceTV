@@ -2,6 +2,8 @@ import {
   AUTO_PLAY_NEXT_STORAGE_KEY,
   AUTO_SWITCH_SOURCE_STORAGE_KEY,
   BLOCK_AD_STORAGE_KEY,
+  DANMAKU_DEFAULT_FONT_SIZE,
+  DANMAKU_FONT_SIZE_STORAGE_KEY,
   DEFAULT_AGGREGATE_SEARCH_STORAGE_KEY,
   ENABLE_OPTIMIZATION_STORAGE_KEY,
   FLUID_SEARCH_STORAGE_KEY,
@@ -13,6 +15,7 @@ import {
   readContinueWatchingCount,
   readContinueWatchingPageCount,
   readDanmakuEpisodeSearchTitle,
+  readDanmakuFontSize,
   readEnableOptimization,
   readFluidSearch,
   readPlaybackRate,
@@ -66,6 +69,18 @@ describe('local preferences', () => {
   beforeEach(() => {
     localStorage.clear();
     delete window.RUNTIME_CONFIG;
+  });
+
+  it.each([
+    ['24', DANMAKU_DEFAULT_FONT_SIZE],
+    ['30', 30],
+  ])('旧弹幕字号 %s 迁移后读到 %s 并删除旧键', (legacy, expected) => {
+    localStorage.setItem('danmakuFontSize', legacy);
+    expect(readDanmakuFontSize()).toBe(expected);
+    expect(localStorage.getItem('danmakuFontSize')).toBeNull();
+    expect(localStorage.getItem(DANMAKU_FONT_SIZE_STORAGE_KEY)).toBe(
+      legacy === '24' ? null : legacy,
+    );
   });
 
   it('uses runtime config for fluid search when no local override exists', () => {
