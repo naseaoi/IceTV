@@ -123,14 +123,14 @@ describe('client route preference', () => {
     expect(input[0].source).toBe('relay');
   });
 
-  it('keeps original order when modes or health tiers are unavailable', () => {
+  it('uses remaining evidence when modes or health tiers are unavailable', () => {
     const input = ['poor', 'relay', 'browser'].map(source);
     expect(
       preferDirectRouteSources(input, { ...context, proxyModes: {} }, stats),
-    ).toEqual(input);
+    ).toEqual(['relay', 'browser', 'poor'].map(source));
     expect(
       preferDirectRouteSources(input, { ...context, healthTiers: {} }, stats),
-    ).toEqual(input);
+    ).toEqual(['poor', 'browser', 'relay'].map(source));
   });
 
   it('keeps local reliability tiers ahead of route preference', () => {
@@ -334,5 +334,16 @@ it('uses personal duration only as the final neutral, same-health and same-route
       { ...personal, healthTiers: {} },
       stats,
     ),
-  ).toBe(0);
+  ).toBe(80);
+});
+
+it('uses personal watch time when both health and route context are empty', () => {
+  const input = ['a', 'b'].map((source) => ({ source, id: '1' }));
+  expect(
+    preferDirectRouteSources(
+      input,
+      { proxyModes: {}, healthTiers: {}, watchSeconds: { b: 600 } },
+      new Map(),
+    ),
+  ).toEqual([input[1], input[0]]);
 });

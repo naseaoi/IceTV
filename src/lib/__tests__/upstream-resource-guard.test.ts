@@ -524,6 +524,7 @@ describe('upstream resources', () => {
   });
 
   it('caps fifteen concurrent probe users at eight without consuming playback slots', async () => {
+    const admission = jest.spyOn(store, 'acquireLeases');
     const probeLoader = jest.fn(loader);
     const results = await Promise.allSettled(
       Array.from({ length: 15 }, (_, index) =>
@@ -543,6 +544,10 @@ describe('upstream resources', () => {
     );
     expect(responses).toHaveLength(8);
     expect(probeLoader).toHaveBeenCalledTimes(8);
+    for (const [resources] of admission.mock.calls) {
+      expect(resources).toHaveLength(2);
+      expect(resources.every(({ key }) => !key.includes(':host:'))).toBe(true);
+    }
     for (const result of results) {
       if (result.status === 'rejected')
         expect(result.reason).toMatchObject({

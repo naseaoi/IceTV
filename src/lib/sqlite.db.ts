@@ -114,6 +114,10 @@ import {
   pruneSharedCacheBatches,
   SHARED_CACHE_MAX_ENTRIES,
 } from '@/lib/shared-cache-maintenance';
+import {
+  SOURCE_PLAY_FAILURE_SQL,
+  SOURCE_PLAY_SUCCESS_SQL,
+} from '@/lib/source-quality-policy';
 import { SqliteConfigStateStore } from '@/lib/sqlite-config-state-store';
 import { SqliteInviteCodeStore } from '@/lib/sqlite-invite-code-store';
 import { SqliteResourceStore } from '@/lib/sqlite-resource-store';
@@ -935,6 +939,8 @@ export class LocalSqliteStorage implements IStorage {
         reporter TEXT NOT NULL,
         success_count INTEGER NOT NULL DEFAULT 0,
         failure_count INTEGER NOT NULL DEFAULT 0,
+        probe_success_count INTEGER NOT NULL DEFAULT 0,
+        probe_failure_count INTEGER NOT NULL DEFAULT 0,
         updated_at INTEGER NOT NULL,
         PRIMARY KEY (source, bucket_date, reporter)
       );
@@ -1003,6 +1009,15 @@ export class LocalSqliteStorage implements IStorage {
     `);
     this.db
       .transaction(() => {
+        const playColumns = this.db
+          .prepare('PRAGMA table_info(source_health_play)')
+          .all() as { name: string }[];
+        for (const column of ['probe_success_count', 'probe_failure_count']) {
+          if (!playColumns.some(({ name }) => name === column))
+            this.db.exec(
+              `ALTER TABLE source_health_play ADD COLUMN ${column} INTEGER NOT NULL DEFAULT 0`,
+            );
+        }
         const cacheColumns = this.db
           .prepare('PRAGMA table_info(shared_cache)')
           .all() as { name: string }[];
@@ -3926,19 +3941,23 @@ export class LocalSqliteStorage implements IStorage {
     this.db
       .prepare(
         `INSERT INTO source_health_play (
-      source, bucket_date, reporter, success_count, failure_count, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?)
+      source, bucket_date, reporter, success_count, failure_count, probe_success_count, probe_failure_count, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(source, bucket_date, reporter) DO UPDATE SET
       success_count = success_count + excluded.success_count,
       failure_count = failure_count + excluded.failure_count,
+      probe_success_count = probe_success_count + excluded.probe_success_count,
+      probe_failure_count = probe_failure_count + excluded.probe_failure_count,
       updated_at = excluded.updated_at`,
       )
       .run(
         source,
         input.bucketDate,
         reporter,
-        input.success ? 1 : 0,
-        input.success ? 0 : 1,
+        !input.probe && input.success ? 1 : 0,
+        !input.probe && !input.success ? 1 : 0,
+        input.probe && input.success ? 1 : 0,
+        input.probe && !input.success ? 1 : 0,
         Date.now(),
       );
   }
@@ -4022,8 +4041,8 @@ export class LocalSqliteStorage implements IStorage {
     return this.db
       .prepare(
         `SELECT source, bucket_date AS bucketDate,
-      SUM(CASE WHEN success_count > 0 THEN 1 ELSE 0 END) AS successReporterDays,
-      SUM(CASE WHEN success_count = 0 AND failure_count > 0 THEN 1 ELSE 0 END) AS failureReporterDays
+      SUM(CASE WHEN ${SOURCE_PLAY_SUCCESS_SQL} THEN 1 ELSE 0 END) AS successReporterDays,
+      SUM(CASE WHEN ${SOURCE_PLAY_FAILURE_SQL} THEN 1 ELSE 0 END) AS failureReporterDays
     FROM source_health_play WHERE bucket_date >= ?
     GROUP BY source, bucket_date
     ORDER BY bucket_date ASC, source ASC`,
@@ -4037,9 +4056,9 @@ export class LocalSqliteStorage implements IStorage {
     return this.db
       .prepare(
         `SELECT source,
-      SUM(CASE WHEN success_count > 0 THEN 1 ELSE 0 END) AS successReporterDays,
-      SUM(CASE WHEN success_count = 0 AND failure_count > 0 THEN 1 ELSE 0 END) AS failureReporterDays,
-      MAX(CASE WHEN success_count > 0 THEN bucket_date ELSE NULL END) AS lastSuccessDate
+      SUM(CASE WHEN ${SOURCE_PLAY_SUCCESS_SQL} THEN 1 ELSE 0 END) AS successReporterDays,
+      SUM(CASE WHEN ${SOURCE_PLAY_FAILURE_SQL} THEN 1 ELSE 0 END) AS failureReporterDays,
+      MAX(CASE WHEN ${SOURCE_PLAY_SUCCESS_SQL} THEN bucket_date ELSE NULL END) AS lastSuccessDate
     FROM source_health_play WHERE bucket_date >= ?
     GROUP BY source
     ORDER BY source ASC`,

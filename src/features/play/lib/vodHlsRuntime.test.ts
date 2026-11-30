@@ -56,6 +56,7 @@ class FakeHls {
     FRAG_LOADING: 'hlsFragLoading',
     FRAG_BUFFERED: 'hlsFragBuffered',
     LEVEL_LOADED: 'hlsLevelLoaded',
+    LEVEL_SWITCHED: 'hlsLevelSwitched',
     MANIFEST_PARSED: 'hlsManifestParsed',
   };
 
@@ -1726,35 +1727,128 @@ describe('已起播会话的线路回落', () => {
 });
 
 describe('vodHlsRuntime 测速', () => {
-  it('浏览器缓存命中的分片不计入测速，等真实网络分片', () => {
+  it('浏览器缓存命中的分片不计入测速，且不让后续非缓存分片的延迟起点错位', () => {
+    const nowSpy = jest.spyOn(performance, 'now');
+    nowSpy.mockReturnValue(1000);
     const runtime = setupRuntime();
+    const onInfo = jest.fn();
+    runtime.options.onCurrentSourceVideoInfo = onInfo;
     const video = createVideo();
+    Object.defineProperties(video, {
+      videoWidth: { configurable: true, get: () => 1920 },
+      videoHeight: { configurable: true, get: () => 804 },
+    });
     runtime.load(video, EPISODE_1);
     const hls = getFakeHls(video);
     runtime.setRealtimeLoadSpeed.mockClear();
 
+    // 首片命中缓存被跳过
     hls.emit(FakeHls.Events.FRAG_LOADED, {
       frag: {
         ...mainFragment(1),
         stats: {
           loaded: 1_048_576,
           total: 1_048_576,
-          loading: { start: 1000, first: 1002, end: 1006 },
+          loading: { start: 1050, first: 1052, end: 1056 },
         },
       },
     });
     expect(runtime.setRealtimeLoadSpeed).not.toHaveBeenCalled();
+    expect(onInfo).not.toHaveBeenCalled();
 
+    // 几秒后加载第 2 片（非缓存）：延迟取该分片自身首字节耗时 120ms，而不是 5120 - 1000
+    nowSpy.mockReturnValue(6200);
     hls.emit(FakeHls.Events.FRAG_LOADED, {
       frag: {
         ...mainFragment(2),
         stats: {
           loaded: 1_048_576,
           total: 1_048_576,
-          loading: { start: 2000, first: 2100, end: 3100 },
+          loading: { start: 5000, first: 5120, end: 6120 },
         },
       },
     });
     expect(runtime.setRealtimeLoadSpeed).toHaveBeenCalledWith('1.0 MB/s');
+    expect(onInfo).toHaveBeenCalledWith(
+      {
+        quality: '1080p',
+        loadSpeed: '1.0 MB/s',
+        pingTime: 120,
+      },
+      runtime.options.playbackInfoContext,
+    );
+    nowSpy.mockRestore();
+  });
+
+  it('首片非缓存延迟按加载开始到 stats.loading.first 计算，不含分片下载耗时，并支持切档与 resize 刷新分辨率', () => {
+    const nowSpy = jest.spyOn(performance, 'now');
+    nowSpy.mockReturnValue(2000);
+    const runtime = setupRuntime();
+    const onInfo = jest.fn();
+    runtime.options.onCurrentSourceVideoInfo = onInfo;
+    const video = createVideo();
+    let currentWidth = 1440;
+    let currentHeight = 1080;
+    Object.defineProperties(video, {
+      videoWidth: { configurable: true, get: () => currentWidth },
+      videoHeight: { configurable: true, get: () => currentHeight },
+    });
+
+    runtime.load(video, EPISODE_1);
+    const hls = getFakeHls(video);
+    hls.levels = [
+      { width: 1280, height: 720 },
+      { width: 1440, height: 1080 },
+      { width: 3840, height: 1600 },
+    ];
+
+    // 首字节在 2350ms 到达，整片在 3350ms 下载完成，当前时间 3400ms
+    nowSpy.mockReturnValue(3400);
+    hls.emit(FakeHls.Events.FRAG_LOADED, {
+      frag: {
+        ...mainFragment(1),
+        stats: {
+          loaded: 2 * 1024 * 1024,
+          total: 2 * 1024 * 1024,
+          loading: { start: 2200, first: 2350, end: 3350 },
+        },
+      },
+    });
+    expect(onInfo).toHaveBeenCalledTimes(1);
+    expect(onInfo).toHaveBeenLastCalledWith(
+      {
+        quality: '1080p',
+        loadSpeed: '2.0 MB/s',
+        pingTime: 350,
+      },
+      runtime.options.playbackInfoContext,
+    );
+
+    // 切档 LEVEL_SWITCHED 到 720p：只刷新分辨率标签，速度与延迟保持不变
+    hls.emit(FakeHls.Events.LEVEL_SWITCHED, { level: 0 });
+    expect(onInfo).toHaveBeenCalledTimes(2);
+    expect(onInfo).toHaveBeenLastCalledWith(
+      {
+        quality: '720p',
+        loadSpeed: '2.0 MB/s',
+        pingTime: 350,
+      },
+      runtime.options.playbackInfoContext,
+    );
+
+    // video resize 到 4K 宽银幕：刷新为 4K，速度与延迟保持不变
+    currentWidth = 3840;
+    currentHeight = 1600;
+    video.dispatchEvent(new Event('resize'));
+    expect(onInfo).toHaveBeenCalledTimes(3);
+    expect(onInfo).toHaveBeenLastCalledWith(
+      {
+        quality: '4K',
+        loadSpeed: '2.0 MB/s',
+        pingTime: 350,
+      },
+      runtime.options.playbackInfoContext,
+    );
+    nowSpy.mockRestore();
   });
 });

@@ -7,6 +7,7 @@ import {
 import { getRewrittenM3U8Content } from '@/features/play/lib/m3u8-rewrite';
 import { RelayHostUnavailableError } from '@/features/play/lib/relayHostHealth.server';
 import { withSourceProbeBudget } from '@/features/play/lib/sourceProbeGuard.server';
+import type { ActiveUserInfo } from '@/lib/api-auth';
 import { getOptionalActiveUser } from '@/lib/api-auth';
 import { getClientIp } from '@/lib/client-ip';
 import { getConfigForRead } from '@/lib/config';
@@ -44,7 +45,7 @@ export async function GET(request: NextRequest) {
   return withSourceProbeBudget(request, handleGet);
 }
 
-async function handleGet(request: NextRequest) {
+async function handleGet(request: NextRequest, auth?: ActiveUserInfo) {
   const startedAt = Date.now();
   const { searchParams } = new URL(request.url);
   const url = searchParams.get('url');
@@ -74,7 +75,12 @@ async function handleGet(request: NextRequest) {
     });
   }
 
-  const authorization = await resolveProxyAuthorization(request, 'm3u8', url);
+  const authorization = await resolveProxyAuthorization(
+    request,
+    'm3u8',
+    url,
+    auth,
+  );
   if (!authorization.authorized) {
     const diagnostic = createProxyFailureDiagnostic({
       route: 'm3u8',

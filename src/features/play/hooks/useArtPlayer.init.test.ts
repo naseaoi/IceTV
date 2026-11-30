@@ -27,6 +27,7 @@ class MockHls {
     FRAG_LOADING: 'hlsFragLoading',
     FRAG_BUFFERED: 'hlsFragBuffered',
     LEVEL_LOADED: 'hlsLevelLoaded',
+    LEVEL_SWITCHED: 'hlsLevelSwitched',
     MANIFEST_PARSED: 'hlsManifestParsed',
   };
 
@@ -2096,4 +2097,54 @@ it('禁用内建重连后 video:error 仍驱动原生媒体错误处理', async 
   );
   runManagedVideoCleanup(video);
   log.mockRestore();
+});
+
+it('原生 MP4 播放在 loadedmetadata 后回写真实分辨率并沿用已有速度与延迟', async () => {
+  const { resetProbes, seedProbeResults } =
+    await import('@/features/play/lib/sourceProbeStore');
+  resetProbes();
+  jest.mocked(resolveSourcePlaybackRoute).mockResolvedValue({
+    useServerProxy: false,
+    directManifest: true,
+    allowAutoFallback: false,
+  });
+
+  // 无已有测速记录：速度回写为未知、延迟为 0
+  const params1 = createParams();
+  params1.videoUrl = 'https://cdn.example/movie-1.mp4';
+  params1.onCurrentSourceVideoInfo = jest.fn();
+  const first = await setupPlayer(params1);
+  Object.defineProperties(first.video, {
+    videoWidth: { configurable: true, get: () => 1920 },
+    videoHeight: { configurable: true, get: () => 804 },
+  });
+  first.player.emit('video:loadedmetadata');
+  expect(params1.onCurrentSourceVideoInfo).toHaveBeenCalledWith(
+    { quality: '1080p', loadSpeed: '未知', pingTime: 0 },
+    { source: DETAIL.source, id: DETAIL.id, videoUrl: params1.videoUrl },
+  );
+  runManagedVideoCleanup(first.video);
+
+  // 已有有效测速记录：保留速度与延迟，只更新真实分辨率
+  seedProbeResults([
+    [
+      `${DETAIL.source}-${DETAIL.id}`,
+      { quality: 'MP4', loadSpeed: '3.2 MB/s', pingTime: 180 },
+    ],
+  ]);
+  const params2 = createParams();
+  params2.videoUrl = 'https://cdn.example/movie-2.mp4';
+  params2.onCurrentSourceVideoInfo = jest.fn();
+  const second = await setupPlayer(params2);
+  Object.defineProperties(second.video, {
+    videoWidth: { configurable: true, get: () => 1280 },
+    videoHeight: { configurable: true, get: () => 536 },
+  });
+  second.player.emit('video:loadedmetadata');
+  expect(params2.onCurrentSourceVideoInfo).toHaveBeenCalledWith(
+    { quality: '720p', loadSpeed: '3.2 MB/s', pingTime: 180 },
+    { source: DETAIL.source, id: DETAIL.id, videoUrl: params2.videoUrl },
+  );
+  runManagedVideoCleanup(second.video);
+  resetProbes();
 });

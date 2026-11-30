@@ -16,11 +16,10 @@ export function resolveSourceProbeEpisodeIndex({
     ? Math.max(0, currentEpisodeIndex)
     : 0;
 
-  if (safeEpisodeIndex === 0) {
-    return 0;
-  }
-
   if (!activeDetail) {
+    if (safeEpisodeIndex === 0) {
+      return 0;
+    }
     return safeEpisodeIndex < targetSource.episodes.length
       ? safeEpisodeIndex
       : null;

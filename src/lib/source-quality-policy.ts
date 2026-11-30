@@ -6,6 +6,12 @@ import type {
   SourceSmoothReporterDaily,
 } from '@/lib/types';
 
+// 上报者日以真实播放优先；仅无真实播放时使用测速证据。两后端共用谓词。
+export const SOURCE_PLAY_SUCCESS_SQL =
+  '(success_count > 0 OR (success_count = 0 AND failure_count = 0 AND probe_success_count > 0))';
+export const SOURCE_PLAY_FAILURE_SQL =
+  '(success_count = 0 AND (failure_count > 0 OR (probe_success_count = 0 AND probe_failure_count > 0)))';
+
 export const SOURCE_HEALTH_DEFAULT_DAYS = 7;
 export const SOURCE_HEALTH_RETENTION_DAYS = 30;
 export const SOURCE_ROUTE_STATS_RETENTION_DAYS = 37;

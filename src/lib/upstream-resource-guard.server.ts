@@ -149,7 +149,7 @@ export async function withUpstreamResponse(
       throw options.signal.reason ?? new Error('Request aborted');
     options.signal?.addEventListener('abort', abortFromParent, { once: true });
     addDimension('global', 'all', policy.globalConcurrency);
-    addDimension('host', host, policy.hostConcurrency);
+    if (kind !== 'probe') addDimension('host', host, policy.hostConcurrency);
     if (kind === 'live') addDimension('live', 'all', policy.liveConcurrency);
     if (options.identity && kind !== 'metadata')
       addDimension('user', options.identity, policy.userConcurrency, 429);
@@ -172,12 +172,14 @@ export async function withUpstreamResponse(
       1,
       policy.globalRpm,
     );
-    await consumeSharedQuota(
-      store,
-      resourceKey(`rpm:${scope}:host`, host),
-      1,
-      policy.hostRpm,
-    );
+    if (kind !== 'probe') {
+      await consumeSharedQuota(
+        store,
+        resourceKey(`rpm:${scope}:host`, host),
+        1,
+        policy.hostRpm,
+      );
+    }
     heartbeat = setInterval(async () => {
       if (renewing || releasePromise) return;
       renewing = true;

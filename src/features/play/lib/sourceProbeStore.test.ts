@@ -3,10 +3,12 @@ import {
   SourceProbeDeferredError,
 } from '@/features/play/lib/sourceProbeRequestPolicy';
 import {
+  clearMissingEpisodeEntry,
   getFreshProbeInfo,
   getOrProbe,
   getSnapshot,
   holdBackgroundSourceProbes,
+  MAX_PROBE_ENTRIES,
   releaseBackgroundSourceProbes,
   resetProbes,
   resolveRequestedProbeEpisodeUrl,
@@ -459,7 +461,9 @@ describe('sourceProbeStore helpers', () => {
     await Promise.all(tasks);
     expect(probeMock).toHaveBeenCalledTimes(6);
     expect(reportSourcePlayOutcome).toHaveBeenCalledTimes(4);
-    expect(reportSourcePlayOutcome).toHaveBeenCalledWith('source-2', true);
+    expect(reportSourcePlayOutcome).toHaveBeenCalledWith('source-2', true, {
+      probe: true,
+    });
   });
 
   it('繁忙时保留暂缓状态且不污染源站失败统计', async () => {
@@ -495,6 +499,7 @@ describe('sourceProbeStore helpers', () => {
     expect(reportSourcePlayOutcome).toHaveBeenCalledWith(
       'source-failed',
       false,
+      { probe: true },
     );
   });
 
@@ -514,7 +519,11 @@ describe('sourceProbeStore helpers', () => {
       global.fetch = originalFetch;
     }
 
-    expect(reportSourcePlayOutcome).toHaveBeenCalledWith('source-empty', false);
+    expect(reportSourcePlayOutcome).toHaveBeenCalledWith(
+      'source-empty',
+      false,
+      { probe: true },
+    );
   });
 
   it('代理检测成功写入源健康结果', async () => {
@@ -544,7 +553,11 @@ describe('sourceProbeStore helpers', () => {
       { force: true },
     );
 
-    expect(reportSourcePlayOutcome).toHaveBeenCalledWith('source-server', true);
+    expect(reportSourcePlayOutcome).toHaveBeenCalledWith(
+      'source-server',
+      true,
+      { probe: true },
+    );
   });
 });
 
@@ -604,4 +617,391 @@ test('排队探测取消后不占执行槽、不发请求', async () => {
   for (let i = 0; i < 10; i++) await Promise.resolve();
   expect(probe).not.toHaveBeenCalled();
   expect(getSnapshot().has('queued-cancel-1')).toBe(false);
+});
+
+test('特殊源 episodes 为空时先拉详情再算目标集，第 2 集测速成功', async () => {
+  resetProbes();
+  releaseBackgroundSourceProbes();
+  jest.clearAllMocks();
+  const originalFetch = global.fetch;
+  const info = { quality: '1080p', loadSpeed: '2 MB/s', pingTime: 120 };
+  jest.mocked(probeVodEpisodeUrl).mockResolvedValue(info);
+  const fullDetail: SearchResult = {
+    id: 'giri-1',
+    title: 'test',
+    poster: '',
+    episodes: ['https://cdn.example/ep1.m3u8', 'https://cdn.example/ep2.m3u8'],
+    episodes_titles: ['第1集', '第2集'],
+    source: 'giri',
+    source_name: 'Giri',
+    year: '2026',
+  };
+  global.fetch = jest.fn().mockResolvedValue({
+    ok: true,
+    status: 200,
+    headers: { get: () => null },
+    json: async () => fullDetail,
+  }) as unknown as typeof fetch;
+
+  const onDetailFetched = jest.fn();
+  try {
+    const result = await getOrProbe(
+      { ...fullDetail, episodes: [], episodes_titles: [] },
+      {
+        resolveEpisodeIndex: (resolved) =>
+          resolved.episodes.length > 1 ? 1 : null,
+        onDetailFetched,
+      },
+    );
+    expect(result).toEqual(info);
+    expect(onDetailFetched).toHaveBeenCalledWith(fullDetail);
+    expect(probeVodEpisodeUrl).toHaveBeenCalledWith(
+      'https://cdn.example/ep2.m3u8',
+      expect.anything(),
+      'giri',
+      expect.any(AbortSignal),
+    );
+    expect(getSnapshot().get('giri-giri-1')?.episodeIndex).toBe(1);
+    expect(reportSourcePlayOutcome).toHaveBeenCalledWith('giri', true, {
+      probe: true,
+    });
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('候选源缺当前集写入 missingEpisode 且不上报 outcome、不进入失败冷却', async () => {
+  resetProbes();
+  releaseBackgroundSourceProbes();
+  jest.clearAllMocks();
+  const source: SearchResult = {
+    id: 'short-1',
+    title: 'test',
+    poster: '',
+    episodes: ['https://cdn.example/ep1.m3u8'],
+    episodes_titles: ['第1集'],
+    source: 'short-source',
+    source_name: 'Short',
+    year: '2026',
+  };
+
+  const result = await getOrProbe(source, {
+    resolveEpisodeIndex: () => null,
+  });
+
+  expect(result).toMatchObject({ missingEpisode: true });
+  expect(result?.hasError).toBeUndefined();
+  expect(reportSourcePlayOutcome).not.toHaveBeenCalled();
+  expect(getFreshProbeInfo('short-source-short-1')).toBeUndefined();
+  expect(getSnapshot().get('short-source-short-1')?.episodeIndex).toBeNull();
+});
+
+test('取消或跳过时恢复原有效 probe / player 条目而不是删除', async () => {
+  resetProbes();
+  releaseBackgroundSourceProbes();
+  jest.clearAllMocks();
+  const oldInfo = { quality: '1080p', loadSpeed: '2 MB/s', pingTime: 100 };
+  const source: SearchResult = {
+    id: 'restore-1',
+    title: 'test',
+    poster: '',
+    episodes: ['https://cdn.example/ep1.m3u8'],
+    episodes_titles: ['1'],
+    source: 'restore-source',
+    source_name: 'Restore',
+    year: '2026',
+  };
+
+  // 1) player 条目 force 进入 queued（并发槽满）后取消，恢复原 player 条目
+  writePlayerInfo('restore-source-restore-1', oldInfo);
+  const playerTs = getSnapshot().get('restore-source-restore-1')!.ts;
+  const releaseBlockers: Array<() => void> = [];
+  const blockerTasks = ['b1', 'b2'].map((id) =>
+    getOrProbe(
+      { ...source, id, source: `blocker-${id}` },
+      {
+        probe: () =>
+          new Promise<typeof oldInfo>((resolve) => {
+            releaseBlockers.push(() => resolve(oldInfo));
+          }),
+      },
+    ),
+  );
+  await Promise.resolve();
+
+  const queuedController = new AbortController();
+  const queuedProbe = jest.fn();
+  const queuedTask = getOrProbe(source, {
+    force: true,
+    signal: queuedController.signal,
+    probe: queuedProbe,
+  });
+  expect(getSnapshot().get('restore-source-restore-1')?.source).toBe('queued');
+  queuedController.abort();
+  await queuedTask;
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  expect(queuedProbe).not.toHaveBeenCalled();
+  expect(getSnapshot().get('restore-source-restore-1')).toMatchObject({
+    source: 'player',
+    info: oldInfo,
+    ts: playerTs,
+  });
+  releaseBlockers.forEach((fn) => fn());
+  await Promise.all(blockerTasks);
+
+  // 2) player 条目 force 进入 pending 后取消，恢复原 player 条目
+  const pendingController = new AbortController();
+  const pendingProbe = jest.fn(
+    (signal: AbortSignal) =>
+      new Promise<typeof oldInfo>((_, reject) => {
+        signal.addEventListener('abort', () =>
+          reject(new DOMException('aborted', 'AbortError')),
+        );
+      }),
+  );
+  const pendingTask = getOrProbe(source, {
+    force: true,
+    signal: pendingController.signal,
+    probe: pendingProbe,
+  });
+  for (let i = 0; i < 10 && pendingProbe.mock.calls.length === 0; i++) {
+    await Promise.resolve();
+  }
+  expect(getSnapshot().get('restore-source-restore-1')?.source).toBe('pending');
+  pendingController.abort();
+  await pendingTask;
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  expect(getSnapshot().get('restore-source-restore-1')).toMatchObject({
+    source: 'player',
+    info: oldInfo,
+    ts: playerTs,
+  });
+
+  // 3) probe 条目重测被跳过时恢复原 probe 条目
+  resetProbes();
+  seedProbeResults([['restore-source-restore-1', oldInfo]]);
+  const probeTs = getSnapshot().get('restore-source-restore-1')!.ts;
+  await getOrProbe(source, {
+    force: true,
+    shouldSkip: () => true,
+    probe: jest.fn(),
+  });
+  expect(getSnapshot().get('restore-source-restore-1')).toMatchObject({
+    source: 'probe',
+    info: oldInfo,
+    ts: probeTs,
+  });
+});
+
+test('shouldSkip 多消费者语义：仅所有消费者都要求跳过时才跳过', async () => {
+  resetProbes();
+  holdBackgroundSourceProbes();
+  jest.clearAllMocks();
+  const info = { quality: '1080p', loadSpeed: '3 MB/s', pingTime: 80 };
+  const source: SearchResult = {
+    id: 'skip-1',
+    title: 'test',
+    poster: '',
+    episodes: ['https://cdn.example/ep1.m3u8'],
+    episodes_titles: ['1'],
+    source: 'skip-source',
+    source_name: 'Skip',
+    year: '2026',
+  };
+  const probe = jest.fn().mockResolvedValue(info);
+
+  // 消费者 A 要求跳过，消费者 B 不带 shouldSkip -> 仍应执行
+  const a = getOrProbe(source, { shouldSkip: () => true, probe });
+  const b = getOrProbe(source);
+  releaseBackgroundSourceProbes();
+  await expect(Promise.all([a, b])).resolves.toEqual([info, info]);
+  expect(probe).toHaveBeenCalledTimes(1);
+
+  // 两个消费者都要求跳过 -> 跳过
+  resetProbes();
+  holdBackgroundSourceProbes();
+  probe.mockClear();
+  const c = getOrProbe(source, { shouldSkip: () => true, probe });
+  const d = getOrProbe(source, { shouldSkip: () => true });
+  releaseBackgroundSourceProbes();
+  await expect(Promise.all([c, d])).resolves.toEqual([undefined, undefined]);
+  expect(probe).not.toHaveBeenCalled();
+
+  // 消费者 E 不跳过，消费者 F 要求跳过；E 取消后只剩 F -> 跳过
+  resetProbes();
+  holdBackgroundSourceProbes();
+  probe.mockClear();
+  const controllerE = new AbortController();
+  const e = getOrProbe(source, {
+    signal: controllerE.signal,
+    shouldSkip: () => false,
+    probe,
+  });
+  const f = getOrProbe(source, { shouldSkip: () => true });
+  controllerE.abort();
+  await e;
+  releaseBackgroundSourceProbes();
+  await expect(f).resolves.toBeUndefined();
+  expect(probe).not.toHaveBeenCalled();
+});
+
+test('条目数超过上限按 LRU 淘汰，且不淘汰在途或排队条目', async () => {
+  resetProbes();
+  releaseBackgroundSourceProbes();
+  jest.clearAllMocks();
+  const info = { quality: '1080p', loadSpeed: '1 MB/s', pingTime: 50 };
+
+  let finishPending!: (value: typeof info) => void;
+  const pendingSource: SearchResult = {
+    id: 'inflight',
+    title: 'test',
+    poster: '',
+    episodes: ['https://cdn.example/1.m3u8'],
+    episodes_titles: ['1'],
+    source: 'lru-active',
+    source_name: 'Active',
+    year: '2026',
+  };
+  const pendingTask = getOrProbe(pendingSource, {
+    probe: () =>
+      new Promise((resolve) => {
+        finishPending = resolve;
+      }),
+  });
+  await Promise.resolve();
+
+  const entries: Array<[string, typeof info]> = [];
+  for (let i = 0; i < MAX_PROBE_ENTRIES; i += 1) {
+    entries.push([`k-${i}`, info]);
+  }
+  seedProbeResults(entries);
+
+  // 读取 k-1 提升活跃度，使 k-2 成为更老的条目
+  expect(getFreshProbeInfo('k-1')).toEqual(info);
+  seedProbeResults([['k-extra', info]]);
+
+  const snapshot = getSnapshot();
+  expect(snapshot.size).toBe(MAX_PROBE_ENTRIES);
+  expect(snapshot.has('lru-active-inflight')).toBe(true);
+  expect(snapshot.has('k-1')).toBe(true);
+  expect(snapshot.has('k-0')).toBe(false);
+  expect(snapshot.has('k-2')).toBe(false);
+
+  finishPending(info);
+  await pendingTask;
+});
+
+test('player 条目过期后允许非 force 重测', async () => {
+  jest.useFakeTimers();
+  try {
+    resetProbes();
+    releaseBackgroundSourceProbes();
+    jest.clearAllMocks();
+    const oldInfo = { quality: '720p', loadSpeed: '500 KB/s', pingTime: 200 };
+    const newInfo = { quality: '1080p', loadSpeed: '3 MB/s', pingTime: 60 };
+    const source: SearchResult = {
+      id: 'exp-1',
+      title: 'test',
+      poster: '',
+      episodes: ['https://cdn.example/ep1.m3u8'],
+      episodes_titles: ['1'],
+      source: 'exp-player',
+      source_name: 'Player',
+      year: '2026',
+    };
+    writePlayerInfo('exp-player-exp-1', oldInfo);
+    const probe = jest.fn().mockResolvedValue(newInfo);
+
+    jest.advanceTimersByTime(10 * 60_000 - 1);
+    await expect(getOrProbe(source, { probe })).resolves.toBeUndefined();
+    expect(probe).not.toHaveBeenCalled();
+
+    jest.advanceTimersByTime(1);
+    await expect(getOrProbe(source, { probe })).resolves.toEqual(newInfo);
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(getSnapshot().get('exp-player-exp-1')?.source).toBe('probe');
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('首轮 signal 中止后同步再次 getOrProbe，接管未中止任务并完成检测且条目不被删', async () => {
+  resetProbes();
+  releaseBackgroundSourceProbes();
+  jest.clearAllMocks();
+  const info = { quality: '1080p', loadSpeed: '2 MB/s', pingTime: 90 };
+  let observedSignal!: AbortSignal;
+  let finish!: (value: typeof info) => void;
+  const probe = jest.fn((signal: AbortSignal) => {
+    observedSignal = signal;
+    return new Promise<typeof info>((resolve, reject) => {
+      finish = resolve;
+      signal.addEventListener('abort', () =>
+        reject(new DOMException('aborted', 'AbortError')),
+      );
+    });
+  });
+  const source: SearchResult = {
+    id: 'strict-1',
+    title: 'test',
+    poster: '',
+    episodes: ['https://cdn.example/ep1.m3u8'],
+    episodes_titles: ['1'],
+    source: 'strict-source',
+    source_name: 'Strict',
+    year: '2026',
+  };
+
+  const first = new AbortController();
+  const second = new AbortController();
+  const task1 = getOrProbe(source, { signal: first.signal, probe });
+  // 模拟 StrictMode：cleanup 同步 abort，随后 remount 在微任务前同步再次 getOrProbe
+  first.abort();
+  const task2 = getOrProbe(source, { signal: second.signal, probe });
+
+  await task1;
+  for (let i = 0; i < 10 && !finish; i += 1) {
+    await Promise.resolve();
+  }
+  expect(observedSignal.aborted).toBe(false);
+  expect(probe).toHaveBeenCalledTimes(1);
+  finish(info);
+  await expect(task2).resolves.toEqual(info);
+  expect(getSnapshot().get('strict-source-strict-1')).toMatchObject({
+    source: 'probe',
+    info,
+  });
+});
+
+test('missingEpisode 条目重测遇暂缓时不保留 missingEpisode，且可被 clearMissingEpisodeEntry 清除', async () => {
+  resetProbes();
+  releaseBackgroundSourceProbes();
+  jest.clearAllMocks();
+  const bdzy: SearchResult = {
+    id: '1111',
+    title: '葬送的芙莉莲',
+    poster: '',
+    episodes: ['https://cdn.example/bd-6.m3u8'],
+    episodes_titles: ['第06集'],
+    source: 'bdzy',
+    source_name: '百度资源',
+    year: '2023',
+  };
+
+  await getOrProbe(bdzy, { resolveEpisodeIndex: () => null });
+  expect(getSnapshot().get('bdzy-1111')?.info.missingEpisode).toBe(true);
+
+  jest
+    .mocked(probeVodEpisodeUrl)
+    .mockRejectedValueOnce(new SourceProbeDeferredError(8));
+  await getOrProbe(bdzy, { resolveEpisodeIndex: () => 0 });
+  const deferredEntry = getSnapshot().get('bdzy-1111');
+  expect(deferredEntry?.source).toBe('deferred');
+  expect(deferredEntry?.info.missingEpisode).toBeUndefined();
+  expect(deferredEntry?.previousInfo).toBeUndefined();
+
+  resetProbes();
+  await getOrProbe(bdzy, { resolveEpisodeIndex: () => null });
+  clearMissingEpisodeEntry('bdzy-1111');
+  expect(getSnapshot().has('bdzy-1111')).toBe(false);
 });

@@ -120,6 +120,10 @@ import {
   SHARED_CACHE_MAX_ENTRIES,
 } from '@/lib/shared-cache-maintenance';
 import {
+  SOURCE_PLAY_FAILURE_SQL,
+  SOURCE_PLAY_SUCCESS_SQL,
+} from '@/lib/source-quality-policy';
+import {
   canManageUserAccess,
   removedAccessReferences,
   userAccessSchema,
@@ -690,6 +694,8 @@ export class MySqlStorage implements IStorage {
         reporter VARCHAR(191) NOT NULL,
         success_count BIGINT NOT NULL DEFAULT 0,
         failure_count BIGINT NOT NULL DEFAULT 0,
+        probe_success_count BIGINT NOT NULL DEFAULT 0,
+        probe_failure_count BIGINT NOT NULL DEFAULT 0,
         updated_at BIGINT NOT NULL,
         PRIMARY KEY (source, bucket_date, reporter),
         KEY idx_source_health_play_bucket (bucket_date)
@@ -794,6 +800,21 @@ export class MySqlStorage implements IStorage {
         );
       if (changes.length) {
         await this.pool.execute(`ALTER TABLE ${table} ${changes.join(', ')}`);
+      }
+    }
+    for (const column of ['probe_success_count', 'probe_failure_count']) {
+      const [columns] = await this.pool.query<RowDataPacket[]>(
+        `SHOW COLUMNS FROM source_health_play LIKE '${column}'`,
+      );
+      if (!columns.length) {
+        try {
+          await this.pool.execute(
+            `ALTER TABLE source_health_play ADD COLUMN ${column} BIGINT NOT NULL DEFAULT 0`,
+          );
+        } catch (error) {
+          if ((error as { code?: string }).code !== 'ER_DUP_FIELDNAME')
+            throw error;
+        }
       }
     }
     const [cacheColumns] = await this.pool.query<RowDataPacket[]>(
@@ -4071,18 +4092,22 @@ export class MySqlStorage implements IStorage {
     await this.ensureInitialized();
     await this.pool.execute(
       `INSERT INTO source_health_play (
-      source, bucket_date, reporter, success_count, failure_count, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?)
+      source, bucket_date, reporter, success_count, failure_count, probe_success_count, probe_failure_count, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON DUPLICATE KEY UPDATE
       success_count = success_count + VALUES(success_count),
       failure_count = failure_count + VALUES(failure_count),
+      probe_success_count = probe_success_count + VALUES(probe_success_count),
+      probe_failure_count = probe_failure_count + VALUES(probe_failure_count),
       updated_at = VALUES(updated_at)`,
       [
         source,
         input.bucketDate,
         reporter,
-        input.success ? 1 : 0,
-        input.success ? 0 : 1,
+        !input.probe && input.success ? 1 : 0,
+        !input.probe && !input.success ? 1 : 0,
+        input.probe && input.success ? 1 : 0,
+        input.probe && !input.success ? 1 : 0,
         Date.now(),
       ],
     );
@@ -4197,8 +4222,8 @@ export class MySqlStorage implements IStorage {
       (RowDataPacket & SourcePlayReporterDaily)[]
     >(
       `SELECT source, bucket_date AS bucketDate,
-      SUM(CASE WHEN success_count > 0 THEN 1 ELSE 0 END) AS successReporterDays,
-      SUM(CASE WHEN success_count = 0 AND failure_count > 0 THEN 1 ELSE 0 END) AS failureReporterDays
+      SUM(CASE WHEN ${SOURCE_PLAY_SUCCESS_SQL} THEN 1 ELSE 0 END) AS successReporterDays,
+      SUM(CASE WHEN ${SOURCE_PLAY_FAILURE_SQL} THEN 1 ELSE 0 END) AS failureReporterDays
     FROM source_health_play WHERE bucket_date >= ?
     GROUP BY source, bucket_date
     ORDER BY bucket_date ASC, source ASC`,
@@ -4219,9 +4244,9 @@ export class MySqlStorage implements IStorage {
       (RowDataPacket & SourcePlayReporterSummary)[]
     >(
       `SELECT source,
-      SUM(CASE WHEN success_count > 0 THEN 1 ELSE 0 END) AS successReporterDays,
-      SUM(CASE WHEN success_count = 0 AND failure_count > 0 THEN 1 ELSE 0 END) AS failureReporterDays,
-      MAX(CASE WHEN success_count > 0 THEN bucket_date ELSE NULL END) AS lastSuccessDate
+      SUM(CASE WHEN ${SOURCE_PLAY_SUCCESS_SQL} THEN 1 ELSE 0 END) AS successReporterDays,
+      SUM(CASE WHEN ${SOURCE_PLAY_FAILURE_SQL} THEN 1 ELSE 0 END) AS failureReporterDays,
+      MAX(CASE WHEN ${SOURCE_PLAY_SUCCESS_SQL} THEN bucket_date ELSE NULL END) AS lastSuccessDate
     FROM source_health_play WHERE bucket_date >= ?
     GROUP BY source
     ORDER BY source ASC`,

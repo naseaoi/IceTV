@@ -9,13 +9,17 @@ import {
   SourceProbeNetworkError,
 } from '@/features/play/lib/sourceProbeRequestPolicy';
 import {
+  computeProbeLoadSpeed,
+  isInvalidMediaContentType,
+  mapDimensionsToQuality,
+} from '@/features/play/lib/vodProbeMetrics';
+import {
   buildVodSegmentProxyUrl,
   isVodM3u8Url,
   isVodMp4Url,
 } from '@/features/play/lib/vodProxyUrl';
 import { createTimedAbortController } from '@/lib/downstream-sources/shared';
 import { isLazyEpisodeUrl } from '@/lib/lazy-episodes';
-import { formatBytesPerSecond } from '@/lib/player-utils';
 import {
   type SourcePlaybackRoute,
   clearSourceProxyOverride,
@@ -50,37 +54,154 @@ function buildMp4ProbeUrl(
   });
 }
 
-async function readProbeBytes(response: Response): Promise<{
-  bytes: number;
+async function readProbeBytes(
+  response: Response,
+  responseAt: number,
+): Promise<{
+  totalBytes: number;
+  measuredBytes: number;
   firstByteAt: number;
+  transferEndAt: number;
 }> {
   const reader = response.body?.getReader();
   if (!reader) {
     const buffer = await readSourceProbeBody(() => response.arrayBuffer());
+    const transferEndAt = performance.now();
+    if (buffer.byteLength === 0) {
+      throw new SourceProbeNetworkError('Empty mp4 response');
+    }
     return {
-      bytes: Math.min(buffer.byteLength, MP4_PROBE_MAX_BYTES),
-      firstByteAt: performance.now(),
+      totalBytes: buffer.byteLength,
+      measuredBytes: buffer.byteLength,
+      firstByteAt: responseAt,
+      transferEndAt,
     };
   }
 
-  let bytes = 0;
-  let firstByteAt = 0;
-  while (bytes < MP4_PROBE_MAX_BYTES) {
+  let totalBytes = 0;
+  let firstChunkBytes = 0;
+  let firstChunkAt = 0;
+  let reachedTarget = false;
+  while (totalBytes < MP4_PROBE_MAX_BYTES) {
     const { done, value } = await readSourceProbeBody(() => reader.read());
     if (done) break;
-    if (!value) continue;
+    if (!value || value.byteLength === 0) continue;
 
-    if (firstByteAt === 0) {
-      firstByteAt = performance.now();
+    if (firstChunkAt === 0) {
+      firstChunkAt = performance.now();
+      firstChunkBytes = value.byteLength;
     }
-    bytes += value.byteLength;
+    totalBytes += value.byteLength;
+    if (totalBytes >= MP4_PROBE_MAX_BYTES) {
+      reachedTarget = true;
+      break;
+    }
   }
 
-  try {
-    await reader.cancel();
-  } catch {}
+  // 在 reader.cancel() 之前打点，避免取消异步耗时拉低速度
+  const transferEndAt = performance.now();
+  if (reachedTarget) {
+    try {
+      await reader.cancel();
+    } catch {}
+  }
 
-  return { bytes, firstByteAt };
+  if (totalBytes === 0) {
+    throw new SourceProbeNetworkError('Empty mp4 response');
+  }
+
+  return {
+    totalBytes,
+    measuredBytes: totalBytes - firstChunkBytes,
+    firstByteAt: firstChunkAt || responseAt,
+    transferEndAt,
+  };
+}
+
+async function probeMp4WithOffscreenVideo(
+  rawUrl: string,
+  signal?: AbortSignal,
+): Promise<VodProbeResult> {
+  throwIfPlaybackCancelled(signal);
+  return new Promise<VodProbeResult>((resolve, reject) => {
+    const video = document.createElement('video');
+    // 与原生 MP4 播放一致：不设 crossOrigin，以 no-cors 验证媒体可达性
+    video.preload = 'metadata';
+    video.muted = true;
+    video.playsInline = true;
+
+    const startedAt = performance.now();
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      signal?.removeEventListener('abort', onAbort);
+      video.removeEventListener('loadedmetadata', onLoadedMetadata);
+      video.removeEventListener('error', onError);
+      try {
+        video.pause();
+      } catch {}
+      video.removeAttribute('src');
+      try {
+        video.load();
+      } catch {}
+    };
+
+    const finishResolve = (result: VodProbeResult) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(result);
+    };
+
+    const finishReject = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error);
+    };
+
+    const onLoadedMetadata = () => {
+      const quality = mapDimensionsToQuality(
+        video.videoWidth,
+        video.videoHeight,
+      );
+      // no-cors 离屏 video 无法读取精确首字节时间，以 loadedmetadata 耗时作为延迟近似
+      const pingTime = Math.max(0, Math.round(performance.now() - startedAt));
+      finishResolve({
+        quality,
+        loadSpeed: '未知',
+        pingTime,
+      });
+    };
+
+    const onError = () => {
+      finishReject(new SourceProbeNetworkError('Failed to load mp4 metadata'));
+    };
+
+    const onAbort = () => {
+      const abortError = new Error('Playback task aborted');
+      abortError.name = 'AbortError';
+      finishReject(abortError);
+    };
+
+    timer = setTimeout(() => {
+      finishReject(new SourceProbeNetworkError('Timeout loading mp4 metadata'));
+    }, MP4_PROBE_TIMEOUT_MS);
+
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
+    signal?.addEventListener('abort', onAbort, { once: true });
+    video.addEventListener('loadedmetadata', onLoadedMetadata, { once: true });
+    video.addEventListener('error', onError, { once: true });
+    video.src = rawUrl;
+  });
 }
 
 async function probeMp4WithMode(
@@ -95,24 +216,50 @@ async function probeMp4WithMode(
   const startedAt = performance.now();
 
   try {
-    const response = await fetchSourceProbe(url, {
-      cache: 'no-store',
-      headers: { Range: `bytes=0-${MP4_PROBE_MAX_BYTES - 1}` },
-      signal: abortState.signal,
-    });
+    let response: Response;
+    try {
+      response = await fetchSourceProbe(url, {
+        cache: 'no-store',
+        headers: { Range: `bytes=0-${MP4_PROBE_MAX_BYTES - 1}` },
+        signal: abortState.signal,
+      });
+    } catch (error) {
+      throwIfPlaybackCancelled(signal);
+      // 直连 MP4 遇到 fetch 网络错（可能是上游缺 CORS 头）时，改用无 crossorigin 的离屏 video 验证
+      if (
+        !useProxy &&
+        !abortState.signal.aborted &&
+        isSourceProbeNetworkError(error) &&
+        typeof document !== 'undefined'
+      ) {
+        abortState.cleanup();
+        return await probeMp4WithOffscreenVideo(rawUrl, signal);
+      }
+      throw error;
+    }
+
+    const responseAt = performance.now();
     if (!response.ok && response.status !== 206) {
+      await response.body?.cancel().catch(() => {});
       throw new SourceProbeNetworkError(
         `Failed to load mp4 sample: ${response.status}`,
       );
     }
+    if (isInvalidMediaContentType(response.headers?.get('content-type'))) {
+      await response.body?.cancel().catch(() => {});
+      throw new SourceProbeNetworkError('Invalid mp4 content type');
+    }
 
-    const { bytes, firstByteAt } = await readProbeBytes(response);
-    const pingTime = Math.round(performance.now() - startedAt);
-    const elapsedMs = firstByteAt > 0 ? performance.now() - firstByteAt : 0;
-    const loadSpeed =
-      bytes >= MP4_PROBE_MIN_SPEED_BYTES && elapsedMs > 0
-        ? formatBytesPerSecond(bytes / (elapsedMs / 1000))
-        : '未知';
+    const { measuredBytes, firstByteAt, transferEndAt } = await readProbeBytes(
+      response,
+      responseAt,
+    );
+    const pingTime = Math.max(0, Math.round(firstByteAt - startedAt));
+    const loadSpeed = computeProbeLoadSpeed({
+      bytes: measuredBytes,
+      elapsedMs: transferEndAt - firstByteAt,
+      minBytes: MP4_PROBE_MIN_SPEED_BYTES,
+    });
 
     return {
       quality: 'MP4',

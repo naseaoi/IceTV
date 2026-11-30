@@ -5,9 +5,16 @@ import {
   resetSourceRouteStatDedupeForTests,
 } from '../source-route-stats.client';
 
+let mockUsername = 'alice';
 jest.mock('@/lib/auth.client', () => ({
-  getAuthInfoFromBrowserCookie: () => ({ username: 'alice' }),
+  getAuthInfoFromBrowserCookie: () => ({ username: mockUsername }),
 }));
+function sentReports() {
+  return (global.fetch as jest.Mock).mock.calls.flatMap((call) => {
+    const body = JSON.parse(call[1].body);
+    return body.reports ?? [body];
+  });
+}
 
 const smooth = {
   source: 'demo',
@@ -26,9 +33,8 @@ test('smooth 与 stat/outcome 三类配对，同类增量完整保留', () => {
   reportSourcePlayOutcome('demo', true);
   reportSourceSmoothness(smooth);
   jest.runOnlyPendingTimers();
-  const bodies = (global.fetch as jest.Mock).mock.calls.map((call) =>
-    JSON.parse(call[1].body),
-  );
+  const bodies = sentReports();
+  expect(global.fetch).toHaveBeenCalledTimes(1);
   expect(bodies).toHaveLength(2);
   expect(bodies[0]).toEqual({
     stat: expect.any(Object),
@@ -44,9 +50,7 @@ test('全零增量静默，超过十分钟拆分且保持各项总量', () => {
   expect(global.fetch).not.toHaveBeenCalled();
   reportSourceSmoothness({ ...smooth, watchMs: 1_300_000 });
   window.dispatchEvent(new Event('pagehide'));
-  const payloads = (global.fetch as jest.Mock).mock.calls.map(
-    (call) => JSON.parse(call[1].body).smooth,
-  );
+  const payloads = sentReports().map((report) => report.smooth);
   expect(payloads.map((p) => p.watchMs)).toEqual([600_000, 600_000, 100_000]);
   expect(payloads.reduce((sum, p) => sum + p.stallMs, 0)).toBe(2_000);
   expect(payloads.reduce((sum, p) => sum + p.stallCount, 0)).toBe(1);
@@ -60,9 +64,7 @@ test('卡顿密集或未知等待长于观看时拆包，符合服务端时长�
     unknownMs: 60_000,
   });
   jest.runOnlyPendingTimers();
-  const payloads = (global.fetch as jest.Mock).mock.calls.map(
-    (call) => JSON.parse(call[1].body).smooth,
-  );
+  const payloads = sentReports().map((report) => report.smooth);
   expect(payloads).toHaveLength(2);
   expect(
     payloads.every(
@@ -98,6 +100,7 @@ test('隐藏状态中新产生的增量立即提交，不依赖 visibility 监�
 
 const originalFetch = global.fetch;
 beforeEach(() => {
+  mockUsername = 'alice';
   resetSourceRouteStatDedupeForTests();
   jest.useFakeTimers();
   global.fetch = jest.fn().mockResolvedValue({ ok: true });
@@ -134,8 +137,8 @@ test('独立线路失败只报告线路，多个样本全部保留', () => {
   reportSourceRouteStat('demo', 'server', false, 'fallback');
   jest.runOnlyPendingTimers();
   const calls = (global.fetch as jest.Mock).mock.calls;
-  expect(calls).toHaveLength(2);
-  expect(calls.map((call) => JSON.parse(call[1].body))).toEqual([
+  expect(calls).toHaveLength(1);
+  expect(sentReports()).toEqual([
     { stat: expect.objectContaining({ routeMode: 'browser', success: false }) },
     {
       stat: expect.objectContaining({
@@ -163,12 +166,14 @@ test('同源同线路同结果 10 分钟内只报一次，结果或阶段不同�
   reportSourceRouteStat('demo', 'browser', true, 'primary');
   reportSourceRouteStat('demo', 'browser', false, 'fallback');
   jest.runOnlyPendingTimers();
-  expect(global.fetch).toHaveBeenCalledTimes(3);
+  expect(global.fetch).toHaveBeenCalledTimes(1);
+  expect(sentReports()).toHaveLength(3);
 
   jest.advanceTimersByTime(10 * 60 * 1000);
   reportSourceRouteStat('demo', 'browser', false, 'primary');
   jest.runOnlyPendingTimers();
-  expect(global.fetch).toHaveBeenCalledTimes(4);
+  expect(global.fetch).toHaveBeenCalledTimes(2);
+  expect(sentReports()).toHaveLength(4);
 });
 
 test('线路样本被去重时，同源的播放结果仍然上报', () => {
@@ -182,4 +187,45 @@ test('线路样本被去重时，同源的播放结果仍然上报', () => {
   expect(JSON.parse(calls[1][1].body)).toEqual({
     outcome: { source: 'demo', success: true, eventAt: expect.any(Number) },
   });
+});
+
+test('probe outcomes dedupe by account, source and result; real playback intents remain independent', () => {
+  for (let i = 0; i < 2; i++) {
+    reportSourcePlayOutcome('a', true, { probe: true });
+    reportSourcePlayOutcome('a', true);
+  }
+  reportSourcePlayOutcome('a', false, { probe: true });
+  reportSourcePlayOutcome('b', true, { probe: true });
+  jest.runOnlyPendingTimers();
+  expect(global.fetch).toHaveBeenCalledTimes(1);
+  expect(sentReports()).toHaveLength(5);
+  expect(sentReports().filter((r) => r.outcome.probe)).toHaveLength(3);
+  jest.advanceTimersByTime(599_999);
+  reportSourcePlayOutcome('a', true, { probe: true });
+  jest.runOnlyPendingTimers();
+  expect(global.fetch).toHaveBeenCalledTimes(1);
+  jest.advanceTimersByTime(1);
+  reportSourcePlayOutcome('a', true, { probe: true });
+  jest.runOnlyPendingTimers();
+  expect(global.fetch).toHaveBeenCalledTimes(2);
+  mockUsername = 'bob';
+  reportSourcePlayOutcome('a', true, { probe: true });
+  jest.runOnlyPendingTimers();
+  expect(global.fetch).toHaveBeenCalledTimes(3);
+});
+test('drops queued reports for a previous account and bounds UTF-8 batches', () => {
+  reportSourcePlayOutcome('old', true);
+  mockUsername = 'bob';
+  for (let i = 0; i < 220; i++)
+    reportSourcePlayOutcome('源'.repeat(180) + i, true, { probe: true });
+  jest.runOnlyPendingTimers();
+  expect(sentReports()).toHaveLength(220);
+  let keepaliveBytes = 0;
+  for (const [, options] of (global.fetch as jest.Mock).mock.calls) {
+    expect(new Blob([options.body]).size).toBeLessThanOrEqual(48 * 1024);
+    const body = JSON.parse(options.body);
+    expect((body.reports ?? [body]).length).toBeLessThanOrEqual(100);
+    if (options.keepalive) keepaliveBytes += new Blob([options.body]).size;
+  }
+  expect(keepaliveBytes).toBeLessThanOrEqual(60 * 1024);
 });

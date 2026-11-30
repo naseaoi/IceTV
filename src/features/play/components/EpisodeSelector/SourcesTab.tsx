@@ -25,26 +25,37 @@ import {
   getSourceHealthChip,
   SourceHealthModal,
 } from '@/features/play/components/EpisodeSelector/SourceHealthModal';
-import { parseLoadSpeedKBps } from '@/features/play/lib/autoSourceSwitchPolicy';
+import {
+  type SourceComparisonContext,
+  buildMeasuredSourceCandidate,
+  compareMeasuredSourceCandidates,
+  parseLoadSpeedKBps,
+} from '@/features/play/lib/autoSourceSwitchPolicy';
 import { useSourceHealthSummary } from '@/features/play/lib/sourceHealthSummary';
 import { resolveSourceProbeEpisodeIndex } from '@/features/play/lib/sourceProbePolicy';
 import { SOURCE_PROBE_CONCURRENCY } from '@/features/play/lib/sourceProbeRequestPolicy';
 import {
   type ProbeEntry,
   type VideoInfo,
+  clearMissingEpisodeEntry,
   getOrProbe,
   getSnapshot,
+  isProbeEntryExpired,
   seedProbeResults,
   subscribe,
 } from '@/features/play/lib/sourceProbeStore';
-import { readEnableOptimization } from '@/lib/local-preferences';
+import {
+  type SourceSelectionContext,
+  EMPTY_SOURCE_SELECTION_CONTEXT,
+} from '@/features/play/lib/sourceRoutePreference';
+import { peekSourceSelectionContext } from '@/features/play/lib/sourceSelectionContext';
 import { collapseSourcesForDisplay } from '@/lib/source-bundle';
 import { normalizeWorkTitle } from '@/lib/source-match';
 import {
   type SourcePlaybackStat,
-  compareSourcePlaybackPreference,
   readSourcePlaybackStats,
 } from '@/lib/source-playback-stats';
+import { readSourceWorkFailures } from '@/lib/source-work-failures';
 import { SearchResult } from '@/lib/types';
 import { getErrorMessage, isAbortError } from '@/lib/user-facing-error';
 
@@ -122,7 +133,9 @@ export function isActivelyProbing(entry: ProbeEntry | undefined): boolean {
 }
 
 const isSortingReadyVideoInfo = (videoInfo?: VideoInfo): boolean => {
-  if (!videoInfo || videoInfo.hasError) return false;
+  if (!videoInfo || videoInfo.hasError || videoInfo.missingEpisode) {
+    return false;
+  }
   return (
     videoInfo.loadSpeed !== '测量中...' &&
     videoInfo.loadSpeed !== '未知' &&
@@ -140,108 +153,54 @@ const getSortStatusRank = (videoInfo?: VideoInfo): number => {
   return 1;
 };
 
-const parseSpeedToKBps = (loadSpeed?: string): number => {
-  if (!loadSpeed || loadSpeed === '未知' || loadSpeed === '测量中...') {
-    return 0;
-  }
-
-  const match = loadSpeed.match(/^([\d.]+)\s*(Mbps|Mb\/s|KB\/s|MB\/s)$/);
-  if (!match) {
-    return 0;
-  }
-
-  const value = Number.parseFloat(match[1]);
-  if (!Number.isFinite(value) || value <= 0) {
-    return 0;
-  }
-
-  const unit = match[2];
-  if (unit === 'Mbps' || unit === 'Mb/s') {
-    return (value * 1024) / 8;
-  }
-  if (unit === 'MB/s') {
-    return value * 1024;
-  }
-  return value;
-};
-
-const getQualityRank = (quality?: string): number => {
-  if (!quality || quality === '未知' || quality === '错误') {
-    return 0;
-  }
-
-  const normalized = quality.toUpperCase();
-  if (normalized.includes('4K') || normalized.includes('2160')) {
-    return 5;
-  }
-  if (normalized.includes('2K') || normalized.includes('1440')) {
-    return 4;
-  }
-  if (normalized.includes('1080')) {
-    return 3;
-  }
-  if (normalized.includes('720')) {
-    return 2;
-  }
-  if (normalized.includes('480')) {
-    return 1;
-  }
-  return 0;
-};
+function isSaveDataEnabled(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const connection = (
+    navigator as Navigator & { connection?: { saveData?: boolean } }
+  ).connection;
+  return connection?.saveData === true;
+}
 
 export function sortSourcesForDisplay(
   displaySources: SearchResult[],
   probeSnapshot: ReadonlyMap<string, ProbeEntry>,
   playbackStats: ReadonlyMap<string, SourcePlaybackStat> = new Map(),
+  selectionContext: SourceSelectionContext = EMPTY_SOURCE_SELECTION_CONTEXT,
+  now = Date.now(),
 ): SearchResult[] {
-  const now = Date.now();
+  const workFailures = readSourceWorkFailures(now);
+  const comparisonContext: SourceComparisonContext = {
+    selectionContext,
+    playbackStats,
+    workFailures,
+    now,
+  };
   return displaySources
     .map((source, index) => {
       const sourceKey = `${source.source}-${source.id}`;
       const entry = probeSnapshot.get(sourceKey);
       const videoInfo = getCompletedProbeInfo(entry);
       const hasMeasuredInfo = isSortingReadyVideoInfo(videoInfo);
-      const measuredVideoInfo = hasMeasuredInfo ? videoInfo : undefined;
 
       return {
         source,
-        index,
-        playbackStat: playbackStats.get(source.source),
         sortStatusRank: getSortStatusRank(videoInfo),
-        qualityRank: measuredVideoInfo
-          ? getQualityRank(measuredVideoInfo.quality)
-          : 0,
-        speedKBps: measuredVideoInfo
-          ? parseSpeedToKBps(measuredVideoInfo.loadSpeed)
-          : 0,
-        pingTime:
-          measuredVideoInfo && Number.isFinite(measuredVideoInfo.pingTime)
-            ? measuredVideoInfo.pingTime
-            : Number.MAX_SAFE_INTEGER,
-        hasMeasuredInfo,
+        measured: buildMeasuredSourceCandidate(
+          source,
+          index,
+          hasMeasuredInfo ? videoInfo : undefined,
+        ),
       };
     })
-    .sort((a, b) => {
-      if (a.sortStatusRank !== b.sortStatusRank) {
-        return a.sortStatusRank - b.sortStatusRank;
-      }
-      if (a.hasMeasuredInfo && b.hasMeasuredInfo) {
-        if (a.speedKBps !== b.speedKBps) {
-          return b.speedKBps - a.speedKBps;
-        }
-        if (a.pingTime !== b.pingTime) {
-          return a.pingTime - b.pingTime;
-        }
-        if (a.qualityRank !== b.qualityRank) {
-          return b.qualityRank - a.qualityRank;
-        }
-      }
-      // 测速结果分不出先后时，按历史起播表现把常用可靠源排在前面
-      return (
-        compareSourcePlaybackPreference(a.playbackStat, b.playbackStat, now) ||
-        a.index - b.index
-      );
-    })
+    .sort(
+      (a, b) =>
+        a.sortStatusRank - b.sortStatusRank ||
+        compareMeasuredSourceCandidates(
+          a.measured,
+          b.measured,
+          comparisonContext,
+        ),
+    )
     .map((item) => item.source);
 }
 
@@ -268,7 +227,14 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
   );
 
   const currentSourceKeyRef = useRef('');
-  currentSourceKeyRef.current = `${currentSource}-${currentId}`;
+  currentSourceKeyRef.current =
+    currentSource && currentId ? `${currentSource}-${currentId}` : '';
+  const activeDetailRef = useRef(activeDetail);
+  activeDetailRef.current = activeDetail;
+  const currentEpisodeIndexRef = useRef(currentEpisodeIndex);
+  currentEpisodeIndexRef.current = currentEpisodeIndex;
+  const onSourceDetailFetchedRef = useRef(onSourceDetailFetched);
+  onSourceDetailFetchedRef.current = onSourceDetailFetched;
   const currentItemRef = useRef<HTMLButtonElement | null>(null);
   const listContainerRef = useRef<HTMLDivElement | null>(null);
   const userScrollingRef = useRef(false);
@@ -278,18 +244,17 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
     typeof setTimeout
   > | null>(null);
   const [isCurrentInView, setIsCurrentInView] = useState(true);
-
-  const [_optimizationEnabled] = useState<boolean>(() => {
-    if (typeof window === 'undefined') {
-      return true;
-    }
-
-    return readEnableOptimization();
-  });
+  const [deferredNow, setDeferredNow] = useState(() => Date.now());
 
   const displaySources = useMemo(
     () => collapseSourcesForDisplay(availableSources, currentSource, currentId),
     [availableSources, currentSource, currentId],
+  );
+  const displaySourcesRef = useRef(displaySources);
+  displaySourcesRef.current = displaySources;
+  const displaySourcesKey = useMemo(
+    () => displaySources.map((s) => `${s.source}-${s.id}`).join('\0'),
+    [displaySources],
   );
 
   const searchMorePending = useRef(false);
@@ -298,9 +263,27 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
   const [searchMoreDone, setSearchMoreDone] = useState(false);
   const [isRetestingAll, setIsRetestingAll] = useState(false);
   const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
+  const panelAbortControllerRef = useRef<AbortController | null>(null);
+  const getPanelSignal = useCallback(() => {
+    if (
+      !panelAbortControllerRef.current ||
+      panelAbortControllerRef.current.signal.aborted
+    ) {
+      panelAbortControllerRef.current = new AbortController();
+    }
+    return panelAbortControllerRef.current.signal;
+  }, []);
   useEffect(() => {
-    isActiveRef.current = isActive;
-  }, [isActive]);
+    const controller = new AbortController();
+    panelAbortControllerRef.current = controller;
+    return () => {
+      controller.abort();
+      if (panelAbortControllerRef.current === controller) {
+        panelAbortControllerRef.current = null;
+      }
+    };
+  }, []);
   const [showAddSourcesModal, setShowAddSourcesModal] = useState(false);
   const healthSummary = useSourceHealthSummary(isActive);
   const [healthModalSource, setHealthModalSource] = useState<string | null>(
@@ -316,63 +299,150 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
     [displaySources],
   );
   const [searchCandidates, setSearchCandidates] = useState<SearchResult[]>([]);
+  const [playbackStats, setPlaybackStats] = useState<
+    ReadonlyMap<string, SourcePlaybackStat>
+  >(() => readSourcePlaybackStats());
+
+  useEffect(() => {
+    if (!isActive) return;
+    setPlaybackStats(readSourcePlaybackStats());
+  }, [isActive, currentSource, currentId]);
+
+  useEffect(() => {
+    if (!currentSource || !currentId) return;
+    clearMissingEpisodeEntry(`${currentSource}-${currentId}`);
+  }, [currentSource, currentId]);
+
+  useEffect(() => {
+    let nextRetryAt = Infinity;
+    let hasExpiredCoolingEntry = false;
+    const currentNow = Date.now();
+    probeSnapshot.forEach((entry) => {
+      if (entry.source !== 'deferred' || !entry.retryAt) return;
+      if (entry.retryAt > currentNow) {
+        nextRetryAt = Math.min(nextRetryAt, entry.retryAt);
+      } else if (entry.retryAt > deferredNow) {
+        hasExpiredCoolingEntry = true;
+      }
+    });
+    if (!hasExpiredCoolingEntry && !Number.isFinite(nextRetryAt)) return;
+    const delay = hasExpiredCoolingEntry
+      ? 0
+      : Math.max(0, nextRetryAt - currentNow);
+    const refreshNow = () => setDeferredNow(Date.now());
+    const timer = setTimeout(refreshNow, delay);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        refreshNow();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [probeSnapshot, deferredNow]);
 
   useEffect(() => {
     if (!precomputedVideoInfo || precomputedVideoInfo.size === 0) return;
     seedProbeResults(precomputedVideoInfo.entries());
   }, [precomputedVideoInfo]);
 
-  const probeSourcesInBatches = useCallback(
-    async (sources: SearchResult[], options?: { force?: boolean }) => {
-      for (
-        let start = 0;
-        start < sources.length;
-        start += VIDEO_INFO_BATCH_SIZE
-      ) {
-        if (!isActiveRef.current) break;
-        const batch = sources.slice(start, start + VIDEO_INFO_BATCH_SIZE);
-        await Promise.all(
-          batch.map((source) =>
-            getOrProbe(source, {
-              force: options?.force,
-              shouldSkip: () =>
-                !isActiveRef.current ||
-                `${source.source}-${source.id}` === currentSourceKeyRef.current,
-              episodeIndex: resolveSourceProbeEpisodeIndex({
-                activeDetail,
-                currentEpisodeIndex,
-                targetSource: source,
+  const probeSources = useCallback(
+    (sources: SearchResult[], options?: { force?: boolean }) => {
+      const signal = getPanelSignal();
+      return Promise.all(
+        sources.map((source) =>
+          getOrProbe(source, {
+            force: options?.force,
+            signal,
+            shouldSkip: options?.force
+              ? undefined
+              : () =>
+                  !isActiveRef.current ||
+                  `${source.source}-${source.id}` ===
+                    currentSourceKeyRef.current,
+            resolveEpisodeIndex: (resolved) =>
+              resolveSourceProbeEpisodeIndex({
+                activeDetail: activeDetailRef.current,
+                currentEpisodeIndex: currentEpisodeIndexRef.current,
+                targetSource: resolved,
               }),
-              onDetailFetched: onSourceDetailFetched,
-            }),
-          ),
-        );
-      }
+            onDetailFetched: (updated) =>
+              onSourceDetailFetchedRef.current?.(updated),
+          }),
+        ),
+      );
     },
-    [activeDetail, currentEpisodeIndex, onSourceDetailFetched],
+    [getPanelSignal],
   );
 
-  useEffect(() => {
-    if (!isActive || displaySources.length === 0) return;
-    const currentKey =
-      currentSource && currentId ? `${currentSource}-${currentId}` : '';
-    const pending = displaySources.filter((s) => {
-      const key = `${s.source}-${s.id}`;
+  const runAutoProbe = useCallback(() => {
+    if (!isActiveRef.current) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    if (isSaveDataEnabled()) return;
+    const sources = displaySourcesRef.current;
+    if (sources.length === 0) return;
+    const currentKey = currentSourceKeyRef.current;
+    const snapshot = getSnapshot();
+    const currentNow = Date.now();
+    const pending = sources.filter((source) => {
+      const key = `${source.source}-${source.id}`;
       if (key === currentKey) return false;
-      const entry = probeSnapshot.get(key);
+      const entry = snapshot.get(key);
       if (!entry) return true;
-      if (entry.info.hasError) return false;
-      return false;
+      if (entry.source === 'pending' || entry.source === 'queued') {
+        // 交由 getOrProbe 按消费者计数去重：StrictMode 或快速重挂载时接管未中止的在途任务，已中止则新建。
+        return true;
+      }
+      if (entry.source === 'deferred') {
+        return (entry.retryAt ?? 0) <= currentNow;
+      }
+      if (isProbeEntryExpired(entry, currentNow)) {
+        return true;
+      }
+      if (entry.source === 'player') {
+        return false;
+      }
+      if (entry.isLazySource && !entry.info.missingEpisode) {
+        return false;
+      }
+      if (source.episodes.length === 0) {
+        return false;
+      }
+      const targetEpisodeIndex = resolveSourceProbeEpisodeIndex({
+        activeDetail: activeDetailRef.current,
+        currentEpisodeIndex: currentEpisodeIndexRef.current,
+        targetSource: source,
+      });
+      if (entry.episodeIndex !== undefined) {
+        return entry.episodeIndex !== targetEpisodeIndex;
+      }
+      return targetEpisodeIndex !== 0;
     });
     if (pending.length === 0) return;
-    void probeSourcesInBatches(pending);
+    void probeSources(pending);
+  }, [probeSources]);
+
+  const activeDetailKey = activeDetail
+    ? `${activeDetail.source}-${activeDetail.id}-${activeDetail.episodes.length}`
+    : '';
+
+  useEffect(() => {
+    if (!isActive) return;
+    runAutoProbe();
+    window.addEventListener('online', runAutoProbe);
+    return () => {
+      window.removeEventListener('online', runAutoProbe);
+    };
   }, [
-    displaySources,
+    isActive,
+    displaySourcesKey,
     currentSource,
     currentId,
-    probeSnapshot,
-    probeSourcesInBatches,
-    isActive,
+    currentEpisodeIndex,
+    activeDetailKey,
+    runAutoProbe,
   ]);
 
   const handleSourceClick = useCallback(
@@ -386,9 +456,10 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
     return sortSourcesForDisplay(
       displaySources,
       probeSnapshot,
-      readSourcePlaybackStats(),
+      playbackStats,
+      peekSourceSelectionContext(),
     );
-  }, [displaySources, probeSnapshot]);
+  }, [displaySources, probeSnapshot, playbackStats]);
 
   const scrollCurrentIntoView = useCallback((smooth = true) => {
     const listContainer = listContainerRef.current;
@@ -510,16 +581,21 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
             busy={isRetestingAll}
             onClick={async () => {
               setIsRetestingAll(true);
-              const curKey =
-                currentSource && currentId
-                  ? `${currentSource}-${currentId}`
-                  : '';
-              const toTest = displaySources.filter((s) => {
-                const key = `${s.source}-${s.id}`;
-                return key !== curKey;
-              });
-              await probeSourcesInBatches(toTest, { force: true });
-              setIsRetestingAll(false);
+              try {
+                const curKey =
+                  currentSource && currentId
+                    ? `${currentSource}-${currentId}`
+                    : '';
+                const toTest = displaySources.filter((s) => {
+                  const key = `${s.source}-${s.id}`;
+                  return key !== curKey;
+                });
+                await probeSources(toTest, { force: true });
+              } catch {
+                // 单源测速异常由 store 吸收，此处兜底避免未捕获拒绝卡住按钮状态
+              } finally {
+                setIsRetestingAll(false);
+              }
             }}
           >
             <RefreshCw className='h-3.5 w-3.5' />
@@ -596,12 +672,14 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
             const sourceKey = `${source.source}-${source.id}`;
             const probeEntry = probeSnapshot.get(sourceKey);
             const isTesting = isActivelyProbing(probeEntry);
-            const videoInfo = isTesting
-              ? probeEntry?.info
-              : getCompletedProbeInfo(probeEntry);
-            const quality = videoInfo?.hasError
-              ? ''
-              : videoInfo?.quality?.trim();
+            const isQueuedManual =
+              probeEntry?.source === 'queued' && probeEntry.manual === true;
+            const videoInfo = getCompletedProbeInfo(probeEntry);
+            const isMissingEpisode =
+              !isCurrentSource && !!videoInfo?.missingEpisode;
+            const hasError = !!videoInfo?.hasError;
+            const quality =
+              hasError || isMissingEpisode ? '' : videoInfo?.quality?.trim();
             const resolution =
               quality &&
               quality !== '错误' &&
@@ -618,18 +696,20 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
               normalizeWorkTitle(source.title) !==
                 normalizeWorkTitle(videoTitle || '');
             const isDeferred = probeEntry?.source === 'deferred';
-            const hasError = !!videoInfo?.hasError;
+            const isRetryDisabled =
+              isDeferred && (probeEntry?.retryAt ?? 0) > deferredNow;
             const speed =
               videoInfo &&
               !hasError &&
+              !isMissingEpisode &&
               videoInfo.loadSpeed !== '未知' &&
               videoInfo.loadSpeed !== '测量中...'
                 ? videoInfo.loadSpeed
                 : '';
             const pingTime =
               videoInfo &&
-              !isTesting &&
               !hasError &&
+              !isMissingEpisode &&
               Number.isFinite(videoInfo.pingTime)
                 ? videoInfo.pingTime
                 : null;
@@ -713,9 +793,9 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
                         <Spinner className='h-3 w-3' />
                         检测中
                       </span>
-                    ) : hasError ? (
-                      <span className='text-red-600 dark:text-red-400'>
-                        检测失败
+                    ) : isQueuedManual ? (
+                      <span className='text-gray-400 dark:text-gray-500'>
+                        排队中
                       </span>
                     ) : isDeferred ? (
                       <span
@@ -723,6 +803,14 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
                         title='服务器检测额度已满，不代表播放源失效'
                       >
                         检测暂缓
+                      </span>
+                    ) : isMissingEpisode ? (
+                      <span className='text-gray-400 dark:text-gray-500'>
+                        无此集
+                      </span>
+                    ) : hasError ? (
+                      <span className='text-red-600 dark:text-red-400'>
+                        检测失败
                       </span>
                     ) : speed ? (
                       <span className='font-medium text-gray-800 dark:text-gray-200'>
@@ -755,27 +843,50 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
                     )}
                   </span>
                   <span className='flex h-4 w-12 shrink-0 items-center justify-end gap-1 text-[11px] tabular-nums leading-4 text-gray-400 dark:text-gray-500'>
-                    {hasError || isDeferred ? (
+                    {!isTesting &&
+                    !isQueuedManual &&
+                    (hasError || isDeferred) ? (
                       <span
                         role='button'
-                        tabIndex={0}
-                        className='hover:text-gray-900 dark:hover:text-white'
+                        tabIndex={isRetryDisabled ? -1 : 0}
+                        aria-disabled={isRetryDisabled || undefined}
+                        className={
+                          isRetryDisabled
+                            ? 'cursor-not-allowed opacity-50'
+                            : 'hover:text-gray-900 dark:hover:text-white'
+                        }
                         onClick={(e) => {
                           e.stopPropagation();
+                          if (
+                            isDeferred &&
+                            (probeEntry?.retryAt ?? 0) > Date.now()
+                          ) {
+                            return;
+                          }
                           void getOrProbe(source, {
                             force: true,
-                            episodeIndex: resolveSourceProbeEpisodeIndex({
-                              activeDetail,
-                              currentEpisodeIndex,
-                              targetSource: source,
-                            }),
-                            onDetailFetched: onSourceDetailFetched,
+                            signal: getPanelSignal(),
+                            resolveEpisodeIndex: (resolved) =>
+                              resolveSourceProbeEpisodeIndex({
+                                activeDetail: activeDetailRef.current,
+                                currentEpisodeIndex:
+                                  currentEpisodeIndexRef.current,
+                                targetSource: resolved,
+                              }),
+                            onDetailFetched: (updated) =>
+                              onSourceDetailFetchedRef.current?.(updated),
                           });
                         }}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
                             e.stopPropagation();
+                            if (
+                              isDeferred &&
+                              (probeEntry?.retryAt ?? 0) > Date.now()
+                            ) {
+                              return;
+                            }
                             e.currentTarget.click();
                           }
                         }}
@@ -846,7 +957,7 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
           setShowAddSourcesModal(false);
           if (selected.length > 0) {
             onAddSources?.(selected);
-            await probeSourcesInBatches(selected);
+            await probeSources(selected);
           }
           setSearchMoreDone(true);
         }}

@@ -17,6 +17,13 @@ export class SourceProbeNetworkError extends Error {
   }
 }
 
+export class SourceProbeRelayCooldownError extends SourceProbeNetworkError {
+  constructor(message = 'Server relay is cooling down') {
+    super(message);
+    this.name = 'SourceProbeRelayCooldownError';
+  }
+}
+
 export function isSourceProbeNetworkError(error: unknown): boolean {
   return (
     (typeof navigator === 'undefined' || navigator.onLine !== false) &&

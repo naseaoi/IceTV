@@ -33,6 +33,7 @@ const request = (body: unknown) => ({ json: async () => body }) as NextRequest;
 
 beforeEach(() => {
   jest.clearAllMocks();
+  jest.spyOn(Date, 'now').mockReturnValue(eventAt);
   (requireActiveUser as jest.Mock).mockResolvedValue({ username: 'alice' });
   (getAvailableApiSites as jest.Mock).mockResolvedValue([{ key: 'a' }]);
   (recordSourcePlayOutcome as jest.Mock).mockResolvedValue(undefined);
@@ -90,7 +91,6 @@ it.each([
   { outcome: { ...outcome, success: 'true' } },
   { outcome: { ...outcome, eventAt: '123' } },
   { outcome: { ...outcome, eventAt: Number.NaN } },
-  { outcome: { ...outcome, eventAt: 0 } },
   { outcome: { ...outcome, source: 'x'.repeat(192) } },
 ])('rejects invalid payloads before writing: %j', async (body) => {
   expect((await POST(request(body))).status).toBe(400);
@@ -254,7 +254,7 @@ it('normalizes source, integer increments and future timestamps like outcomes', 
     stallMs: 10,
     stallCount: 2,
     unknownMs: 5,
-    eventAt: now + 60_000,
+    eventAt: now,
   });
 });
 
@@ -296,7 +296,6 @@ it.each([
   { ...smooth, stallCount: 121 },
   { ...smooth, stallCount: NaN },
   { ...smooth, stallCount: undefined },
-  { ...smooth, eventAt: 0 },
   { ...smooth, eventAt: Infinity },
   { ...smooth, eventAt: '1' },
 ])('rejects malformed smoothness before any write: %j', async (invalid) => {
@@ -372,4 +371,79 @@ it('records fallback attempts separately', async () => {
   const fallback = { ...stat, routeMode: 'server', phase: 'fallback' };
   expect((await POST(request({ stat: fallback }))).status).toBe(200);
   expect(db.recordSourceRouteStat).toHaveBeenCalledWith(fallback);
+});
+
+it.each([-eventAt - 1, -eventAt, -900_001, -900_000, 0, 60_000, 60_001])(
+  'normalizes eventAt with an inclusive window: %s',
+  async (offset) => {
+    const at = eventAt + offset;
+    const expected = offset < -900_000 || offset > 60_000 ? eventAt : at;
+    const response = await POST(
+      request({
+        stat: { ...stat, eventAt: at },
+        outcome: { ...outcome, eventAt: at, probe: true },
+        smooth: { ...smooth, eventAt: at },
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(recordSourcePlayOutcome).toHaveBeenCalledWith(
+      'alice',
+      'a',
+      true,
+      expected,
+      true,
+    );
+    expect(db.recordSourceRouteStat).toHaveBeenCalledWith({
+      ...stat,
+      eventAt: expected,
+    });
+    expect(recordSourceSmoothness).toHaveBeenCalledWith('alice', {
+      ...smooth,
+      eventAt: expected,
+    });
+  },
+);
+it('accepts cross-source batches and validates every entry before any write', async () => {
+  (getAvailableApiSites as jest.Mock).mockResolvedValue([
+    { key: 'a' },
+    { key: 'b' },
+  ]);
+  const reports = [
+    { outcome: { ...outcome, probe: true } },
+    { outcome: { ...outcome, source: 'b', success: false } },
+  ];
+  expect((await POST(request({ reports }))).status).toBe(200);
+  expect(recordSourcePlayOutcome).toHaveBeenCalledTimes(2);
+  expect(recordSourcePlayOutcome).toHaveBeenCalledWith(
+    'alice',
+    'a',
+    true,
+    eventAt,
+    true,
+  );
+  expect(recordSourcePlayOutcome).toHaveBeenCalledWith(
+    'alice',
+    'b',
+    false,
+    eventAt,
+  );
+  jest.mocked(recordSourcePlayOutcome).mockClear();
+  expect(
+    (
+      await POST(
+        request({
+          reports: [...reports, { outcome: { ...outcome, source: 'hidden' } }],
+        }),
+      )
+    ).status,
+  ).toBe(400);
+  expect(recordSourcePlayOutcome).not.toHaveBeenCalled();
+});
+it.each([
+  [[]],
+  [Array(101).fill({ outcome })],
+  [[{ outcome }, { outcome: { ...outcome, probe: 'true' } }]],
+])('rejects malformed or oversized batches', async (reports) => {
+  expect((await POST(request({ reports }))).status).toBe(400);
+  expect(recordSourcePlayOutcome).not.toHaveBeenCalled();
 });

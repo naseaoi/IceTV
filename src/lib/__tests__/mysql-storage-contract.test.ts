@@ -27,6 +27,7 @@ import {
 } from '@/lib/__tests__/__fixtures__/playback-maintenance-contract';
 import { assertPlaybackPeriodRange } from '@/lib/__tests__/__fixtures__/playback-period-contract';
 import {
+  assertSourcePlayProbePrecedence,
   assertSourceProxyFailures,
   assertSourceRoutePhases,
   assertSourceSmoothness,
@@ -87,6 +88,8 @@ type HealthSearchRow = {
 };
 
 type HealthPlayRow = {
+  probeSuccessCount: number;
+  probeFailureCount: number;
   source: string;
   bucketDate: string;
   reporter: string;
@@ -1782,8 +1785,15 @@ function createFakePool() {
       return [[], []];
     }
     if (normalized.startsWith('INSERT INTO source_health_play (')) {
-      const [source, bucketDate, reporter, successCount, failureCount] =
-        params as [string, string, string, number, number];
+      const [
+        source,
+        bucketDate,
+        reporter,
+        successCount,
+        failureCount,
+        probeSuccessCount,
+        probeFailureCount,
+      ] = params as [string, string, string, number, number, number, number];
       const existing = currentState.healthPlay.find(
         (row) =>
           row.source === source &&
@@ -1793,8 +1803,12 @@ function createFakePool() {
       if (existing) {
         existing.successCount += successCount;
         existing.failureCount += failureCount;
+        existing.probeSuccessCount += probeSuccessCount;
+        existing.probeFailureCount += probeFailureCount;
       } else {
         currentState.healthPlay.push({
+          probeSuccessCount,
+          probeFailureCount,
           source,
           bucketDate,
           reporter,
@@ -1917,6 +1931,17 @@ function createFakePool() {
       )
     )
       return [[], []];
+    if (normalized.startsWith('SHOW COLUMNS FROM source_health_play LIKE'))
+      return [
+        [
+          {
+            Field: normalized.includes('probe_success')
+              ? 'probe_success_count'
+              : 'probe_failure_count',
+          },
+        ],
+        [],
+      ];
     if (normalized === "SHOW COLUMNS FROM shared_cache LIKE 'value_bytes'")
       return [[{ Field: 'value_bytes' }], []];
     if (
@@ -3458,7 +3483,7 @@ function createFakePool() {
     }
     if (
       normalized ===
-      'SELECT source, bucket_date AS bucketDate, SUM(CASE WHEN success_count > 0 THEN 1 ELSE 0 END) AS successReporterDays, SUM(CASE WHEN success_count = 0 AND failure_count > 0 THEN 1 ELSE 0 END) AS failureReporterDays FROM source_health_play WHERE bucket_date >= ? GROUP BY source, bucket_date ORDER BY bucket_date ASC, source ASC'
+      'SELECT source, bucket_date AS bucketDate, SUM(CASE WHEN (success_count > 0 OR (success_count = 0 AND failure_count = 0 AND probe_success_count > 0)) THEN 1 ELSE 0 END) AS successReporterDays, SUM(CASE WHEN (success_count = 0 AND (failure_count > 0 OR (probe_success_count = 0 AND probe_failure_count > 0))) THEN 1 ELSE 0 END) AS failureReporterDays FROM source_health_play WHERE bucket_date >= ? GROUP BY source, bucket_date ORDER BY bucket_date ASC, source ASC'
     ) {
       const daily = new Map<
         string,
@@ -3478,8 +3503,13 @@ function createFakePool() {
           successReporterDays: 0,
           failureReporterDays: 0,
         };
-        if (row.successCount > 0) summary.successReporterDays++;
-        else if (row.failureCount > 0) summary.failureReporterDays++;
+        if (
+          row.successCount > 0 ||
+          (row.failureCount === 0 && row.probeSuccessCount > 0)
+        )
+          summary.successReporterDays++;
+        else if (row.failureCount > 0 || row.probeFailureCount > 0)
+          summary.failureReporterDays++;
         daily.set(key, summary);
       }
       return [
@@ -3499,7 +3529,7 @@ function createFakePool() {
     }
     if (
       normalized ===
-      'SELECT source, SUM(CASE WHEN success_count > 0 THEN 1 ELSE 0 END) AS successReporterDays, SUM(CASE WHEN success_count = 0 AND failure_count > 0 THEN 1 ELSE 0 END) AS failureReporterDays, MAX(CASE WHEN success_count > 0 THEN bucket_date ELSE NULL END) AS lastSuccessDate FROM source_health_play WHERE bucket_date >= ? GROUP BY source ORDER BY source ASC'
+      'SELECT source, SUM(CASE WHEN (success_count > 0 OR (success_count = 0 AND failure_count = 0 AND probe_success_count > 0)) THEN 1 ELSE 0 END) AS successReporterDays, SUM(CASE WHEN (success_count = 0 AND (failure_count > 0 OR (probe_success_count = 0 AND probe_failure_count > 0))) THEN 1 ELSE 0 END) AS failureReporterDays, MAX(CASE WHEN (success_count > 0 OR (success_count = 0 AND failure_count = 0 AND probe_success_count > 0)) THEN bucket_date ELSE NULL END) AS lastSuccessDate FROM source_health_play WHERE bucket_date >= ? GROUP BY source ORDER BY source ASC'
     ) {
       const summaries = new Map<
         string,
@@ -3518,14 +3548,18 @@ function createFakePool() {
           failureReporterDays: 0,
           lastSuccessDate: null,
         };
-        if (row.successCount > 0) {
+        if (
+          row.successCount > 0 ||
+          (row.failureCount === 0 && row.probeSuccessCount > 0)
+        ) {
           summary.successReporterDays++;
           if (
             !summary.lastSuccessDate ||
             row.bucketDate > summary.lastSuccessDate
           )
             summary.lastSuccessDate = row.bucketDate;
-        } else if (row.failureCount > 0) summary.failureReporterDays++;
+        } else if (row.failureCount > 0 || row.probeFailureCount > 0)
+          summary.failureReporterDays++;
         summaries.set(row.source, summary);
       }
       return [
@@ -4867,6 +4901,7 @@ describe('mysql storage contract', () => {
   it('accumulates, groups and purges smoothness increments', async () => {
     const storage = new MySqlStorage('mysql://demo:demo@localhost:3306/icetv');
     await assertSourceSmoothness(storage);
+    await assertSourcePlayProbePrecedence(storage);
   });
 
   it('separates route phases', async () => {

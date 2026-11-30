@@ -490,7 +490,10 @@ describe('getSourceHealthTiers', () => {
     expect(await getCachedSourceHealthReport()).toBeNull();
     expect(await getSourceHealthTiers()).toEqual(new Map());
     expect(db.getSourceHealthSearchDaily).toHaveBeenCalledTimes(1);
-    jest.advanceTimersByTime(SOURCE_HEALTH_TIERS_CACHE_TTL_MS);
+    jest.advanceTimersByTime(29_999);
+    expect(await getCachedSourceHealthReport()).toBeNull();
+    expect(db.getSourceHealthSearchDaily).toHaveBeenCalledTimes(1);
+    jest.advanceTimersByTime(1);
     expect(await getSourceHealthTiers()).toEqual(
       new Map([['a', 'insufficient']]),
     );

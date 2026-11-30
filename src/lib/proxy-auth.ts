@@ -3,6 +3,7 @@ import 'server-only';
 import type { NextRequest, NextResponse } from 'next/server';
 
 import { getProxySourceKey } from '@/app/api/proxy/utils';
+import type { ActiveUserInfo } from '@/lib/api-auth';
 import { getConfigForRead } from '@/lib/config';
 import { isAdultSourceBlocked } from '@/lib/yellow';
 
@@ -125,6 +126,7 @@ export async function resolveProxyAuthorization(
   request: NextRequest,
   purpose: ProxySignaturePurpose,
   targetUrl: string,
+  authenticatedUser?: ActiveUserInfo,
 ): Promise<ProxyAuthorizationResult> {
   const { searchParams } = new URL(request.url);
   const sourceKey = getProxySourceKey(searchParams);
@@ -154,10 +156,12 @@ export async function resolveProxyAuthorization(
   }
 
   const { isGuardFailure, requireActiveUser } = await import('@/lib/api-auth');
-  const guardResult = await requireActiveUser(request, {
-    unauthorizedMessage: 'Unauthorized',
-    includeUserStateCode: false,
-  });
+  const guardResult =
+    authenticatedUser ??
+    (await requireActiveUser(request, {
+      unauthorizedMessage: 'Unauthorized',
+      includeUserStateCode: false,
+    }));
   if (isGuardFailure(guardResult)) {
     return { authorized: false, response: guardResult.response };
   }

@@ -64,14 +64,18 @@ function refreshPersonalUsage(): void {
     });
 }
 
-async function loadHealthTiers(): Promise<Record<string, SourceHealthTier>> {
+async function loadHealthTiers(): Promise<Record<
+  string,
+  SourceHealthTier
+> | null> {
   try {
     return await withAbortableTimeout(
       async (signal) => {
         const response = await fetch('/api/source-selection', { signal });
-        if (!response.ok) return {};
+        if (!response.ok) return null;
         const data: unknown = await response.json();
-        if (!data || typeof data !== 'object' || Array.isArray(data)) return {};
+        if (!data || typeof data !== 'object' || Array.isArray(data))
+          return null;
         return Object.fromEntries(
           Object.entries(data).filter(
             ([, tier]) =>
@@ -84,7 +88,7 @@ async function loadHealthTiers(): Promise<Record<string, SourceHealthTier>> {
       'Source selection request timed out',
     );
   } catch {
-    return {};
+    return null;
   }
 }
 
@@ -96,10 +100,11 @@ export async function getSourceSelectionContext(): Promise<SourceSelectionContex
       .then(([proxyModes, healthTiers]) => {
         const value = {
           proxyModes,
-          healthTiers,
+          healthTiers: healthTiers ?? {},
           ...(personal ? { watchSeconds: personal } : {}),
         };
-        cached = { value, expiresAt: Date.now() + CONTEXT_TTL_MS };
+        if (healthTiers !== null)
+          cached = { value, expiresAt: Date.now() + CONTEXT_TTL_MS };
         return value;
       })
       .finally(() => {
