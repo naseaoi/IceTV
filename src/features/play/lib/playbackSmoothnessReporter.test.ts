@@ -52,12 +52,14 @@ function start() {
   reporter.handle('timeupdate');
 }
 
-it('每六十秒上报增量，暂停补报且本地记忆只在段结束时更新', () => {
+it('每三分钟上报增量，暂停补报且本地记忆只在段结束时更新', () => {
   start();
-  jest.advanceTimersByTime(60_000);
+  jest.advanceTimersByTime(179_000);
+  expect(reportSourceSmoothness).not.toHaveBeenCalled();
+  jest.advanceTimersByTime(1_000);
   expect(reportSourceSmoothness).toHaveBeenLastCalledWith(
     expect.objectContaining({
-      watchMs: 60_000,
+      watchMs: 180_000,
       routeMode: 'browser',
       mediaType: 'hls',
     }),
@@ -72,7 +74,7 @@ it('每六十秒上报增量，暂停补报且本地记忆只在段结束时更�
   reporter.finish();
   expect(recordSourcePlaybackSmoothness).toHaveBeenCalledWith(
     'source',
-    expect.objectContaining({ watchMs: 62_000 }),
+    expect.objectContaining({ watchMs: 182_000 }),
   );
 });
 

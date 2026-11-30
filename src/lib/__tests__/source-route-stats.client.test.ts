@@ -75,6 +75,17 @@ test('卡顿密集或未知等待长于观看时拆包，符合服务端时长�
   expect(payloads.reduce((sum, p) => sum + p.stallCount, 0)).toBe(1);
 });
 
+test('卡顿未超出观看时长加 30 秒的服务端边界时不拆包', () => {
+  reportSourceSmoothness({
+    ...smooth,
+    watchMs: 170_000,
+    stallMs: 40_000,
+    unknownMs: 35_000,
+  });
+  jest.runOnlyPendingTimers();
+  expect(global.fetch).toHaveBeenCalledTimes(1);
+});
+
 test('隐藏状态中新产生的增量立即提交，不依赖 visibility 监听顺序', () => {
   const visibility = jest
     .spyOn(document, 'visibilityState', 'get')

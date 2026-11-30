@@ -139,11 +139,13 @@ export function reportSourceSmoothness(payload: SourceSmoothnessPayload): void {
     unknownMs: payload.unknownMs,
   };
   do {
+    const watchMs = Math.min(remaining.watchMs, 600_000);
+    // 与服务端边界一致：卡顿与未知等待各不超过本条观看时长加 30 秒
     const part = {
-      watchMs: Math.min(remaining.watchMs, 600_000),
-      stallMs: Math.min(remaining.stallMs, 30_000),
+      watchMs,
+      stallMs: Math.min(remaining.stallMs, watchMs + 30_000),
       stallCount: Math.min(remaining.stallCount, 120),
-      unknownMs: Math.min(remaining.unknownMs, 30_000),
+      unknownMs: Math.min(remaining.unknownMs, watchMs + 30_000),
     };
     enqueueReport('smooth', {
       ...payload,

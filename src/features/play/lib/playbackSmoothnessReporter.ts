@@ -20,7 +20,7 @@ export type PlaybackSmoothnessContext = {
   snapshot: PlaybackSmoothnessSnapshot;
 };
 
-const REPORT_INTERVAL_MS = 60_000;
+const REPORT_INTERVAL_MS = 180_000;
 
 /** 监听生命周期仅用于采样与补报，不控制播放器。 */
 export function createPlaybackSmoothnessReporter(
