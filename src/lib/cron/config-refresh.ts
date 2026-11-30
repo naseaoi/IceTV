@@ -46,7 +46,7 @@ export async function refreshSubscribedConfig(): Promise<void> {
     invalidateConfigCache();
     const config = await getConfig();
     const before = JSON.stringify(config);
-    refineConfig(config, decodedContent);
+    refineConfig(config, decodedContent, { mode: 'local-first' });
     const state = { subscription: { expected: subscription, next } };
     if (before !== JSON.stringify(config)) {
       await saveConfig(config, state);

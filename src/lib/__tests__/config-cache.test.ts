@@ -570,6 +570,244 @@ describe('config cache persistence', () => {
     },
   );
 
+  it.each(['local-first', 'file-first'] as const)(
+    '%s merges states and preserves custom slots in all three sections',
+    async (mode) => {
+      const { refineConfig } = await loadConfigModule(jest.fn());
+      const config = cloneBaseConfig();
+      const keys = ['local0', 'a', 'local1', 'b', 'local2'];
+      config.SourceConfig = keys.map((key) => ({
+        key,
+        name: key,
+        api: 'https://old.example',
+        from: 'config',
+        ...(key === 'a'
+          ? {
+              disabled: true,
+              adminOnly: true,
+              proxyMode: 'server' as const,
+              nsfw: true,
+            }
+          : {}),
+      }));
+      config.LiveConfig = keys.map((key) => ({
+        key,
+        name: key,
+        url: 'https://old.example/live',
+        from: 'config',
+        ...(key === 'a' ? { disabled: true } : {}),
+      }));
+      config.CustomCategories = keys.map((key) => ({
+        name: key,
+        query: key,
+        type: 'tv',
+        from: 'config',
+        ...(key === 'a' ? { disabled: true } : {}),
+      }));
+      const fileKeys = ['new1', 'b', 'new2', 'a'];
+      const file = JSON.stringify({
+        api_site: Object.fromEntries(
+          fileKeys.map((key) => [
+            key,
+            {
+              name: `updated ${key}`,
+              api: 'https://new.example',
+              ...(key === 'new2'
+                ? {}
+                : {
+                    disabled: key !== 'a',
+                    admin_only: key !== 'a',
+                    proxy_mode: 'browser',
+                    nsfw: false,
+                  }),
+            },
+          ]),
+        ),
+        lives: Object.fromEntries(
+          fileKeys.map((key) => [
+            key,
+            {
+              name: `updated ${key}`,
+              url: 'https://new.example/live',
+              ...(key === 'new2' ? {} : { disabled: key !== 'a' }),
+            },
+          ]),
+        ),
+        custom_category: fileKeys.map((key) => ({
+          name: `updated ${key}`,
+          query: key,
+          type: 'tv',
+          ...(key === 'new2' ? {} : { disabled: key !== 'a' }),
+        })),
+      });
+      expect(refineConfig(config, file, { mode })).toBe(config);
+      const expected =
+        mode === 'file-first'
+          ? ['local0', 'new1', 'local1', 'b', 'local2', 'new2', 'a']
+          : [...keys, 'new1', 'new2'];
+      expect(config.SourceConfig.map((s) => s.key)).toEqual(expected);
+      expect(config.LiveConfig.map((s) => s.key)).toEqual(expected);
+      expect(config.CustomCategories.map((c) => c.query)).toEqual(expected);
+      const source = (key: string) =>
+        config.SourceConfig.find((s) => s.key === key)!;
+      expect(source('a')).toMatchObject({
+        name: 'updated a',
+        api: 'https://new.example',
+        nsfw: true,
+        disabled: mode !== 'file-first',
+        adminOnly: mode !== 'file-first',
+        proxyMode: mode === 'file-first' ? 'browser' : 'server',
+      });
+      expect(source('b').disabled).toBe(
+        mode === 'file-first' ? true : undefined,
+      );
+      expect(source('b').adminOnly).toBe(
+        mode === 'file-first' ? true : undefined,
+      );
+      expect(source('b').proxyMode).toBe(
+        mode === 'file-first' ? 'browser' : undefined,
+      );
+      expect(source('new1')).toMatchObject({
+        disabled: true,
+        adminOnly: true,
+        proxyMode: 'browser',
+      });
+      expect(source('new2')).toMatchObject({
+        disabled: false,
+        adminOnly: false,
+        proxyMode: 'auto',
+      });
+      for (const entries of [
+        config.SourceConfig,
+        config.LiveConfig,
+        config.CustomCategories,
+      ]) {
+        for (const entry of entries) {
+          const key = 'key' in entry ? entry.key : entry.query;
+          expect(entry.from).toBe(
+            key.startsWith('local') ? 'custom' : 'config',
+          );
+          if (key === 'a') expect(entry.disabled).toBe(mode !== 'file-first');
+          if (key === 'b')
+            expect(entry.disabled).toBe(
+              mode === 'file-first' ? true : undefined,
+            );
+          if (key === 'new1') expect(entry.disabled).toBe(true);
+          if (key === 'new2') expect(entry.disabled).toBe(false);
+        }
+      }
+      const before = JSON.parse(JSON.stringify(config));
+      refineConfig(
+        config,
+        JSON.stringify({
+          api_site: { a: { name: 'a', api: 'https://new.example' } },
+          lives: { a: { name: 'a', url: 'https://new.example/live' } },
+          custom_category: [{ name: 'a', query: 'a', type: 'tv' }],
+        }),
+        { mode },
+      );
+      expect(source('a').disabled).toBe(
+        before.SourceConfig.find((s: { key: string }) => s.key === 'a')
+          .disabled,
+      );
+      expect(source('a').proxyMode).toBe(
+        before.SourceConfig.find((s: { key: string }) => s.key === 'a')
+          .proxyMode,
+      );
+      expect(source('a').adminOnly).toBe(
+        before.SourceConfig.find((s: { key: string }) => s.key === 'a')
+          .adminOnly,
+      );
+      expect(config.LiveConfig.find((s) => s.key === 'a')?.disabled).toBe(
+        mode !== 'file-first',
+      );
+      expect(
+        config.CustomCategories.find((c) => c.query === 'a')?.disabled,
+      ).toBe(mode !== 'file-first');
+    },
+  );
+
+  it('matches categories by query and type and restores exported states on reset', async () => {
+    const save = jest.fn();
+    const { refineConfig, resetConfig } = await loadConfigModule(save);
+    const { db } = require('../db') as typeof import('../db');
+    const { buildConfigFileFromAdminConfig } = require('../config-file-json');
+    const config = cloneBaseConfig();
+    config.CustomCategories = [
+      { query: 'same', type: 'movie', from: 'custom', disabled: true },
+      { query: 'same', type: 'tv', from: 'custom', disabled: false },
+    ];
+    refineConfig(
+      config,
+      JSON.stringify({
+        api_site: {
+          a: {
+            name: 'A',
+            api: 'https://example.com',
+            disabled: true,
+            proxy_mode: 'relay',
+            admin_only: true,
+          },
+        },
+        lives: {
+          l: { name: 'L', url: 'https://example.com/live', disabled: true },
+        },
+        custom_category: [
+          { name: 'TV', query: 'same', type: 'tv', disabled: true },
+          { name: 'Movie', query: 'same', type: 'movie', disabled: false },
+        ],
+      }),
+      { mode: 'file-first' },
+    );
+    expect(config.CustomCategories.map((c) => [c.type, c.disabled])).toEqual([
+      ['tv', true],
+      ['movie', false],
+    ]);
+    const exported = buildConfigFileFromAdminConfig(config, '{}');
+    const restored = refineConfig(cloneBaseConfig(), exported, {
+      mode: 'file-first',
+    });
+    for (const section of [
+      'SourceConfig',
+      'LiveConfig',
+      'CustomCategories',
+    ] as const) {
+      expect(restored[section]).toEqual(config[section]);
+    }
+    (db.getConfigSubscription as jest.Mock).mockResolvedValue({
+      ConfigFile: exported,
+    });
+    await resetConfig();
+    for (const section of [
+      'SourceConfig',
+      'LiveConfig',
+      'CustomCategories',
+    ] as const) {
+      expect(save.mock.calls[0][0][section]).toEqual(config[section]);
+    }
+  });
+
+  it.each(['local-first', 'file-first'] as const)(
+    'validates all states before mutating in %s mode',
+    async (mode) => {
+      const { refineConfig, ConfigFileValidationError } =
+        await loadConfigModule(jest.fn());
+      const config = cloneBaseConfig();
+      const before = JSON.stringify(config);
+      expect(() =>
+        refineConfig(
+          config,
+          JSON.stringify({
+            api_site: { good: { name: 'Good', api: 'https://example.com' } },
+            lives: { bad: { disabled: '1' } },
+          }),
+          { mode },
+        ),
+      ).toThrow(ConfigFileValidationError);
+      expect(JSON.stringify(config)).toBe(before);
+    },
+  );
+
   it('preserves explicit adult flags across subscription refresh and export', async () => {
     const { refineConfig } = await loadConfigModule(jest.fn());
     const { buildConfigFileFromAdminConfig } = require('../config-file-json');
