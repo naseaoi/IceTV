@@ -12,7 +12,11 @@ import { type ReactNode, Suspense, useState } from 'react';
 import { warmupDanmakuSearchForNavigation } from '@/features/play/lib/danmaku/navigation-warmup';
 import SearchPageClient from '@/features/search/components/SearchPageClient';
 import SearchResultFilter from '@/features/search/components/SearchResultFilter';
-import { useSearchAggregation } from '@/features/search/hooks/useSearchAggregation';
+import { VirtualizedSearchGrid } from '@/features/search/components/VirtualizedSearchGrid';
+import {
+  type AggregatedResultItem,
+  useSearchAggregation,
+} from '@/features/search/hooks/useSearchAggregation';
 import { useSearchExecution } from '@/features/search/hooks/useSearchExecution';
 import { useSearchViewMode } from '@/features/search/hooks/useSearchViewMode';
 import {
@@ -23,6 +27,7 @@ import {
 import {
   clearSearchSnapshotCache,
   getSearchSnapshot,
+  setSearchSnapshot,
 } from '@/features/search/lib/searchSnapshotCache';
 import { readFluidSearch } from '@/lib/local-preferences';
 import type { SearchResult } from '@/lib/types';
@@ -63,7 +68,15 @@ jest.mock('@/features/search/components/SearchResultFilter', () => ({
 }));
 jest.mock('@/components/VideoCard', () => ({
   __esModule: true,
-  default: ({ title }: { title: string }) => <div>{title}</div>,
+  default: ({
+    title,
+    animateEntrance,
+  }: {
+    title: string;
+    animateEntrance?: boolean;
+  }) => (
+    <div data-animate-entrance={String(Boolean(animateEntrance))}>{title}</div>
+  ),
 }));
 jest.mock('@/features/play/lib/danmaku/navigation-warmup', () => ({
   warmupDanmakuSearchForNavigation: jest.fn(),
@@ -80,20 +93,22 @@ jest.mock('@/features/search/components/SearchPageSkeleton', () => ({
   SearchResultsLoading: () => <div role='status' aria-label='正在搜索' />,
 }));
 jest.mock('@/features/search/components/VirtualizedSearchGrid', () => ({
-  VirtualizedSearchGrid: <T,>({
-    items,
-    getKey,
-    renderItem,
-  }: {
-    items: T[];
-    getKey: (item: T) => string;
-    renderItem: (item: T) => ReactNode;
-  }) => (
-    <div>
-      {items.map((item) => (
-        <div key={getKey(item)}>{renderItem(item)}</div>
-      ))}
-    </div>
+  VirtualizedSearchGrid: jest.fn(
+    <T,>({
+      items,
+      getKey,
+      renderItem,
+    }: {
+      items: T[];
+      getKey: (item: T) => string;
+      renderItem: (item: T) => ReactNode;
+    }) => (
+      <div>
+        {items.map((item) => (
+          <div key={getKey(item)}>{renderItem(item)}</div>
+        ))}
+      </div>
+    ),
   ),
 }));
 jest.mock('@/features/search/hooks/useSearchAggregation', () => ({
@@ -599,5 +614,222 @@ describe('搜索类型本地筛选', () => {
       contentType: 'manju',
       source: 'all',
     });
+  });
+});
+
+describe('搜索结果卡片入场动画', () => {
+  const firstItem: SearchResult = { ...item, id: '1', title: '结果一' };
+  const secondItem: SearchResult = { ...item, id: '2', title: '结果二' };
+
+  const makeAggItem = (entry: SearchResult): AggregatedResultItem => ({
+    mapKey: `${entry.title}-${entry.year}`,
+    group: [entry],
+    title: entry.title,
+    poster: entry.poster,
+    year: entry.year,
+    type: 'movie',
+    stats: {
+      episodes: entry.episodes.length,
+      source_names: [entry.source_name],
+    },
+  });
+
+  const defaultGridImpl = jest
+    .mocked(VirtualizedSearchGrid)
+    .getMockImplementation();
+
+  afterEach(() => {
+    clearSearchSnapshotCache();
+    jest
+      .mocked(useSearchParams)
+      .mockReturnValue(
+        new URLSearchParams({ q: 'Title' }) as ReturnType<
+          typeof useSearchParams
+        >,
+      );
+    if (defaultGridImpl) {
+      jest.mocked(VirtualizedSearchGrid).mockImplementation(defaultGridImpl);
+    }
+  });
+
+  it('挂载后分批流入的结果仅首次开启入场动画，虚拟滚动卸载再挂载不再重播', () => {
+    let shiftWindow: ((range: [number, number]) => void) | null = null;
+    jest.mocked(VirtualizedSearchGrid).mockImplementation((({
+      items,
+      getKey,
+      renderItem,
+    }: {
+      items: unknown[];
+      getKey: (entry: unknown) => string;
+      renderItem: (entry: unknown) => ReactNode;
+    }) => {
+      const [[start, end], setRange] = useState<[number, number]>([0, 10]);
+      shiftWindow = setRange;
+      return (
+        <div>
+          {items.slice(start, end).map((entry) => (
+            <div key={getKey(entry)}>{renderItem(entry)}</div>
+          ))}
+        </div>
+      );
+    }) as typeof VirtualizedSearchGrid);
+
+    setup({ results: [], loading: true });
+    jest.mocked(useSearchViewMode).mockReturnValue(['all', jest.fn()]);
+    const { rerender } = render(<SearchPageClient />);
+
+    // 第一批结果到达：首次出现应开启动画
+    setup({ results: [firstItem], loading: true });
+    jest.mocked(useSearchViewMode).mockReturnValue(['all', jest.fn()]);
+    rerender(<SearchPageClient />);
+    expect(screen.getByText('结果一')).toHaveAttribute(
+      'data-animate-entrance',
+      'true',
+    );
+
+    // 第二批结果到达：已有卡片不再重新请求动画，新到达的卡片开启动画
+    setup({ results: [firstItem, secondItem], loading: false });
+    jest.mocked(useSearchViewMode).mockReturnValue(['all', jest.fn()]);
+    rerender(<SearchPageClient />);
+    expect(screen.getByText('结果一')).toHaveAttribute(
+      'data-animate-entrance',
+      'false',
+    );
+    expect(screen.getByText('结果二')).toHaveAttribute(
+      'data-animate-entrance',
+      'true',
+    );
+
+    // 模拟虚拟滚动滚出再滚回（父组件不重渲染）：重新挂载的卡片关闭动画
+    act(() => shiftWindow?.([1, 2]));
+    expect(screen.queryByText('结果一')).not.toBeInTheDocument();
+    act(() => shiftWindow?.([0, 2]));
+    expect(screen.getByText('结果一')).toHaveAttribute(
+      'data-animate-entrance',
+      'false',
+    );
+    expect(screen.getByText('结果二')).toHaveAttribute(
+      'data-animate-entrance',
+      'false',
+    );
+  });
+
+  it('挂载时已存在的结果（缓存恢复/返回）不播放入场动画，聚合视图异步就绪后也不播放', () => {
+    // 非聚合视图挂载时已有结果
+    setup({ results: [firstItem], loading: false });
+    jest.mocked(useSearchViewMode).mockReturnValue(['all', jest.fn()]);
+    const allView = render(<SearchPageClient />);
+    expect(screen.getByText('结果一')).toHaveAttribute(
+      'data-animate-entrance',
+      'false',
+    );
+    allView.unmount();
+
+    // 聚合视图挂载时已有缓存结果但匹配模块尚未就绪，就绪后首帧仍不播放动画
+    const cachedResults = [firstItem];
+    setup({ results: cachedResults, loading: false, matching: true });
+    const aggView = render(<SearchPageClient />);
+    expect(screen.queryByText('结果一')).not.toBeInTheDocument();
+
+    setup({ results: cachedResults, loading: false, matching: false });
+    jest.mocked(useSearchAggregation).mockReturnValue({
+      isMatchingLoading: false,
+      filterOptions: { categoriesAll: [], categoriesAgg: [] },
+      filteredAllResults: cachedResults,
+      filteredAggResults: [makeAggItem(firstItem)],
+      getGroupRef: jest.fn(),
+    });
+    aggView.rerender(<SearchPageClient />);
+    expect(screen.getByText('结果一')).toHaveAttribute(
+      'data-animate-entrance',
+      'false',
+    );
+  });
+
+  it('聚合视图新搜索在匹配模块就绪后首次出现仍播放入场动画', () => {
+    setup({ results: [], loading: true, matching: false });
+    const { rerender } = render(<SearchPageClient />);
+
+    // 结果先于匹配模块到达，仍处于搜索动画态
+    const incoming = [firstItem];
+    setup({ results: incoming, loading: true, matching: true });
+    rerender(<SearchPageClient />);
+    expect(screen.queryByText('结果一')).not.toBeInTheDocument();
+
+    // 匹配模块就绪后卡片首次展示，应开启动画
+    setup({ results: incoming, loading: false, matching: false });
+    jest.mocked(useSearchAggregation).mockReturnValue({
+      isMatchingLoading: false,
+      filterOptions: { categoriesAll: [], categoriesAgg: [] },
+      filteredAllResults: incoming,
+      filteredAggResults: [makeAggItem(firstItem)],
+      getGroupRef: jest.fn(),
+    });
+    rerender(<SearchPageClient />);
+    expect(screen.getByText('结果一')).toHaveAttribute(
+      'data-animate-entrance',
+      'true',
+    );
+  });
+
+  it('切换新关键词后按新搜索重新计算，切回已缓存关键词不重播', () => {
+    const initialResults = [firstItem];
+    setup({ results: initialResults, loading: false });
+    jest.mocked(useSearchViewMode).mockReturnValue(['all', jest.fn()]);
+    const { rerender } = render(<SearchPageClient />);
+    expect(screen.getByText('结果一')).toHaveAttribute(
+      'data-animate-entrance',
+      'false',
+    );
+
+    // 切换到新关键词：过渡帧仍带着旧结果数组，不把旧结果记入新关键词
+    jest
+      .mocked(useSearchParams)
+      .mockReturnValue(
+        new URLSearchParams({ q: 'Next' }) as ReturnType<
+          typeof useSearchParams
+        >,
+      );
+    rerender(<SearchPageClient />);
+    expect(screen.getByText('结果一')).toHaveAttribute(
+      'data-animate-entrance',
+      'false',
+    );
+
+    // 新关键词清空旧结果后，同 id 作品作为新搜索结果到达时应重新播放一次动画
+    setup({ results: [], loading: true });
+    jest.mocked(useSearchViewMode).mockReturnValue(['all', jest.fn()]);
+    rerender(<SearchPageClient />);
+
+    setup({ results: [firstItem], loading: false });
+    jest.mocked(useSearchViewMode).mockReturnValue(['all', jest.fn()]);
+    rerender(<SearchPageClient />);
+    expect(screen.getByText('结果一')).toHaveAttribute(
+      'data-animate-entrance',
+      'true',
+    );
+
+    // 切回已有缓存快照的关键词时，不重播入场动画
+    setSearchSnapshot('Cached', {
+      results: [secondItem],
+      totalSources: 1,
+      completedSources: 1,
+      failedSources: [],
+      useFluidSearch: true,
+    });
+    jest
+      .mocked(useSearchParams)
+      .mockReturnValue(
+        new URLSearchParams({ q: 'Cached' }) as ReturnType<
+          typeof useSearchParams
+        >,
+      );
+    setup({ results: [secondItem], loading: false });
+    jest.mocked(useSearchViewMode).mockReturnValue(['all', jest.fn()]);
+    rerender(<SearchPageClient />);
+    expect(screen.getByText('结果二')).toHaveAttribute(
+      'data-animate-entrance',
+      'false',
+    );
   });
 });

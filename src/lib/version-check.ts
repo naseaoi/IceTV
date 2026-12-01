@@ -56,6 +56,10 @@ export async function markLatestReleaseSeen(): Promise<void> {
 }
 
 export async function checkLatestRelease(): Promise<ReleaseCheckResult> {
+  if (cachedCheckPromise) {
+    return cachedCheckPromise;
+  }
+
   const now = Date.now();
   const cached = resolveCachedResult(cachedCheckResult, now);
   if (cached) {
@@ -65,10 +69,6 @@ export async function checkLatestRelease(): Promise<ReleaseCheckResult> {
   const stored = resolveCachedResult(readStoredCheckResult(), now);
   if (stored) {
     return stored;
-  }
-
-  if (cachedCheckPromise) {
-    return cachedCheckPromise;
   }
 
   writeCheckResult({

@@ -83,7 +83,7 @@ export function areVideoCardPropsEqual(
     prev.resumeTime === next.resumeTime &&
     prev.year === next.year &&
     prev.from === next.from &&
-    prev.animateEntrance === next.animateEntrance &&
+    // animateEntrance 仅在卡片挂载时决定是否播放入场动画，挂载后变化无需重渲染
     prev.currentEpisode === next.currentEpisode &&
     prev.hasUpdate === next.hasUpdate &&
     prev.trackingEnabled === next.trackingEnabled &&

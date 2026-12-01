@@ -2,7 +2,8 @@ import Link from 'next/link';
 
 export default function NotFound() {
   return (
-    <main className='flex min-h-screen items-center justify-center bg-white px-6 text-gray-900 dark:bg-gray-950 dark:text-gray-100'>
+    // 常驻顶栏下方渲染时扣除顶栏高度，免得多出一段滚动
+    <main className='flex min-h-[calc(100dvh-4rem)] items-center justify-center bg-white px-6 text-gray-900 dark:bg-gray-950 dark:text-gray-100'>
       <div className='w-full max-w-md space-y-5 text-center'>
         <div className='space-y-2'>
           <p className='text-sm font-medium text-gray-500 dark:text-gray-400'>

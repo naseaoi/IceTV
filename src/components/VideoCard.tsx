@@ -124,6 +124,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       ensureFavoritesLoaded,
       getFavoriteStatus,
     } = useCardInteractionManager();
+    const [playEntranceAnimation] = useState(animateEntrance);
     const [showMobileActions, setShowMobileActions] = useState(false);
     const [actionSheetAnchorRect, setActionSheetAnchorRect] =
       useState<CardActionAnchor | null>(null);
@@ -974,7 +975,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       <>
         <div
           className={
-            animateEntrance
+            playEntranceAnimation
               ? `${POSTER_CARD_INTERACTION_CLASS} animate-fade-in`
               : POSTER_CARD_INTERACTION_CLASS
           }

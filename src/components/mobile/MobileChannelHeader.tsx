@@ -10,6 +10,7 @@ import MessageBell from '@/components/messages/MessageBell';
 import { useRuntimeConfig } from '@/components/RuntimeConfigProvider';
 import { SiteIcon } from '@/components/SiteIcon';
 import { useChannelNavigation } from '@/hooks/useChannelNavigation';
+import { useJustChanged } from '@/hooks/useJustChanged';
 import { useHideOnScrollDown, usePageScrolled } from '@/hooks/usePageScroll';
 import {
   usePendingTarget,
@@ -41,6 +42,7 @@ export default function MobileChannelHeader({
   const scrolled = usePageScrolled(SOLID_AFTER_PX);
   const collapsed = useHideOnScrollDown(true);
   const solid = !transparentAtTop || scrolled;
+  const switching = useJustChanged(`${pathname}|${transparentAtTop}`);
   const activeHref = channels.find((item) =>
     isNavItemActive(item.href, pathname, activePath),
   )?.href;
@@ -66,7 +68,11 @@ export default function MobileChannelHeader({
   return (
     <header
       data-solid={solid}
-      className={`group fixed inset-x-0 top-0 z-[999] w-full border-b transition-[transform,background-color,border-color] duration-300 ease-out md:hidden ${
+      className={`group fixed inset-x-0 top-0 z-[999] w-full border-b duration-300 ease-out md:hidden ${
+        switching
+          ? 'transition-none'
+          : 'transition-[transform,background-color,border-color]'
+      } ${
         solid
           ? 'border-gray-200/70 bg-gray-50 dark:border-white/[0.06] dark:bg-gray-950'
           : 'border-transparent'

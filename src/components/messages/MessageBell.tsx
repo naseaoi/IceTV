@@ -1,6 +1,7 @@
 'use client';
 
 import { Bell } from 'lucide-react';
+import { useState } from 'react';
 
 import AnimatedCount from '@/components/AnimatedCount';
 import { useAuthSession } from '@/components/AuthProvider';
@@ -12,9 +13,16 @@ function formatUnread(count: number) {
 }
 
 function UnreadBadge({ count }: { count: number }) {
-  if (count <= 0) return null;
+  // 换页会重挂顶栏，挂载时已有的角标不弹出，只在未读从无到有时播放
+  const visible = count > 0;
+  const [badge, setBadge] = useState({ visible, pop: false });
+  if (badge.visible !== visible) setBadge({ visible, pop: visible });
+
+  if (!visible) return null;
   return (
-    <span className='motion-badge-in absolute -right-1 -top-1 flex min-h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-semibold leading-4 text-white'>
+    <span
+      className={`${badge.pop ? 'motion-badge-in ' : ''}absolute -right-1 -top-1 flex min-h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-semibold leading-4 text-white`}
+    >
       <AnimatedCount value={count} format={formatUnread} />
     </span>
   );

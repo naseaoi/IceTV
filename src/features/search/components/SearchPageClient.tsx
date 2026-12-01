@@ -17,6 +17,7 @@ import SearchHistory from '@/features/search/components/SearchHistory';
 import { SearchResultsLoading } from '@/features/search/components/SearchPageSkeleton';
 import SearchResultFilter from '@/features/search/components/SearchResultFilter';
 import { VirtualizedSearchGrid } from '@/features/search/components/VirtualizedSearchGrid';
+import { useResultEntrance } from '@/features/search/hooks/useResultEntrance';
 import {
   FilterState,
   reconcileSearchFilter,
@@ -217,6 +218,13 @@ function AuthenticatedSearchPageClient() {
     !allSourcesFailed;
 
   const aggregate = viewMode === 'agg';
+
+  const shouldAnimateEntrance = useResultEntrance(
+    activeSearchQuery,
+    searchResults,
+    !(aggregate && isMatchingLoading),
+  );
+
   const changeAggregate = (next: boolean) => {
     if (next)
       setFilterAgg(
@@ -403,6 +411,7 @@ function AuthenticatedSearchPageClient() {
                       source={singleSourceItem?.source}
                       source_name={singleSourceItem?.source_name}
                       from='search'
+                      animateEntrance={shouldAnimateEntrance(item.group)}
                       isAggregate={true}
                       title={item.title}
                       poster={item.poster}
@@ -440,6 +449,7 @@ function AuthenticatedSearchPageClient() {
                     }
                     year={item.year}
                     from='search'
+                    animateEntrance={shouldAnimateEntrance([item])}
                     type={item.episodes.length > 1 ? 'tv' : 'movie'}
                   />
                 )}

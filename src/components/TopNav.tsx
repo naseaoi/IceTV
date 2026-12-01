@@ -7,6 +7,7 @@ import { Suspense, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { normalizeSearchQueryInput } from '@/features/search/lib/searchQuery';
 import { useChannelNavigation } from '@/hooks/useChannelNavigation';
+import { useJustChanged } from '@/hooks/useJustChanged';
 import { usePageScrolled } from '@/hooks/usePageScroll';
 import {
   usePendingTarget,
@@ -99,7 +100,7 @@ export default function TopNav({
   );
   const indicator = useSlidingIndicator<HTMLElement>(
     overflowSelected ? '#overflow' : targetHref,
-    { width: NAV_INDICATOR_WIDTH, memoryKey: 'top-nav' },
+    { width: NAV_INDICATOR_WIDTH },
   );
   const navRef = indicator.containerRef;
   const measureRef = useRef<HTMLDivElement>(null);
@@ -134,12 +135,14 @@ export default function TopNav({
   );
   const onSearchPage = pathname.startsWith('/search');
   const solid = !transparentAtTop || scrolled;
+  // 常驻顶栏换页时底色直接切换，只有页面内滚动才过渡
+  const switching = useJustChanged(`${pathname}|${transparentAtTop}`);
 
   // 页面带吸附在顶栏下方的子栏（data-nav-subbar）时，两者连成一块吸顶区，分隔线只留在子栏底部
   return (
     <header
       data-solid={solid}
-      className='sticky top-0 z-40 hidden h-16 border-b border-transparent transition-[background-color,border-color] duration-300 data-[solid=true]:border-gray-200/70 data-[solid=true]:bg-gray-50 dark:data-[solid=true]:border-white/[0.06] dark:data-[solid=true]:bg-gray-950 md:block [body:has([data-nav-subbar])_&]:border-transparent dark:[body:has([data-nav-subbar])_&]:border-transparent'
+      className={`sticky top-0 z-40 hidden h-16 border-b border-transparent duration-300 ${switching ? 'transition-none' : 'transition-[background-color,border-color]'} data-[solid=true]:border-gray-200/70 data-[solid=true]:bg-gray-50 dark:data-[solid=true]:border-white/[0.06] dark:data-[solid=true]:bg-gray-950 md:block [body:has([data-nav-subbar])_&]:border-transparent dark:[body:has([data-nav-subbar])_&]:border-transparent`}
     >
       <div
         className={`${PAGE_CONTAINER_CLASS} flex h-full items-center gap-5 lg:gap-8`}

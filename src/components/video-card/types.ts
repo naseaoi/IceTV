@@ -15,7 +15,7 @@ export interface VideoCardProps {
   resumeTime?: number;
   year?: string;
   from: 'playrecord' | 'favorite' | 'search' | 'douban';
-  /** 是否播放入场动画；搜索结果默认开启，已有骨架占位的分类页关闭 */
+  /** 挂载时是否播放入场动画；搜索结果默认开启，已有骨架占位的分类页关闭 */
   animateEntrance?: boolean;
   currentEpisode?: number;
   hasUpdate?: boolean;

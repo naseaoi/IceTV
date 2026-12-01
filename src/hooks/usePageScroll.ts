@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 
 // 部分浏览器与 PWA 外壳的滚动发生在 body 而非 window 上，三处都要监听
 function getScrollTargets(): Array<Window | HTMLElement> {
@@ -16,13 +16,18 @@ export function getPageScrollTop(): number {
   );
 }
 
+const instantScrollListeners = new Set<() => void>();
+
 export function subscribePageScroll(listener: () => void): () => void {
   const targets = getScrollTargets();
   targets.forEach((target) =>
     target.addEventListener('scroll', listener, { passive: true }),
   );
-  return () =>
+  instantScrollListeners.add(listener);
+  return () => {
     targets.forEach((target) => target.removeEventListener('scroll', listener));
+    instantScrollListeners.delete(listener);
+  };
 }
 
 export function scrollPageToTop(behavior: ScrollBehavior = 'smooth') {
@@ -39,12 +44,16 @@ export function scrollPageTo(top: number, behavior: ScrollBehavior = 'auto') {
       element.scrollTop = top;
     }
   }
+  // scroll 事件下一帧才派发；换页时常驻顶栏要在本帧绘制前拿到新位置，否则带着上一页的状态闪一帧
+  if (behavior !== 'smooth')
+    instantScrollListeners.forEach((listener) => listener());
 }
 
 export function usePageScrolled(threshold: number): boolean {
   const [scrolled, setScrolled] = useState(false);
 
-  useEffect(() => {
+  // 挂载后在首帧绘制前读取位置，返回已滚动的页面时不先按未滚动绘制
+  useLayoutEffect(() => {
     const update = () => setScrolled(getPageScrollTop() > threshold);
     update();
     return subscribePageScroll(update);

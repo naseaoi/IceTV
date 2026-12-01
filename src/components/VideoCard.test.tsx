@@ -333,9 +333,30 @@ describe('单搜索结果交接详情', () => {
 });
 
 it('搜索卡片默认带入场动画，关闭入场动画时不加 animate-fade-in', () => {
-  const { container: withAnim } = render(
+  const { container: withAnim, rerender } = render(
     <CardInteractionProvider>
-      <VideoCard from='search' source='src' id='1' title='默认搜索卡片' />
+      <VideoCard
+        from='search'
+        source='src'
+        id='1'
+        title='默认搜索卡片'
+        episodes={1}
+      />
+    </CardInteractionProvider>,
+  );
+  expect(withAnim.firstElementChild).toHaveClass('animate-fade-in');
+
+  // 挂载后重渲染并关闭 animateEntrance，不移除已有动画类名，避免打断播到一半的入场动画
+  rerender(
+    <CardInteractionProvider>
+      <VideoCard
+        from='search'
+        animateEntrance={false}
+        source='src'
+        id='1'
+        title='默认搜索卡片'
+        episodes={2}
+      />
     </CardInteractionProvider>,
   );
   expect(withAnim.firstElementChild).toHaveClass('animate-fade-in');

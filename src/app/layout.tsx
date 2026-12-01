@@ -13,6 +13,7 @@ import { MessageCenterProvider } from '@/components/messages/MessageCenterProvid
 import { PageScrollRestorer } from '@/components/PageScrollRestorer';
 import ReleaseNotifier from '@/components/ReleaseNotifier';
 import { RuntimeConfigProvider } from '@/components/RuntimeConfigProvider';
+import { SiteChromeHostProvider } from '@/components/SiteChrome';
 import { SiteProvider } from '@/components/SiteProvider';
 import { SWRegister } from '@/components/SWRegister';
 import { ThemeProvider } from '@/components/ThemeProvider';
@@ -194,7 +195,11 @@ export default async function RootLayout({
                   <MessageCenterProvider>
                     <CardInteractionProvider>
                       <WatchRecordProvider>
-                        <ListPickerProvider>{children}</ListPickerProvider>
+                        <ListPickerProvider>
+                          <SiteChromeHostProvider>
+                            {children}
+                          </SiteChromeHostProvider>
+                        </ListPickerProvider>
                       </WatchRecordProvider>
                       <PageScrollRestorer />
                       <ClientErrorReporter />
