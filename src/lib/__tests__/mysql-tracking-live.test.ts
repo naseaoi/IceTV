@@ -28,6 +28,7 @@ import { assertPlaybackPeriodRange } from '@/lib/__tests__/__fixtures__/playback
 import { assertReviewReplies } from '@/lib/__tests__/__fixtures__/review-reply-contract';
 import { assertSocialNotifications } from '@/lib/__tests__/__fixtures__/social-notification-contract';
 import {
+  assertSourcePlayProbePrecedence,
   assertSourceProxyFailures,
   assertSourceRoutePhases,
   assertSourceSmoothness,
@@ -119,6 +120,15 @@ describeLive('MySQL 追更查询（真实实例）', () => {
       watch_seconds: 30,
     });
     const level = await storage.getWatchLevel('startup-alice');
+    await storage.recordSourcePlayReport({
+      source: 'legacy-health',
+      bucketDate: '2026-01-10',
+      reporter: 'viewer',
+      success: false,
+    });
+    await impl.pool.execute(
+      'ALTER TABLE source_health_play DROP COLUMN probe_success_count, DROP COLUMN probe_failure_count',
+    );
     for (const table of ['user_access', 'user_profiles', 'user_login_activity'])
       await impl.pool.execute(`DELETE FROM ${table} WHERE username = ?`, [
         'startup-bob',
@@ -130,6 +140,31 @@ describeLive('MySQL 追更查询（真实实例）', () => {
     for (const [table, index] of addedIndexes)
       await impl.pool.execute(`DROP INDEX ${index} ON ${table}`);
     await impl.initializeSchema();
+    expect(
+      (await storage.getSourcePlayReporterSummary('2026-01-10'))[0],
+    ).toMatchObject({ source: 'legacy-health', failureReporterDays: 1 });
+    await storage.recordSourcePlayReport({
+      source: 'legacy-health',
+      bucketDate: '2026-01-10',
+      reporter: 'viewer',
+      success: true,
+      probe: true,
+    });
+    expect(
+      (await storage.getSourcePlayReporterSummary('2026-01-10'))[0],
+    ).toMatchObject({ failureReporterDays: 1, successReporterDays: 0 });
+    await impl.initializeSchema();
+    const [probeColumns] = await impl.pool.query<
+      import('mysql2/promise').RowDataPacket[]
+    >(
+      "SHOW COLUMNS FROM source_health_play WHERE Field IN ('probe_success_count', 'probe_failure_count')",
+    );
+    expect(probeColumns).toHaveLength(2);
+    expect(
+      probeColumns.every(
+        (column) => column.Null === 'NO' && String(column.Default) === '0',
+      ),
+    ).toBe(true);
     for (const [table, index] of addedIndexes) {
       const [rows] = await impl.pool.query<
         import('mysql2/promise').RowDataPacket[]
@@ -520,6 +555,7 @@ describeLive('MySQL 追更查询（真实实例）', () => {
 
   it('accumulates, groups and purges smoothness increments', async () => {
     await assertSourceSmoothness(storage);
+    await assertSourcePlayProbePrecedence(storage);
   });
 
   it('separates route phases', async () => {

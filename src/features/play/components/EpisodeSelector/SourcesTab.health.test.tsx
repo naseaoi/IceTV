@@ -53,6 +53,9 @@ const mockSummary: SourceHealthSummary = {
 jest.mock('@/features/play/lib/sourceHealthSummary', () => ({
   useSourceHealthSummary: () => mockSummary,
 }));
+jest.mock('@/features/play/lib/sourceSelectionContext', () => ({
+  peekSourceSelectionContext: () => ({ proxyModes: {}, healthTiers: {} }),
+}));
 
 function createSource(source: string, name: string): SearchResult {
   return {

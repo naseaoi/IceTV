@@ -20,6 +20,7 @@ export interface VideoInfo {
   loadSpeed: string;
   pingTime: number;
   hasError?: boolean;
+  missingEpisode?: boolean;
 }
 
 export interface ProbeEntry {
@@ -29,16 +30,30 @@ export interface ProbeEntry {
   previousInfo?: VideoInfo;
   retryAt?: number;
   probeIdentity?: string;
+  episodeIndex?: number | null;
+  isLazySource?: boolean;
+  manual?: boolean;
 }
 
 const PROBE_TTL_MS = 10 * 60_000;
 // 源可能很快恢复，且失败结果参与自动换源排后，因此失败冷却比成功短。
 const PROBE_FAILURE_TTL_MS = 3 * 60_000;
+export const MAX_PROBE_ENTRIES = 200;
 
 function getProbeEntryTtl(entry: ProbeEntry): number {
   return entry.source === 'probe' && entry.info.hasError
     ? PROBE_FAILURE_TTL_MS
     : PROBE_TTL_MS;
+}
+
+export function isProbeEntryExpired(
+  entry: ProbeEntry,
+  now = Date.now(),
+): boolean {
+  if (entry.source !== 'probe' && entry.source !== 'player') {
+    return true;
+  }
+  return now - entry.ts >= getProbeEntryTtl(entry);
 }
 
 interface StoreState {
@@ -58,8 +73,32 @@ function emit() {
   listeners.forEach((fn) => fn());
 }
 
-function setEntry(key: string, entry: ProbeEntry) {
+function touchEntry(key: string) {
+  const entry = state.entries.get(key);
+  if (!entry) return;
+  state.entries.delete(key);
   state.entries.set(key, entry);
+}
+
+function evictOverflowEntries() {
+  if (state.entries.size <= MAX_PROBE_ENTRIES) return;
+  for (const [key, entry] of state.entries) {
+    if (state.entries.size <= MAX_PROBE_ENTRIES) break;
+    if (
+      entry.source === 'pending' ||
+      entry.source === 'queued' ||
+      inflight.has(key)
+    ) {
+      continue;
+    }
+    state.entries.delete(key);
+  }
+}
+
+function setEntry(key: string, entry: ProbeEntry) {
+  state.entries.delete(key);
+  state.entries.set(key, entry);
+  evictOverflowEntries();
   emit();
 }
 
@@ -77,13 +116,14 @@ export function getFreshProbeInfo(
   now = Date.now(),
 ): VideoInfo | undefined {
   const entry = snapshotRef.get(key);
-  // 排队、暂缓和进行中的条目没有新测量；previousInfo 没有原始时间戳，不能续期使用。
+  // 排队、暂缓、进行中与缺当前集的条目都不作为可用或失败证据；previousInfo 没有原始时间戳，不能续期使用。
   if (
     !entry ||
-    (entry.source !== 'probe' && entry.source !== 'player') ||
-    now - entry.ts >= getProbeEntryTtl(entry)
+    isProbeEntryExpired(entry, now) ||
+    entry.info.missingEpisode === true
   )
     return undefined;
+  touchEntry(key);
   return entry.info;
 }
 
@@ -95,9 +135,26 @@ export function writePlayerInfo(key: string, info: VideoInfo) {
   setEntry(key, { info, ts: Date.now(), source: 'player' });
 }
 
+export function clearMissingEpisodeEntry(key: string) {
+  const entry = state.entries.get(key);
+  if (
+    entry &&
+    ((entry.source === 'probe' && entry.info.missingEpisode) ||
+      (entry.source === 'deferred' &&
+        (entry.info.missingEpisode || entry.previousInfo?.missingEpisode)))
+  ) {
+    deleteEntry(key);
+  }
+}
+
+interface ProbeConsumer {
+  shouldSkip?: () => boolean;
+}
+
 interface ProbeTask {
   shared: ReturnType<typeof createSharedPlaybackTask<VideoInfo | undefined>>;
   options: ProbeOptions;
+  consumers: Set<ProbeConsumer>;
 }
 const inflight = new Map<string, ProbeTask>();
 const probeQueue: Array<{ options: ProbeOptions; grant: () => void }> = [];
@@ -133,11 +190,46 @@ interface ProbeOptions {
   foreground?: boolean;
   onDetailFetched?: (updated: SearchResult) => void;
   episodeIndex?: number | null;
+  resolveEpisodeIndex?: (resolved: SearchResult) => number | null;
   // 初始化只复用相同目标集及线路；面板只消费源级指标，可以跟随任意集的在途任务。
   probeIdentity?: string;
   signal?: AbortSignal;
   probe?: (signal: AbortSignal) => Promise<VideoInfo>;
   shouldSkip?: () => boolean;
+}
+
+function isOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+function shouldReuseFreshProbeEntry(
+  entry: ProbeEntry,
+  sourceInput: SearchResult,
+  options: ProbeOptions,
+): boolean {
+  if (options.probeIdentity) {
+    return entry.probeIdentity === options.probeIdentity;
+  }
+  if (entry.isLazySource && !entry.info.missingEpisode) {
+    return true;
+  }
+  const hasEpisodes = (sourceInput.episodes?.length ?? 0) > 0;
+  if (
+    hasEpisodes &&
+    (options.resolveEpisodeIndex || options.episodeIndex !== undefined)
+  ) {
+    const requestedEpisodeIndex = options.resolveEpisodeIndex
+      ? options.resolveEpisodeIndex(sourceInput)
+      : options.episodeIndex;
+    if (entry.episodeIndex !== undefined) {
+      return entry.episodeIndex === requestedEpisodeIndex;
+    }
+    return requestedEpisodeIndex === 0;
+  }
+  if (options.episodeIndex !== undefined && entry.episodeIndex !== undefined) {
+    return entry.episodeIndex === options.episodeIndex;
+  }
+  return true;
 }
 
 export function resolveRequestedProbeEpisodeUrl(
@@ -170,15 +262,25 @@ export async function getOrProbe(
   if (existing && !existing.shared.signal.aborted) {
     if (options.force || options.foreground) {
       existing.options.foreground = true;
+      if (options.force) {
+        existing.options.force = true;
+        const current = state.entries.get(key);
+        if (current?.source === 'queued' && !current.manual) {
+          setEntry(key, { ...current, manual: true });
+        }
+      }
       drainProbeQueue();
     }
     // 面板不把结果当作目标集可播证明；初始化遇到异集任务先等其结束，再测自己的目标集。
     if (
       !options.probeIdentity ||
       existing.options.probeIdentity === options.probeIdentity
-    )
-      return consumeProbe(existing.shared, options.signal);
-    await consumeProbe(existing.shared, options.signal);
+    ) {
+      return consumeProbe(existing, options.signal, {
+        shouldSkip: options.shouldSkip,
+      });
+    }
+    await consumeSharedOnly(existing.shared, options.signal);
     return getOrProbe(sourceInput, options);
   }
 
@@ -186,16 +288,28 @@ export async function getOrProbe(
   const entry = state.entries.get(key);
   if (entry?.source === 'deferred' && (entry.retryAt ?? 0) > now) return;
   if (!options.force && entry) {
-    if (entry.source === 'player') return;
-    if (
+    if (entry.source === 'player') {
+      if (!isProbeEntryExpired(entry, now)) {
+        touchEntry(key);
+        return;
+      }
+    } else if (
       entry.source === 'probe' &&
-      now - entry.ts < getProbeEntryTtl(entry) &&
-      (!options.probeIdentity || entry.probeIdentity === options.probeIdentity)
-    )
+      !isProbeEntryExpired(entry, now) &&
+      shouldReuseFreshProbeEntry(entry, sourceInput, options)
+    ) {
+      touchEntry(key);
       return entry.info;
+    }
   }
 
-  const taskOptions = { ...options };
+  const taskOptions: ProbeOptions = { ...options };
+  const consumers = new Set<ProbeConsumer>();
+  const initialConsumer: ProbeConsumer = { shouldSkip: options.shouldSkip };
+  consumers.add(initialConsumer);
+  taskOptions.shouldSkip = () =>
+    consumers.size > 0 &&
+    Array.from(consumers).every((item) => item.shouldSkip?.() === true);
   const shared = createSharedPlaybackTask(async (signal) => {
     try {
       taskOptions.signal = signal;
@@ -204,11 +318,12 @@ export async function getOrProbe(
       if (inflight.get(key)?.shared === shared) inflight.delete(key);
     }
   });
-  inflight.set(key, { shared, options: taskOptions });
-  return consumeProbe(shared, options.signal);
+  const task: ProbeTask = { shared, options: taskOptions, consumers };
+  inflight.set(key, task);
+  return consumeProbe(task, options.signal, initialConsumer);
 }
 
-async function consumeProbe(
+async function consumeSharedOnly(
   task: ProbeTask['shared'],
   signal?: AbortSignal,
 ): Promise<VideoInfo | undefined> {
@@ -216,6 +331,26 @@ async function consumeProbe(
     return await task.consume(signal);
   } catch (error) {
     if ((error as Error)?.name !== 'AbortError') throw error;
+  }
+}
+
+async function consumeProbe(
+  task: ProbeTask,
+  signal: AbortSignal | undefined,
+  consumer: ProbeConsumer,
+): Promise<VideoInfo | undefined> {
+  task.consumers.add(consumer);
+  const removeConsumer = () => {
+    task.consumers.delete(consumer);
+  };
+  signal?.addEventListener('abort', removeConsumer, { once: true });
+  try {
+    return await task.shared.consume(signal);
+  } catch (error) {
+    if ((error as Error)?.name !== 'AbortError') throw error;
+  } finally {
+    signal?.removeEventListener('abort', removeConsumer);
+    removeConsumer();
   }
 }
 
@@ -254,18 +389,39 @@ async function runProbe(
 ) {
   const isCurrentTask = () => inflight.get(key)?.options === options;
   const existingEntry = state.entries.get(key);
-  const previousInfo =
+  const restorableEntry =
+    existingEntry &&
+    (existingEntry.source === 'probe' || existingEntry.source === 'player') &&
+    !existingEntry.info.missingEpisode
+      ? existingEntry
+      : undefined;
+  const rawPreviousInfo =
     existingEntry?.source === 'pending' ||
     existingEntry?.source === 'queued' ||
     existingEntry?.source === 'deferred'
       ? existingEntry.previousInfo
       : existingEntry?.info;
+  const previousInfo = rawPreviousInfo?.missingEpisode
+    ? undefined
+    : rawPreviousInfo;
+
+  const restoreOrDelete = () => {
+    if (!isCurrentTask()) return;
+    const current = state.entries.get(key);
+    if (current?.source !== 'queued' && current?.source !== 'pending') return;
+    if (restorableEntry && !isProbeEntryExpired(restorableEntry)) {
+      setEntry(key, restorableEntry);
+    } else {
+      deleteEntry(key);
+    }
+  };
 
   setEntry(key, {
     info: { quality: '未知', loadSpeed: '测量中...', pingTime: 0 },
     ts: Date.now(),
     source: 'queued',
     previousInfo,
+    manual: options.force ? true : undefined,
   });
 
   let releaseProbeSlot = await acquireProbeSlot(options);
@@ -280,12 +436,12 @@ async function runProbe(
     releaseProbeSlot = await acquireProbeSlot(options);
   }
   if (
+    !isCurrentTask() ||
     options.signal?.aborted ||
     options.shouldSkip?.() ||
     (!options.force && state.entries.get(key)?.source === 'player')
   ) {
-    if (isCurrentTask() && state.entries.get(key)?.source === 'queued')
-      deleteEntry(key);
+    restoreOrDelete();
     releaseProbeSlot();
     return;
   }
@@ -296,7 +452,10 @@ async function runProbe(
     previousInfo,
   });
 
-  const writeProbeEntry = (info: VideoInfo) => {
+  const writeProbeEntry = (
+    info: VideoInfo,
+    meta?: { episodeIndex?: number | null; isLazySource?: boolean },
+  ) => {
     // 真实播放的信息优先于更早发起、迟到完成的测速。
     if (isCurrentTask() && state.entries.get(key)?.source !== 'player')
       setEntry(key, {
@@ -304,6 +463,7 @@ async function runProbe(
         ts: Date.now(),
         source: 'probe',
         probeIdentity: options.probeIdentity,
+        ...meta,
       });
     return info;
   };
@@ -314,17 +474,16 @@ async function runProbe(
       try {
         const info = await options.probe(options.signal!);
         throwIfPlaybackCancelled(options.signal);
-        writeProbeEntry(info);
+        writeProbeEntry(info, { episodeIndex: options.episodeIndex });
         return info;
       } catch (error) {
         if (
           options.signal?.aborted ||
-          navigator.onLine === false ||
+          isOffline() ||
           options.shouldSkip?.() ||
           (error as Error)?.name === 'AbortError'
         ) {
-          if (isCurrentTask() && state.entries.get(key)?.source === 'pending')
-            deleteEntry(key);
+          restoreOrDelete();
           return;
         }
         if (error instanceof SourceProbeDeferredError) throw error;
@@ -334,7 +493,7 @@ async function runProbe(
           pingTime: 0,
           hasError: true,
         };
-        writeProbeEntry(info);
+        writeProbeEntry(info, { episodeIndex: options.episodeIndex });
         return info;
       }
     }
@@ -366,27 +525,50 @@ async function runProbe(
     throwIfPlaybackCancelled(options.signal);
     let route = getSourcePlaybackRoute(resolved.source, undefined, proxyModes);
     if (!resolved.episodes || resolved.episodes.length === 0) {
-      reportSourcePlayOutcome(resolved.source, false);
-      return writeProbeEntry({
-        quality: '未知',
-        loadSpeed: '未知',
-        pingTime: 0,
-        hasError: true,
-      });
+      reportSourcePlayOutcome(resolved.source, false, { probe: true });
+      return writeProbeEntry(
+        {
+          quality: '未知',
+          loadSpeed: '未知',
+          pingTime: 0,
+          hasError: true,
+        },
+        { episodeIndex: null },
+      );
     }
 
-    try {
-      let probeEpisodeUrl = resolveRequestedProbeEpisodeUrl(
-        resolved,
-        options.episodeIndex,
+    const requestedEpisodeIndex = options.resolveEpisodeIndex
+      ? options.resolveEpisodeIndex(resolved)
+      : options.episodeIndex;
+    let probeEpisodeUrl = resolveRequestedProbeEpisodeUrl(
+      resolved,
+      requestedEpisodeIndex,
+    );
+    if (!probeEpisodeUrl) {
+      return writeProbeEntry(
+        {
+          quality: '未知',
+          loadSpeed: '未知',
+          pingTime: 0,
+          missingEpisode: true,
+        },
+        { episodeIndex: null },
       );
-      // 懒地址源只解析第 1 集用于测速
-      if (probeEpisodeUrl && isLazyEpisodeUrl(probeEpisodeUrl)) {
-        probeEpisodeUrl = resolved.episodes[0] || probeEpisodeUrl;
-      }
-      if (!probeEpisodeUrl) {
-        throw new Error('Requested episode is unavailable for probe');
-      }
+    }
+
+    const isLazySource = isLazyEpisodeUrl(probeEpisodeUrl);
+    // 懒地址源只解析第 1 集用于测速
+    if (isLazySource) {
+      probeEpisodeUrl = resolved.episodes[0] || probeEpisodeUrl;
+    }
+    const probedEpisodeIndex = isLazySource
+      ? 0
+      : typeof requestedEpisodeIndex === 'number' &&
+          Number.isInteger(requestedEpisodeIndex)
+        ? Math.max(0, requestedEpisodeIndex)
+        : 0;
+
+    try {
       route = getSourcePlaybackRoute(
         resolved.source,
         probeEpisodeUrl,
@@ -401,33 +583,40 @@ async function runProbe(
       throwIfPlaybackCancelled(options.signal);
       // 换源面板的测速不用于起播，首分片样本立即释放
       takeProbeSegmentSample(info);
-      reportSourcePlayOutcome(resolved.source, true);
-      writeProbeEntry(info);
+      reportSourcePlayOutcome(resolved.source, true, { probe: true });
+      writeProbeEntry(info, { episodeIndex: probedEpisodeIndex, isLazySource });
       return info;
     } catch (error) {
       if (error instanceof SourceProbeDeferredError) throw error;
       throwIfPlaybackCancelled(options.signal);
       if ((error as Error)?.name === 'AbortError') throw error;
-      reportSourcePlayOutcome(resolved.source, false);
-      return writeProbeEntry({
-        quality: '错误',
-        loadSpeed: '未知',
-        pingTime: 0,
-        hasError: true,
-      });
+      reportSourcePlayOutcome(resolved.source, false, { probe: true });
+      return writeProbeEntry(
+        {
+          quality: '错误',
+          loadSpeed: '未知',
+          pingTime: 0,
+          hasError: true,
+        },
+        { episodeIndex: probedEpisodeIndex, isLazySource },
+      );
     }
   } catch (error) {
     if (
       options.signal?.aborted ||
-      navigator.onLine === false ||
+      isOffline() ||
+      options.shouldSkip?.() ||
       (error as Error)?.name === 'AbortError'
     ) {
-      if (state.entries.get(key)?.source === 'pending') deleteEntry(key);
+      restoreOrDelete();
       return;
     }
     if (!(error instanceof SourceProbeDeferredError)) throw error;
-    if (state.entries.get(key)?.source === 'player') return;
-    const retainedInfo = previousInfo?.hasError ? undefined : previousInfo;
+    if (!isCurrentTask() || state.entries.get(key)?.source === 'player') return;
+    const retainedInfo =
+      previousInfo?.hasError || previousInfo?.missingEpisode
+        ? undefined
+        : previousInfo;
     setEntry(key, {
       info: retainedInfo ?? { quality: '未知', loadSpeed: '未知', pingTime: 0 },
       ts: Date.now(),
@@ -464,7 +653,10 @@ export function seedProbeResults(
     state.entries.set(key, { info, ts: now, source: 'probe' });
     mutated = true;
   }
-  if (mutated) emit();
+  if (mutated) {
+    evictOverflowEntries();
+    emit();
+  }
 }
 
 emit();

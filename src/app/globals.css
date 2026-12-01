@@ -1496,6 +1496,12 @@ div[data-media-provider] video {
   top: -28px !important;
 }
 
+.art-control-heatmap svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
 .art-progress:hover .art-control-progress-inner {
   height: 6px !important;
 }

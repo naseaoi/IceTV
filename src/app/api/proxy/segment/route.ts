@@ -7,6 +7,7 @@ import {
 } from '@/app/api/proxy/utils';
 import { withSourceProbeBudget } from '@/features/play/lib/sourceProbeGuard.server';
 import { resolveVodSegmentProxyTimeoutMs } from '@/features/play/lib/vodSourcePlaybackPolicy';
+import type { ActiveUserInfo } from '@/lib/api-auth';
 import { getOptionalActiveUser } from '@/lib/api-auth';
 import { getClientIp } from '@/lib/client-ip';
 import { getConfigForRead } from '@/lib/config';
@@ -72,7 +73,7 @@ export async function GET(request: NextRequest) {
   return withSourceProbeBudget(request, handleGet);
 }
 
-async function handleGet(request: NextRequest) {
+async function handleGet(request: NextRequest, auth?: ActiveUserInfo) {
   const startedAt = Date.now();
   const { searchParams } = new URL(request.url);
   const url = searchParams.get('url');
@@ -104,6 +105,7 @@ async function handleGet(request: NextRequest) {
     request,
     'segment',
     url,
+    auth,
   );
   if (!authorization.authorized) {
     const diagnostic = createProxyFailureDiagnostic({

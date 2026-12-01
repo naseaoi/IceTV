@@ -5,7 +5,7 @@ import type { NextRequest } from 'next/server';
 import { installWebPolyfills } from '@/app/api/test-utils/web-polyfills';
 import { requireActiveUser } from '@/lib/api-auth';
 import { getAvailableApiSites, getConfigForRead } from '@/lib/config';
-import { getSourceHealthTiers } from '@/lib/source-health.server';
+import { getCachedSourceHealthReport } from '@/lib/source-health.server';
 
 jest.mock('@/lib/api-auth', () => ({
   requireActiveUser: jest.fn(),
@@ -16,7 +16,7 @@ jest.mock('@/lib/config', () => ({
   getAvailableApiSites: jest.fn(),
 }));
 jest.mock('@/lib/source-health.server', () => ({
-  getSourceHealthTiers: jest.fn(),
+  getCachedSourceHealthReport: jest.fn(),
 }));
 installWebPolyfills();
 const { GET } = require('./route') as typeof import('./route');
@@ -29,12 +29,10 @@ beforeEach(() => {
     { key: 'visible' },
     { key: 'unknown' },
   ]);
-  (getSourceHealthTiers as jest.Mock).mockResolvedValue(
-    new Map([
-      ['visible', 'good'],
-      ['hidden', 'poor'],
-    ]),
-  );
+  (getCachedSourceHealthReport as jest.Mock).mockResolvedValue([
+    { source: 'visible', tier: 'good' },
+    { source: 'hidden', tier: 'poor' },
+  ]);
 });
 
 it('returns only allowed source tiers without scores or changing source order', async () => {
@@ -47,7 +45,7 @@ it('requires an active session', async () => {
   const denied = new Response(null, { status: 401 });
   (requireActiveUser as jest.Mock).mockResolvedValue({ response: denied });
   expect(await GET({} as NextRequest)).toBe(denied);
-  expect(getSourceHealthTiers).not.toHaveBeenCalled();
+  expect(getCachedSourceHealthReport).not.toHaveBeenCalled();
 });
 
 it('returns a generic failure without exposing the underlying error', async () => {
@@ -59,4 +57,15 @@ it('returns a generic failure without exposing the underlying error', async () =
   expect(response.status).toBe(503);
   expect(await response.json()).toEqual({ error: '播放源等级暂不可用' });
   log.mockRestore();
+});
+
+it('returns 503 when the shared report read failed, but accepts an empty report', async () => {
+  (getCachedSourceHealthReport as jest.Mock).mockResolvedValueOnce(null);
+  const failed = await GET({} as NextRequest);
+  expect(failed.status).toBe(503);
+  expect(failed.headers.get('cache-control')).toBe('private, no-store');
+  (getCachedSourceHealthReport as jest.Mock).mockResolvedValueOnce([]);
+  const empty = await GET({} as NextRequest);
+  expect(empty.status).toBe(200);
+  expect(await empty.json()).toEqual({});
 });

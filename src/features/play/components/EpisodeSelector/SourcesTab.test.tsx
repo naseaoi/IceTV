@@ -13,20 +13,41 @@ import {
   SourcesTab,
   VIDEO_INFO_BATCH_SIZE,
 } from '@/features/play/components/EpisodeSelector/SourcesTab';
-import type {
-  ProbeEntry,
-  VideoInfo,
+import {
+  buildAutoSwitchSourceKey,
+  rankAutoSwitchCandidates,
+} from '@/features/play/lib/autoSourceSwitchPolicy';
+import {
+  type ProbeEntry,
+  type VideoInfo,
+  resetProbes,
 } from '@/features/play/lib/sourceProbeStore';
+import {
+  type SourceSelectionContext,
+  EMPTY_SOURCE_SELECTION_CONTEXT,
+} from '@/features/play/lib/sourceRoutePreference';
+import { removeStorage } from '@/lib/browser-storage';
+import type { SourcePlaybackStat } from '@/lib/source-playback-stats';
+import {
+  recordSourceWorkFailure,
+  SOURCE_WORK_FAILURES_STORAGE_KEY,
+} from '@/lib/source-work-failures';
 import type { SearchResult } from '@/lib/types';
 
 let mockProbeSnapshot = new Map<string, ProbeEntry>();
 const mockGetOrProbe = jest.fn();
+let mockSelectionContext: SourceSelectionContext =
+  EMPTY_SOURCE_SELECTION_CONTEXT;
 
 jest.mock('@/features/play/lib/sourceProbeStore', () => ({
   ...jest.requireActual('@/features/play/lib/sourceProbeStore'),
   getSnapshot: () => mockProbeSnapshot,
   subscribe: () => () => {},
   getOrProbe: (...args: unknown[]) => mockGetOrProbe(...args),
+}));
+
+jest.mock('@/features/play/lib/sourceSelectionContext', () => ({
+  peekSourceSelectionContext: () => mockSelectionContext,
 }));
 
 const mockEmptyHealthSummary = {};
@@ -62,6 +83,17 @@ function createEntry(
 }
 
 describe('SourcesTab source sorting', () => {
+  beforeEach(() => {
+    resetProbes();
+    removeStorage(SOURCE_WORK_FAILURES_STORAGE_KEY);
+    mockSelectionContext = EMPTY_SOURCE_SELECTION_CONTEXT;
+  });
+
+  afterEach(() => {
+    resetProbes();
+    removeStorage(SOURCE_WORK_FAILURES_STORAGE_KEY);
+  });
+
   it('换源查找先显示状态提示，完成后显示空状态', () => {
     const props = { availableSources: [], sourceSearchError: null };
     const { rerender } = render(<SourcesTab {...props} sourceSearchLoading />);
@@ -150,6 +182,235 @@ describe('SourcesTab source sorting', () => {
 
     expect(sorted.map((source) => source.id)).toEqual(['success', 'failed']);
   });
+
+  it('速度同档时 1080p 排在 SD 前，同档同画质时低延迟在前', () => {
+    const sdFaster = createSource({ id: 'sd', source: 'src-sd' });
+    const hdHighPing = createSource({ id: 'hd-slow', source: 'src-hd-slow' });
+    const hdLowPing = createSource({ id: 'hd-fast', source: 'src-hd-fast' });
+    const hdNoPing = createSource({ id: 'hd-noping', source: 'src-hd-noping' });
+
+    const snapshot = new Map<string, ProbeEntry>([
+      [
+        'src-sd-sd',
+        createEntry({ quality: 'SD', loadSpeed: '1.8 MB/s', pingTime: 100 }),
+      ],
+      [
+        'src-hd-slow-hd-slow',
+        createEntry({
+          quality: '1080p',
+          loadSpeed: '1.7 MB/s',
+          pingTime: 3200,
+        }),
+      ],
+      [
+        'src-hd-fast-hd-fast',
+        createEntry({ quality: '1080p', loadSpeed: '1.1 MB/s', pingTime: 300 }),
+      ],
+      [
+        'src-hd-noping-hd-noping',
+        createEntry({
+          quality: '1080p',
+          loadSpeed: '1.9 MB/s',
+          pingTime: Number.NaN,
+        }),
+      ],
+    ]);
+
+    const sorted = sortSourcesForDisplay(
+      [sdFaster, hdNoPing, hdHighPing, hdLowPing],
+      snapshot,
+    );
+
+    expect(sorted.map((item) => item.id)).toEqual([
+      'hd-fast',
+      'hd-slow',
+      'hd-noping',
+      'sd',
+    ]);
+  });
+
+  it('作品近期失败的源即使测速最快也排在同组后面', () => {
+    const failedWork = createSource({ id: 'w1', source: 'src-fast-failed' });
+    const healthy = createSource({ id: 'w1', source: 'src-slower-ok' });
+    recordSourceWorkFailure(failedWork.source, failedWork.id);
+
+    const snapshot = new Map<string, ProbeEntry>([
+      [
+        'src-fast-failed-w1',
+        createEntry({ quality: '4K', loadSpeed: '12 MB/s', pingTime: 50 }),
+      ],
+      [
+        'src-slower-ok-w1',
+        createEntry({ quality: '720p', loadSpeed: '512 KB/s', pingTime: 900 }),
+      ],
+    ]);
+
+    const sorted = sortSourcesForDisplay([failedWork, healthy], snapshot);
+    expect(sorted.map((item) => item.source)).toEqual([
+      'src-slower-ok',
+      'src-fast-failed',
+    ]);
+  });
+
+  it('本机可靠性档高的源排在更快但档低的源前', () => {
+    const now = Date.now();
+    const reliable = createSource({ id: '1', source: 'reliable' });
+    const neutralFast = createSource({ id: '1', source: 'neutral-fast' });
+    const unreliableFast = createSource({ id: '1', source: 'unreliable-fast' });
+    const baseStat = {
+      startupMs: 400,
+      manualSelections: 0,
+      lastUsedAt: now,
+    };
+    const playbackStats = new Map<string, SourcePlaybackStat>([
+      ['reliable', { ...baseStat, successes: 4, failures: 0 }],
+      ['unreliable-fast', { ...baseStat, successes: 0, failures: 3 }],
+    ]);
+    const snapshot = new Map<string, ProbeEntry>([
+      [
+        'reliable-1',
+        createEntry({ quality: '720p', loadSpeed: '300 KB/s', pingTime: 900 }),
+      ],
+      [
+        'neutral-fast-1',
+        createEntry({ quality: '1080p', loadSpeed: '5 MB/s', pingTime: 120 }),
+      ],
+      [
+        'unreliable-fast-1',
+        createEntry({ quality: '4K', loadSpeed: '10 MB/s', pingTime: 50 }),
+      ],
+    ]);
+
+    const sorted = sortSourcesForDisplay(
+      [unreliableFast, neutralFast, reliable],
+      snapshot,
+      playbackStats,
+      EMPTY_SOURCE_SELECTION_CONTEXT,
+      now,
+    );
+
+    expect(sorted.map((item) => item.source)).toEqual([
+      'reliable',
+      'neutral-fast',
+      'unreliable-fast',
+    ]);
+  });
+
+  it('面板与自动换源对同一组已测源给出相同相对顺序', () => {
+    const now = Date.now();
+    const sources = [
+      createSource({ id: 'w', source: 'work-failed' }),
+      createSource({ id: 'w', source: 'unreliable-fast' }),
+      createSource({ id: 'w', source: 'sd-same-tier' }),
+      createSource({ id: 'w', source: 'hd-high-ping' }),
+      createSource({ id: 'w', source: 'hd-low-ping' }),
+      createSource({ id: 'w', source: 'server-route' }),
+      createSource({ id: 'w', source: 'good-health' }),
+      createSource({ id: 'w', source: 'trusted-slow' }),
+    ];
+    recordSourceWorkFailure('work-failed', 'w');
+
+    const infos = new Map<string, VideoInfo>([
+      [
+        buildAutoSwitchSourceKey('work-failed', 'w'),
+        { quality: '4K', loadSpeed: '16 MB/s', pingTime: 20 },
+      ],
+      [
+        buildAutoSwitchSourceKey('unreliable-fast', 'w'),
+        { quality: '4K', loadSpeed: '12 MB/s', pingTime: 30 },
+      ],
+      [
+        buildAutoSwitchSourceKey('sd-same-tier', 'w'),
+        { quality: 'SD', loadSpeed: '1.8 MB/s', pingTime: 80 },
+      ],
+      [
+        buildAutoSwitchSourceKey('hd-high-ping', 'w'),
+        { quality: '1080p', loadSpeed: '1.6 MB/s', pingTime: 2600 },
+      ],
+      [
+        buildAutoSwitchSourceKey('hd-low-ping', 'w'),
+        { quality: '1080p', loadSpeed: '1.1 MB/s', pingTime: 220 },
+      ],
+      [
+        buildAutoSwitchSourceKey('server-route', 'w'),
+        { quality: '1080p', loadSpeed: '8 MB/s', pingTime: 60 },
+      ],
+      [
+        buildAutoSwitchSourceKey('good-health', 'w'),
+        { quality: '720p', loadSpeed: '600 KB/s', pingTime: 800 },
+      ],
+      [
+        buildAutoSwitchSourceKey('trusted-slow', 'w'),
+        { quality: '480p', loadSpeed: '200 KB/s', pingTime: 1500 },
+      ],
+    ]);
+
+    const snapshot = new Map<string, ProbeEntry>(
+      Array.from(infos.entries(), ([key, info]) => [
+        key,
+        { info, source: 'probe', ts: now },
+      ]),
+    );
+    const playbackStats = new Map<string, SourcePlaybackStat>([
+      [
+        'trusted-slow',
+        {
+          startupMs: 500,
+          successes: 4,
+          failures: 0,
+          manualSelections: 0,
+          lastUsedAt: now,
+        },
+      ],
+      [
+        'unreliable-fast',
+        {
+          startupMs: 500,
+          successes: 0,
+          failures: 2,
+          manualSelections: 0,
+          lastUsedAt: now,
+        },
+      ],
+    ]);
+    const selectionContext: SourceSelectionContext = {
+      proxyModes: { 'server-route': 'server' },
+      healthTiers: {
+        'good-health': 'good',
+        'hd-low-ping': 'normal',
+        'hd-high-ping': 'normal',
+        'sd-same-tier': 'normal',
+        'server-route': 'normal',
+      },
+    };
+
+    const panelOrder = sortSourcesForDisplay(
+      sources,
+      snapshot,
+      playbackStats,
+      selectionContext,
+      now,
+    ).map((item) => item.source);
+    const autoSwitchOrder = rankAutoSwitchCandidates(
+      sources,
+      infos,
+      playbackStats,
+      now,
+      selectionContext,
+    ).map((item) => item.source);
+
+    expect(panelOrder).toEqual(autoSwitchOrder);
+    expect(panelOrder).toEqual([
+      'trusted-slow',
+      'good-health',
+      'hd-low-ping',
+      'hd-high-ping',
+      'sd-same-tier',
+      'server-route',
+      'unreliable-fast',
+      'work-failed',
+    ]);
+  });
 });
 
 describe('SourcesTab probe status', () => {
@@ -164,6 +425,10 @@ describe('SourcesTab probe status', () => {
   beforeEach(() => {
     mockProbeSnapshot = new Map();
     mockGetOrProbe.mockReset().mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    mockProbeSnapshot = new Map();
   });
 
   it('添加源站通过 Portal 显示，退出保留选择并在重新打开时重置', async () => {
@@ -454,6 +719,182 @@ describe('SourcesTab probe status', () => {
     expect(screen.queryByTitle('分辨率')).not.toBeInTheDocument();
     expect(screen.getByText('检测中')).toBeInTheDocument();
     expect(screen.queryByText('0.00s')).not.toBeInTheDocument();
+  });
+
+  it('暂缓未到 retryAt 前重试不可点，到期后恢复可点；后台定时器节流时点击实时放行且回前台立即刷新状态', () => {
+    jest.useFakeTimers();
+    const visibilitySpy = jest
+      .spyOn(document, 'visibilityState', 'get')
+      .mockReturnValue('visible');
+    try {
+      const start = Date.now();
+      const retryAt = start + 8000;
+      mockProbeSnapshot.set('source-a-1', {
+        ...createEntry(
+          { quality: '未知', loadSpeed: '未知', pingTime: 0 },
+          'deferred',
+        ),
+        retryAt,
+      });
+      render(
+        <SourcesTab
+          availableSources={[source]}
+          sourceSearchLoading={false}
+          sourceSearchError={null}
+        />,
+      );
+      const retry = screen.getByText('重试');
+      expect(retry).toHaveAttribute('aria-disabled', 'true');
+      fireEvent.click(retry);
+      expect(mockGetOrProbe).not.toHaveBeenCalled();
+
+      // 模拟后台标签页定时器被节流未触发，但系统时间已过 retryAt 90 秒
+      jest.setSystemTime(retryAt + 90_000);
+      expect(retry).toHaveAttribute('aria-disabled', 'true');
+      fireEvent.click(retry);
+      expect(mockGetOrProbe).toHaveBeenCalledTimes(1);
+      expect(mockGetOrProbe).toHaveBeenCalledWith(
+        source,
+        expect.objectContaining({ force: true }),
+      );
+
+      // 切回前台触发 visibilitychange，aria-disabled 立即解除
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(retry).not.toHaveAttribute('aria-disabled', 'true');
+    } finally {
+      visibilitySpy.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
+  it('暂缓到期时定时器自动恢复重试可点状态', () => {
+    jest.useFakeTimers();
+    try {
+      const retryAt = Date.now() + 8000;
+      mockProbeSnapshot.set('source-a-1', {
+        ...createEntry(
+          { quality: '未知', loadSpeed: '未知', pingTime: 0 },
+          'deferred',
+        ),
+        retryAt,
+      });
+      render(
+        <SourcesTab
+          availableSources={[source]}
+          sourceSearchLoading={false}
+          sourceSearchError={null}
+        />,
+      );
+      const retry = screen.getByText('重试');
+      expect(retry).toHaveAttribute('aria-disabled', 'true');
+
+      act(() => {
+        jest.advanceTimersByTime(8000);
+      });
+      expect(retry).not.toHaveAttribute('aria-disabled', 'true');
+      fireEvent.click(retry);
+      expect(mockGetOrProbe).toHaveBeenCalledWith(
+        source,
+        expect.objectContaining({ force: true }),
+      );
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('当前播放源行不显示无此集，且暂缓状态优先于残留 missingEpisode 显示检测暂缓', () => {
+    mockProbeSnapshot.set(
+      'source-a-1',
+      createEntry(
+        {
+          quality: '未知',
+          loadSpeed: '未知',
+          pingTime: 0,
+          missingEpisode: true,
+        },
+        'probe',
+      ),
+    );
+    const second = createSource({
+      id: '2',
+      source: 'source-b',
+      source_name: 'Source B',
+    });
+    mockProbeSnapshot.set('source-b-2', {
+      ...createEntry(
+        {
+          quality: '未知',
+          loadSpeed: '未知',
+          pingTime: 0,
+          missingEpisode: true,
+        },
+        'deferred',
+        {
+          quality: '未知',
+          loadSpeed: '未知',
+          pingTime: 0,
+          missingEpisode: true,
+        },
+      ),
+      retryAt: Date.now() + 5000,
+    });
+
+    render(
+      <SourcesTab
+        availableSources={[source, second]}
+        currentSource={source.source}
+        currentId={source.id}
+        sourceSearchLoading={false}
+        sourceSearchError={null}
+      />,
+    );
+
+    expect(screen.queryByText('无此集')).not.toBeInTheDocument();
+    expect(screen.getByText('检测暂缓')).toBeInTheDocument();
+  });
+
+  it('重测进行中保留旧分辨率与耗时展示', () => {
+    mockProbeSnapshot.set(
+      'source-a-1',
+      createEntry(
+        { quality: '未知', loadSpeed: '测量中...', pingTime: 0 },
+        'pending',
+        { quality: '1080p', loadSpeed: '2 MB/s', pingTime: 320 },
+      ),
+    );
+    render(
+      <SourcesTab
+        availableSources={[source]}
+        sourceSearchLoading={false}
+        sourceSearchError={null}
+      />,
+    );
+
+    expect(screen.getByText('检测中')).toBeInTheDocument();
+    expect(screen.getByTitle('分辨率')).toHaveTextContent('1080p');
+    expect(screen.getByText('0.32s')).toBeInTheDocument();
+  });
+
+  it('检测全部异常时也会复位按钮忙碌状态', async () => {
+    mockProbeSnapshot.set('source-a-1', createEntry(failure));
+    mockGetOrProbe.mockRejectedValueOnce(new Error('unexpected'));
+    render(
+      <SourcesTab
+        availableSources={[source]}
+        sourceSearchLoading={false}
+        sourceSearchError={null}
+        isActive
+      />,
+    );
+    const detectButton = screen.getByRole('button', { name: '检测全部' });
+    await act(async () => {
+      fireEvent.click(detectButton);
+      await Promise.resolve();
+    });
+    expect(detectButton).toBeEnabled();
+    expect(detectButton).toHaveAttribute('aria-busy', 'false');
   });
 });
 

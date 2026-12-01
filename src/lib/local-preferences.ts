@@ -46,7 +46,10 @@ export const SEEN_ANNOUNCEMENT_STORAGE_KEY = 'hasSeenAnnouncement';
 export const NOTIFIED_RELEASE_VERSION_STORAGE_KEY = 'notifiedReleaseVersion';
 export const SEEN_RELEASE_VERSION_STORAGE_KEY = 'seenReleaseVersion';
 export const DANMAKU_OPACITY_STORAGE_KEY = 'danmakuOpacity';
-export const DANMAKU_FONT_SIZE_STORAGE_KEY = 'danmakuFontSize';
+export const DANMAKU_FONT_SIZE_STORAGE_KEY = 'danmakuFontSizeBase';
+// 旧键在任何弹幕设置变更时都会顺带写入当时的默认字号 24，无法区分是否为用户选择
+const LEGACY_DANMAKU_FONT_SIZE_STORAGE_KEY = 'danmakuFontSize';
+const LEGACY_DANMAKU_DEFAULT_FONT_SIZE = 24;
 export const DANMAKU_HEATMAP_STORAGE_KEY = 'danmakuHeatmap';
 export const DANMAKU_OFFSET_STORAGE_PREFIX = 'danmakuOffset:';
 export const DANMAKU_EPISODE_MAP_STORAGE_PREFIX = 'danmakuEpisode:';
@@ -341,7 +344,7 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 export const DANMAKU_DEFAULT_OPACITY = 0.7;
-export const DANMAKU_DEFAULT_FONT_SIZE = 24;
+export const DANMAKU_DEFAULT_FONT_SIZE = 18;
 
 export function readDanmakuOpacity(): number {
   const raw = Number.parseFloat(
@@ -358,7 +361,24 @@ export function writeDanmakuOpacity(value: number): boolean {
   return writeStoredString(DANMAKU_OPACITY_STORAGE_KEY, String(next));
 }
 
+// 旧值为 24 时视为未设置，其余值迁入新键
+function migrateLegacyDanmakuFontSize(): void {
+  const legacy = readStoredString(LEGACY_DANMAKU_FONT_SIZE_STORAGE_KEY);
+  if (legacy === undefined) return;
+  const value = Number.parseInt(legacy, 10);
+  if (
+    Number.isFinite(value) &&
+    value !== LEGACY_DANMAKU_DEFAULT_FONT_SIZE &&
+    readStoredString(DANMAKU_FONT_SIZE_STORAGE_KEY) === undefined &&
+    !writeDanmakuFontSize(value)
+  ) {
+    return;
+  }
+  removeStorage(LEGACY_DANMAKU_FONT_SIZE_STORAGE_KEY);
+}
+
 export function readDanmakuFontSize(): number {
+  migrateLegacyDanmakuFontSize();
   const raw = Number.parseInt(
     readStoredString(DANMAKU_FONT_SIZE_STORAGE_KEY) || '',
     10,

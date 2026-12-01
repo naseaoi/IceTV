@@ -6,14 +6,23 @@ import {
   markDanmakuContextAttached,
   reloadDanmaku,
 } from '@/features/play/lib/danmaku/attach';
+import { warmupDanmakuData } from '@/features/play/lib/danmaku/navigation-warmup';
 import {
   type DanmakuLoadContext,
   loadDanmakuForEpisode,
 } from '@/features/play/lib/danmaku/resolve';
 import {
+  DANMAKU_DEFAULT_FONT_SIZE,
+  DANMAKU_DEFAULT_OPACITY,
+  DANMAKU_OPACITY_STORAGE_KEY,
+  readDanmakuFontSize,
   readDanmakuHeatmapEnabled,
   writeDanmakuHeatmapEnabled,
 } from '@/lib/local-preferences';
+
+jest.mock('@/features/play/lib/danmaku/navigation-warmup', () => ({
+  warmupDanmakuData: jest.fn(),
+}));
 
 jest.mock('@/features/play/lib/danmaku/resolve', () => ({
   loadDanmakuForEpisode: jest.fn(),
@@ -31,7 +40,11 @@ function createPlayerWithHandlers() {
     controls: { heatmap: document.createElement('div') },
     emit: jest.fn(),
     on(event: never, handler: Handler) {
-      handlers.set(String(event), handler);
+      const previous = handlers.get(String(event));
+      handlers.set(String(event), (...args) => {
+        previous?.(...args);
+        return handler(...args);
+      });
     },
   };
   return { player, handlers };
@@ -40,6 +53,45 @@ function createPlayerWithHandlers() {
 describe('bindDanmakuSettingPersistence', () => {
   beforeEach(() => {
     window.localStorage.clear();
+  });
+
+  it.each([17, 36, 45])(
+    '实际字号为 %s 时仍保存配置事件中的基准字号',
+    (renderedFontSize) => {
+      const { player, handlers } = createPlayerWithHandlers();
+      const option = { fontSize: 30 };
+      const api = { option, fontSize: renderedFontSize };
+      bindDanmakuSettingPersistence(
+        { ...player, plugins: { artplayerPluginDanmuku: api } },
+        { enabledRef: { current: true } },
+      );
+      const onConfig = handlers.get(
+        'artplayerPluginDanmuku:config',
+      ) as unknown as (option: { fontSize: number | string }) => void;
+
+      onConfig(option);
+      expect(readDanmakuFontSize()).toBe(30);
+      onConfig({ fontSize: '5%' });
+      expect(readDanmakuFontSize()).toBe(30);
+    },
+  );
+
+  it('其他配置项变化时不把默认字号与透明度写入本地', () => {
+    const { player, handlers } = createPlayerWithHandlers();
+    bindDanmakuSettingPersistence(player, { enabledRef: { current: true } });
+    const onConfig = handlers.get(
+      'artplayerPluginDanmuku:config',
+    ) as unknown as (option: { fontSize: number; opacity: number }) => void;
+
+    onConfig({
+      fontSize: DANMAKU_DEFAULT_FONT_SIZE,
+      opacity: DANMAKU_DEFAULT_OPACITY,
+    });
+    expect(window.localStorage.length).toBe(0);
+
+    onConfig({ fontSize: 20, opacity: DANMAKU_DEFAULT_OPACITY });
+    expect(readDanmakuFontSize()).toBe(20);
+    expect(window.localStorage.getItem(DANMAKU_OPACITY_STORAGE_KEY)).toBeNull();
   });
 
   it('从关闭切换到开启时持久化并触发一次重载', () => {
@@ -121,6 +173,95 @@ describe('bindDanmakuSettingPersistence', () => {
       expect(player.controls.heatmap.style.visibility).toBe('hidden');
     },
   );
+});
+
+describe('弹幕开关意图预热', () => {
+  const context: DanmakuLoadContext = {
+    source: 'source',
+    videoId: 'video',
+    episodeIndex: 0,
+    searchTitle: '测试作品',
+    searchYear: '2026',
+  };
+
+  function setup(enabled = false) {
+    const { player: base, handlers } = createPlayerWithHandlers();
+    const root = document.createElement('div');
+    root.innerHTML = '<div class="apd-toggle"></div>';
+    const toggle = root.firstElementChild as HTMLElement;
+    const player = { ...base, template: { $player: root } };
+    const enabledRef = { current: enabled };
+    markDanmakuContextAttached(player, context, enabled);
+    bindDanmakuSettingPersistence(player, { enabledRef });
+    return { player, handlers, root, toggle, enabledRef };
+  }
+
+  function intent(toggle: HTMLElement, type: string, pointerType = 'mouse') {
+    toggle.dispatchEvent(Object.assign(new Event(type), { pointerType }));
+  }
+
+  beforeEach(() => {
+    jest.mocked(warmupDanmakuData).mockClear();
+  });
+
+  it.each(['pointerenter', 'pointerdown'])(
+    '关闭时 %s 预热当前集，打开后相同意图跳过预热',
+    (event) => {
+      const { toggle, handlers } = setup();
+      expect(warmupDanmakuData).not.toHaveBeenCalled();
+      intent(toggle, event);
+      expect(warmupDanmakuData).toHaveBeenCalledWith(context);
+
+      void handlers.get('artplayerPluginDanmuku:show')?.();
+      intent(toggle, event);
+      expect(warmupDanmakuData).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(['touch', 'pen'])('%s 悬停跳过预热，按下仍预热', (pointerType) => {
+    const { toggle } = setup();
+    intent(toggle, 'pointerenter', pointerType);
+    expect(warmupDanmakuData).not.toHaveBeenCalled();
+    intent(toggle, 'pointerdown', pointerType);
+    expect(warmupDanmakuData).toHaveBeenCalledWith(context);
+  });
+
+  it('换集重载后意图读取新上下文', async () => {
+    const { player, toggle, enabledRef } = setup();
+    const api = { load: jest.fn(), reset: jest.fn(), option: {} };
+    Object.assign(player, { plugins: { artplayerPluginDanmuku: api } });
+    const nextContext = { ...context, episodeIndex: 1 };
+    await reloadDanmaku(player, nextContext, enabledRef);
+
+    intent(toggle, 'pointerdown');
+    expect(warmupDanmakuData).toHaveBeenCalledWith(nextContext);
+  });
+
+  it('插件销毁解绑旧按钮，重建装载后重新绑定且不重复监听', () => {
+    const { root, toggle, handlers } = setup();
+    void handlers.get('artplayerPluginDanmuku:destroy')?.();
+    intent(toggle, 'pointerdown');
+    expect(warmupDanmakuData).not.toHaveBeenCalled();
+
+    root.innerHTML = '<div class="apd-toggle"></div>';
+    const nextToggle = root.firstElementChild as HTMLElement;
+    void handlers.get('artplayerPluginDanmuku:loaded')?.();
+    void handlers.get('ready')?.();
+    intent(nextToggle, 'pointerdown');
+    expect(warmupDanmakuData).toHaveBeenCalledTimes(1);
+  });
+
+  it('播放器销毁后停止监听，新播放器独立绑定', () => {
+    const { toggle, handlers } = setup();
+    void handlers.get('destroy')?.();
+    void handlers.get('artplayerPluginDanmuku:loaded')?.();
+    intent(toggle, 'pointerdown');
+    expect(warmupDanmakuData).not.toHaveBeenCalled();
+
+    const next = setup();
+    intent(next.toggle, 'pointerdown');
+    expect(warmupDanmakuData).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('applyDanmakuHeatmapVisibility', () => {

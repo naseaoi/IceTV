@@ -1,6 +1,7 @@
 import { resolveDanmakuTop } from '@/features/play/lib/danmaku/lane';
 import type { DanmakuItem } from '@/features/play/lib/danmaku/types';
 import { toDisplayText } from '@/lib/display-text';
+import { DANMAKU_FONT_SIZE_RANGE } from '@/lib/local-preferences';
 import { USER_DANMAKU_MAX_LENGTH } from '@/lib/user-danmaku';
 
 export interface DanmakuPluginOptions {
@@ -25,11 +26,8 @@ const EMIT_LOCK_SECONDS = 5;
 
 // 插件会把 time=0 改写成当前播放位置
 const MIN_ITEM_TIME = 0.01;
-// 插件默认步长在容器宽度小于 100px 时会变成 0，导致热力图死循环。
-export const DANMAKU_HEATMAP_SAMPLING_PX = 5;
-
 export function resolveDanmakuHeatmapOption(enabled: boolean) {
-  return enabled ? { sampling: DANMAKU_HEATMAP_SAMPLING_PX } : false;
+  return enabled;
 }
 
 function clampItemTime(time: number): number {
@@ -98,6 +96,11 @@ export async function createDanmakuPlugin({
         { name: '3/4', value: [10, '25%'] },
         { name: toDisplayText('满屏'), value: [10, 10] },
       ],
+    },
+    // 滑块范围与本地偏好的存储范围一致，否则越界的选择刷新后会被改写
+    FONT_SIZE: {
+      min: DANMAKU_FONT_SIZE_RANGE.min,
+      max: DANMAKU_FONT_SIZE_RANGE.max,
     },
     SPEED: {
       steps: [

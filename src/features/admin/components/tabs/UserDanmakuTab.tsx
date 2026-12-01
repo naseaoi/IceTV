@@ -8,7 +8,12 @@ import ConfirmModal from '@/components/modals/ConfirmModal';
 import Spinner from '@/components/Spinner';
 import { AdminUserDanmakuRowsSkeleton } from '@/features/admin/components/AdminContentSkeleton';
 import AdminListToolbar from '@/features/admin/components/AdminListToolbar';
+import {
+  adminFloatingBarDangerButton,
+  AdminFloatingDock,
+} from '@/features/admin/components/AdminSaveBar';
 import AdminSearchField from '@/features/admin/components/AdminSearchField';
+import AdminSelectionBar from '@/features/admin/components/AdminSelectionBar';
 import { ADMIN_PANEL_CLASS } from '@/features/admin/components/AdminSettings';
 import { adminDelete, adminGet } from '@/features/admin/lib/api';
 import {
@@ -179,23 +184,8 @@ export default function UserDanmakuTab() {
             className={checkboxStyles}
           />
           <span className='tabular-nums'>
-            {selected.size > 0
-              ? `已选 ${selected.size} 条`
-              : nextCursor
-                ? `已显示 ${items.length} 条`
-                : `共 ${items.length} 条`}
+            {nextCursor ? `已显示 ${items.length} 条` : `共 ${items.length} 条`}
           </span>
-          {selected.size > 0 && (
-            <button
-              type='button'
-              disabled={deleting}
-              onClick={() => setPendingDelete([...selected])}
-              className={`${buttonStyles.roundedDanger} ml-auto inline-flex items-center gap-1`}
-            >
-              <Trash2 aria-hidden='true' className='h-3.5 w-3.5' />
-              删除所选
-            </button>
-          )}
         </div>
         {items.length > 0 && (
           <ul
@@ -276,6 +266,26 @@ export default function UserDanmakuTab() {
           </div>
         )}
       </div>
+
+      {selected.size > 0 && (
+        <AdminFloatingDock>
+          <AdminSelectionBar
+            message={`已选 ${selected.size} 条弹幕`}
+            onClear={() => setSelected(new Set())}
+            clearDisabled={deleting}
+          >
+            <button
+              type='button'
+              disabled={deleting}
+              onClick={() => setPendingDelete([...selected])}
+              className={adminFloatingBarDangerButton}
+            >
+              <Trash2 aria-hidden='true' className='h-3.5 w-3.5' />
+              删除所选
+            </button>
+          </AdminSelectionBar>
+        </AdminFloatingDock>
+      )}
 
       <ConfirmModal
         isOpen={pendingDelete !== null}

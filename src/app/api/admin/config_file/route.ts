@@ -4,6 +4,7 @@ import { isGuardFailure, requireOwner } from '@/lib/api-auth';
 import { configConflictResponse } from '@/lib/api-config-error';
 import { isCatalogFavoriteSource } from '@/lib/catalog-favorites';
 import {
+  ConfigFileValidationError,
   getConfig,
   invalidateConfigCache,
   refineConfig,
@@ -79,12 +80,15 @@ export async function POST(request: NextRequest) {
           : {}),
       },
     };
-    refineConfig(adminConfig, configFile);
+    refineConfig(adminConfig, configFile, { mode: 'file-first' });
     await saveConfig(adminConfig, {
       subscription: { expected: subscription, next },
     });
     return NextResponse.json({ success: true, message: '配置文件更新成功' });
   } catch (error) {
+    if (error instanceof ConfigFileValidationError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
     const conflict = configConflictResponse(error);
     if (conflict) return conflict;
     console.error('更新配置文件失败:', error);

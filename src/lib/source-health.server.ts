@@ -153,6 +153,7 @@ export async function recordSourcePlayOutcome(
   source: string,
   success: boolean,
   eventAt: number,
+  probe?: boolean,
 ): Promise<void> {
   const reporter = getSourceHealthReporter(username);
   await db.recordSourcePlayReport({
@@ -160,6 +161,7 @@ export async function recordSourcePlayOutcome(
     bucketDate: new Date(eventAt).toISOString().slice(0, 10),
     reporter,
     success,
+    ...(probe === undefined ? {} : { probe }),
   });
 }
 
@@ -283,7 +285,9 @@ export async function getCachedSourceHealthReport(): Promise<
       .then((report) => {
         reportCache = {
           report,
-          expiresAt: Date.now() + SOURCE_HEALTH_TIERS_CACHE_TTL_MS,
+          expiresAt:
+            Date.now() +
+            (report === null ? 30_000 : SOURCE_HEALTH_TIERS_CACHE_TTL_MS),
         };
         return report;
       })

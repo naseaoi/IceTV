@@ -140,6 +140,8 @@
 
 ## 源站线路统计
 
+- `source_health_play` 按「源 × UTC 日 × HMAC 上报者」存四个增量计数：`success_count` / `failure_count` 保存真实播放，`probe_success_count` / `probe_failure_count` 保存测速。SQLite 与 MySQL 新装包含两列，已有库幂等补齐非空、默认 0 的测速列，原计数保持不变；旧样本未携带类型，沿用真实播放列，不推测拆分。日成功 / 失败与最近成功日共用 `source-quality-policy.ts` 的 SQL 谓词，优先级见[源站健康](sources-search.md#源站健康)。
+
 - `source_health_search`、`source_health_play`、`source_health_smooth`、`source_route_stats`、`source_proxy_failures` 的全部文本主键列（源、日期、上报者、线路、媒体类型、原因）在 MySQL 使用 `utf8mb4_bin`，与 SQLite 一样区分大小写；初始化按 `information_schema` 自检，仅修改排序规则不符的列，保留已有计数。旧库已合并的大小写变体计数保持原值，无法自动拆分。
 
 - `source_health_smooth` 按「源 × UTC 日 × HMAC 上报者 × 线路 × 媒体类型」保存观看、卡顿、未知等待的增量；主键冲突时累加，属于增量协议，客户端重发会重复计数。评分读取跨线路与媒体类型的上报者日合计，诊断读取各分层的合计与去重上报者日数；同一分层每个主键恰好对应一个上报者日。与 `source_health_search`、`source_health_play` 共用 `SOURCE_HEALTH_RETENTION_DAYS`（30 天），由 `purgeSourceHealthBefore()` 同事务按 UTC 日期清理；HMAC 身份沿用播放可用率口径，不参与删号清理。

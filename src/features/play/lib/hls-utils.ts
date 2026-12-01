@@ -1,3 +1,4 @@
+import { filterM3U8AdsForSource } from '@/features/play/lib/ad-segment-detector';
 import {
   type FragmentMemoryEntry,
   createFragmentEntryFromResponse,
@@ -11,10 +12,20 @@ import {
   readSourceProbeBody,
   SourceProbeDeferredError,
   SourceProbeNetworkError,
+  SourceProbeRelayCooldownError,
 } from '@/features/play/lib/sourceProbeRequestPolicy';
+import {
+  computeProbeLoadSpeed,
+  isInvalidMediaContentType,
+  mapDimensionsToQuality,
+} from '@/features/play/lib/vodProbeMetrics';
 import { buildVodProxyUrl } from '@/features/play/lib/vodProxyUrl';
+import { resolveVodQualityPolicy } from '@/features/play/lib/vodQualityPolicy';
 import { createTimedAbortController } from '@/lib/downstream-sources/shared';
-import { formatBytesPerSecond } from '@/lib/player-utils';
+import {
+  readBlockAdEnabled,
+  readSourcePreferredQualityPreference,
+} from '@/lib/local-preferences';
 import {
   type SourcePlaybackRoute,
   clearSourceProxyOverride,
@@ -36,6 +47,7 @@ export type ProbeSegmentSample = {
 type MasterVariant = {
   url: string;
   width: number;
+  height: number;
   bandwidth: number;
 };
 
@@ -51,6 +63,7 @@ type VideoDimensions = {
 
 type SegmentProbeResult = {
   loadSpeed: string;
+  firstByteAt: number;
   dimensions: VideoDimensions | null;
   sample: FragmentMemoryEntry | null;
 };
@@ -72,20 +85,21 @@ async function loadProbePlaylist(
 ) {
   throwIfPlaybackCancelled(signal);
   const abortState = createTimedAbortController(signal, timeoutMs);
-  const startedAt = performance.now();
   try {
     const response = await fetchSourceProbe(url, {
       cache: 'no-store',
       signal: abortState.signal,
     });
-    const pingTime = Math.round(performance.now() - startedAt);
     if (!response.ok) {
       await response.body?.cancel();
       throw new SourceProbeNetworkError('Failed to load playlist');
     }
+    const content = await readSourceProbeBody(() => response.text());
+    if (!content.includes('#EXTM3U')) {
+      throw new SourceProbeNetworkError('Invalid m3u8 playlist');
+    }
     return {
-      content: await readSourceProbeBody(() => response.text()),
-      pingTime,
+      content,
       url: response.url || new URL(url, window.location.href).href,
     };
   } catch (error) {
@@ -112,27 +126,6 @@ export async function checkM3u8PlaylistAvailable(
   }
 }
 
-function mapWidthToQuality(width: number): string {
-  if (width >= 3840) return '4K';
-  if (width >= 2560) return '2K';
-  if (width >= 1920) return '1080p';
-  if (width >= 1280) return '720p';
-  if (width >= 854) return '480p';
-  if (width > 0) return 'SD';
-  return '未知';
-}
-
-function mapDimensionsToQuality(dimensions: VideoDimensions): string {
-  const height = dimensions.height;
-  if (height >= 2160) return '4K';
-  if (height >= 1440) return '2K';
-  if (height >= 1080) return '1080p';
-  if (height >= 720) return '720p';
-  if (height >= 480) return '480p';
-  if (height > 0) return 'SD';
-  return '未知';
-}
-
 function getNonCommentLines(content: string): string[] {
   return content
     .split('\n')
@@ -156,6 +149,9 @@ function parseMasterVariants(
 
     const resolutionMatch = line.match(/RESOLUTION=(\d+)x(\d+)/i);
     const width = resolutionMatch ? Number.parseInt(resolutionMatch[1], 10) : 0;
+    const height = resolutionMatch
+      ? Number.parseInt(resolutionMatch[2], 10)
+      : 0;
     const bandwidthMatch = line.match(/[,:]BANDWIDTH=(\d+)/i);
     const bandwidth = bandwidthMatch
       ? Number.parseInt(bandwidthMatch[1], 10)
@@ -163,6 +159,7 @@ function parseMasterVariants(
     variants.push({
       url: new URL(nextLine, baseUrl).href,
       width,
+      height,
       bandwidth,
     });
   }
@@ -170,10 +167,62 @@ function parseMasterVariants(
   return variants;
 }
 
-function pickProbeVariant(variants: MasterVariant[]) {
-  if (!variants.length) return null;
+function compareVariantQualityDesc(a: MasterVariant, b: MasterVariant): number {
+  const areaDiff = b.width * b.height - a.width * a.height;
+  if (areaDiff !== 0) return areaDiff;
+  const edgeDiff = Math.max(b.width, b.height) - Math.max(a.width, a.height);
+  if (edgeDiff !== 0) return edgeDiff;
+  return b.bandwidth - a.bandwidth;
+}
 
-  const bestVariant = [...variants].sort((a, b) => b.width - a.width)[0];
+function resolveProbeTargetHeight(sourceKey: string): number | null {
+  const policy = resolveVodQualityPolicy(sourceKey);
+  const preference = sourceKey
+    ? readSourcePreferredQualityPreference(sourceKey)
+    : { mode: 'default' as const };
+  if (preference.mode === 'manual') {
+    return preference.height;
+  }
+  if (preference.mode === 'default') {
+    return (
+      policy.defaultHeight ??
+      policy.autoStartHeight ??
+      policy.autoMaxHeight ??
+      null
+    );
+  }
+  return policy.autoStartHeight ?? policy.autoMaxHeight ?? null;
+}
+
+function selectTargetVariant(
+  variants: MasterVariant[],
+  targetHeight: number | null,
+): MasterVariant {
+  if (targetHeight !== null && targetHeight > 0) {
+    const sizedVariants = variants.filter((v) => v.height > 0);
+    if (sizedVariants.length > 0) {
+      const withinTarget = sizedVariants.filter(
+        (v) => v.height <= targetHeight,
+      );
+      if (withinTarget.length > 0) {
+        return [...withinTarget].sort(
+          (a, b) =>
+            b.height - a.height ||
+            b.width - a.width ||
+            b.bandwidth - a.bandwidth,
+        )[0];
+      }
+      return [...sizedVariants].sort(
+        (a, b) =>
+          a.height - b.height || a.width - b.width || b.bandwidth - a.bandwidth,
+      )[0];
+    }
+  }
+  return [...variants].sort(compareVariantQualityDesc)[0];
+}
+
+function pickProbeVariant(variants: MasterVariant[], sourceKey: string) {
+  if (!variants.length) return null;
 
   // 判定 master 声明的 RESOLUTION 是否可信。
   // 源站常见的虚标情形：
@@ -181,12 +230,16 @@ function pickProbeVariant(variants: MasterVariant[]) {
   // 2) 统一虚标：所有 variant 的 RESOLUTION 完全相同，但 BANDWIDTH 差距 >2x，
   //    正常情况下带宽翻倍通常伴随分辨率提升，同分辨率带宽剧变多为占位元数据。
   // 命中任一情形时视为不可信，后续 quality 直接标"未知"，避免误导用户。
-  const hasMissingResolution = variants.some((v) => v.width <= 0);
+  const hasMissingResolution = variants.some(
+    (v) => v.width <= 0 || v.height <= 0,
+  );
   let suspiciousBandwidth = false;
   if (!hasMissingResolution && variants.length >= 2) {
-    const allSameWidth = variants.every((v) => v.width === variants[0].width);
+    const allSameResolution = variants.every(
+      (v) => v.width === variants[0].width && v.height === variants[0].height,
+    );
     const bandwidths = variants.map((v) => v.bandwidth).filter((bw) => bw > 0);
-    if (allSameWidth && bandwidths.length >= 2) {
+    if (allSameResolution && bandwidths.length >= 2) {
       const maxBw = Math.max(...bandwidths);
       const minBw = Math.min(...bandwidths);
       if (minBw > 0 && maxBw / minBw > 2) {
@@ -195,12 +248,12 @@ function pickProbeVariant(variants: MasterVariant[]) {
     }
   }
   const resolutionTrusted = !hasMissingResolution && !suspiciousBandwidth;
+  const targetHeight = resolveProbeTargetHeight(sourceKey);
+  const selectedVariant = selectTargetVariant(variants, targetHeight);
 
   return {
-    bestQualityWidth: bestVariant?.width || 0,
+    variant: selectedVariant,
     resolutionTrusted,
-    // 测速优先选择首个变体，尽量贴近实际起播路径。
-    probePlaylistUrl: variants[0].url,
   };
 }
 
@@ -249,6 +302,93 @@ function ensureCodecsPlayable(playlistContent: string): void {
 function getFirstSegmentUrl(content: string, baseUrl: string): string | null {
   const uri = getNonCommentLines(content)[0];
   return uri ? new URL(uri, baseUrl).href : null;
+}
+
+function getFirstAes128KeyUrl(content: string, baseUrl: string): string | null {
+  for (const rawLine of content.split('\n')) {
+    const line = rawLine.trim();
+    if (!/^#EXT-X-KEY:/i.test(line)) continue;
+    const methodMatch = line.match(/[:,]\s*METHOD=([^,\s]+)/i);
+    if (methodMatch?.[1]?.toUpperCase() !== 'AES-128') continue;
+    const uriMatch = line.match(/[:,]\s*URI="([^"]+)"/i);
+    const rawUri = uriMatch?.[1]?.trim();
+    if (!rawUri) continue;
+    try {
+      return new URL(rawUri, baseUrl).href;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+const KEY_PROBE_TIMEOUT_MS = 8_000;
+const KEY_PROBE_MAX_BYTES = 256;
+
+async function probeKeyReachability(
+  keyUrl: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  throwIfPlaybackCancelled(signal);
+  const abortState = createTimedAbortController(signal, KEY_PROBE_TIMEOUT_MS);
+  try {
+    const response = await fetchSourceProbe(keyUrl, {
+      cache: 'no-store',
+      signal: abortState.signal,
+    });
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      throw new SourceProbeNetworkError(
+        `Failed to load key: ${response.status}`,
+      );
+    }
+    if (isInvalidMediaContentType(response.headers?.get('content-type'))) {
+      await response.body?.cancel().catch(() => {});
+      throw new SourceProbeNetworkError('Invalid key content type');
+    }
+    const reader = response.body?.getReader();
+    let bytes = 0;
+    if (reader) {
+      let reachedLimit = false;
+      while (bytes < KEY_PROBE_MAX_BYTES) {
+        const { done, value } = await readSourceProbeBody(() => reader.read());
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        bytes += value.byteLength;
+        if (bytes >= KEY_PROBE_MAX_BYTES) {
+          reachedLimit = true;
+          break;
+        }
+      }
+      if (reachedLimit) {
+        try {
+          await reader.cancel();
+        } catch {
+          /* 忽略 */
+        }
+      }
+    } else if (typeof response.arrayBuffer === 'function') {
+      const buffer = await readSourceProbeBody(() => response.arrayBuffer());
+      bytes = buffer.byteLength;
+    } else if (typeof response.text === 'function') {
+      const text = await readSourceProbeBody(() => response.text());
+      bytes = text.length;
+    } else {
+      // 响应体未提供读取接口时至少确认了 2xx 可达
+      bytes = 1;
+    }
+    if (bytes === 0) {
+      throw new SourceProbeNetworkError('Empty key response');
+    }
+  } catch (error) {
+    throwIfPlaybackCancelled(signal);
+    if ((error as Error)?.name === 'AbortError' && abortState.signal.aborted) {
+      throw new SourceProbeNetworkError('Timeout loading key');
+    }
+    throw error;
+  } finally {
+    abortState.cleanup();
+  }
 }
 
 function concatChunks(chunks: Uint8Array[], totalBytes: number): Uint8Array {
@@ -522,8 +662,8 @@ export function takeProbeSegmentSample(
 }
 
 /**
- * 下载首个 segment 样本并基于"首字节到达 → 达标字节"的时间窗计算带宽。
- * 忽略 TCP/TLS 握手阶段，避免把连接建立开销摊到速度里。
+ * 下载首个 segment 样本并基于「首块之后字节 / (取消读取前结束 − 首块到达)」计算带宽。
+ * 忽略 TCP/TLS 握手与首块突发，避免把连接开销或缓存首包算进持续速率。
  * 读到的字节与首字节、传输耗时一并返回，供起播时复用。
  */
 async function measureSegmentBandwidth(
@@ -546,7 +686,12 @@ async function measureSegmentBandwidth(
     });
     const responseAt = performance.now();
     if (!response.ok && response.status !== 206) {
+      await response.body?.cancel().catch(() => {});
       throw new SourceProbeNetworkError('Failed to load first segment');
+    }
+    if (isInvalidMediaContentType(response.headers?.get('content-type'))) {
+      await response.body?.cancel().catch(() => {});
+      throw new SourceProbeNetworkError('Invalid segment content type');
     }
     const createSample = (
       data: Uint8Array,
@@ -562,28 +707,32 @@ async function measureSegmentBandwidth(
 
     const reader = response.body?.getReader();
     if (!reader) {
-      // 老浏览器无 ReadableStream，退回到一次性下载（精度会差但能跑）
+      // 无 ReadableStream 兜底：使用响应头到正文读完的实际耗时
       const buf = await readSourceProbeBody(() => response.arrayBuffer());
-      const sample = new Uint8Array(buf);
-      const sampleEntry = createSample(sample, true, performance.now());
-      if (buf.byteLength < BANDWIDTH_MIN_VALID_BYTES) {
-        return {
-          loadSpeed: '未知',
-          dimensions: detectSegmentDimensions(sample),
-          sample: sampleEntry,
-        };
+      const transferEndAt = performance.now();
+      if (buf.byteLength === 0) {
+        throw new SourceProbeNetworkError('Empty segment response');
       }
-      // 没有首字节时间，只能用响应总耗时粗算，偏保守
+      const sample = new Uint8Array(buf);
+      const sampleEntry = createSample(sample, true, transferEndAt);
+      const loadSpeed = computeProbeLoadSpeed({
+        bytes: buf.byteLength,
+        elapsedMs: transferEndAt - responseAt,
+        minBytes: BANDWIDTH_MIN_VALID_BYTES,
+      });
       return {
-        loadSpeed: formatBytesPerSecond(buf.byteLength / 0.5),
+        loadSpeed,
+        firstByteAt: responseAt,
         dimensions: detectSegmentDimensions(sample),
         sample: sampleEntry,
       };
     }
 
     let bytes = 0;
-    let firstByteAt = 0;
+    let firstChunkBytes = 0;
+    let firstChunkAt = 0;
     let streamEnded = false;
+    let reachedTarget = false;
     const chunks: Uint8Array[] = [];
     while (true) {
       const { done, value } = await readSourceProbeBody(() => reader.read());
@@ -591,39 +740,46 @@ async function measureSegmentBandwidth(
         streamEnded = true;
         break;
       }
-      if (!value) continue;
-      if (firstByteAt === 0) {
-        firstByteAt = performance.now();
+      if (!value || value.byteLength === 0) continue;
+      if (firstChunkAt === 0) {
+        firstChunkAt = performance.now();
+        firstChunkBytes = value.byteLength;
       }
       bytes += value.byteLength;
       chunks.push(value);
       if (bytes >= BANDWIDTH_SAMPLE_TARGET_BYTES) {
-        // 主动中止：达到目标样本即可，避免长尾拖慢测速
-        try {
-          await reader.cancel();
-        } catch {
-          /* 忽略 */
-        }
+        reachedTarget = true;
         break;
       }
     }
 
+    // 在 reader.cancel() 之前记录结束时间，避免 cancel 异步耗时污染速度
     const transferEndAt = performance.now();
+    if (reachedTarget) {
+      try {
+        await reader.cancel();
+      } catch {
+        /* 忽略 */
+      }
+    }
+    if (bytes === 0) {
+      throw new SourceProbeNetworkError('Empty segment response');
+    }
+
     const sample = concatChunks(chunks, bytes);
     const sampleEntry = createSample(sample, streamEnded, transferEndAt);
     const dimensions = detectSegmentDimensions(sample);
-
-    if (bytes < BANDWIDTH_MIN_VALID_BYTES || firstByteAt === 0) {
-      return { loadSpeed: '未知', dimensions, sample: sampleEntry };
-    }
-
-    const elapsed = transferEndAt - firstByteAt;
-    if (elapsed <= 0) {
-      return { loadSpeed: '未知', dimensions, sample: sampleEntry };
-    }
+    const measuredBytes = bytes - firstChunkBytes;
+    const elapsedMs = firstChunkAt > 0 ? transferEndAt - firstChunkAt : 0;
+    const loadSpeed = computeProbeLoadSpeed({
+      bytes: measuredBytes,
+      elapsedMs,
+      minBytes: BANDWIDTH_MIN_VALID_BYTES,
+    });
 
     return {
-      loadSpeed: formatBytesPerSecond(bytes / (elapsed / 1000)),
+      loadSpeed,
+      firstByteAt: firstChunkAt || responseAt,
       dimensions,
       sample: sampleEntry,
     };
@@ -678,27 +834,29 @@ async function probeWithMode(
   });
 
   let partial: PartialProbeResult | undefined;
+  // 延迟口径：首个清单请求发起 → 首分片响应首字节（含主清单、子清单、重定向与密钥）
+  const probeStartedAt = performance.now();
 
   try {
-    const {
-      content: playlistContent,
-      pingTime,
-      url: playlistUrl,
-    } = await loadProbePlaylist(proxyUrl, undefined, signal);
+    const { content: playlistContent, url: playlistUrl } =
+      await loadProbePlaylist(proxyUrl, undefined, signal);
     ensureCodecsPlayable(playlistContent);
     const variants = parseMasterVariants(playlistContent, playlistUrl);
-    const pickedVariant = pickProbeVariant(variants);
-    const quality =
+    const pickedVariant = pickProbeVariant(variants, sourceKey);
+    const declaredQuality =
       pickedVariant && pickedVariant.resolutionTrusted
-        ? mapWidthToQuality(pickedVariant.bestQualityWidth)
+        ? mapDimensionsToQuality(
+            pickedVariant.variant.width,
+            pickedVariant.variant.height,
+          )
         : '未知';
 
     let mediaPlaylistContent = playlistContent;
     let mediaPlaylistUrl = playlistUrl;
 
-    if (pickedVariant?.probePlaylistUrl) {
+    if (pickedVariant?.variant.url) {
       const mediaPlaylist = await loadProbePlaylist(
-        pickedVariant.probePlaylistUrl,
+        pickedVariant.variant.url,
         undefined,
         signal,
       );
@@ -706,8 +864,25 @@ async function probeWithMode(
       mediaPlaylistUrl = mediaPlaylist.url;
     }
 
+    const effectiveMediaPlaylist = readBlockAdEnabled()
+      ? filterM3U8AdsForSource(
+          mediaPlaylistContent,
+          mediaPlaylistUrl,
+          sourceKey,
+        )
+      : mediaPlaylistContent;
+
+    const aes128KeyUrl = getFirstAes128KeyUrl(
+      effectiveMediaPlaylist,
+      mediaPlaylistUrl,
+    );
+    if (aes128KeyUrl) {
+      await probeKeyReachability(aes128KeyUrl, signal);
+      throwIfPlaybackCancelled(signal);
+    }
+
     const firstSegmentUrl = getFirstSegmentUrl(
-      mediaPlaylistContent,
+      effectiveMediaPlaylist,
       mediaPlaylistUrl,
     );
     if (!firstSegmentUrl) {
@@ -715,18 +890,20 @@ async function probeWithMode(
     }
 
     // 下载首个分片样本做带宽估算。
-    // 策略要点：
-    //   1) 样本尽量大：请求 1MB 区间（Range: bytes=0-1048575）。样本过小（<64KB）时
-    //      TCP 慢启动 + TLS/代理首包延迟占据耗时主导，算出的 KB/s 会严重偏低。
-    //   2) 排除握手开销：从「首字节到达」开始计时，而非 fetch 发起时刻。
-    //   3) 滑动达标：累计到 ≥ 512KB 或流结束即停止，避免长尾请求拖长总时长。
     const segmentProbe = await measureSegmentBandwidth(firstSegmentUrl, signal);
     throwIfPlaybackCancelled(signal);
     const loadSpeed = segmentProbe.loadSpeed;
+    const pingTime = Math.max(
+      0,
+      Math.round(segmentProbe.firstByteAt - probeStartedAt),
+    );
 
     const detectedQuality = segmentProbe.dimensions
-      ? mapDimensionsToQuality(segmentProbe.dimensions)
-      : quality;
+      ? mapDimensionsToQuality(
+          segmentProbe.dimensions.width,
+          segmentProbe.dimensions.height,
+        )
+      : declaredQuality;
     partial = { quality: detectedQuality, pingTime };
 
     const result: VideoProbeResult = {
@@ -768,7 +945,7 @@ export async function getVideoResolutionFromM3u8(
   if (!route.directManifest && isSourceServerUnavailable(sourceKey, m3u8Url)) {
     if (!route.allowAutoFallback) {
       // 固定中转清单的配置交由管理员更改；跳过请求也不重复上报线路样本。
-      throw new SourceProbeNetworkError('Server relay is cooling down');
+      throw new SourceProbeRelayCooldownError();
     }
     route = {
       useServerProxy: false,
@@ -799,7 +976,7 @@ export async function getVideoResolutionFromM3u8(
     const firstError = normalizeProbeError(error);
 
     const networkFailure = isSourceProbeNetworkError(error);
-    if (networkFailure)
+    if (networkFailure && !(error instanceof SourceProbeRelayCooldownError))
       reportSourceRouteStat(
         sourceKey,
         route.useServerProxy ? 'server' : 'browser',
@@ -839,7 +1016,10 @@ export async function getVideoResolutionFromM3u8(
           throw fallbackError;
         if (fallbackError instanceof SourceProbeDeferredError)
           throw fallbackError;
-        if (isSourceProbeNetworkError(fallbackError))
+        if (
+          isSourceProbeNetworkError(fallbackError) &&
+          !(fallbackError instanceof SourceProbeRelayCooldownError)
+        )
           reportSourceRouteStat(
             sourceKey,
             route.useServerProxy ? 'browser' : 'server',

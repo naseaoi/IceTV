@@ -1,6 +1,7 @@
 import type { VideoQualityInfo } from '@/features/play/hooks/usePlayPageState';
 import { resolveEpisodeTargetIndex } from '@/features/play/lib/episodeMapping';
 import {
+  type VideoInfo,
   getFreshProbeInfo,
   seedProbeResults,
 } from '@/features/play/lib/sourceProbeStore';
@@ -21,6 +22,8 @@ import type { SearchResult } from '@/lib/types';
 
 // 同一次播放意图内最多自动换源的次数，防止所有源都坏时无限轮换
 export const AUTO_SOURCE_SWITCH_MAX_ATTEMPTS = 3;
+
+export const SPEED_TIER_BASE_KBPS = 256;
 
 export function buildAutoSwitchSourceKey(source: string, id: string): string {
   return `${source}-${id}`;
@@ -44,6 +47,112 @@ export function parseLoadSpeedKBps(loadSpeed?: string): number {
     default:
       return value;
   }
+}
+
+export function getSpeedTier(speedKBps: number): number {
+  if (!Number.isFinite(speedKBps) || speedKBps < SPEED_TIER_BASE_KBPS) {
+    return -1;
+  }
+  return Math.floor(Math.log2(speedKBps / SPEED_TIER_BASE_KBPS));
+}
+
+export function getQualityRank(quality?: string): number {
+  if (!quality || quality === '未知' || quality === '错误') {
+    return 0;
+  }
+
+  const normalized = quality.toUpperCase();
+  if (normalized.includes('4K') || normalized.includes('2160')) {
+    return 5;
+  }
+  if (normalized.includes('2K') || normalized.includes('1440')) {
+    return 4;
+  }
+  if (normalized.includes('1080')) {
+    return 3;
+  }
+  if (normalized.includes('720')) {
+    return 2;
+  }
+  if (normalized.includes('480')) {
+    return 1;
+  }
+  return 0;
+}
+
+export interface MeasuredSourceCandidate {
+  candidate: { source: string; id: string };
+  index: number;
+  speedKBps: number;
+  speedTier: number;
+  qualityRank: number;
+  pingTime: number;
+}
+
+export interface SourceComparisonContext {
+  selectionContext: SourceSelectionContext;
+  playbackStats: ReadonlyMap<string, SourcePlaybackStat>;
+  workFailures: ReadonlySet<string>;
+  now: number;
+}
+
+export function buildMeasuredSourceCandidate(
+  candidate: { source: string; id: string },
+  index: number,
+  videoInfo?: VideoInfo,
+): MeasuredSourceCandidate {
+  const usable =
+    videoInfo &&
+    !videoInfo.hasError &&
+    !videoInfo.missingEpisode &&
+    videoInfo.loadSpeed !== '测量中...'
+      ? videoInfo
+      : undefined;
+  const speedKBps = usable ? parseLoadSpeedKBps(usable.loadSpeed) : 0;
+  return {
+    candidate,
+    index,
+    speedKBps,
+    speedTier: getSpeedTier(speedKBps),
+    qualityRank: usable ? getQualityRank(usable.quality) : 0,
+    pingTime:
+      usable && Number.isFinite(usable.pingTime) && usable.pingTime >= 0
+        ? usable.pingTime
+        : Number.MAX_SAFE_INTEGER,
+  };
+}
+
+/**
+ * 面板排序与自动换源共用的候选比较规则：
+ * 作品近期失败排后 → 线路与可靠性/健康偏好 → 本地播放偏好 →
+ * 速度 2 倍对数分档 → 画质档 → 延迟升序 → 原始速度 → 原顺序。
+ */
+export function compareMeasuredSourceCandidates(
+  a: MeasuredSourceCandidate,
+  b: MeasuredSourceCandidate,
+  context: SourceComparisonContext,
+): number {
+  const { selectionContext, playbackStats, workFailures, now } = context;
+  return (
+    compareSourceRoutePreference(
+      a.candidate,
+      b.candidate,
+      selectionContext,
+      playbackStats,
+      now,
+      workFailures,
+    ) ||
+    compareSourcePlaybackPreference(
+      playbackStats.get(a.candidate.source),
+      playbackStats.get(b.candidate.source),
+      now,
+    ) ||
+    b.speedTier - a.speedTier ||
+    b.qualityRank - a.qualityRank ||
+    a.pingTime - b.pingTime ||
+    b.speedKBps - a.speedKBps ||
+    a.index - b.index
+  );
 }
 
 export function selectAutoSwitchCandidates({
@@ -74,7 +183,7 @@ export function selectAutoSwitchCandidates({
   });
 }
 
-// 近期作品级失败先排后，其次是有效测速失败；其余沿用可靠性、健康、线路、历史偏好和速度。
+// 近期作品级失败先排后，其次是有效测速失败；其余沿用共用的已测候选比较规则。
 export function rankAutoSwitchCandidates(
   candidates: readonly SearchResult[],
   videoInfoByKey: ReadonlyMap<string, VideoQualityInfo>,
@@ -85,6 +194,12 @@ export function rankAutoSwitchCandidates(
   // 面板尚未挂载时也接入预计算结果；之后只消费 store，过期条目不回退到旧参数。
   seedProbeResults(videoInfoByKey, now);
   const workFailures = readSourceWorkFailures(now);
+  const comparisonContext: SourceComparisonContext = {
+    selectionContext,
+    playbackStats,
+    workFailures,
+    now,
+  };
   return candidates
     .map((candidate, index) => {
       const info = getFreshProbeInfo(
@@ -94,30 +209,26 @@ export function rankAutoSwitchCandidates(
       const failed = info?.hasError === true;
       return {
         candidate,
-        index,
         workFailed: workFailures.has(
           sourceWorkFailureKey(candidate.source, candidate.id),
         ),
-        playbackStat: playbackStats.get(candidate.source),
         failed,
-        speedKBps: info && !failed ? parseLoadSpeedKBps(info.loadSpeed) : 0,
+        measured: buildMeasuredSourceCandidate(
+          candidate,
+          index,
+          failed ? undefined : info,
+        ),
       };
     })
     .sort(
       (a, b) =>
         Number(a.workFailed) - Number(b.workFailed) ||
         Number(a.failed) - Number(b.failed) ||
-        compareSourceRoutePreference(
-          a.candidate,
-          b.candidate,
-          selectionContext,
-          playbackStats,
-          now,
-          workFailures,
-        ) ||
-        compareSourcePlaybackPreference(a.playbackStat, b.playbackStat, now) ||
-        b.speedKBps - a.speedKBps ||
-        a.index - b.index,
+        compareMeasuredSourceCandidates(
+          a.measured,
+          b.measured,
+          comparisonContext,
+        ),
     )
     .map(({ candidate }) => candidate);
 }

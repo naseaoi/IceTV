@@ -1,3 +1,4 @@
+import { DEFAULT_SOURCE_PROXY_MODE } from '@/lib/source-proxy-mode';
 import type { AdminConfig } from '@/types/admin';
 
 import {
@@ -159,12 +160,16 @@ describe('buildConfigFileFromAdminConfig', () => {
       giri: {
         name: 'giri资源',
         api: 'https://ani.girigirilove.com',
+        disabled: false,
+        proxy_mode: DEFAULT_SOURCE_PROXY_MODE,
+        admin_only: false,
       },
     });
     expect(result.lives).toEqual({
       github: {
         name: 'github',
         url: 'https://example.com/github.m3u',
+        disabled: false,
       },
     });
     expect(result.custom_category).toEqual([
@@ -172,7 +177,27 @@ describe('buildConfigFileFromAdminConfig', () => {
         name: '新分类',
         type: 'tv',
         query: '新关键词',
+        disabled: true,
       },
     ]);
+
+    config.SourceConfig[0] = {
+      ...config.SourceConfig[0],
+      disabled: true,
+      proxyMode: 'relay',
+      adminOnly: true,
+      nsfw: false,
+    };
+    config.LiveConfig![0].disabled = true;
+    delete config.CustomCategories[0].disabled;
+    const withStates = JSON.parse(buildConfigFileFromAdminConfig(config, '{}'));
+    expect(withStates.api_site.giri).toMatchObject({
+      disabled: true,
+      proxy_mode: 'relay',
+      admin_only: true,
+      nsfw: false,
+    });
+    expect(withStates.lives.github.disabled).toBe(true);
+    expect(withStates.custom_category[0].disabled).toBe(false);
   });
 });

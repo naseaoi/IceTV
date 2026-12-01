@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { isGuardFailure, requireActiveUser } from '@/lib/api-auth';
 import { getAvailableApiSites, getConfigForRead } from '@/lib/config';
-import { getSourceHealthTiers } from '@/lib/source-health.server';
+import { getCachedSourceHealthReport } from '@/lib/source-health.server';
 
 export const runtime = 'nodejs';
 
@@ -12,10 +12,16 @@ export async function GET(request: NextRequest) {
 
   try {
     const config = await getConfigForRead();
-    const [sites, tiers] = await Promise.all([
+    const [sites, report] = await Promise.all([
       getAvailableApiSites(guard.username, config, guard.userAccess),
-      getSourceHealthTiers(),
+      getCachedSourceHealthReport(),
     ]);
+    if (report === null)
+      return NextResponse.json(
+        { error: '播放源等级暂不可用' },
+        { status: 503, headers: { 'Cache-Control': 'private, no-store' } },
+      );
+    const tiers = new Map(report.map(({ source, tier }) => [source, tier]));
     return NextResponse.json(
       Object.fromEntries(
         sites.flatMap(({ key }) => {

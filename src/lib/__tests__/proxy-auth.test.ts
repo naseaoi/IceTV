@@ -76,6 +76,52 @@ describe('proxy auth signatures', () => {
     },
   );
 
+  it.each(['m3u8', 'segment'] as const)(
+    'reuses authenticated %s users while preserving source policy and sticky identity',
+    async (purpose) => {
+      const auth = {
+        username: 'viewer',
+        role: 'user' as const,
+        isOwner: false,
+      };
+      const target = 'https://example.com/media';
+      const request = {
+        url: `http://localhost/api/proxy/${purpose}?url=${target}&icetv-source=adult`,
+      } as NextRequest;
+      for (const allowed of [false, true]) {
+        mockGetConfigForRead.mockResolvedValue({
+          SourceConfig: [{ key: 'adult', nsfw: true }],
+          SiteConfig: { DisableYellowFilter: allowed },
+        });
+        mockRequireActiveUser.mockResolvedValue(auth);
+        const ordinary = await resolveProxyAuthorization(
+          request,
+          purpose,
+          target,
+        );
+        mockRequireActiveUser.mockClear();
+        const reused = await resolveProxyAuthorization(
+          request,
+          purpose,
+          target,
+          auth,
+        );
+        expect(reused.authorized).toBe(ordinary.authorized);
+        if (ordinary.authorized) expect(reused).toEqual(ordinary);
+        else if (!reused.authorized) expect(reused.response.status).toBe(403);
+        expect(mockRequireActiveUser).not.toHaveBeenCalled();
+      }
+      const params = new URLSearchParams({ url: target });
+      await appendProxySignature(params, purpose, target, 'a'.repeat(64));
+      const signed = {
+        url: `http://localhost/api/proxy/${purpose}?${params}`,
+      } as NextRequest;
+      expect(
+        await resolveProxyAuthorization(signed, purpose, target, auth),
+      ).toEqual(await resolveProxyAuthorization(signed, purpose, target));
+    },
+  );
+
   it('accepts a valid signature for the same purpose and target', async () => {
     const targetUrl = 'https://example.com/live/segment.ts';
     const params = new URLSearchParams({ url: targetUrl });

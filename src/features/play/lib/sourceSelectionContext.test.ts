@@ -91,3 +91,38 @@ it('does not wait for personal statistics and enriches the existing peek cache w
   expect(peekSourceSelectionContext().watchSeconds).toEqual({ relay: 600 });
   expect(global.fetch).toHaveBeenCalledTimes(2);
 });
+
+it.each(['network', '503', 'invalid'])(
+  'retries failed health loads without caching: %s',
+  async (failure) => {
+    global.fetch = jest.fn().mockImplementation((url: string) => {
+      if (url.includes('playback-stats'))
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ sources: [] }),
+        });
+      if (failure === 'network') return Promise.reject(new Error('offline'));
+      return Promise.resolve({ ok: failure !== '503', json: async () => null });
+    });
+    await getSourceSelectionContext();
+    await getSourceSelectionContext();
+    expect(
+      (global.fetch as jest.Mock).mock.calls.filter(
+        ([url]) => url === '/api/source-selection',
+      ),
+    ).toHaveLength(2);
+    (global.fetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      json: async () => ({ relay: 'good' }),
+    });
+    expect((await getSourceSelectionContext()).healthTiers).toEqual({
+      relay: 'good',
+    });
+    await getSourceSelectionContext();
+    expect(
+      (global.fetch as jest.Mock).mock.calls.filter(
+        ([url]) => url === '/api/source-selection',
+      ),
+    ).toHaveLength(3);
+  },
+);

@@ -74,7 +74,7 @@ export const COMMON_RUNTIME_PARAM_GROUPS: RuntimeParamGroup[] = [
         key: 'DanmakuEpisodeLimit',
         label: '单集弹幕条数上限',
         unit: '条',
-        hint: '超出后按时间均匀抽稀，条数越多播放越吃性能。',
+        hint: '超出后按时间均匀抽稀；条数越多，服务端缓存占用与单集加载流量越大。',
       },
       {
         key: 'DanmakuRequestTimeoutSeconds',

@@ -1,16 +1,19 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 
 // 浮层进出场：mounted 控制挂载，visible 驱动过渡类名；关闭时先撤 visible，过渡结束再卸载
 export function usePresence(open: boolean, exitMs: number) {
   const [mounted, setMounted] = useState(false);
   const [visible, setVisible] = useState(false);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (open) {
-      setMounted(true);
-      // 双重 rAF：等隐藏态完成首帧绘制后再触发入场过渡
+      if (!mounted) {
+        setMounted(true);
+        return;
+      }
+      // 隐藏态 DOM 已提交，再经双重 rAF 触发入场过渡
       let secondFrame = 0;
       const firstFrame = requestAnimationFrame(() => {
         secondFrame = requestAnimationFrame(() => {
@@ -23,6 +26,7 @@ export function usePresence(open: boolean, exitMs: number) {
       };
     }
 
+    if (!mounted) return;
     setVisible(false);
     const timeout = window.setTimeout(() => {
       setMounted(false);
@@ -31,7 +35,7 @@ export function usePresence(open: boolean, exitMs: number) {
     return () => {
       window.clearTimeout(timeout);
     };
-  }, [open, exitMs]);
+  }, [open, mounted, exitMs]);
 
-  return { mounted, visible };
+  return { mounted, visible: open && visible };
 }

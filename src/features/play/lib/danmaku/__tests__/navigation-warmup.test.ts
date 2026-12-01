@@ -21,6 +21,7 @@ jest.mock('@/features/play/lib/danmaku/client', () => ({
 }));
 
 jest.mock('@/features/play/lib/danmaku/episode-storage', () => ({
+  getDanmakuMappingRevision: jest.fn(() => 0),
   getPersistedEpisodeId: jest.fn(),
 }));
 
@@ -134,7 +135,7 @@ describe('danmaku navigation warmup', () => {
     expect(hasDanmakuNavigationWarmup('标题-disabled')).toBe(false);
   });
 
-  it('搜索页只预热标题候选，不提前拉取评论', async () => {
+  it('卡片意图只预热标题候选，不提前拉取评论', async () => {
     await warmupDanmakuSearchForNavigation('新搜索标题');
 
     expect(mockSearchCandidates).toHaveBeenCalledWith('新搜索标题');
@@ -142,7 +143,7 @@ describe('danmaku navigation warmup', () => {
     expect(hasDanmakuNavigationWarmup('新搜索标题')).toBe(true);
   });
 
-  it('账号关闭时搜索页也不预热标题候选', async () => {
+  it('账号关闭时卡片意图也不预热标题候选', async () => {
     updateDanmakuWarmupPreference(false);
 
     await warmupDanmakuSearchForNavigation('关闭时搜索');

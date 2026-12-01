@@ -61,6 +61,7 @@ import {
   resolveResumeTimeTarget,
   shouldForcePlaybackStartFromHead,
 } from '@/features/play/lib/resumePlayback';
+import { getFreshProbeInfo } from '@/features/play/lib/sourceProbeStore';
 import {
   createVodM3u8Loader,
   getVodRuntimeSourceUrl,
@@ -75,6 +76,7 @@ import {
   createVodPlaybackIntent,
   getVodSourceAttempt,
 } from '@/features/play/lib/vodPlaybackIntent';
+import { mapDimensionsToQuality } from '@/features/play/lib/vodProbeMetrics';
 import {
   buildVodProxyUrl,
   buildVodSegmentProxyUrl,
@@ -1571,6 +1573,43 @@ export async function initializeArtPlayer(
     let nativeMetadataLoaded = false;
     player.on('video:loadedmetadata', () => {
       nativeMetadataLoaded = true;
+      if (mediaKind !== 'native' || isStalePlayerSession()) return;
+      const activeVideo = player.video as HTMLVideoElement | undefined;
+      if (
+        !activeVideo ||
+        (activeVideo.videoWidth <= 0 && activeVideo.videoHeight <= 0)
+      ) {
+        return;
+      }
+      const quality = mapDimensionsToQuality(
+        activeVideo.videoWidth,
+        activeVideo.videoHeight,
+      );
+      if (quality === '未知') return;
+      const key =
+        playbackInfoContext.source && playbackInfoContext.id
+          ? `${playbackInfoContext.source}-${playbackInfoContext.id}`
+          : '';
+      const existing = key ? getFreshProbeInfo(key) : undefined;
+      const existingValid =
+        existing && !existing.hasError ? existing : undefined;
+      const loadSpeed =
+        existingValid?.loadSpeed && existingValid.loadSpeed !== '测量中...'
+          ? existingValid.loadSpeed
+          : '未知';
+      // 原生 <video> 无法精确读取首字节延迟，沿用已有有效测速延迟，无则记 0
+      const pingTime =
+        existingValid && existingValid.pingTime > 0
+          ? existingValid.pingTime
+          : 0;
+      onCurrentSourceVideoInfo?.(
+        {
+          quality,
+          loadSpeed,
+          pingTime,
+        },
+        playbackInfoContext,
+      );
     });
     const failNativePlayback = (reason: string) => {
       if (onPlaybackRecoveryExhausted?.(reason)) return;

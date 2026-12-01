@@ -515,12 +515,19 @@ it('视频源全选和取消全选只影响可见行，并保留隐藏行的选�
   fireEvent.change(search, { target: { value: 'Beta' } });
   fireEvent.click(selectAll);
   expect(selectAll).toBeChecked();
-  expect(screen.getByText('已选 2 个')).toBeVisible();
+  expect(screen.getByText('已选 2 个视频源')).toBeVisible();
   fireEvent.click(selectAll);
   fireEvent.change(search, { target: { value: '' } });
   expect(screen.getAllByRole('checkbox')[1]).toBeChecked();
   expect(screen.getAllByRole('checkbox')[2]).not.toBeChecked();
-  expect(screen.getByText('已选 1 个')).toBeVisible();
+  expect(screen.getByText('已选 1 个视频源')).toBeVisible();
+
+  const batchBar = screen.getByRole('region', { name: '批量操作' });
+  fireEvent.click(within(batchBar).getByRole('button', { name: '取消选择' }));
+  expect(screen.getAllByRole('checkbox')[1]).not.toBeChecked();
+  expect(
+    screen.queryByRole('region', { name: '批量操作' }),
+  ).not.toBeInTheDocument();
 });
 
 it('直播源刷新完成后通过轻提示反馈', async () => {

@@ -49,13 +49,7 @@ export function compareSourceRoutePreference(
     Number(isSourceLocallyStuttering(playbackStats.get(b.source), now));
   if (smoothnessDifference) return smoothnessDifference;
 
-  if (aTier === 1) {
-    // 没有本地证据且远端上下文不完整时，保留调用方原有顺序。
-    if (
-      Object.keys(context.proxyModes).length === 0 ||
-      Object.keys(context.healthTiers).length === 0
-    )
-      return 0;
+  if (aTier === 1 && Object.keys(context.healthTiers).length > 0) {
     const healthRank = (source: string) =>
       SOURCE_HEALTH_TIER_PRIORITY[
         context.healthTiers[source] ?? 'insufficient'

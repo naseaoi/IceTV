@@ -3,6 +3,7 @@ import {
   beginDanmakuLoadNotice,
   clearDanmakuLoadNotice,
 } from '@/features/play/lib/danmaku/load-notice';
+import { warmupDanmakuData } from '@/features/play/lib/danmaku/navigation-warmup';
 import {
   type DanmakuEmitPayload,
   createDanmakuPlugin,
@@ -44,6 +45,7 @@ const PLUGIN_NAME = 'artplayerPluginDanmuku';
 type DanmakuLoadStatus = 'unloaded' | 'scheduled' | 'loading' | 'loaded';
 
 interface AttachedDanmakuContext {
+  context: DanmakuLoadContext;
   contextKey: string;
   refreshData: boolean;
   status: DanmakuLoadStatus;
@@ -85,7 +87,11 @@ type DanmakuConfigEvent = {
 type PlayerWithPlugins = {
   constructor?: Function & { NOTICE_TIME?: number };
   notice?: { get show(): boolean | string; set show(message: string) };
-  template?: { $noticeInner?: HTMLElement; $danmuku?: HTMLElement };
+  template?: {
+    $player?: HTMLElement;
+    $noticeInner?: HTMLElement;
+    $danmuku?: HTMLElement;
+  };
   plugins?: Record<string, unknown>;
   controls?: Record<string, HTMLElement | undefined>;
   on?: (event: never, handler: (...args: never[]) => unknown) => unknown;
@@ -209,10 +215,19 @@ export function markDanmakuContextAttached(
 ): void {
   if (!player) return;
   attachedDanmakuContexts.set(player, {
+    context,
     contextKey: buildAttachedContextKey(context),
     refreshData: false,
     status: loadStartedWhileEnabled ? 'loading' : 'unloaded',
   });
+}
+
+function isContextLoadEnabled(
+  context: AttachedDanmakuContext | undefined,
+  enabledRef: DanmakuEnabledRef,
+): boolean {
+  if (!enabledRef.current && context) context.loadEnabled = false;
+  return enabledRef.current && context?.loadEnabled !== false;
 }
 
 // 站点未开启时不构造插件，避免无谓的动态 import；账号关闭由加载器返回空数据
@@ -222,8 +237,8 @@ export async function createDanmakuPluginIfEnabled(
 ) {
   if (!isDanmakuFeatureEnabled()) return null;
 
-  const isEnabled = () => enabledRef.current;
   let initialContext: AttachedDanmakuContext | undefined;
+  const isEnabled = () => isContextLoadEnabled(initialContext, enabledRef);
   let attachedPlayer: PlayerWithPlugins | undefined;
   const sendState: UserDanmakuSendState | null = isUserDanmakuFeatureEnabled()
     ? { player: null, target: null }
@@ -314,8 +329,8 @@ function finishDanmakuLoad(
   const context = activeDanmakuContexts.get(player);
   if (!context) return;
   activeDanmakuContexts.delete(player);
-  context.status =
-    context.loadEnabled && !context.failed ? 'loaded' : 'unloaded';
+  const loadEnabled = isContextLoadEnabled(context, enabledRef);
+  context.status = loadEnabled && !context.failed ? 'loaded' : 'unloaded';
   const result: DanmakuLoadResult = context.failed
     ? context.retryAfterSeconds
       ? { status: 'rate-limited', retryAfterSeconds: context.retryAfterSeconds }
@@ -378,6 +393,41 @@ export function bindDanmakuSettingPersistence(
   const on = bindPlayerEvent(player);
   if (!on) return;
 
+  let toggle: HTMLElement | null = null;
+  let destroyed = false;
+  const warmupOnIntent = () => {
+    if (options.enabledRef.current) return;
+    const attached = attachedDanmakuContexts.get(player);
+    if (attached) void warmupDanmakuData(attached.context);
+  };
+  const warmupOnPointerEnter = (event: PointerEvent) => {
+    if (event.pointerType === 'mouse') warmupOnIntent();
+  };
+  const unbindToggle = () => {
+    toggle?.removeEventListener('pointerenter', warmupOnPointerEnter);
+    toggle?.removeEventListener('pointerdown', warmupOnIntent);
+    toggle = null;
+  };
+  const bindToggle = () => {
+    if (destroyed) return;
+    const nextToggle =
+      player.template?.$player?.querySelector<HTMLElement>('.apd-toggle') ??
+      null;
+    if (toggle === nextToggle) return;
+    unbindToggle();
+    toggle = nextToggle;
+    toggle?.addEventListener('pointerenter', warmupOnPointerEnter);
+    toggle?.addEventListener('pointerdown', warmupOnIntent);
+  };
+  bindToggle();
+  on('ready', bindToggle);
+  on('artplayerPluginDanmuku:loaded', bindToggle);
+  on('artplayerPluginDanmuku:destroy', unbindToggle);
+  on('destroy', () => {
+    destroyed = true;
+    unbindToggle();
+  });
+
   const syncHeatmapVisibility = () => {
     applyDanmakuHeatmapVisibility(player, options.enabledRef.current);
   };
@@ -385,18 +435,19 @@ export function bindDanmakuSettingPersistence(
   on('ready', syncHeatmapVisibility);
   on('artplayerPluginDanmuku:loaded', syncHeatmapVisibility);
 
+  // 事件携带完整配置；只写入与已存值不同的项，否则改任意一项都会把其余项的默认值固化下来
   on('artplayerPluginDanmuku:config', (option) => {
-    if (typeof option?.opacity === 'number')
-      if (!writeDanmakuOpacity(option.opacity))
-        showToast('设置未能保存，刷新后会恢复', 'error', {
-          key: 'local-preference-save',
-        });
-    if (typeof option?.fontSize === 'number') {
-      if (!writeDanmakuFontSize(option.fontSize))
-        showToast('设置未能保存，刷新后会恢复', 'error', {
-          key: 'local-preference-save',
-        });
-    }
+    const saved =
+      (typeof option?.opacity !== 'number' ||
+        option.opacity === readDanmakuOpacity() ||
+        writeDanmakuOpacity(option.opacity)) &&
+      (typeof option?.fontSize !== 'number' ||
+        option.fontSize === readDanmakuFontSize() ||
+        writeDanmakuFontSize(option.fontSize));
+    if (!saved)
+      showToast('设置未能保存，刷新后会恢复', 'error', {
+        key: 'local-preference-save',
+      });
   });
 
   on('artplayerPluginDanmuku:show', () => {
@@ -412,6 +463,17 @@ export function bindDanmakuSettingPersistence(
     clearDanmakuLoadNotice(player);
     if (!options.enabledRef.current) return;
     options.enabledRef.current = false;
+    // 锁住本轮中止状态；快速重新开启也要排队完整重载，不能接管半途停止的加载。
+    for (const context of [
+      activeDanmakuContexts.get(player),
+      attachedDanmakuContexts.get(player),
+    ]) {
+      if (context?.status === 'loading' || context?.status === 'scheduled') {
+        context.loadEnabled = false;
+        context.status = 'unloaded';
+        context.result = { status: 'disabled' };
+      }
+    }
     options.onEnabledChange?.(false);
   });
 }
@@ -452,6 +514,7 @@ export async function reloadDanmaku(
     return attachedContext.result ?? { status: 'unavailable' };
   }
   const nextContext: AttachedDanmakuContext = {
+    context,
     contextKey,
     refreshData: options.refreshData === true,
     status: 'scheduled',
@@ -477,23 +540,27 @@ export async function reloadDanmaku(
     nextContext.status = loadEnabled ? 'loading' : 'unloaded';
     activeDanmakuContexts.set(player, nextContext);
     let loadedCount = 0;
-    const loader = buildDanmakuLoader(context, () => loadEnabled, {
-      forceRefresh: nextContext.refreshData,
-      isCurrent: () => attachedDanmakuContexts.get(player) === nextContext,
-      onError: (error) => {
-        nextContext.failed = true;
-        if (error instanceof DanmakuRateLimitError) {
-          nextContext.retryAfterSeconds = error.retryAfterSeconds;
-        }
-      },
-      ...(sendState && {
-        onUserTarget: (target: UserDanmakuTarget) => {
-          if (attachedDanmakuContexts.get(player) === nextContext) {
-            sendState.target = target;
+    const loader = buildDanmakuLoader(
+      context,
+      () => isContextLoadEnabled(nextContext, enabledRef),
+      {
+        forceRefresh: nextContext.refreshData,
+        isCurrent: () => attachedDanmakuContexts.get(player) === nextContext,
+        onError: (error) => {
+          nextContext.failed = true;
+          if (error instanceof DanmakuRateLimitError) {
+            nextContext.retryAfterSeconds = error.retryAfterSeconds;
           }
         },
-      }),
-    });
+        ...(sendState && {
+          onUserTarget: (target: UserDanmakuTarget) => {
+            if (attachedDanmakuContexts.get(player) === nextContext) {
+              sendState.target = target;
+            }
+          },
+        }),
+      },
+    );
     option.danmuku = async () => {
       const items = await loader();
       loadedCount = items.length;
@@ -506,8 +573,6 @@ export async function reloadDanmaku(
         finishDanmakuLoad(player, enabledRef, loadedCount);
       }
       if (attachedDanmakuContexts.get(player) === nextContext) {
-        nextContext.status =
-          loadEnabled && !nextContext.failed ? 'loaded' : 'unloaded';
         const container = player.template?.$danmuku;
         if (container) delete container.dataset.reloading;
       }

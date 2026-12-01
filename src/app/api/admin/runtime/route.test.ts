@@ -59,7 +59,7 @@ describe('runtime parameter updates', () => {
       expect.objectContaining({
         SiteConfig: expect.objectContaining({
           DanmakuRequestTimeoutSeconds: 25,
-          DanmakuEpisodeLimit: 3000,
+          DanmakuEpisodeLimit: 10000,
           VodPageTimeoutSeconds: 45,
           SiteName: 'IceTV',
         }),
@@ -70,8 +70,8 @@ describe('runtime parameter updates', () => {
   it('fills danmaku defaults when reading an older configuration', () => {
     expect(normalizeRuntimeParams({}).DanmakuRequestTimeoutSeconds).toBe(12);
     expect(DEFAULT_RUNTIME_PARAMS.DanmakuRequestTimeoutSeconds).toBe(12);
-    expect(normalizeRuntimeParams({}).DanmakuEpisodeLimit).toBe(3000);
-    expect(DEFAULT_RUNTIME_PARAMS.DanmakuEpisodeLimit).toBe(3000);
+    expect(normalizeRuntimeParams({}).DanmakuEpisodeLimit).toBe(10000);
+    expect(DEFAULT_RUNTIME_PARAMS.DanmakuEpisodeLimit).toBe(10000);
   });
 
   it('normalizes only supported runtime parameters from legacy config', () => {

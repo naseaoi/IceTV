@@ -65,6 +65,7 @@ async function resolveEpisodeCandidates(
   searchTitle: string,
   searchYear: string,
   forceRefresh = false,
+  isCurrent: () => boolean = () => true,
 ): Promise<EpisodeCandidate[]> {
   const stored = await getPersistedEpisodeId(source, videoId, episodeIndex);
   if (stored) {
@@ -74,7 +75,7 @@ async function resolveEpisodeCandidates(
     return [{ episodeId: stored, persistOnSuccess: false, keyword }];
   }
 
-  if (!searchTitle) return [];
+  if (!searchTitle || !isCurrent()) return [];
 
   const candidates = forceRefresh
     ? await searchDanmakuCandidates(searchTitle, undefined, { force: true })
@@ -115,6 +116,7 @@ async function loadThirdPartyDanmaku(
       context.searchTitle,
       context.searchYear,
       options.forceRefresh,
+      () => !superseded(),
     );
 
     let candidateIndex = 0;
@@ -137,6 +139,7 @@ async function loadThirdPartyDanmaku(
           keyword: candidate.keyword,
         });
       } catch (error) {
+        if (superseded()) return NO_THIRD_PARTY;
         if (!(error instanceof DanmakuEpisodeNotFoundError)) {
           options.onError?.(error);
           return {
@@ -149,6 +152,7 @@ async function loadThirdPartyDanmaku(
         items = [];
       }
 
+      if (superseded()) return NO_THIRD_PARTY;
       if (items.length === 0) {
         if (missingEpisode && !refreshedMapping) {
           // 搜索缓存里的候选也会过期；整次加载只重搜一次，共用评论尝试预算。
@@ -194,6 +198,7 @@ async function loadThirdPartyDanmaku(
 
     return NO_THIRD_PARTY;
   } catch (error) {
+    if (superseded()) return NO_THIRD_PARTY;
     console.warn('弹幕加载失败:', error);
     options.onError?.(error);
     return NO_THIRD_PARTY;
@@ -240,12 +245,11 @@ export async function loadDanmakuForEpisode(
   );
   if (!scopeKey) return [];
 
-  const { items, episodeId } = await loadThirdPartyDanmaku(
-    context,
-    scopeKey,
-    options,
-  );
-  if (options.isCurrent?.() === false) return [];
+  const { items, episodeId } = await loadThirdPartyDanmaku(context, scopeKey, {
+    ...options,
+    isCurrent: () => isEnabled() && options.isCurrent?.() !== false,
+  });
+  if (!isEnabled() || options.isCurrent?.() === false) return [];
   const offset = readDanmakuOffset(scopeKey);
   if (!isUserDanmakuEnabled()) return applyOffset(items, offset);
 
@@ -258,8 +262,10 @@ export async function loadDanmakuForEpisode(
   });
   try {
     const user = await fetchUserDanmaku(key);
+    if (!isEnabled() || options.isCurrent?.() === false) return [];
     return applyOffset(mergeUserDanmaku(items, user.items, user.limit), offset);
   } catch (error) {
+    if (!isEnabled() || options.isCurrent?.() === false) return [];
     console.warn('用户弹幕加载失败:', error);
     return applyOffset(items, offset);
   }

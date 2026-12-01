@@ -429,6 +429,7 @@ export interface SourceHealthSearchDelta {
 export type SourceHealthSearchDaily = SourceHealthSearchDelta;
 
 export interface SourcePlayReportInput {
+  probe?: boolean;
   source: string;
   bucketDate: string;
   reporter: string;

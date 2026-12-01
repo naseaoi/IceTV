@@ -30,7 +30,7 @@ export const DEFAULT_RUNTIME_PARAMS: RuntimeParamSettings = {
   ProxyRequestTimeoutSeconds: 30,
   ImageProxyTimeoutSeconds: 15,
   UpstreamSearchConcurrency: UPSTREAM_SEARCH_CONCURRENCY_AUTO,
-  DanmakuEpisodeLimit: 3000,
+  DanmakuEpisodeLimit: 10000,
   DanmakuRequestTimeoutSeconds: 12,
 };
 

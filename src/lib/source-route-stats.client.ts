@@ -10,6 +10,7 @@ import type {
 type SourceOutcomePayload = {
   source: string;
   success: boolean;
+  probe?: boolean;
   eventAt: number;
 };
 type SourceRouteStatPayload = SourceOutcomePayload & {
@@ -26,6 +27,7 @@ type PendingReport = {
 let pending: PendingReport[] = [];
 let flushTimer: ReturnType<typeof setTimeout> | undefined;
 let listening = false;
+let keepaliveBytes = 0;
 // 换源面板一次测速约 20 个源，同一网络条件下的重复样本只放大少数重度用户的权重
 const ROUTE_STAT_DEDUPE_MS = 10 * 60 * 1000;
 const recentRouteStats = new Map<string, number>();
@@ -36,17 +38,44 @@ export function flushSourceRouteReports(): void {
   const reports = pending;
   pending = [];
   const username = getAuthInfoFromBrowserCookie()?.username;
-  for (const { username: account, ...payload } of reports) {
-    if (account !== username) continue;
+  const payloads = reports
+    .filter((report) => report.username === username)
+    .map(({ username: _account, ...payload }) => payload);
+  let batch: typeof payloads = [];
+  let bytes = 16;
+  const send = () => {
+    if (!batch.length) return;
+    const body = JSON.stringify(
+      batch.length === 1 ? batch[0] : { reports: batch },
+    );
+    const size = new Blob([body]).size;
+    // keepalive 共用浏览器的 64KiB 在途预算，超出时使用普通请求。
+    const keepalive = keepaliveBytes + size <= 60 * 1024;
+    if (keepalive) keepaliveBytes += size;
     try {
       void fetch('/api/source-route-stats', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        keepalive: true,
-      }).catch(() => {});
-    } catch {}
+        body,
+        keepalive,
+      })
+        .catch(() => {})
+        .finally(() => {
+          if (keepalive) keepaliveBytes -= size;
+        });
+    } catch {
+      if (keepalive) keepaliveBytes -= size;
+    }
+    batch = [];
+    bytes = 16;
+  };
+  for (const payload of payloads) {
+    const size = new Blob([JSON.stringify(payload)]).size + 1;
+    if (batch.length >= 100 || bytes + size > 48 * 1024) send();
+    batch.push(payload);
+    bytes += size;
   }
+  send();
 }
 
 function enqueueReport(
@@ -60,7 +89,7 @@ function enqueueReport(
   const username = getAuthInfoFromBrowserCookie()?.username;
   if (!username || !payload.source) return;
   if (dedupeKey) {
-    const key = `${username}|${dedupeKey}`;
+    const key = JSON.stringify([username, dedupeKey]);
     const now = Date.now();
     const last = recentRouteStats.get(key);
     if (last !== undefined && now - last < ROUTE_STAT_DEDUPE_MS) return;
@@ -97,12 +126,19 @@ function enqueueReport(
 export function reportSourcePlayOutcome(
   source: string,
   success: boolean,
+  options?: { probe?: boolean },
 ): void {
-  enqueueReport('outcome', {
-    source: source.trim(),
-    success,
-    eventAt: Date.now(),
-  });
+  const trimmed = source.trim();
+  enqueueReport(
+    'outcome',
+    {
+      source: trimmed,
+      success,
+      ...(options?.probe ? { probe: true } : {}),
+      eventAt: Date.now(),
+    },
+    options?.probe ? JSON.stringify(['probe', trimmed, success]) : undefined,
+  );
 }
 
 /**

@@ -6,7 +6,7 @@ import { gzipSync } from 'node:zlib';
 
 import { resolveProxyUserAgent } from '@/app/api/proxy/utils';
 import { installStreamPolyfills } from '@/app/api/test-utils/stream-polyfills';
-import { getOptionalActiveUser } from '@/lib/api-auth';
+import { getOptionalActiveUser, requireActiveUser } from '@/lib/api-auth';
 import { getConfigForRead } from '@/lib/config';
 import { db } from '@/lib/db';
 import { isServerRelayPaused } from '@/lib/host-traffic.server';
@@ -25,7 +25,11 @@ jest.unmock('@/lib/upstream-resource-guard.server');
 jest.mock('@/lib/config', () => ({
   getConfigForRead: jest.fn(async () => ({ SiteConfig: {} })),
 }));
-jest.mock('@/lib/api-auth', () => ({ getOptionalActiveUser: jest.fn() }));
+jest.mock('@/lib/api-auth', () => ({
+  getOptionalActiveUser: jest.fn(),
+  requireActiveUser: jest.fn(),
+  isGuardFailure: (result: object) => 'response' in result,
+}));
 jest.mock('@/lib/host-traffic.server', () => ({
   isServerRelayPaused: jest.fn(async () => false),
   serverRelayPausedResponse: jest.requireActual('@/lib/host-traffic.server')
@@ -119,6 +123,28 @@ describe('segment shared resource integration', () => {
       delete process.env.UPSTREAM_MEDIA_USER_CONCURRENCY;
     else process.env.UPSTREAM_MEDIA_USER_CONCURRENCY = originalLimit;
     (storage as unknown as { db: Database.Database }).db.close();
+  });
+
+  it('passes the probe guard identity into proxy authorization and preserves denial', async () => {
+    const auth = { username: 'viewer', role: 'user', isOwner: false };
+    (requireActiveUser as jest.Mock).mockResolvedValueOnce(auth);
+    (resolveProxyAuthorization as jest.Mock).mockResolvedValueOnce({
+      authorized: false,
+      response: new Response(null, { status: 403 }),
+    });
+    const probe = request();
+    probe.headers.set('X-IceTV-Probe', '1');
+    const response = await GET(probe);
+    expect(response.status).toBe(403);
+    await response.json();
+    expect(requireActiveUser).toHaveBeenCalledTimes(1);
+    expect(resolveProxyAuthorization).toHaveBeenLastCalledWith(
+      expect.anything(),
+      'segment',
+      'https://up.example/segment.ts',
+      auth,
+    );
+    expect(mockOrigin).not.toHaveBeenCalled();
   });
 
   it.each([

@@ -1,6 +1,7 @@
 import type Artplayer from 'artplayer';
 
 import {
+  bindDanmakuSettingPersistence,
   createDanmakuPluginIfEnabled,
   ensureDanmakuLoaded,
   reloadDanmaku,
@@ -54,7 +55,11 @@ async function createPlayer(enabledRef = { current: true }) {
     notice: { show: '' },
     plugins: { artplayerPluginDanmuku: api },
     on: (event: string, handler: (payload?: unknown) => unknown) => {
-      handlers.set(event, handler);
+      const previous = handlers.get(event);
+      handlers.set(event, (payload) => {
+        previous?.(payload);
+        return handler(payload);
+      });
     },
   } as unknown as Artplayer;
   let initialTask: Promise<void> | undefined;
@@ -76,6 +81,62 @@ describe('attached danmaku result notices', () => {
     jest.resetAllMocks();
     mockLoad.mockResolvedValue(items);
   });
+
+  it.each(['initial', 'reload'] as const)(
+    '%s 加载中关闭再立即开启会完整重载，旧任务不报空数据且恢复提示',
+    async (stage) => {
+      let finish!: () => void;
+      let oldEnabled!: () => boolean;
+      const pauseLoad = () =>
+        mockLoad.mockImplementationOnce(async (_context, isEnabled) => {
+          oldEnabled = isEnabled;
+          await new Promise<void>((resolve) => {
+            finish = resolve;
+          });
+          return isEnabled() ? items : [];
+        });
+      if (stage === 'initial') pauseLoad();
+      const { player, initialTask, enabledRef, api, handlers } =
+        await createPlayer();
+      let pending = initialTask;
+      if (stage === 'reload') {
+        await initialTask;
+        pauseLoad();
+        pending = reloadDanmaku(player, context, enabledRef, {
+          forcePluginReload: true,
+        }).then(() => {});
+        // 重载串接在首次加载 Promise 之后。
+        await Promise.resolve();
+        await Promise.resolve();
+      }
+      let reopened: Promise<void> | undefined;
+      bindDanmakuSettingPersistence(player, {
+        enabledRef,
+        onEnable: () => {
+          reopened = ensureDanmakuLoaded(player, context, enabledRef);
+        },
+      });
+      handlers.get('artplayerPluginDanmuku:hide')?.();
+      expect(oldEnabled()).toBe(false);
+      handlers.get('artplayerPluginDanmuku:show')?.();
+      expect(enabledRef.current).toBe(true);
+      expect(oldEnabled()).toBe(false);
+      setDanmakuLoadNoticeVisibility(player, true);
+      expect(showTimedArtNotice).not.toHaveBeenCalled();
+      finish();
+      await pending;
+      await reopened;
+      expect(api.load).toHaveBeenCalledTimes(stage === 'initial' ? 2 : 3);
+      expect(showTimedArtNotice).toHaveBeenCalledTimes(1);
+      expect(showTimedArtNotice).toHaveBeenLastCalledWith(
+        player,
+        '已装载1条弹幕',
+        4000,
+      );
+      await ensureDanmakuLoaded(player, context, enabledRef);
+      expect(api.load).toHaveBeenCalledTimes(stage === 'initial' ? 2 : 3);
+    },
+  );
 
   it('defers the real plugin queue count until the playback overlay is removed', async () => {
     const { player, initialTask } = await createPlayer();

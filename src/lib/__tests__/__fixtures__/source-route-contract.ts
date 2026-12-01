@@ -211,3 +211,80 @@ export async function assertSourceProxyFailures(storage: IStorage) {
   await storage.purgeSourceProxyFailuresBefore('2026-01-04');
   expect(await storage.getSourceProxyFailures('2020-01-01')).toEqual([]);
 }
+
+export async function assertSourcePlayProbePrecedence(storage: IStorage) {
+  // 独立源覆盖全部非空组合，验证窗口、每日与最近成功日的同一优先级。
+  for (let mask = 1; mask < 16; mask++) {
+    const source = `probe-priority-${mask}`;
+    const outcomes = [
+      { probe: false, success: true },
+      { probe: false, success: false },
+      { probe: true, success: true },
+      { probe: true, success: false },
+    ];
+    for (let i = 0; i < outcomes.length; i++) {
+      if (mask & (1 << i)) {
+        for (let repeat = 0; repeat < 2; repeat++)
+          await storage.recordSourcePlayReport({
+            source,
+            bucketDate: '2026-01-10',
+            reporter: 'viewer',
+            ...outcomes[i],
+          });
+      }
+    }
+    const success = Boolean(mask & 1) || (!(mask & 2) && Boolean(mask & 4));
+    const counts = {
+      successReporterDays: Number(success),
+      failureReporterDays: Number(!success),
+    };
+    expect(
+      (await storage.getSourcePlayReporterSummary('2026-01-10')).find(
+        (row) => row.source === source,
+      ),
+    ).toEqual({
+      source,
+      ...counts,
+      lastSuccessDate: success ? '2026-01-10' : null,
+    });
+    expect(
+      (await storage.getSourcePlayReporterDaily('2026-01-10')).find(
+        (row) => row.source === source,
+      ),
+    ).toEqual({
+      source,
+      bucketDate: '2026-01-10',
+      ...counts,
+    });
+  }
+  const report = {
+    source: 'probe-then-play',
+    bucketDate: '2026-01-10',
+    reporter: 'viewer',
+  };
+  await storage.recordSourcePlayReport({
+    ...report,
+    probe: true,
+    success: true,
+  });
+  await storage.recordSourcePlayReport({ ...report, success: false });
+  expect(
+    (await storage.getSourcePlayReporterSummary('2026-01-10')).find(
+      (row) => row.source === report.source,
+    ),
+  ).toMatchObject({
+    successReporterDays: 0,
+    failureReporterDays: 1,
+    lastSuccessDate: null,
+  });
+  await storage.recordSourcePlayReport({ ...report, success: true });
+  expect(
+    (await storage.getSourcePlayReporterSummary('2026-01-10')).find(
+      (row) => row.source === report.source,
+    ),
+  ).toMatchObject({
+    successReporterDays: 1,
+    failureReporterDays: 0,
+    lastSuccessDate: report.bucketDate,
+  });
+}

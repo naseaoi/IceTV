@@ -8,6 +8,7 @@ import {
   readRelayHostFailure,
   recordRelayHostResult,
 } from '@/features/play/lib/relayHostHealth.server';
+import { requireActiveUser } from '@/lib/api-auth';
 import { db } from '@/lib/db';
 import {
   fetchResponseThroughProxy,
@@ -15,6 +16,11 @@ import {
 } from '@/lib/http-proxy-json';
 import { recordSourceProxyFailure } from '@/lib/source-proxy-failures.server';
 
+jest.mock('@/lib/api-auth', () => ({
+  getOptionalActiveUser: jest.fn().mockResolvedValue(null),
+  isGuardFailure: (result: object) => 'response' in result,
+  requireActiveUser: jest.fn(),
+}));
 jest.mock('@/lib/source-proxy-failures.server', () => ({
   recordSourceProxyFailure: jest.fn(),
 }));
@@ -941,4 +947,29 @@ describe('m3u8 cache ttl', () => {
     clock.mockReturnValue(START + 120_000);
     expect(peekM3U8Cache(url, SOURCE)).toBeNull();
   });
+});
+
+it('passes probe authentication into manifest authorization and preserves denial', async () => {
+  const auth = { username: 'viewer', role: 'user', isOwner: false };
+  (requireActiveUser as jest.Mock).mockResolvedValueOnce(auth);
+  mockAuthorization.mockResolvedValueOnce({
+    authorized: false,
+    response: new Response(null, { status: 403 }),
+  });
+  const { NextRequest: RequestClass } =
+    require('next/server') as typeof import('next/server');
+  const request = new RequestClass(
+    'http://localhost/api/proxy/m3u8?url=https://up.example/master.m3u8',
+    { headers: { 'X-IceTV-Probe': '1' } },
+  );
+  const response = await GET(request);
+  expect(response.status).toBe(403);
+  await response.json();
+  expect(requireActiveUser).toHaveBeenCalledTimes(1);
+  expect(mockAuthorization).toHaveBeenLastCalledWith(
+    expect.anything(),
+    'm3u8',
+    'https://up.example/master.m3u8',
+    auth,
+  );
 });

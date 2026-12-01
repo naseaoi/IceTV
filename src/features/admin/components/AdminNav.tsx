@@ -2,6 +2,7 @@
 
 import AnimatedCount from '@/components/AnimatedCount';
 import { AdminAlertBadge } from '@/features/admin/components/AdminAlertBadge';
+import { ADMIN_NAV_WIDTH_CLASS } from '@/features/admin/lib/admin-layout';
 import {
   type AdminTabId,
   type AdminTabMeta,
@@ -36,7 +37,7 @@ export default function AdminNav({
   return (
     <nav
       aria-label='管理导航'
-      className='-mx-4 overflow-x-auto px-4 [scrollbar-width:none] sm:-mx-8 sm:px-8 md:mx-0 md:w-52 md:shrink-0 md:overflow-visible md:px-0 lg:w-56 [&::-webkit-scrollbar]:hidden'
+      className={`-mx-4 overflow-x-auto px-4 [scrollbar-width:none] sm:-mx-8 sm:px-8 md:mx-0 ${ADMIN_NAV_WIDTH_CLASS} md:shrink-0 md:overflow-visible md:px-0 [&::-webkit-scrollbar]:hidden`}
     >
       <div className='flex w-max gap-2 pb-1 md:sticky md:top-24 md:block md:w-auto md:space-y-5 md:pb-0'>
         {groups.map((group) => (

@@ -18,6 +18,12 @@ export interface DanmakuEpisodeScope {
 const missingMappings = new Map<string, number>();
 const mappingRequests = new Map<string, Promise<number | null>>();
 const MISSING_MAPPING_TTL_MS = 30_000;
+let mappingRevision = 0;
+
+// 预热记录包含映射版本，写入后旧 Promise 不再复用；存储层不反向依赖预热器。
+export function getDanmakuMappingRevision(): number {
+  return mappingRevision;
+}
 
 function getAccount(): string {
   return getAuthInfoFromBrowserCookie()?.username ?? '';
@@ -144,6 +150,7 @@ export async function persistEpisodeId(
   const titleSaved =
     searchTitle === undefined ||
     writeDanmakuEpisodeSearchTitle(scopeKey, searchTitle);
+  mappingRevision += 1;
   return saved && titleSaved;
 }
 
@@ -161,7 +168,9 @@ export async function clearPersistedEpisodeId(
   const ok = await deleteEpisodeIdFromServer(scopeKey);
   invalidateMapping(key);
   if (!ok || account !== getAccount()) return false;
-  return writeDanmakuEpisodeId(scopeKey, null);
+  const saved = writeDanmakuEpisodeId(scopeKey, null);
+  mappingRevision += 1;
+  return saved;
 }
 
 // 映射按源隔离，换到其他源的同一集时沿用换源前匹配到的弹幕剧集；不沿用的话按新源标题重搜，标题格式不同就匹配不到
@@ -191,6 +200,7 @@ export function carryOverDanmakuEpisodeMapping(
       targetKey,
       readDanmakuEpisodeSearchTitle(scopeKey),
     );
+    mappingRevision += 1;
     return true;
   }
   return false;
