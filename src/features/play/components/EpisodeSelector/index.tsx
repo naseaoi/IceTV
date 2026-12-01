@@ -12,7 +12,9 @@ import React, {
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 
@@ -254,7 +256,28 @@ interface EpisodeSelectorProps {
 type MobileSheetKey = 'episodes' | 'sources' | 'danmaku' | 'reviews';
 type DesktopTabKey = 'main' | 'sources' | 'danmaku' | 'reviews';
 
-const MOBILE_EPISODE_STRIP_SIZE = 12;
+export const MOBILE_EPISODE_STRIP_SIZE = 50;
+const MOBILE_EPISODE_STRIP_LEADING = 24;
+// 自动滚动时让当前集落在左侧第 4 个位置附近，左侧仍可见前 3 集
+const MOBILE_EPISODE_STRIP_TARGET_OFFSET = 3;
+
+export function buildMobileEpisodeStrip(
+  totalEpisodes: number,
+  value: number,
+): number[] {
+  if (totalEpisodes <= 1) {
+    return [];
+  }
+
+  const current = Math.min(Math.max(1, value), totalEpisodes);
+  const maxStart = Math.max(1, totalEpisodes - MOBILE_EPISODE_STRIP_SIZE + 1);
+  const start = Math.min(
+    Math.max(1, current - MOBILE_EPISODE_STRIP_LEADING),
+    maxStart,
+  );
+  const end = Math.min(totalEpisodes, start + MOBILE_EPISODE_STRIP_SIZE - 1);
+  return Array.from({ length: end - start + 1 }, (_, i) => start + i);
+}
 
 const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   totalEpisodes,
@@ -385,18 +408,105 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
     setReviewEditRequested(true);
   }, []);
 
-  const stripEpisodes = useMemo(() => {
-    if (totalEpisodes <= 1) {
-      return [];
+  const stripEpisodes = useMemo(
+    () => buildMobileEpisodeStrip(totalEpisodes, value),
+    [totalEpisodes, value],
+  );
+  const hasStrip = stripEpisodes.length > 0;
+  const stripContainerRef = useRef<HTMLDivElement>(null);
+  const stripScrollStateRef = useRef<{
+    positioned: boolean;
+    windowStart: number | null;
+    lastWidth: number;
+  }>({ positioned: false, windowStart: null, lastWidth: 0 });
+  const latestStripRef = useRef({ stripEpisodes, value });
+
+  const scrollStripToActive = useCallback((forceAuto: boolean) => {
+    const container = stripContainerRef.current;
+    if (!container) return;
+
+    const width = container.clientWidth;
+    const state = stripScrollStateRef.current;
+    if (width <= 0) {
+      state.lastWidth = 0;
+      return;
     }
 
-    const start = Math.max(
-      1,
-      Math.min(value - 3, totalEpisodes - MOBILE_EPISODE_STRIP_SIZE + 1),
+    const { stripEpisodes: episodes, value: currentEpisode } =
+      latestStripRef.current;
+    const activeIndex = episodes.indexOf(currentEpisode);
+    if (activeIndex < 0) return;
+
+    // 前 stripEpisodes.length 个直接子元素与 stripEpisodes 一一对应
+    const firstButton = container.children[0] as HTMLElement | undefined;
+    const anchorIndex = Math.max(
+      0,
+      activeIndex - MOBILE_EPISODE_STRIP_TARGET_OFFSET,
     );
-    const end = Math.min(totalEpisodes, start + MOBILE_EPISODE_STRIP_SIZE - 1);
-    return Array.from({ length: end - start + 1 }, (_, i) => start + i);
-  }, [totalEpisodes, value]);
+    const anchorButton = container.children[anchorIndex] as
+      | HTMLElement
+      | undefined;
+    if (!firstButton || !anchorButton) return;
+
+    const maxScrollLeft = Math.max(0, container.scrollWidth - width);
+    const left = Math.min(
+      maxScrollLeft,
+      Math.max(0, anchorButton.offsetLeft - firstButton.offsetLeft),
+    );
+    const windowStart = episodes[0] ?? null;
+    const reducedMotion =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const useAuto =
+      forceAuto ||
+      !state.positioned ||
+      state.lastWidth <= 0 ||
+      state.windowStart !== windowStart ||
+      reducedMotion;
+
+    container.scrollTo({
+      left,
+      behavior: useAuto ? 'auto' : 'smooth',
+    });
+    state.positioned = true;
+    state.windowStart = windowStart;
+    state.lastWidth = width;
+  }, []);
+
+  useLayoutEffect(() => {
+    latestStripRef.current = { stripEpisodes, value };
+    if (!hasStrip) {
+      stripScrollStateRef.current = {
+        positioned: false,
+        windowStart: null,
+        lastWidth: 0,
+      };
+      return;
+    }
+    scrollStripToActive(false);
+  }, [hasStrip, stripEpisodes, value, scrollStripToActive]);
+
+  useEffect(() => {
+    if (!hasStrip || typeof ResizeObserver === 'undefined') return;
+    const container = stripContainerRef.current;
+    if (!container) return;
+
+    const observer = new ResizeObserver(() => {
+      const width = container.clientWidth;
+      const prevWidth = stripScrollStateRef.current.lastWidth;
+      if (width <= 0) {
+        stripScrollStateRef.current.lastWidth = 0;
+        return;
+      }
+      if (prevWidth <= 0) {
+        scrollStripToActive(true);
+      } else {
+        stripScrollStateRef.current.lastWidth = width;
+      }
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [hasStrip, scrollStripToActive]);
 
   const sourceCount = useMemo(
     () =>
@@ -574,7 +684,10 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
         </div>
 
         {stripEpisodes.length > 0 && (
-          <div className='scrollbar-hide -mx-4 mt-2 flex scroll-px-4 gap-2 overflow-x-auto px-4 pb-1'>
+          <div
+            ref={stripContainerRef}
+            className='scrollbar-hide relative -mx-4 mt-2 flex scroll-px-4 gap-2 overflow-x-auto px-4 pb-1'
+          >
             {stripEpisodes.map((episodeNumber) => {
               const active = episodeNumber === value;
               const progress = episodeProgress?.[episodeNumber - 1];

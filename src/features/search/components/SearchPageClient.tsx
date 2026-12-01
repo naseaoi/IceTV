@@ -12,7 +12,6 @@ import PageLayout from '@/components/PageLayout';
 import SearchBox from '@/components/SearchBox';
 import Spinner from '@/components/Spinner';
 import VideoCard from '@/components/VideoCard';
-import { warmupDanmakuSearchForNavigation } from '@/features/play/lib/danmaku/navigation-warmup';
 import MobileSearchFilterControls from '@/features/search/components/MobileSearchFilterControls';
 import SearchHistory from '@/features/search/components/SearchHistory';
 import { SearchResultsLoading } from '@/features/search/components/SearchPageSkeleton';
@@ -200,7 +199,6 @@ function AuthenticatedSearchPageClient() {
       return;
     }
 
-    void warmupDanmakuSearchForNavigation(activeSearchQuery);
     setFilterAll(createDefaultFilterState());
     setFilterAgg(createDefaultFilterState());
   }, [activeSearchQuery]);

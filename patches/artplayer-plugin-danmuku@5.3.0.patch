@@ -1,5 +1,5 @@
 diff --git a/dist/artplayer-plugin-danmuku.mjs b/dist/artplayer-plugin-danmuku.mjs
-index fac426cd821bbde03114f0bbc509d68ea403d7a4..e147185f83735b849ef04b83397273bd16785d78 100644
+index fac426cd821bbde03114f0bbc509d68ea403d7a4..6f8db289ad4320f2de9a7ab2dd0d28a39c47e529 100644
 --- a/dist/artplayer-plugin-danmuku.mjs
 +++ b/dist/artplayer-plugin-danmuku.mjs
 @@ -114,13 +114,16 @@ class Danmuku {
@@ -478,7 +478,16 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..e147185f83735b849ef04b83397273bd
            return;
          const svg = {
            w: $heatmap.offsetWidth,
-@@ -771,11 +1008,16 @@ function heatmap(art, danmuku, option) {
+@@ -759,7 +996,7 @@ function heatmap(art, danmuku, option) {
+           scale: 0.25,
+           opacity: 0.2,
+           minHeight: Math.floor(svg.h * 0.05),
+-          sampling: Math.floor(svg.w / 100),
++          sampling: svg.w / 144,
+           smoothing: 0.2,
+           flattening: 0.2
+         };
+@@ -771,11 +1008,17 @@ function heatmap(art, danmuku, option) {
            points = [...arg];
          } else {
            const gap = art.duration / svg.w;
@@ -487,9 +496,10 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..e147185f83735b849ef04b83397273bd
 -              ({ time }) => time > x * gap && time <= (x + options.sampling) * gap
 -            ).length;
 -            points.push([x, y]);
-+          const sampling = Math.max(1, options.sampling);
-+          for (let x = 0; x <= svg.w; x += sampling) {
-+            points.push([x, 0]);
++          const bucketCount = Math.max(1, Math.round(svg.w / Math.max(1, options.sampling)));
++          const sampling = svg.w / bucketCount || 1;
++          for (let index = 0; index <= bucketCount; index++) {
++            points.push([svg.w * index / bucketCount, 0]);
 +          }
 +          for (let index = 0; index < danmuku.queue.length; index++) {
 +            const x = danmuku.queue[index].time / gap;
@@ -500,7 +510,16 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..e147185f83735b849ef04b83397273bd
            }
          }
          if (points.length === 0)
-@@ -836,20 +1078,14 @@ function heatmap(art, danmuku, option) {
+@@ -822,7 +1065,7 @@ function heatmap(art, danmuku, option) {
+           ""
+         );
+         $heatmap.innerHTML = `
+-                    <svg viewBox="0 0 ${svg.w} ${svg.h}">
++                    <svg viewBox="0 0 ${svg.w} ${svg.h}" preserveAspectRatio="none">
+                         <defs>
+                             <linearGradient id="heatmap-solids" x1="0%" y1="0%" x2="100%" y2="0%">
+                                 <stop offset="0%" style="stop-color:var(--art-theme);stop-opacity:${options.opacity}" />
+@@ -836,20 +1079,14 @@ function heatmap(art, danmuku, option) {
                  `;
          $start = query("#heatmap-start", $heatmap);
          $stop = query("#heatmap-stop", $heatmap);
@@ -525,7 +544,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..e147185f83735b849ef04b83397273bd
        });
        art.on("ready", () => update());
        art.on("resize", () => update());
-@@ -953,6 +1189,9 @@ class Setting {
+@@ -953,6 +1190,9 @@ class Setting {
    get outside() {
      return this.template.$mount !== this.template.$controlsCenter;
    }
@@ -535,7 +554,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..e147185f83735b849ef04b83397273bd
    get TEMPLATE() {
      const { option } = this;
      return `
-@@ -964,51 +1203,51 @@ class Setting {
+@@ -964,51 +1204,51 @@ class Setting {
                  <div class="apd-config-panel">
                      <div class="apd-config-panel-inner">
                          <div class="apd-config-mode">
@@ -601,7 +620,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..e147185f83735b849ef04b83397273bd
                          </div>
                      </div>
                  </div>
-@@ -1019,24 +1258,24 @@ class Setting {
+@@ -1019,24 +1259,24 @@ class Setting {
                      <div class="apd-style-panel">
                          <div class="apd-style-panel-inner">
                              <div class="apd-style-mode">
@@ -631,7 +650,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..e147185f83735b849ef04b83397273bd
                                  <div class="apd-colors">
                                      ${this.COLOR.map((color) => `<div data-color="${color}" class="apd-color" style="background-color: ${color}"></div>`).join("")}
                                  </div>
-@@ -1044,8 +1283,8 @@ class Setting {
+@@ -1044,8 +1284,8 @@ class Setting {
                          </div>
                      </div>
                  </div>
@@ -642,7 +661,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..e147185f83735b849ef04b83397273bd
              </div>
          `;
    }
-@@ -1187,10 +1426,10 @@ class Setting {
+@@ -1187,10 +1427,10 @@ class Setting {
      this.template.$send = this.query(".apd-send");
      const { $toggle } = this.template;
      this.art.on("artplayerPluginDanmuku:show", () => {
@@ -655,7 +674,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..e147185f83735b849ef04b83397273bd
      });
    }
    createEvents() {
-@@ -1294,12 +1533,12 @@ class Setting {
+@@ -1294,12 +1534,12 @@ class Setting {
        ...this.FONT_SIZE,
        container: this.template.$fontSizeSlider,
        findIndex: () => {
@@ -670,7 +689,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..e147185f83735b849ef04b83397273bd
            return;
          this.danmuku.config({
            fontSize: index
-@@ -1434,7 +1673,7 @@ class Setting {
+@@ -1434,7 +1674,7 @@ class Setting {
          return;
        danmu.border = true;
        delete danmu.time;
@@ -679,7 +698,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..e147185f83735b849ef04b83397273bd
        $input.value = "";
        this.lock();
      } catch (error) {
-@@ -1467,7 +1706,7 @@ class Setting {
+@@ -1467,7 +1707,7 @@ class Setting {
      const { $send } = this.template;
      clearTimeout(this.timer);
      this.isLock = false;
@@ -688,7 +707,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..e147185f83735b849ef04b83397273bd
      removeClass($send, "apd-lock");
    }
    resize() {
-@@ -1505,7 +1744,7 @@ class Setting {
+@@ -1505,7 +1745,7 @@ class Setting {
      const colors = $colors.children;
      const $color = Array.from(colors).find((item) => item.dataset.color === this.option.color.toUpperCase());
      $color && inverseClass($color, "apd-active");

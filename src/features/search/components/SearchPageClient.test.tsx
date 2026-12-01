@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useSearchParams } from 'next/navigation';
 import { type ReactNode, Suspense, useState } from 'react';
 
+import { warmupDanmakuSearchForNavigation } from '@/features/play/lib/danmaku/navigation-warmup';
 import SearchPageClient from '@/features/search/components/SearchPageClient';
 import SearchResultFilter from '@/features/search/components/SearchResultFilter';
 import { useSearchAggregation } from '@/features/search/hooks/useSearchAggregation';
@@ -209,6 +210,33 @@ describe('搜索筛选栏几何', () => {
 });
 
 describe('搜索结果区状态', () => {
+  it('初始搜索与切换关键词均不按原始关键词预热弹幕', () => {
+    jest.mocked(warmupDanmakuSearchForNavigation).mockClear();
+    setup({ loading: true });
+    const { rerender } = render(<SearchPageClient />);
+    expect(warmupDanmakuSearchForNavigation).not.toHaveBeenCalled();
+
+    jest
+      .mocked(useSearchParams)
+      .mockReturnValue(
+        new URLSearchParams({ q: '庆余' }) as ReturnType<
+          typeof useSearchParams
+        >,
+      );
+    try {
+      rerender(<SearchPageClient />);
+      expect(warmupDanmakuSearchForNavigation).not.toHaveBeenCalled();
+    } finally {
+      jest
+        .mocked(useSearchParams)
+        .mockReturnValue(
+          new URLSearchParams({ q: 'Title' }) as ReturnType<
+            typeof useSearchParams
+          >,
+        );
+    }
+  });
+
   it('原始结果已到达而匹配模块未就绪时继续显示搜索动画', () => {
     setup({ results: [item], matching: true });
     render(<SearchPageClient />);

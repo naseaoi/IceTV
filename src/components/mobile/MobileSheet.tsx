@@ -15,7 +15,7 @@ interface MobileSheetProps {
   footer?: ReactNode;
 }
 
-const SHEET_EXIT_MS = 300;
+const SHEET_EXIT_MS = 340;
 
 export default function MobileSheet({
   open,

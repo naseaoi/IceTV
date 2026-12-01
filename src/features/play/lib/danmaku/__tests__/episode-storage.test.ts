@@ -9,6 +9,10 @@ import {
   getPersistedEpisodeId,
   persistEpisodeId,
 } from '@/features/play/lib/danmaku/episode-storage';
+import {
+  updateDanmakuWarmupPreference,
+  warmupDanmakuData,
+} from '@/features/play/lib/danmaku/navigation-warmup';
 import { loadDanmakuForEpisode } from '@/features/play/lib/danmaku/resolve';
 import {
   readDanmakuEpisodeId,
@@ -43,6 +47,62 @@ describe('carryOverDanmakuEpisodeMapping', () => {
       { text: '弹幕', time: 1, mode: 0, color: '#fff' },
     ]);
   });
+
+  it.each(['bind', 'clear', 'carry'] as const)(
+    '关闭态 %s 映射后，60 秒内再次意图预热读取新绑定',
+    async (action) => {
+      (window as { RUNTIME_CONFIG?: unknown }).RUNTIME_CONFIG = {
+        ENABLE_DANMAKU: true,
+      };
+      global.fetch = jest.fn(
+        async () =>
+          ({ ok: true, json: async () => ({ episodeId: null }) }) as Response,
+      );
+      updateDanmakuWarmupPreference(false);
+      const context = {
+        ...nextScope,
+        searchTitle: `原标题-${action}`,
+        searchYear: '2026',
+      };
+      writeDanmakuEpisodeId('b:b-id:2', 111);
+      try {
+        await warmupDanmakuData(context);
+        await warmupDanmakuData(context);
+        expect(fetchDanmakuComments).toHaveBeenCalledTimes(1);
+        if (action === 'bind') {
+          expect(await persistEpisodeId('b', 'b-id', 2, 222, '新绑定')).toBe(
+            true,
+          );
+        } else if (action === 'clear') {
+          expect(await clearPersistedEpisodeId('b', 'b-id', 2)).toBe(true);
+          const candidates = [
+            { episodeId: 222, animeTitle: '原标题', episodeTitle: '第3集' },
+          ];
+          (searchDanmakuCandidates as jest.Mock).mockResolvedValue(candidates);
+          (rankCandidatesByEpisode as jest.Mock).mockReturnValue(candidates);
+        } else {
+          // 换源目标原先未命中；不经过 clearPersistedEpisodeId，独立验证继承失效。
+          writeDanmakuEpisodeId('b:b-id:2', null);
+          writeDanmakuEpisodeId('a:a-id:2', 222);
+          expect(
+            carryOverDanmakuEpisodeMapping([previousScope], nextScope),
+          ).toBe(true);
+        }
+        await warmupDanmakuData(context);
+        expect(
+          jest.mocked(fetchDanmakuComments).mock.calls.map(([id]) => id),
+        ).toEqual([111, 222]);
+        if (action === 'bind')
+          expect(fetchDanmakuComments).toHaveBeenLastCalledWith(
+            222,
+            undefined,
+            { keyword: '新绑定' },
+          );
+      } finally {
+        delete (window as { RUNTIME_CONFIG?: unknown }).RUNTIME_CONFIG;
+      }
+    },
+  );
 
   it('新源沿用换源前的弹幕剧集，按原关键词直接拉取评论而不按新源标题重搜', async () => {
     writeDanmakuEpisodeId('a:a-id:2', 4242);
