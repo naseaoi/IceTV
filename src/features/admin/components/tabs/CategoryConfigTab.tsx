@@ -27,8 +27,7 @@ import Select from '@/components/Select';
 import AdminListToolbar from '@/features/admin/components/AdminListToolbar';
 import AdminSaveBar from '@/features/admin/components/AdminSaveBar';
 import AdminSearchField from '@/features/admin/components/AdminSearchField';
-import { CategoryAddForm } from '@/features/admin/components/tabs/category/CategoryAddForm';
-import { CategoryEditForm } from '@/features/admin/components/tabs/category/CategoryEditForm';
+import { CategoryFormModal } from '@/features/admin/components/tabs/category/CategoryFormModal';
 import { SortableCategoryRow } from '@/features/admin/components/tabs/category/SortableCategoryRow';
 import { useAdminSourceActions } from '@/features/admin/hooks/useAdminSourceActions';
 import { useLoadingState } from '@/features/admin/hooks/useLoadingState';
@@ -36,10 +35,19 @@ import { useSortDraft } from '@/features/admin/hooks/useSortDraft';
 import { buttonStyles } from '@/features/admin/lib/buttonStyles';
 import { ADMIN_LIST_EMPTY_CLASS } from '@/features/admin/lib/list-layout';
 import { CustomCategory } from '@/features/admin/types/internal';
+import { parseSourceCategoryQuery } from '@/lib/source-category';
 import { getErrorMessage } from '@/lib/user-facing-error';
 import { AdminConfig } from '@/types/admin';
 
 const NO_CATEGORIES: CustomCategory[] = [];
+const EMPTY_CATEGORY: CustomCategory = {
+  name: '',
+  type: 'movie',
+  query: '',
+  channel: false,
+  disabled: false,
+  from: 'custom',
+};
 const getCategoryKey = (category: CustomCategory) =>
   `${category.query}:${category.type}`;
 
@@ -87,27 +95,19 @@ const CategoryConfig = ({
       ),
     [categories, normalizedQuery, statusFilter],
   );
-  const [showAddForm, setShowAddForm] = useState(false);
-  const [editingCategory, setEditingCategory] = useState<CustomCategory | null>(
-    null,
+  const sourceNames = useMemo(
+    () =>
+      new Map(
+        (config?.SourceConfig ?? []).map((source) => [source.key, source.name]),
+      ),
+    [config?.SourceConfig],
   );
-  const [editingIdentity, setEditingIdentity] = useState<{
-    query: string;
-    type: 'movie' | 'tv';
+  const [form, setForm] = useState<{
+    mode: 'add' | 'edit';
+    category: CustomCategory;
+    original?: Pick<CustomCategory, 'query' | 'type'>;
   } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<CustomCategory | null>(null);
-  const [newCategory, setNewCategory] = useState<CustomCategory>({
-    name: '',
-    type: 'movie',
-    query: '',
-    disabled: false,
-    from: 'config',
-  });
-
-  const categoryTypeOptions = [
-    { value: 'movie', label: '电影' },
-    { value: 'tv', label: '电视剧' },
-  ];
 
   // dnd-kit 传感器
   const sensors = useSensors(
@@ -154,53 +154,33 @@ const CategoryConfig = ({
     ).catch((error) => setActionError(getErrorMessage(error, '操作失败')));
   };
 
-  const handleOpenEdit = (category: CustomCategory) => {
-    setEditingIdentity({ query: category.query, type: category.type });
-    setEditingCategory({ ...category });
-    setShowAddForm(false);
-  };
-
-  const handleCancelEdit = () => {
-    setEditingCategory(null);
-    setEditingIdentity(null);
-  };
-
-  const handleEditCategory = () => {
-    if (!editingCategory?.name || !editingCategory.query || !editingIdentity) {
-      return;
-    }
+  const openForm = (next: NonNullable<typeof form>) => {
     setFormError('');
-    withLoading('editCategory', async () => {
-      await callCategoryApi({
-        action: 'edit',
-        originalQuery: editingIdentity.query,
-        originalType: editingIdentity.type,
-        name: editingCategory.name,
-        type: editingCategory.type,
-        query: editingCategory.query,
-      });
-      handleCancelEdit();
-    }).catch((error) => setFormError(getErrorMessage(error, '操作失败')));
+    setForm(next);
   };
 
-  const handleAddCategory = () => {
-    if (!newCategory.name || !newCategory.query) return;
+  const handleSubmitForm = () => {
+    if (!form) return;
+    const { mode, category, original } = form;
+    const fields = {
+      name: category.name,
+      type: category.type,
+      query: category.query,
+      channel: !!category.channel,
+    };
     setFormError('');
-    withLoading('addCategory', async () => {
-      await callCategoryApi({
-        action: 'add',
-        name: newCategory.name,
-        type: newCategory.type,
-        query: newCategory.query,
-      });
-      setNewCategory({
-        name: '',
-        type: 'movie',
-        query: '',
-        disabled: false,
-        from: 'custom',
-      });
-      setShowAddForm(false);
+    withLoading('submitCategory', async () => {
+      await callCategoryApi(
+        mode === 'add'
+          ? { action: 'add', ...fields }
+          : {
+              action: 'edit',
+              originalQuery: original?.query,
+              originalType: original?.type,
+              ...fields,
+            },
+      );
+      setForm(null);
     }).catch((error) => setFormError(getErrorMessage(error, '操作失败')));
   };
 
@@ -273,11 +253,9 @@ const CategoryConfig = ({
         }
         actions={
           <button
-            onClick={() => {
-              setFormError('');
-              setShowAddForm(true);
-              handleCancelEdit();
-            }}
+            onClick={() =>
+              openForm({ mode: 'add', category: { ...EMPTY_CATEGORY } })
+            }
             className={buttonStyles.primary}
           >
             添加分类
@@ -285,26 +263,17 @@ const CategoryConfig = ({
         }
       />
 
-      <CategoryAddForm
+      <CategoryFormModal
+        mode={form?.mode ?? 'add'}
+        category={form?.category ?? null}
+        sources={config.SourceConfig}
         error={formError}
-        newCategory={newCategory}
-        isOpen={showAddForm}
-        typeOptions={categoryTypeOptions}
-        onChange={setNewCategory}
-        onSubmit={handleAddCategory}
-        onCancel={() => setShowAddForm(false)}
-        isSubmitting={isLoading('addCategory')}
-      />
-
-      <CategoryEditForm
-        error={formError}
-        category={editingCategory}
-        isOpen={!!editingCategory}
-        typeOptions={categoryTypeOptions}
-        onChange={setEditingCategory}
-        onSubmit={handleEditCategory}
-        onCancel={handleCancelEdit}
-        isSubmitting={isLoading('editCategory')}
+        onChange={(category) =>
+          setForm((current) => (current ? { ...current, category } : current))
+        }
+        onSubmit={handleSubmitForm}
+        onCancel={() => setForm(null)}
+        isSubmitting={isLoading('submitCategory')}
       />
 
       <div
@@ -345,6 +314,14 @@ const CategoryConfig = ({
                   }
                   key={getCategoryKey(category)}
                   category={category}
+                  sourceName={
+                    category.type === 'source'
+                      ? sourceNames.get(
+                          parseSourceCategoryQuery(category.query)?.sourceKey ??
+                            '',
+                        )
+                      : undefined
+                  }
                   isToggleLoading={isLoading(
                     `toggleCategory_${category.query}_${category.type}`,
                   )}
@@ -352,7 +329,13 @@ const CategoryConfig = ({
                     `deleteCategory_${category.query}_${category.type}`,
                   )}
                   onToggleEnable={handleToggleEnable}
-                  onEdit={handleOpenEdit}
+                  onEdit={(target) =>
+                    openForm({
+                      mode: 'edit',
+                      category: { ...target },
+                      original: { query: target.query, type: target.type },
+                    })
+                  }
                   onDelete={setDeleteTarget}
                 />
               ))}

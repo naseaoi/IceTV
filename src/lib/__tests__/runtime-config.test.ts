@@ -221,8 +221,8 @@ describe('runtime config', () => {
   it('uses the first configured category name as the custom entry label', () => {
     const config = applyClientServerConfig({
       CustomCategories: [
-        { name: ' test ', type: 'movie', query: 'test' },
-        { name: '剧集', type: 'tv', query: '剧集' },
+        { name: ' test ', type: 'movie', query: 'test', channel: false },
+        { name: '剧集', type: 'tv', query: '剧集', channel: false },
       ],
     });
 

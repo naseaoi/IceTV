@@ -3,27 +3,36 @@
 import React, { useCallback, useEffect, useRef } from 'react';
 
 import {
+  type CustomCategory,
+  findSourceCategory,
+  getCustomPrimaryOptions,
+} from '@/features/douban/lib/custom-categories';
+import type { SourceCategoryClass } from '@/features/douban/lib/source-category-feed';
+
+import {
   CapsuleSelector,
   useCapsuleIndicator,
   useSyncIndicator,
 } from './CapsuleSelector';
 
-interface CustomCategory {
-  name: string;
-  type: 'movie' | 'tv';
-  query: string;
-}
-
 interface DoubanCustomSelectorProps {
   customCategories: CustomCategory[];
+  // 源站分类的子分类，随列表加载得到
+  sourceClasses?: SourceCategoryClass[];
+  // 独立分类页只有一个分类，不显示一级筛选
+  hidePrimary?: boolean;
   primarySelection?: string;
   secondarySelection?: string;
   onPrimaryChange: (value: string) => void;
   onSecondaryChange: (value: string) => void;
 }
 
+const NO_CLASSES: SourceCategoryClass[] = [];
+
 const DoubanCustomSelector: React.FC<DoubanCustomSelectorProps> = ({
   customCategories,
+  sourceClasses = NO_CLASSES,
+  hidePrimary = false,
   primarySelection,
   secondarySelection,
   onPrimaryChange,
@@ -35,30 +44,34 @@ const DoubanCustomSelector: React.FC<DoubanCustomSelectorProps> = ({
   // 二级选择器滚动容器的ref
   const secondaryScrollContainerRef = useRef<HTMLDivElement>(null);
 
-  // 根据 customCategories 生成一级选择器选项（按 type 分组，电影优先）
-  const primaryOptions = React.useMemo(() => {
-    const types = Array.from(new Set(customCategories.map((cat) => cat.type)));
-    const sortedTypes = types.sort((a, b) => {
-      if (a === 'movie' && b !== 'movie') return -1;
-      if (a !== 'movie' && b === 'movie') return 1;
-      return 0;
-    });
-    return sortedTypes.map((type) => ({
-      label: type === 'movie' ? '电影' : '剧集',
-      value: type,
-    }));
-  }, [customCategories]);
+  const primaryOptions = React.useMemo(
+    () => getCustomPrimaryOptions(customCategories),
+    [customCategories],
+  );
 
-  // 根据选中的一级选项生成二级选择器选项
+  // 豆瓣分组列出该组标签；源站分类列出全部与子分类
   const secondaryOptions = React.useMemo(() => {
     if (!primarySelection) return [];
-    return customCategories
-      .filter((cat) => cat.type === primarySelection)
-      .map((cat) => ({
-        label: cat.name || cat.query,
-        value: cat.query,
-      }));
-  }, [customCategories, primarySelection]);
+    if (findSourceCategory(customCategories, primarySelection)) {
+      return sourceClasses.length > 0
+        ? [
+            { label: '全部', value: '' },
+            ...sourceClasses.map((item) => ({
+              label: item.name,
+              value: String(item.id),
+            })),
+          ]
+        : [];
+    }
+    const group = customCategories.filter(
+      (cat) => cat.type === primarySelection,
+    );
+    if (hidePrimary && group.length <= 1) return [];
+    return group.map((cat) => ({
+      label: cat.name || cat.query,
+      value: cat.query,
+    }));
+  }, [customCategories, hidePrimary, primarySelection, sourceClasses]);
 
   // 同步指示器位置
   useSyncIndicator(
@@ -112,16 +125,18 @@ const DoubanCustomSelector: React.FC<DoubanCustomSelectorProps> = ({
     <div>
       <div className='flex flex-col items-start gap-3 md:flex-row md:flex-wrap md:items-center md:gap-2'>
         {/* 一级选择器 */}
-        <div className='max-w-full overflow-x-auto'>
-          <CapsuleSelector
-            options={primaryOptions}
-            activeValue={primarySelection || primaryOptions[0]?.value}
-            onChange={onPrimaryChange}
-            containerRef={primary.containerRef}
-            buttonRefs={primary.buttonRefs}
-            indicatorStyle={primary.indicatorStyle}
-          />
-        </div>
+        {!hidePrimary && (
+          <div className='max-w-full overflow-x-auto'>
+            <CapsuleSelector
+              options={primaryOptions}
+              activeValue={primarySelection || primaryOptions[0]?.value}
+              onChange={onPrimaryChange}
+              containerRef={primary.containerRef}
+              buttonRefs={primary.buttonRefs}
+              indicatorStyle={primary.indicatorStyle}
+            />
+          </div>
+        )}
 
         {/* 二级选择器 */}
         {secondaryOptions.length > 0 && (

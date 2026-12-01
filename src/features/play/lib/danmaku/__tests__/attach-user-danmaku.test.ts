@@ -2,6 +2,7 @@ import type Artplayer from 'artplayer';
 
 import {
   createDanmakuPluginIfEnabled,
+  emitUserDanmaku,
   reloadDanmaku,
 } from '@/features/play/lib/danmaku/attach';
 import {
@@ -42,17 +43,30 @@ const mockLoad = loadDanmakuForEpisode as jest.MockedFunction<
 >;
 const mockSend = sendUserDanmaku as jest.MockedFunction<typeof sendUserDanmaku>;
 
-async function createPlayer() {
+async function createPlayer(
+  loadContext: Parameters<typeof createDanmakuPluginIfEnabled>[0] = context,
+) {
   const enabledRef = { current: true };
-  const option = { danmuku: async () => [] as DanmakuItem[] };
+  const option: {
+    danmuku: () => Promise<DanmakuItem[]>;
+    mode?: number;
+    color?: string;
+    beforeEmit?: (danmu: DanmakuEmitPayload) => Promise<boolean>;
+  } = {
+    danmuku: async () => [] as DanmakuItem[],
+    mode: 0,
+    color: '#ffffff',
+  };
   const api = {
     option,
+    emit: jest.fn(async () => undefined),
     reset: jest.fn(),
     load: jest.fn(async () => {
       await option.danmuku();
     }),
   };
   const player = {
+    currentTime: 12,
     notice: { show: '' },
     plugins: { artplayerPluginDanmuku: api },
     on: jest.fn(),
@@ -63,14 +77,16 @@ async function createPlayer() {
     beforeEmit = options.beforeEmit;
     return () => {
       option.danmuku = options.loadItems;
+      option.beforeEmit = options.beforeEmit;
       initialTask = api.load();
       return api;
     };
   });
-  const plugin = await createDanmakuPluginIfEnabled(context, enabledRef);
+  const plugin = await createDanmakuPluginIfEnabled(loadContext, enabledRef);
   plugin?.(player);
   return {
     player,
+    api,
     enabledRef,
     initialTask,
     emit: (danmu: DanmakuEmitPayload) => {
@@ -91,6 +107,27 @@ describe('user danmaku emitter', () => {
       color: '#ffffff',
       mine: true,
     });
+  });
+
+  it('短剧加载器提供源内归属后仍能发送并回显站内弹幕', async () => {
+    mockLoad.mockImplementation(async (loadContext, _enabled, options) => {
+      expect(loadContext.externalDanmakuEnabled).toBe(false);
+      options?.onUserTarget?.({ key: 'src:source-a:video-a:0', offset: 0 });
+      return [];
+    });
+    const { emit, initialTask } = await createPlayer({
+      ...context,
+      externalDanmakuEnabled: false,
+    });
+    await initialTask;
+    await expect(emit({ text: '站内发送', time: 10 })).resolves.toBe(true);
+    expect(mockSend).toHaveBeenCalledWith(
+      expect.objectContaining({
+        key: 'src:source-a:video-a:0',
+        text: '站内发送',
+        time: 10,
+      }),
+    );
   });
 
   it('converts player time back to the danmaku timeline before sending', async () => {
@@ -182,5 +219,46 @@ describe('user danmaku emitter', () => {
 
     await expect(pending).resolves.toBe(false);
     expect(mockSend).toHaveBeenCalledTimes(1);
+  });
+
+  it('emitUserDanmaku reuses beforeEmit and echoes with border and priority', async () => {
+    mockLoad.mockImplementation(async (_context, _enabled, options) => {
+      options?.onUserTarget?.({ key: 'src:source-a:video-a:0', offset: 2 });
+      return [];
+    });
+    const { player, api, initialTask } = await createPlayer();
+    await initialTask;
+
+    await expect(emitUserDanmaku(player, '  测试弹幕  ')).resolves.toBe(true);
+    expect(mockSend).toHaveBeenCalledWith({
+      key: 'src:source-a:video-a:0',
+      time: 10,
+      text: '测试弹幕',
+      mode: 0,
+      color: '#ffffff',
+    });
+    expect(api.emit).toHaveBeenCalledWith(
+      {
+        text: '测试弹幕',
+        mode: 0,
+        color: '#ffffff',
+        border: true,
+      },
+      { priority: true },
+    );
+  });
+
+  it('emitUserDanmaku does not echo locally when sending fails', async () => {
+    mockLoad.mockImplementation(async (_context, _enabled, options) => {
+      options?.onUserTarget?.({ key: 'dandan:42', offset: 0 });
+      return [];
+    });
+    mockSend.mockRejectedValueOnce(new DisplayableError('发送太频繁'));
+    const { player, api, initialTask } = await createPlayer();
+    await initialTask;
+
+    await expect(emitUserDanmaku(player, '测试')).resolves.toBe(false);
+    expect(api.emit).not.toHaveBeenCalled();
+    expect(player.notice.show).toBe('发送太频繁');
   });
 });

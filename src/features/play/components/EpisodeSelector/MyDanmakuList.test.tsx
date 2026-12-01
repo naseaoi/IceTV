@@ -6,6 +6,9 @@ import {
   waitFor,
 } from '@testing-library/react';
 
+import { getPersistedEpisodeId } from '@/features/play/lib/danmaku/episode-storage';
+import { ExternalDanmakuContext } from '@/features/play/lib/danmaku/external-context';
+
 import { MyDanmakuList } from './MyDanmakuList';
 
 const mockFetch = jest.fn();
@@ -43,6 +46,23 @@ beforeEach(() => {
   mockFetch.mockReset();
   mockDelete.mockReset().mockResolvedValue(undefined);
 });
+it('短剧管理站内弹幕时跳过已有外部映射', async () => {
+  jest.mocked(getPersistedEpisodeId).mockClear();
+  mockFetch.mockResolvedValueOnce({ items: [item('short')], nextCursor: null });
+  render(
+    <ExternalDanmakuContext.Provider value={false}>
+      <MyDanmakuList {...props} />
+    </ExternalDanmakuContext.Provider>,
+  );
+  expect(await screen.findByText('本人弹幕short')).toBeInTheDocument();
+  expect(getPersistedEpisodeId).not.toHaveBeenCalled();
+  expect(mockFetch).toHaveBeenCalledWith(
+    'src:source:video:0',
+    undefined,
+    expect.any(AbortSignal),
+  );
+});
+
 it('空列表显示空状态，返回按钮回到弹幕设置', async () => {
   mockFetch.mockResolvedValueOnce({ items: [], nextCursor: null });
   const onBack = jest.fn();

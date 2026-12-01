@@ -1,10 +1,11 @@
+import type Artplayer from 'artplayer';
 import {
   AlertTriangle,
   ArrowLeftRight,
   LockKeyhole,
   RefreshCw,
 } from 'lucide-react';
-import { RefObject, useEffect, useRef, useState } from 'react';
+import { RefObject, useCallback, useEffect, useRef, useState } from 'react';
 
 import { PlayerPageLayout } from '@/components/PlayerPageLayout';
 import PlayerStateOverlay, {
@@ -13,10 +14,13 @@ import PlayerStateOverlay, {
 } from '@/components/PlayerStateOverlay';
 import { useRuntimeConfig } from '@/components/RuntimeConfigProvider';
 import EpisodeSelector from '@/features/play/components/EpisodeSelector';
+import { EnterVerticalButton } from '@/features/play/components/vertical/EnterVerticalButton';
+import { VerticalImmersiveOverlay } from '@/features/play/components/vertical/VerticalImmersiveOverlay';
 import type {
   SourceRecommendation,
   VideoLoadingStage,
 } from '@/features/play/hooks/usePlayPageState';
+import { useVerticalImmersive } from '@/features/play/hooks/useVerticalImmersive';
 import type { DanmakuReloadHandler } from '@/features/play/lib/danmaku/types';
 import type { EpisodeProgressView } from '@/features/play/lib/episodeProgress';
 import {
@@ -42,6 +46,10 @@ interface PlayMainContentProps {
   isEpisodeSelectorCollapsed: boolean;
   setIsEpisodeSelectorCollapsed: (collapsed: boolean) => void;
   artRef: RefObject<HTMLDivElement | null>;
+  artPlayerRef?: RefObject<Artplayer | null>;
+  danmakuEnabled?: boolean;
+  onToggleDanmaku?: () => void;
+  onSendDanmaku?: (text: string) => Promise<boolean>;
   isVideoLoading: boolean;
   videoLoadingStage: VideoLoadingStage;
   videoLoadingAttempt: number;
@@ -249,6 +257,10 @@ export function PlayMainContent(props: PlayMainContentProps) {
     isEpisodeSelectorCollapsed,
     setIsEpisodeSelectorCollapsed,
     artRef,
+    artPlayerRef,
+    danmakuEnabled = false,
+    onToggleDanmaku,
+    onSendDanmaku,
     isVideoLoading,
     videoLoadingStage,
     videoLoadingAttempt,
@@ -403,6 +415,27 @@ export function PlayMainContent(props: PlayMainContentProps) {
     return () => window.clearTimeout(timer);
   }, [sourceRecommendation, playbackError]);
 
+  const { immersive, canReenter, exitManually, reenter } = useVerticalImmersive(
+    {
+      artRef,
+      source: currentSource,
+      id: currentId,
+    },
+  );
+
+  const [openEpisodesRequest, setOpenEpisodesRequest] = useState(0);
+  const handleOpenEpisodes = useCallback(() => {
+    setOpenEpisodesRequest((value) => value + 1);
+  }, []);
+  const [openReviewsRequest, setOpenReviewsRequest] = useState(0);
+  const handleOpenReviews = useCallback(() => {
+    setOpenReviewsRequest((value) => value + 1);
+  }, []);
+  const [openDanmakuRequest, setOpenDanmakuRequest] = useState(0);
+  const handleOpenDanmakuSettings = useCallback(() => {
+    setOpenDanmakuRequest((value) => value + 1);
+  }, []);
+
   return (
     <PlayerPageLayout
       activePath='/play'
@@ -418,6 +451,35 @@ export function PlayMainContent(props: PlayMainContentProps) {
           ? detail?.episodes_titles?.[currentEpisodeIndex] ||
             `第 ${currentEpisodeIndex + 1} 集`
           : null
+      }
+      titleActions={
+        canReenter ? <EnterVerticalButton onClick={reenter} /> : undefined
+      }
+      immersive={immersive}
+      immersiveOverlay={
+        <VerticalImmersiveOverlay
+          artRef={artRef}
+          artPlayerRef={artPlayerRef}
+          videoTitle={videoTitle}
+          totalEpisodes={totalEpisodes}
+          episodesTitles={detail?.episodes_titles || []}
+          currentEpisodeIndex={currentEpisodeIndex}
+          favorited={favorited}
+          onToggleFavorite={onToggleFavorite}
+          danmakuEnabled={danmakuEnabled}
+          onToggleDanmaku={onToggleDanmaku}
+          onSendDanmaku={onSendDanmaku}
+          isVideoLoading={isVideoLoading}
+          hasBlockingOverlay={Boolean(
+            playbackError || authRecoveryVisible || loadingTimedOut,
+          )}
+          onEpisodeChange={onEpisodeChange}
+          onOpenEpisodes={handleOpenEpisodes}
+          onOpenSources={onOpenSources}
+          onOpenReviews={handleOpenReviews}
+          onOpenDanmakuSettings={handleOpenDanmakuSettings}
+          onExit={exitManually}
+        />
       }
       mobilePanelAlwaysVisible
       playerOverlay={
@@ -512,6 +574,9 @@ export function PlayMainContent(props: PlayMainContentProps) {
           onDanmakuReload={onDanmakuReload}
           onDanmakuHeatmapChange={onDanmakuHeatmapChange}
           openSourcesRequest={openSourcesRequest}
+          openEpisodesRequest={openEpisodesRequest}
+          openReviewsRequest={openReviewsRequest}
+          openDanmakuRequest={openDanmakuRequest}
         />
       }
     />

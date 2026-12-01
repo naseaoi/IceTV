@@ -247,8 +247,14 @@ interface EpisodeSelectorProps {
   onAddSources?: (newSources: SearchResult[]) => void;
   onDanmakuReload?: DanmakuReloadHandler;
   onDanmakuHeatmapChange?: (enabled: boolean) => void;
-  /** 递增时打开换源面板（播放失败提示里的「选择其他源」） */
+  /** 递增时打开换源面板（播放失败提示里的「选择其他源」或竖屏沉浸换源） */
   openSourcesRequest?: number;
+  /** 递增时打开选集面板（竖屏沉浸底部选集栏） */
+  openEpisodesRequest?: number;
+  /** 递增时打开评价面板（竖屏沉浸右侧评价按钮） */
+  openReviewsRequest?: number;
+  /** 递增时打开弹幕设置面板（竖屏沉浸底部弹幕设置按钮） */
+  openDanmakuRequest?: number;
   /** 每集观看进度，下标为集索引 */
   episodeProgress?: (EpisodeProgressView | null)[];
 }
@@ -307,6 +313,9 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   onDanmakuReload,
   onDanmakuHeatmapChange,
   openSourcesRequest = 0,
+  openEpisodesRequest = 0,
+  openReviewsRequest = 0,
+  openDanmakuRequest = 0,
 }) => {
   const runtimeConfig = useRuntimeConfig();
   const danmakuEnabled = runtimeConfig.ENABLE_DANMAKU;
@@ -365,6 +374,21 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
     setDesktopTab('sources');
     if (window.matchMedia(MOBILE_QUERY).matches) setMobileSheet('sources');
   }, [openSourcesRequest]);
+  useEffect(() => {
+    if (!openEpisodesRequest) return;
+    setDesktopTab('main');
+    if (window.matchMedia(MOBILE_QUERY).matches) setMobileSheet('episodes');
+  }, [openEpisodesRequest]);
+  useEffect(() => {
+    if (!openReviewsRequest) return;
+    setDesktopTab('reviews');
+    if (window.matchMedia(MOBILE_QUERY).matches) setMobileSheet('reviews');
+  }, [openReviewsRequest]);
+  useEffect(() => {
+    if (!openDanmakuRequest || !danmakuEnabled) return;
+    setDesktopTab('danmaku');
+    if (window.matchMedia(MOBILE_QUERY).matches) setMobileSheet('danmaku');
+  }, [openDanmakuRequest, danmakuEnabled]);
   const [reviewEditRequested, setReviewEditRequested] = useState(false);
 
   const reviews = useVideoReviews({

@@ -60,8 +60,9 @@ export interface LiveDataSource {
 // 自定义分类数据类型
 export interface CustomCategory {
   name?: string;
-  type: 'movie' | 'tv';
+  type: 'movie' | 'tv' | 'source';
   query: string;
+  channel?: boolean;
   disabled?: boolean;
   from: 'config' | 'custom';
 }

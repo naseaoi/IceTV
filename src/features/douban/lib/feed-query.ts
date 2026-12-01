@@ -3,19 +3,23 @@ import {
   GetBangumiCalendarDataWithMeta,
 } from '@/features/bangumi/lib/bangumi.client';
 import { selectBangumiCardCover } from '@/features/bangumi/lib/bangumi-normalize';
+import {
+  type CustomCategory,
+  findSourceCategory,
+  getCustomDefaultSecondary,
+  getCustomPrimaryOptions,
+} from '@/features/douban/lib/custom-categories';
 import { DOUBAN_PAGE_SIZE } from '@/features/douban/lib/grid-layout';
+import { fetchSourceCategoryPage } from '@/features/douban/lib/source-category-feed';
 import {
   getDoubanCategories,
   getDoubanList,
   getDoubanRecommends,
 } from '@/lib/douban.client';
+import { parseSourceCategoryQuery } from '@/lib/source-category';
 import type { DoubanItem, DoubanResult } from '@/lib/types';
 
-export interface CustomCategory {
-  name: string;
-  type: 'movie' | 'tv';
-  query: string;
-}
+export type { CustomCategory } from '@/features/douban/lib/custom-categories';
 
 export interface FeedQuery {
   type: string;
@@ -71,14 +75,10 @@ export function getFeedQueryKey(query: FeedQuery): string {
 }
 
 function getCustomDefaults(customCategories: CustomCategory[]) {
-  const primary = customCategories.some((category) => category.type === 'movie')
-    ? 'movie'
-    : 'tv';
+  const primary = getCustomPrimaryOptions(customCategories)[0]?.value ?? 'tv';
   return {
     primary,
-    secondary:
-      customCategories.find((category) => category.type === primary)?.query ||
-      '',
+    secondary: getCustomDefaultSecondary(customCategories, primary),
   };
 }
 
@@ -109,10 +109,10 @@ export function withPrimary(
 ): FeedQuery {
   const next = { ...query, primary, filters: { ...DEFAULT_FEED_FILTERS } };
   if (query.type === 'custom') {
-    const first = customCategories.find(
-      (category) => category.type === primary,
-    );
-    return first ? { ...next, secondary: first.query } : next;
+    return {
+      ...next,
+      secondary: getCustomDefaultSecondary(customCategories, primary),
+    };
   }
   if (
     (query.type === 'tv' || query.type === 'show') &&
@@ -205,6 +205,18 @@ export async function fetchFeedPage(
   }
 
   if (query.type === 'custom') {
+    const sourceCategory = findSourceCategory(customCategories, query.primary);
+    const binding = sourceCategory
+      ? parseSourceCategoryQuery(sourceCategory.query)
+      : null;
+    if (sourceCategory && binding) {
+      return fetchSourceCategoryPage(
+        binding.sourceKey,
+        sourceCategory.query,
+        query.secondary,
+        page,
+      );
+    }
     const category = customCategories.find(
       (cat) => cat.type === query.primary && cat.query === query.secondary,
     );

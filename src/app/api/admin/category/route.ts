@@ -1,3 +1,4 @@
+import { unstable_rethrow } from 'next/navigation';
 import { NextRequest, NextResponse } from 'next/server';
 
 import { isGuardFailure, requireAdmin } from '@/lib/api-auth';
@@ -5,6 +6,9 @@ import { configConflictResponse } from '@/lib/api-config-error';
 import { getConfig, invalidateConfigCache, saveConfig } from '@/lib/config';
 import { buildConfigFileFromAdminConfig } from '@/lib/config-file-json';
 import { db } from '@/lib/db';
+import { getSpecialSourceAdapter } from '@/lib/downstream-sources/registry.server';
+import { parseSourceCategoryQuery } from '@/lib/source-category';
+import type { AdminConfig } from '@/types/admin';
 
 export const runtime = 'nodejs';
 
@@ -17,18 +21,21 @@ interface BaseBody {
 
 function readCategoryFields(body: Record<string, any>): {
   name: string;
-  type: 'movie' | 'tv' | null;
+  type: 'movie' | 'tv' | 'source' | null;
   query: string;
 } {
   const name = typeof body.name === 'string' ? body.name.trim() : '';
   const query = typeof body.query === 'string' ? body.query.trim() : '';
-  const type = body.type === 'movie' || body.type === 'tv' ? body.type : null;
+  const type =
+    body.type === 'movie' || body.type === 'tv' || body.type === 'source'
+      ? body.type
+      : null;
   return { name, type, query };
 }
 
 function isValidCategoryFields(
   fields: ReturnType<typeof readCategoryFields>,
-): fields is { name: string; type: 'movie' | 'tv'; query: string } {
+): fields is { name: string; type: 'movie' | 'tv' | 'source'; query: string } {
   return (
     !!fields.type &&
     fields.name.length > 0 &&
@@ -36,6 +43,20 @@ function isValidCategoryFields(
     fields.query.length > 0 &&
     fields.query.length <= 200
   );
+}
+
+function validateSourceBinding(
+  fields: ReturnType<typeof readCategoryFields>,
+  config: AdminConfig,
+): string | null {
+  if (fields.type !== 'source') return null;
+  const binding = parseSourceCategoryQuery(fields.query);
+  if (!binding) return '源站分类参数格式错误';
+  const source = config.SourceConfig.find(
+    (site) => site.key === binding.sourceKey,
+  );
+  if (!source) return '源不存在';
+  return getSpecialSourceAdapter(source) ? '该源不支持按分类浏览' : null;
 }
 
 export async function POST(request: NextRequest) {
@@ -74,6 +95,9 @@ export async function POST(request: NextRequest) {
             { status: 400 },
           );
         }
+        const bindingError = validateSourceBinding(fields, adminConfig);
+        if (bindingError)
+          return NextResponse.json({ error: bindingError }, { status: 400 });
         const { name, type, query } = fields;
         // 检查是否已存在相同的查询和类型组合
         if (
@@ -88,6 +112,7 @@ export async function POST(request: NextRequest) {
           type,
           query,
           from: 'custom',
+          channel: body.channel === true,
           disabled: false,
         });
         break;
@@ -98,7 +123,9 @@ export async function POST(request: NextRequest) {
             ? body.originalQuery.trim()
             : '';
         const originalType =
-          body.originalType === 'movie' || body.originalType === 'tv'
+          body.originalType === 'movie' ||
+          body.originalType === 'tv' ||
+          body.originalType === 'source'
             ? body.originalType
             : null;
         const fields = readCategoryFields(body);
@@ -108,6 +135,9 @@ export async function POST(request: NextRequest) {
             { status: 400 },
           );
         }
+        const bindingError = validateSourceBinding(fields, adminConfig);
+        if (bindingError)
+          return NextResponse.json({ error: bindingError }, { status: 400 });
         const entry = adminConfig.CustomCategories.find(
           (category) =>
             category.query === originalQuery && category.type === originalType,
@@ -127,12 +157,13 @@ export async function POST(request: NextRequest) {
         entry.name = fields.name;
         entry.type = fields.type;
         entry.query = fields.query;
+        entry.channel = body.channel === true;
         break;
       }
       case 'disable': {
         const { query, type } = body as {
           query?: string;
-          type?: 'movie' | 'tv';
+          type?: 'movie' | 'tv' | 'source';
         };
         if (!query || !type)
           return NextResponse.json(
@@ -150,7 +181,7 @@ export async function POST(request: NextRequest) {
       case 'enable': {
         const { query, type } = body as {
           query?: string;
-          type?: 'movie' | 'tv';
+          type?: 'movie' | 'tv' | 'source';
         };
         if (!query || !type)
           return NextResponse.json(
@@ -168,7 +199,7 @@ export async function POST(request: NextRequest) {
       case 'delete': {
         const { query, type } = body as {
           query?: string;
-          type?: 'movie' | 'tv';
+          type?: 'movie' | 'tv' | 'source';
         };
         if (!query || !type)
           return NextResponse.json(
@@ -232,6 +263,7 @@ export async function POST(request: NextRequest) {
       },
     );
   } catch (error) {
+    unstable_rethrow(error);
     const conflict = configConflictResponse(error);
     if (conflict) return conflict;
     console.error('分类管理操作失败:', error);

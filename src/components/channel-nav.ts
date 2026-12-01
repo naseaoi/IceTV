@@ -1,3 +1,7 @@
+import {
+  getCustomCategoryHref,
+  getCustomCategoryName,
+} from '@/features/douban/lib/custom-categories';
 import { getCustomCategoryLabel, RuntimeConfig } from '@/lib/runtime-config';
 
 export const LIVE_ROUTE = '/live';
@@ -5,7 +9,7 @@ export const LIST_PLAZA_ROUTE = '/lists';
 
 export type ChannelItem = { label: string; href: string };
 
-// 首页与各内容频道；桌面顶栏在此基础上追加「我的」
+// 首页与各内容频道，桌面顶栏与移动端频道条共用；「我的」在头像菜单与底部标签栏
 export function getChannelItems(runtimeConfig?: RuntimeConfig): ChannelItem[] {
   const items: ChannelItem[] = [
     { label: '首页', href: '/' },
@@ -15,7 +19,16 @@ export function getChannelItems(runtimeConfig?: RuntimeConfig): ChannelItem[] {
     { label: '综艺', href: '/douban?type=show' },
   ];
 
-  if ((runtimeConfig?.CUSTOM_CATEGORIES?.length ?? 0) > 0) {
+  const categories = runtimeConfig?.CUSTOM_CATEGORIES ?? [];
+  for (const category of categories) {
+    if (category.channel) {
+      items.push({
+        label: getCustomCategoryName(category),
+        href: getCustomCategoryHref(category),
+      });
+    }
+  }
+  if (categories.some((category) => !category.channel)) {
     items.push({
       label: getCustomCategoryLabel(runtimeConfig),
       href: '/douban?type=custom',
@@ -45,13 +58,36 @@ export function isNavItemActive(
   if (href === '/')
     return pathname === '/' || pathname === '/continue-watching';
   if (href.startsWith('/douban')) {
-    const type = href.split('type=')[1];
-    return pathname === '/douban' && activePath.includes(`type=${type}`);
+    if (pathname !== '/douban') return false;
+    const target = new URLSearchParams(href.split('?')[1]);
+    const active = new URLSearchParams(activePath.split('?')[1]);
+    return (
+      target.get('type') === active.get('type') &&
+      target.get('c') === active.get('c')
+    );
   }
   // 片单详情归属创建者，不高亮广场
   if (href === LIST_PLAZA_ROUTE) return pathname === LIST_PLAZA_ROUTE;
-  if (href === '/me') {
-    return pathname.startsWith('/me') || pathname.startsWith('/u/');
-  }
   return pathname.startsWith(href);
+}
+
+// 桌面顶栏放不下时从末尾收进「更多」，放得下时不显示「更多」；至少保留首页
+export function getVisibleNavCount(
+  itemWidths: number[],
+  moreWidth: number,
+  gap: number,
+  available: number,
+): number {
+  const total =
+    itemWidths.reduce((sum, width) => sum + width, 0) +
+    gap * Math.max(0, itemWidths.length - 1);
+  if (total <= available) return itemWidths.length;
+  let used = moreWidth;
+  let count = 0;
+  for (const width of itemWidths) {
+    if (used + gap + width > available) break;
+    used += gap + width;
+    count += 1;
+  }
+  return Math.max(1, count);
 }

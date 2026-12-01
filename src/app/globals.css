@@ -1884,6 +1884,49 @@ div[data-media-provider] video {
   border-radius: 0 !important;
 }
 
+/* --- 手机竖屏沉浸播放：隐藏内置控制栏与锁屏/暂停按钮，保留弹幕、文字提示与操作提示 --- */
+/* 控制栏保留布局宽度：弹幕热力图按进度条宽度绘制，宽度为 0 时路径会算出 NaN */
+[data-player-video][data-immersive='true'] .art-video-player .art-bottom {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+[data-player-video][data-immersive='true'] .art-video-player .art-mask,
+[data-player-video][data-immersive='true'] .art-video-player .art-state,
+[data-player-video][data-immersive='true'] .art-video-player .art-layer-lock,
+[data-player-video][data-immersive='true']
+  .art-video-player
+  > .artplayer-plugin-danmuku {
+  display: none !important;
+}
+
+[data-player-video][data-immersive='true']
+  .art-video-player:has(> .artplayer-plugin-danmuku) {
+  margin-bottom: 0 !important;
+}
+
+[data-player-video][data-immersive='true'] .art-video-player .art-notice,
+[data-player-video][data-immersive='true']
+  .art-video-player
+  .ice-fast-forward-notice {
+  padding-top: calc(env(safe-area-inset-top) + 3.5rem) !important;
+}
+
+/* 底部叠放的标题高度随行数变化，提示移到顶栏与退出按钮同行 */
+[data-player-video][data-immersive='true']
+  .art-video-player
+  .ice-player-prompt {
+  top: max(0.75rem, env(safe-area-inset-top));
+  bottom: auto !important;
+  max-width: calc(100% - 72px);
+}
+
+[data-player-video][data-immersive='true']
+  .art-video-player
+  .ice-player-prompt-start {
+  left: 60px;
+}
+
 /* 搜索结果卡片渐显动画 */
 @keyframes fade-in {
   from {

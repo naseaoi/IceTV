@@ -20,6 +20,7 @@ import {
   isDanmakuFeatureEnabled,
   reloadDanmaku,
 } from '@/features/play/lib/danmaku/attach';
+import { isShortDrama } from '@/features/play/lib/danmaku/external-policy';
 import {
   beginDanmakuLoadNotice,
   waitForDanmakuPlayerSwitch,
@@ -216,6 +217,7 @@ export async function initializeArtPlayer(
       episodeIndex: currentEpisodeIndex,
       searchTitle: detailRef.current?.title || detail?.title || videoTitle,
       searchYear: detailRef.current?.year || detail?.year || '',
+      externalDanmakuEnabled: !isShortDrama(detailRef.current || detail),
     };
     const preUseProxy = playbackRoute.useServerProxy;
     const buildProxyUrl = (rawUrl: string) =>

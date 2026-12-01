@@ -29,9 +29,13 @@ export function getDoubanPageTitle(type: DoubanType): string {
           : '自定义';
 }
 
-export function getDoubanActivePath(type: DoubanType): string {
+export function getDoubanActivePath(
+  type: DoubanType,
+  categoryId?: string | null,
+): string {
   const params = new URLSearchParams();
   if (type) params.set('type', type);
+  if (categoryId) params.set('c', categoryId);
   const queryString = params.toString();
   return `/douban${queryString ? `?${queryString}` : ''}`;
 }

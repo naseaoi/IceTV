@@ -375,6 +375,59 @@ describe('loadDanmakuForEpisode with user danmaku', () => {
     delete (window as { RUNTIME_CONFIG?: unknown }).RUNTIME_CONFIG;
   });
 
+  it.each([false, true])(
+    '短剧仅加载站内弹幕并回填发送目标（强制刷新=%s）',
+    async (forceRefresh) => {
+      const onUserTarget = jest.fn();
+      const onError = jest.fn();
+      (fetchUserDanmaku as jest.Mock).mockResolvedValue({
+        items: [
+          {
+            id: 'short',
+            text: '站内弹幕',
+            time: 3,
+            mode: 0,
+            color: '#ffffff',
+            mine: true,
+          },
+        ],
+        limit: 100,
+      });
+      const items = await loadDanmakuForEpisode(
+        { ...context, externalDanmakuEnabled: false },
+        () => true,
+        { forceRefresh, onUserTarget, onError },
+      );
+      expect(items).toEqual([
+        { text: '站内弹幕', time: 3, mode: 0, color: '#ffffff', border: true },
+      ]);
+      expect(fetchUserDanmaku).toHaveBeenCalledWith('src:source-a:video-a:0');
+      expect(onUserTarget).toHaveBeenCalledWith({
+        key: 'src:source-a:video-a:0',
+        offset: 0,
+        title: context.searchTitle,
+        year: context.searchYear,
+      });
+      expect(getPersistedEpisodeId).not.toHaveBeenCalled();
+      expect(clearPersistedEpisodeId).not.toHaveBeenCalled();
+      expect(searchDanmakuCandidates).not.toHaveBeenCalled();
+      expect(fetchDanmakuComments).not.toHaveBeenCalled();
+      expect(onError).not.toHaveBeenCalled();
+    },
+  );
+
+  it('短剧关闭弹幕时跳过站内加载与发送目标回填', async () => {
+    const onUserTarget = jest.fn();
+    await loadDanmakuForEpisode(
+      { ...context, externalDanmakuEnabled: false },
+      () => false,
+      { onUserTarget },
+    );
+    expect(fetchUserDanmaku).not.toHaveBeenCalled();
+    expect(onUserTarget).not.toHaveBeenCalled();
+    expect(getPersistedEpisodeId).not.toHaveBeenCalled();
+  });
+
   it('第三方评论返回前关闭时跳过用户弹幕读取与发送目标回填', async () => {
     let enabled = true;
     (fetchDanmakuComments as jest.Mock).mockImplementationOnce(async () => {

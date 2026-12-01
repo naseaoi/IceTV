@@ -194,7 +194,9 @@ jest.mock('@/lib/video-reviews.client', () => ({
 
 jest.mock('@/features/play/lib/danmaku/attach', () => ({
   applyDanmakuHeatmapVisibility: jest.fn(),
+  emitUserDanmaku: jest.fn(),
   ensureDanmakuLoaded: jest.fn(),
+  getDanmakuPluginApi: jest.fn(),
   preloadDanmakuPluginIfEnabled: jest.fn(),
   reloadDanmaku: jest.fn(),
 }));

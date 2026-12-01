@@ -8,9 +8,24 @@ import type { CSSProperties } from 'react';
 import MoreMenu from '@/components/MoreMenu';
 import { AdminStatusSwitch } from '@/features/admin/components/AdminStatusSwitch';
 import { CustomCategory } from '@/features/admin/types/internal';
+import { parseSourceCategoryQuery } from '@/lib/source-category';
+
+const TYPE_LABELS: Record<CustomCategory['type'], string> = {
+  movie: '电影',
+  tv: '电视剧',
+  source: '源站分类',
+};
+
+function describeCategory(category: CustomCategory, sourceName?: string) {
+  if (category.type !== 'source') return category.query;
+  const binding = parseSourceCategoryQuery(category.query);
+  if (!binding) return category.query;
+  return `${sourceName || binding.sourceKey} · 分类 ${binding.typeId}`;
+}
 
 interface SortableCategoryRowProps {
   category: CustomCategory;
+  sourceName?: string;
   isSortingDisabled?: boolean;
   isToggleLoading: boolean;
   isDeleteLoading: boolean;
@@ -21,6 +36,7 @@ interface SortableCategoryRowProps {
 
 export function SortableCategoryRow({
   category,
+  sourceName,
   isSortingDisabled = false,
   isToggleLoading,
   isDeleteLoading,
@@ -39,7 +55,7 @@ export function SortableCategoryRow({
   } as CSSProperties;
   const operationsDisabled = isToggleLoading || isDeleteLoading;
 
-  const description = category.query;
+  const description = describeCategory(category, sourceName);
   return (
     <li
       ref={setNodeRef}
@@ -72,8 +88,13 @@ export function SortableCategoryRow({
             {category.name || '未命名分类'}
           </span>
           <span className='rounded bg-gray-100 px-1.5 text-xs text-gray-500 dark:bg-white/[0.06] dark:text-gray-400'>
-            {category.type === 'movie' ? '电影' : '电视剧'}
+            {TYPE_LABELS[category.type]}
           </span>
+          {category.channel && (
+            <span className='rounded bg-brand-50 px-1.5 text-xs text-brand-700 dark:bg-brand-500/10 dark:text-brand-300'>
+              顶栏
+            </span>
+          )}
           {category.disabled && (
             <span className='text-xs text-gray-500 dark:text-gray-400'>
               已停用

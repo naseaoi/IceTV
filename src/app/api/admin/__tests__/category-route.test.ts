@@ -2,9 +2,11 @@
 
 import type { NextRequest } from 'next/server';
 
+import { installWebPolyfills } from '@/app/api/test-utils/web-polyfills';
 import { requireAdmin } from '@/lib/api-auth';
 import { getConfig, saveConfig } from '@/lib/config';
 import { buildConfigFileFromAdminConfig } from '@/lib/config-file-json';
+import { getSpecialSourceAdapter } from '@/lib/downstream-sources/registry.server';
 
 jest.mock('@/lib/api-auth', () => ({
   isGuardFailure: jest.fn((result) => Boolean(result?.response)),
@@ -34,72 +36,15 @@ jest.mock('@/lib/api-config-error', () => ({
   configConflictResponse: jest.fn(() => null),
 }));
 
-if (!(globalThis as any).Headers) {
-  class MinimalHeaders {
-    private store: Record<string, string> = {};
-
-    constructor(init?: Record<string, string>) {
-      Object.entries(init || {}).forEach(([key, value]) =>
-        this.set(key, value),
-      );
-    }
-
-    set(key: string, value: string) {
-      this.store[key.toLowerCase()] = String(value);
-    }
-
-    get(key: string) {
-      return this.store[key.toLowerCase()] ?? null;
-    }
-  }
-
-  (globalThis as any).Headers = MinimalHeaders;
-}
-
-if (!(globalThis as any).Request) {
-  (globalThis as any).Request = class {
-    constructor(
-      public url = '',
-      public init: Record<string, unknown> = {},
-    ) {}
-  };
-}
-
-if (!(globalThis as any).Response) {
-  class MinimalResponse {
-    body: string;
-    status: number;
-    headers: InstanceType<typeof Headers>;
-
-    constructor(
-      body?: string,
-      init?: { status?: number; headers?: Record<string, string> },
-    ) {
-      this.body = body || '';
-      this.status = init?.status ?? 200;
-      this.headers = new Headers(init?.headers || {});
-    }
-
-    static json(
-      data: unknown,
-      init?: { status?: number; headers?: Record<string, string> },
-    ) {
-      const response = new MinimalResponse(JSON.stringify(data), init);
-      response.headers.set('content-type', 'application/json');
-      return response;
-    }
-
-    async json() {
-      return this.body ? JSON.parse(this.body) : null;
-    }
-  }
-
-  (globalThis as any).Response = MinimalResponse;
-}
+jest.mock('@/lib/downstream-sources/registry.server', () => ({
+  getSpecialSourceAdapter: jest.fn(),
+}));
+installWebPolyfills();
 
 function createConfig() {
   return {
     ConfigFile: 'old-config',
+    SourceConfig: [{ key: 'cms', name: 'CMS', api: 'https://example.com/api' }],
     CustomCategories: [
       {
         name: '热门电影',
@@ -131,6 +76,7 @@ function getHandler() {
 describe('admin category route', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.mocked(getSpecialSourceAdapter).mockReturnValue(undefined);
     (requireAdmin as jest.Mock).mockResolvedValue({ role: 'owner' });
     (saveConfig as jest.Mock).mockResolvedValue(undefined);
   });
@@ -195,5 +141,122 @@ describe('admin category route', () => {
         }),
       }),
     );
+  });
+});
+
+describe('source category management', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.mocked(getSpecialSourceAdapter).mockReturnValue(undefined);
+    jest.mocked(requireAdmin).mockResolvedValue({ role: 'owner' } as never);
+    jest.mocked(getConfig).mockResolvedValue(createConfig() as never);
+  });
+  it.each([true, false, undefined, 'true'])(
+    'accepts source categories and normalizes channel %s',
+    async (channel) => {
+      const response = await getHandler()(
+        createRequest({
+          action: 'add',
+          name: '短剧',
+          type: 'source',
+          query: 'cms:5',
+          channel,
+        }),
+      );
+      expect(response.status).toBe(200);
+      expect(
+        jest.mocked(saveConfig).mock.calls[0][0].CustomCategories.at(-1),
+      ).toMatchObject({
+        type: 'source',
+        query: 'cms:5',
+        channel: channel === true,
+      });
+    },
+  );
+  it.each(['bad', 'cms:0', 'missing:5'])(
+    'rejects invalid binding %s',
+    async (query) => {
+      const response = await getHandler()(
+        createRequest({ action: 'add', name: '短剧', type: 'source', query }),
+      );
+      expect(response.status).toBe(400);
+      expect(saveConfig).not.toHaveBeenCalled();
+    },
+  );
+  it.each(['add', 'edit'])('rejects special source for %s', async (action) => {
+    jest.mocked(getSpecialSourceAdapter).mockReturnValue({} as never);
+    const response = await getHandler()(
+      createRequest({
+        action,
+        name: '短剧',
+        type: 'source',
+        query: 'cms:5',
+        originalQuery: '热门',
+        originalType: 'movie',
+      }),
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: '该源不支持按分类浏览' });
+    expect(saveConfig).not.toHaveBeenCalled();
+  });
+  it('edits an existing source binding and accepts disable, enable, sort and delete', async () => {
+    const config = createConfig();
+    jest.mocked(getConfig).mockResolvedValue(config as never);
+    expect(
+      (
+        await getHandler()(
+          createRequest({
+            action: 'add',
+            name: '短剧',
+            type: 'source',
+            query: 'cms:5',
+            channel: true,
+          }),
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await getHandler()(
+          createRequest({
+            action: 'edit',
+            originalQuery: 'cms:5',
+            originalType: 'source',
+            name: '都市',
+            type: 'source',
+            query: 'cms:501',
+            channel: false,
+          }),
+        )
+      ).status,
+    ).toBe(200);
+    for (const action of ['disable', 'enable']) {
+      expect(
+        (
+          await getHandler()(
+            createRequest({ action, query: 'cms:501', type: 'source' }),
+          )
+        ).status,
+      ).toBe(200);
+      expect(config.CustomCategories.at(-1)?.disabled).toBe(
+        action === 'disable',
+      );
+    }
+    expect(
+      (
+        await getHandler()(
+          createRequest({ action: 'sort', order: ['cms:501:source'] }),
+        )
+      ).status,
+    ).toBe(200);
+    expect(config.CustomCategories[0].query).toBe('cms:501');
+    expect(
+      (
+        await getHandler()(
+          createRequest({ action: 'delete', query: 'cms:501', type: 'source' }),
+        )
+      ).status,
+    ).toBe(200);
+    expect(config.CustomCategories).toHaveLength(2);
   });
 });

@@ -11,6 +11,7 @@ interface FavoriteHeartButtonProps {
   iconClassName?: string;
   unfavoritedIconClassName?: string;
   iconSize?: number;
+  label?: React.ReactNode;
   style?: React.CSSProperties;
   onContextMenu?: React.MouseEventHandler<HTMLButtonElement>;
 }
@@ -44,6 +45,7 @@ export function FavoriteHeartButton({
   iconClassName = '',
   unfavoritedIconClassName = 'fill-black/80 stroke-black/80 hover:fill-red-400 hover:stroke-red-400',
   iconSize = 20,
+  label,
   style,
   onContextMenu,
 }: FavoriteHeartButtonProps) {
@@ -119,6 +121,7 @@ export function FavoriteHeartButton({
           } ${iconClassName}`.trim()}
         />
       </span>
+      {label}
     </button>
   );
 }

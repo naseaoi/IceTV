@@ -25,6 +25,7 @@ import {
   normalizeSiteFooterText,
 } from '@/lib/site-footer';
 import { resolveSourceAccessRule } from '@/lib/source-access';
+import { parseSourceCategoryQuery } from '@/lib/source-category';
 import {
   DEFAULT_SOURCE_COVER_PROXY_MODE,
   normalizeSourceCoverProxyMode,
@@ -65,7 +66,8 @@ interface ConfigFileStruct {
   };
   custom_category?: {
     name?: string;
-    type: 'movie' | 'tv';
+    type: 'movie' | 'tv' | 'source';
+    channel?: boolean;
     query: string;
     disabled?: boolean;
   }[];
@@ -163,7 +165,19 @@ function validateConfigFileStates(file: ConfigFileStruct): void {
     validateBooleans(live, `lives.${key}`, ['disabled']);
   }
   for (const [index, category] of (file.custom_category || []).entries()) {
-    validateBooleans(category, `custom_category[${index}]`, ['disabled']);
+    validateBooleans(category, `custom_category[${index}]`, [
+      'disabled',
+      'channel',
+    ]);
+    if (
+      !['movie', 'tv', 'source'].includes(category.type) ||
+      typeof category.query !== 'string' ||
+      (category.type === 'source' && !parseSourceCategoryQuery(category.query))
+    ) {
+      throw new ConfigFileValidationError(
+        `custom_category[${index}] 分类参数格式错误`,
+      );
+    }
   }
 }
 
@@ -258,16 +272,23 @@ export function refineConfig(
   // 覆盖 CustomCategories
   const customCategoriesFromFile = fileConfig.custom_category || [];
   const currentCustomCategories = new Map(
-    (adminConfig.CustomCategories || []).map((c) => [c.query + c.type, c]),
+    (adminConfig.CustomCategories || []).map((c) => [
+      JSON.stringify([c.query, c.type]),
+      c,
+    ]),
   );
 
   customCategoriesFromFile.forEach((category) => {
-    const key = category.query + category.type;
+    const key = JSON.stringify([category.query, category.type]);
     const existedCategory = currentCustomCategories.get(key);
     if (existedCategory) {
       if (fileFirst && category.disabled !== undefined) {
         existedCategory.disabled = category.disabled;
       }
+      if (fileFirst && category.channel !== undefined) {
+        existedCategory.channel = category.channel;
+      }
+      existedCategory.channel ??= false;
       existedCategory.name = category.name;
       existedCategory.query = category.query;
       existedCategory.type = category.type;
@@ -279,16 +300,21 @@ export function refineConfig(
         query: category.query,
         from: 'config',
         disabled: category.disabled ?? false,
+        channel: category.channel ?? false,
       });
     }
   });
 
   // 检查现有 CustomCategories 是否在 fileConfig.custom_category 中，如果不在则标记为 custom
   const customCategoriesFromFileKeys = new Set(
-    customCategoriesFromFile.map((c) => c.query + c.type),
+    customCategoriesFromFile.map((c) => JSON.stringify([c.query, c.type])),
   );
   currentCustomCategories.forEach((category) => {
-    if (!customCategoriesFromFileKeys.has(category.query + category.type)) {
+    if (
+      !customCategoriesFromFileKeys.has(
+        JSON.stringify([category.query, category.type]),
+      )
+    ) {
       category.from = 'custom';
     }
   });
@@ -444,6 +470,7 @@ async function getInitConfig(
       query: category.query,
       from: 'config',
       disabled: category.disabled ?? false,
+      channel: category.channel ?? false,
     });
   });
 
@@ -743,10 +770,16 @@ export function configSelfCheck(adminConfig: AdminConfig): AdminConfig {
   const seenCustomCategoryKeys = new Set<string>();
   adminConfig.CustomCategories = adminConfig.CustomCategories.filter(
     (category) => {
-      if (seenCustomCategoryKeys.has(category.query + category.type)) {
+      if (
+        seenCustomCategoryKeys.has(
+          JSON.stringify([category.query, category.type]),
+        )
+      ) {
         return false;
       }
-      seenCustomCategoryKeys.add(category.query + category.type);
+      seenCustomCategoryKeys.add(
+        JSON.stringify([category.query, category.type]),
+      );
       return true;
     },
   );
@@ -961,12 +994,27 @@ export async function getPublicConfig() {
     SourceCoverProxyMode: normalizeSourceCoverProxyMode(
       config.SiteConfig.SourceCoverProxyMode,
     ),
-    CustomCategories: config.CustomCategories.filter(
-      (category) => !category.disabled,
-    ).map((category) => ({
+    CustomCategories: config.CustomCategories.filter((category) => {
+      if (category.disabled) return false;
+      if (category.type !== 'source') return true;
+      const binding = parseSourceCategoryQuery(category.query);
+      return (
+        !!binding &&
+        config.SourceConfig.some(
+          (source) =>
+            source.key === binding.sourceKey &&
+            !source.disabled &&
+            !isAdultSourceBlocked(
+              source,
+              config.SiteConfig.DisableYellowFilter,
+            ),
+        )
+      );
+    }).map((category) => ({
       name: category.name || '',
       type: category.type,
       query: category.query,
+      channel: category.channel ?? false,
     })),
     FluidSearch: config.SiteConfig.FluidSearch,
   };

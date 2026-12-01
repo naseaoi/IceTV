@@ -7,6 +7,7 @@ import {
   getFeedQueryKey,
   withPrimary,
 } from '@/features/douban/lib/feed-query';
+import { getKnownSourceClasses } from '@/features/douban/lib/source-category-feed';
 import {
   getDoubanCategories,
   getDoubanList,
@@ -30,9 +31,15 @@ const okPage = {
 };
 
 const customCategories: CustomCategory[] = [
-  { name: '高分', type: 'tv', query: '高分剧' },
-  { name: '科幻', type: 'movie', query: '科幻' },
+  { name: '高分', type: 'tv', query: '高分剧', channel: false },
+  { name: '科幻', type: 'movie', query: '科幻', channel: false },
 ];
+const shortDrama: CustomCategory = {
+  name: '短剧',
+  type: 'source',
+  query: 'cz:5',
+  channel: true,
+};
 
 describe('getFeedQueryKey', () => {
   it('ignores weekday outside the calendar and filters outside 全部', () => {
@@ -92,6 +99,14 @@ describe('withPrimary', () => {
       primary: 'tv',
       secondary: '高分剧',
     });
+  });
+
+  it('starts a source category at its parent class', () => {
+    const query = getDefaultFeedQuery('custom', [shortDrama]);
+    expect(query).toMatchObject({ primary: 'source:cz:5', secondary: '' });
+    expect(
+      withPrimary({ ...query, secondary: '501' }, 'source:cz:5', [shortDrama]),
+    ).toMatchObject({ secondary: '' });
   });
 });
 
@@ -176,6 +191,61 @@ describe('fetchFeedPage', () => {
       pageLimit: 25,
       pageStart: 0,
     });
+  });
+
+  it('loads source categories from the source endpoint', async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        classes: [{ id: 501, name: '都市脑洞' }],
+        items: [
+          { id: '9', title: '剧', poster: 'p', year: '2026', episodes: 30 },
+        ],
+        page: 2,
+        pageCount: 3,
+      }),
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const query = {
+      ...getDefaultFeedQuery('custom', [shortDrama]),
+      secondary: '501',
+    };
+
+    const page = await fetchFeedPage(query, 1, [shortDrama]);
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/source-category?q=cz%3A5&page=2&t=501',
+    );
+    expect(page).toEqual({
+      items: [
+        {
+          id: '9',
+          title: '剧',
+          poster: 'p',
+          rate: '',
+          year: '2026',
+          source: 'cz',
+          episodes: 30,
+        },
+      ],
+      hasMore: true,
+    });
+    expect(getKnownSourceClasses('cz:5')).toEqual([
+      { id: 501, name: '都市脑洞' },
+    ]);
+    expect(getDoubanList).not.toHaveBeenCalled();
+  });
+
+  it('surfaces the source endpoint error message', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: false,
+      json: async () => ({ error: '源站暂时不可用' }),
+    }) as unknown as typeof fetch;
+    const query = getDefaultFeedQuery('custom', [shortDrama]);
+
+    await expect(fetchFeedPage(query, 0, [shortDrama])).rejects.toThrow(
+      '源站暂时不可用',
+    );
   });
 
   it('serves the whole calendar on page 0 and nothing after', async () => {

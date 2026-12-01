@@ -18,7 +18,7 @@
 
 ## 布局与导航
 
-- 桌面端导航是 `src/components/TopNav.tsx`（由 `PageLayout` 挂载），页面水平容器统一用 `PAGE_CONTAINER_CLASS`（`src/components/page-container.ts`），否则内容与导航左边缘错位。
+- 桌面端导航是 `src/components/TopNav.tsx`（由 `PageLayout` 挂载），页面水平容器统一用 `PAGE_CONTAINER_CLASS`（`src/components/page-container.ts`），否则内容与导航左边缘错位。顶栏频道与移动端频道条共用 `getChannelItems()`，个人中心入口在头像菜单与移动端底部标签栏。宽度不够时末尾频道收进「更多」：隐藏的测量行与真实导航项共用 `NAV_ITEM_CLASS` 并按选中态字重测量，改导航项字号、内边距或间距时两处一起生效，单独改真实项会让收起判断偏差；当前页被收起时选中态与指示条落在「更多」上。
 - 移动端顶部区域由 `PageLayout` 按路径决定：首页与 `/douban` 走 `MobileChannelHeader`（频道条，频道列表与高亮规则在 `src/components/channel-nav.ts`，与桌面顶栏共用），其余页面走 `MobileHeader`；传 `mobileHeader={false}` 表示页面自带顶部区域（搜索、`/me`）。频道页忽略 `mobileHeader` 的标题和操作按钮，入口不要放在那里。
 - 只改地址栏参数、不想重新请求服务端组件时，用 `window.history.replaceState(null, '', url)` 并让页面从 `useSearchParams()` 读取参数（如继续观看页的 `filter`）。传入 `window.history.state` 会带上 Next 内部标记 `__NA`，路由不会同步新地址，之后的路由重渲染或前进后退会把地址和页面状态恢复成旧值。
 - 首页入口沿用意图预取：桌面悬停或聚焦、移动端触摸时预取，站点图标与文字导航保持一致；页面挂载和消息刷新不主动刷新首页 RSC。
@@ -46,6 +46,7 @@
 - 本站数据的列表（收藏、继续观看、我的评价、观看历史）响应快、切换前后结果多有重叠，列表骨架只用于尚无结果的首次加载：已展示过结果后切换筛选或排序，保留屏幕上的旧结果（列表或空状态）并变暗、标 `aria-busy` 与 `inert`，新结果到达再替换；刷新期间同时停用无限滚动，否则触发标记不复位会让自动加载停住。游标分页列表统一用 `src/hooks/usePagedQuery.ts`（收藏、我的评价已接入）：它负责请求竞态与取消、组件实例内的首页快照、加载更多去重，返回 `initialLoading`（显示骨架）与 `refreshing`（变暗旧结果）。快照不跨页面保留；`data` 可含切换中的旧条件占位，计数、游标与操作只用 `currentData`，占位首页失败后隐藏；`errorPhase` 区分首页与续页失败，错误按钮统一走 `retry`，`loadMore` 仅接受当前条件的数据。本地写入用 `updateData` 改当前数据，收到写入事件调 `refresh` 清空快照重新拉取。
 - 切换后换成另一批内容、且要从外部数据源加载的列表，豆瓣分类筛选立即显示骨架，新的搜索关键词立即显示搜索动画，均替换旧结果并回到顶部：旧内容与刚选的条件对不上，回源又常需数秒，变暗的旧结果会被当成筛选没生效。只在本地筛选已加载结果的控件（如搜索页的结果筛选）即时生效，不经过加载态。
 - 分类页 `/douban` 的查询、已加载页与加载状态是 `useDoubanFeed` reducer 里的一个整体，请求、续页与重试都走 `fetchFeedPage()`（`src/features/douban/lib/feed-query.ts`）；结果按查询键记在 `feed-store.ts`（标签页内 1 小时、最多 20 条），返回分类时恢复上次查询与已加载页。首页只经 `seedDefaultFeedPreview()` 写入默认查询的预览，不覆盖分类自己加载过的数据，也不改最近的筛选。该存储只在客户端提交后写入，硬加载时服务端与客户端都为空，初始化时读取不会造成水合不一致；不要在服务端或渲染期间写入。
+- 自定义分类的身份是 `${type}:${query}`（`src/features/douban/lib/custom-categories.ts`），也是独立分类页 `/douban?type=custom&c=<身份>` 的 `c` 参数与源站分类的一级筛选值。带 `c` 时页面只含该分类并隐藏一级筛选，不带 `c` 的合并入口只含未设顶栏独立显示的分类；顶栏高亮按 `type` 与 `c` 精确比较。运行时配置刷新会换新的分类数组，`useDoubanFeed` 按内容稳定引用，否则列表被整体重置并重拉首屏。源站分类列表没有豆瓣客户端的请求合并，`fetchSourceCategoryPage()` 自行合并同地址的进行中请求；游客选中源站分类时不发请求，页内展示登录提示。
 
 ## 简繁显示
 

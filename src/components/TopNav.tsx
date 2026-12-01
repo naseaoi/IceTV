@@ -3,7 +3,7 @@
 import { Search } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
-import { Suspense, useMemo, useState } from 'react';
+import { Suspense, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { normalizeSearchQueryInput } from '@/features/search/lib/searchQuery';
 import { useChannelNavigation } from '@/hooks/useChannelNavigation';
@@ -12,11 +12,10 @@ import {
   usePendingTarget,
   useSlidingIndicator,
 } from '@/hooks/useSlidingIndicator';
-import type { RuntimeConfig } from '@/lib/runtime-config';
 
 import {
-  type ChannelItem,
   getChannelItems,
+  getVisibleNavCount,
   isNavItemActive,
 } from './channel-nav';
 import MessageBell from './messages/MessageBell';
@@ -26,15 +25,15 @@ import SearchBox from './SearchBox';
 import { SiteIcon } from './SiteIcon';
 import { useSite } from './SiteProvider';
 import { ThemeToggle } from './ThemeToggle';
+import { TopNavOverflow } from './TopNavOverflow';
 import { UserMenu } from './UserMenu';
 
 const NAV_INDICATOR_WIDTH = 16;
 const NAV_INDICATOR_CLASS =
   'h-[3px] rounded-full bg-brand-500 dark:bg-brand-400';
-
-function getNavItems(runtimeConfig?: RuntimeConfig): ChannelItem[] {
-  return [...getChannelItems(runtimeConfig), { label: '我的', href: '/me' }];
-}
+const NAV_ITEM_CLASS =
+  'relative shrink-0 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[15px] text-gray-500 transition-colors hover:text-gray-900 data-[active=true]:font-medium data-[active=true]:text-gray-900 dark:text-gray-400 dark:hover:text-white dark:data-[active=true]:text-white lg:px-3';
+const NAV_GAP_CLASS = 'gap-0.5 lg:gap-1';
 
 function NavSearch({
   initialQuery,
@@ -84,15 +83,55 @@ export default function TopNav({
   const { prefetchRoute, handleNavClick } = useChannelNavigation();
   const scrolled = usePageScrolled(8);
 
-  const navItems = useMemo(() => getNavItems(runtimeConfig), [runtimeConfig]);
+  const navItems = useMemo(
+    () => getChannelItems(runtimeConfig),
+    [runtimeConfig],
+  );
   const activeHref = navItems.find((item) =>
     isNavItemActive(item.href, pathname, activePath),
   )?.href;
   const { targetHref, markPending } = usePendingTarget(activeHref);
-  const indicator = useSlidingIndicator<HTMLElement>(targetHref, {
-    width: NAV_INDICATOR_WIDTH,
-    memoryKey: 'top-nav',
-  });
+  const [visibleCount, setVisibleCount] = useState(navItems.length);
+  const visibleItems = navItems.slice(0, visibleCount);
+  const overflowItems = navItems.slice(visibleCount);
+  const overflowSelected = overflowItems.some(
+    (item) => item.href === targetHref,
+  );
+  const indicator = useSlidingIndicator<HTMLElement>(
+    overflowSelected ? '#overflow' : targetHref,
+    { width: NAV_INDICATOR_WIDTH, memoryKey: 'top-nav' },
+  );
+  const navRef = indicator.containerRef;
+  const measureRef = useRef<HTMLDivElement>(null);
+
+  // 隐藏的测量行与导航同字号、同内边距，按可用宽度决定前几项留在顶栏
+  useLayoutEffect(() => {
+    const nav = navRef.current;
+    const measure = measureRef.current;
+    if (!nav || !measure || typeof ResizeObserver === 'undefined') return;
+    const update = () => {
+      const widths = Array.from(
+        measure.children,
+        (child) => (child as HTMLElement).offsetWidth,
+      );
+      const moreWidth = widths.pop() ?? 0;
+      const gap = parseFloat(getComputedStyle(nav).columnGap) || 0;
+      setVisibleCount(
+        getVisibleNavCount(widths, moreWidth, gap, nav.clientWidth),
+      );
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(nav);
+    observer.observe(measure);
+    return () => observer.disconnect();
+  }, [navItems, navRef]);
+
+  const selectedIndicator = !indicator.indicatorProps && (
+    <span
+      className={`absolute inset-x-0 -bottom-[3px] mx-auto w-4 ${NAV_INDICATOR_CLASS}`}
+    />
+  );
   const onSearchPage = pathname.startsWith('/search');
   const solid = !transparentAtTop || scrolled;
 
@@ -120,11 +159,29 @@ export default function TopNav({
           </span>
         </Link>
 
-        <nav
-          ref={indicator.containerRef}
-          className='relative flex min-w-0 items-center gap-0.5 lg:gap-1'
+        <div
+          ref={measureRef}
+          aria-hidden='true'
+          className={`pointer-events-none invisible absolute left-0 top-0 flex ${NAV_GAP_CLASS}`}
         >
-          {navItems.map((item) => {
+          {navItems.map((item) => (
+            <span key={item.href} className={`${NAV_ITEM_CLASS} font-medium`}>
+              {item.label}
+            </span>
+          ))}
+          <span
+            className={`${NAV_ITEM_CLASS} inline-flex items-center gap-0.5 font-medium`}
+          >
+            更多
+            <span className='h-3.5 w-3.5' />
+          </span>
+        </div>
+
+        <nav
+          ref={navRef}
+          className={`relative flex min-w-0 flex-1 items-center ${NAV_GAP_CLASS}`}
+        >
+          {visibleItems.map((item) => {
             const active = item.href === activeHref;
             const selected = item.href === targetHref;
             return (
@@ -141,17 +198,27 @@ export default function TopNav({
                 data-active={selected}
                 data-indicator-target={selected || undefined}
                 aria-current={active ? 'page' : undefined}
-                className='relative shrink-0 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[15px] text-gray-500 transition-colors hover:text-gray-900 data-[active=true]:font-medium data-[active=true]:text-gray-900 dark:text-gray-400 dark:hover:text-white dark:data-[active=true]:text-white lg:px-3'
+                className={NAV_ITEM_CLASS}
               >
                 {item.label}
-                {selected && !indicator.indicatorProps && (
-                  <span
-                    className={`absolute inset-x-0 -bottom-[3px] mx-auto w-4 ${NAV_INDICATOR_CLASS}`}
-                  />
-                )}
+                {selected && selectedIndicator}
               </Link>
             );
           })}
+          {overflowItems.length > 0 && (
+            <TopNavOverflow
+              items={overflowItems}
+              activeHref={activeHref}
+              selected={overflowSelected}
+              triggerClassName={NAV_ITEM_CLASS}
+              indicator={overflowSelected && selectedIndicator}
+              onPrefetch={prefetchRoute}
+              onNavigate={(event, href) => {
+                markPending(event, href);
+                handleNavClick(event, href);
+              }}
+            />
+          )}
           {indicator.indicatorProps && (
             <span
               aria-hidden='true'

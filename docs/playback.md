@@ -126,6 +126,7 @@
 - 弹幕剧集映射按 `源:ID:集` 隔离。换源提交时经 `carryOverDanmakuEpisodeMapping()` 把同一集已匹配的映射带到新源，否则新源按自己的标题重搜，标题格式不同就静默落空。映射读取按账号与 scopeKey 合并在途请求，服务端明确无映射时缓存 30 秒，读取失败不缓存；绑定、清除和换源继承使对应缓存失效，并递增映射版本，使 60 秒意图预热记录不再复用旧绑定的 Promise。
 - danmu_api 的 episodeId 是动态 URL 索引；标题容量淘汰、搜索详情缓存过期或未恢复缓存的重启都可能使旧编号失效，不能把它当永久作品身份。IceTV 的本地映射与手动绑定表没有 TTL，评论冷加载先回源搜索校验标题归属，失配返回专用 404。加载器对已存绑定和搜索缓存候选统一最多重搜一次，沿用当前集上下文重新排名，跳过已失败编号并共用评论尝试预算；服务端不能仅凭失效编号和标题猜新集，以免串集或错置用户弹幕归属。
 - `provider.server.ts` 的 base URL 只来自环境变量，用户输入只经 `searchParams` 进 query。默认走 URL guard；内网自建服务须显式设置 `DANMAKU_API_ALLOW_PRIVATE=true`，经 `fetchPrivateUpstream()` 回源，仍受共享资源额度保护。
+- 短剧只用站内弹幕：外部弹幕服务基本搜不到短剧。`external-policy.ts` 的 `isShortDrama()` 只按详情 `type_name` / `class` 拆出的分类标签判定，任一标签含「短剧」「短劇」即命中（源站写法有「微短剧」「爽文短剧」「短剧大全」等），不按标题、集数或源站猜。命中时加载器跳过外部映射、搜索、评论与换源映射继承，弹幕面板经 `ExternalDanmakuContext` 隐藏外部匹配。每个源按自己的分类判定，换源不沿用上一个源的标签；漏标短剧的源按普通作品处理，外部搜不到时站内弹幕仍按 `src:` 键收发。详情未到时按普通作品处理；详情晚到改变判定时，`hasDetailContentChange()` 视为内容变化，`useArtPlayer` 按新策略重载弹幕。入口预热通常拿不到详情，只有详情快照已确认是短剧时才跳过。
 - 后台弹幕「请求超时」只约束到响应头到达，响应体读取受共享资源层的总时限约束。
 
 ### 用户弹幕
@@ -174,6 +175,14 @@
 ## 播放器提示位置
 
 - 顶部居中用于自动消失的纯文字状态反馈，顶部居中的长按倍速提示在倍速期间常驻（属于例外）；右上用于播放源相关建议，须浮在播放器加载遮罩之上；左下用于开头相关操作（续播）；右下用于结尾相关操作（停在结尾、连播倒计时、即将看完、全片已播完），同一时刻只显示一条结尾提示。
+
+## 竖屏沉浸播放
+
+- 手机竖屏命中竖版视频（`videoHeight > videoWidth`）时，`PlayerPageLayout` 只切换 `data-player-video` 的容器类与 `data-immersive` 属性，标题区与侧栏保持挂载并用 `hidden` 隐藏。**`artRef` 节点必须保留在原父元素下、不得换父元素或移入 portal**，否则 ArtPlayer 实例会被重建或播放中断。
+- 右侧竖排操作列依次放收藏、评价与换源（白色实心图标加投影，收藏复用 `FavoriteHeartButton`，已收藏为红心并带粒子动效）；换源、选集、评价与弹幕设置均复用侧栏 `EpisodeSelector` 的 `MobileSheet`（经 `createPortal` 挂到 `document.body`、`z-[1200]`，高于沉浸层 `z-[1050]`），由 `openSourcesRequest` / `openEpisodesRequest` / `openReviewsRequest` / `openDanmakuRequest` 触发，打开面板时均保持沉浸不退出。
+- 底部自下而上依次为弹幕栏（`ENABLE_DANMAKU` 开启时显示，承接 `safe-area-inset-bottom`）、选集栏（单集时隐藏）、进度条与左下信息区。左下信息区高度随标题行数变化，续播等播放器操作提示在沉浸模式下移到顶栏、与退出按钮同行。弹幕栏含弹幕开关、弹幕设置及（`ENABLE_USER_DANMAKU` 开启时的）发送框；发送经 `attach.ts` 的 `emitUserDanmaku()` 复用插件的 `beforeEmit` 校验与上报，并通过 `api.emit(..., { priority: true })` 带边框本地回显，不另写发送请求逻辑。
+- `useBodyScrollLock` 按活跃锁计数管理 `html.style.overflow`，沉浸模式与 `MobileSheet` 叠加锁定后关闭面板仍保持沉浸且页面不滚动。
+- 滑动与播放器手势分工：仅当单指纵向位移超过横向且超过锁定阈值时才接管并阻止默认滚动以跟手切集；横向拖动与触屏长按 3 倍速仍交给 `<video>` 与 `bindPlayerMobileControls()` 处理（进入 3 倍速后本次触摸不再接管纵向切集）；从按钮、输入框、进度条、遮罩和播放器操作提示开始的触摸或输入框获得焦点时不触发滑动切集与单击暂停，`MobileSheet` 位于 `body` 上，其内触摸不会冒泡到播放器宿主。
 
 ## 去广告
 

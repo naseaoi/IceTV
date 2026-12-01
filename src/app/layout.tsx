@@ -21,7 +21,11 @@ import { AdminAlertsProvider } from '@/features/admin/components/AdminAlertsProv
 import { ListPickerProvider } from '@/features/lists/components/ListPickerProvider';
 import { WatchRecordProvider } from '@/features/watch-record/WatchRecordProvider';
 import { getServerAuthSession } from '@/lib/auth-session.server';
-import { getConfigForRead, getPublicConfig } from '@/lib/config';
+import {
+  getAvailableApiSites,
+  getConfigForRead,
+  getPublicConfig,
+} from '@/lib/config';
 import { toDisplayText } from '@/lib/display-text';
 import { DISPLAY_CONVERTER_SRC } from '@/lib/display-text/asset.generated';
 import { getRequestDisplayLanguage } from '@/lib/display-text/server';
@@ -29,6 +33,7 @@ import { canUserWatchLive } from '@/lib/live-access.server';
 import { serializeForInlineScript } from '@/lib/script-serialization';
 import { DEFAULT_SITE_FOOTER_TEXT } from '@/lib/site-footer';
 import { DEFAULT_APPLE_TOUCH_ICON, DEFAULT_FAVICON } from '@/lib/site-icon';
+import { parseSourceCategoryQuery } from '@/lib/source-category';
 import { getStorageType } from '@/lib/storage-type';
 import { buildThemeInitScript, DEFAULT_THEME } from '@/lib/theme-preference';
 import { CURRENT_UPDATE_BRANCH } from '@/lib/version';
@@ -86,8 +91,32 @@ export default async function RootLayout({
       config,
     ),
   );
-  const [initialAuthSession, publicConfig, enableLiveEntry] = await Promise.all(
-    [sessionPromise, getPublicConfig(), liveAccessPromise],
+  const sourceAccessPromise = Promise.all([
+    sessionPromise,
+    getConfigForRead(),
+  ]).then(async ([session, config]) =>
+    session.status === 'authenticated'
+      ? new Set(
+          (await getAvailableApiSites(session.username, config)).map(
+            (site) => site.key,
+          ),
+        )
+      : null,
+  );
+  const [initialAuthSession, publicConfig, enableLiveEntry, accessibleSources] =
+    await Promise.all([
+      sessionPromise,
+      getPublicConfig(),
+      liveAccessPromise,
+      sourceAccessPromise,
+    ]);
+  const customCategories = publicConfig.CustomCategories.filter(
+    (category) =>
+      category.type !== 'source' ||
+      accessibleSources === null ||
+      accessibleSources.has(
+        parseSourceCategoryQuery(category.query)?.sourceKey || '',
+      ),
   );
   const initialSiteName = publicConfig.SiteName || siteName;
   const initialSiteIcon = publicConfig.SiteIcon || siteIcon;
@@ -110,7 +139,7 @@ export default async function RootLayout({
     AUTO_SWITCH_SOURCE: publicConfig.AutoSwitchSource,
     ENABLE_DANMAKU: publicConfig.EnableDanmaku,
     ENABLE_USER_DANMAKU: publicConfig.EnableUserDanmaku,
-    CUSTOM_CATEGORIES: publicConfig.CustomCategories,
+    CUSTOM_CATEGORIES: customCategories,
     FLUID_SEARCH: publicConfig.FluidSearch,
     VOD_PAGE_TIMEOUT_SECONDS: publicConfig.VodPageTimeoutSeconds,
     VOD_FRAGMENT_TIMEOUT_SECONDS: publicConfig.VodFragmentTimeoutSeconds,

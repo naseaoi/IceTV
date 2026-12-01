@@ -90,7 +90,8 @@ export interface AdminConfig {
   }[];
   CustomCategories: {
     name?: string;
-    type: 'movie' | 'tv';
+    type: 'movie' | 'tv' | 'source';
+    channel?: boolean;
     query: string;
     from: 'config' | 'custom';
     disabled?: boolean;

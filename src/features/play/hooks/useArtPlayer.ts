@@ -4,6 +4,7 @@ import type { UseArtPlayerParams } from '@/features/play/hooks/artPlayerTypes';
 import { initializeArtPlayer } from '@/features/play/hooks/useArtPlayer.init';
 import { syncNextEpisodeControl } from '@/features/play/lib/artPlayerSettings';
 import { reloadDanmaku } from '@/features/play/lib/danmaku/attach';
+import { isShortDrama } from '@/features/play/lib/danmaku/external-policy';
 import { setDanmakuLoadNoticeVisibility } from '@/features/play/lib/danmaku/load-notice';
 import { PlayerLoadingSessionState } from '@/features/play/lib/playerLoading';
 import type { PlayerPrompt } from '@/features/play/lib/playerPrompt';
@@ -37,37 +38,45 @@ export function useArtPlayer(params: UseArtPlayerParams) {
   const playbackRouteRef = useRef<SourcePlaybackRoute | null>(null);
   const resumePromptHandledRef = useRef(false);
   const endPromptsRef = useRef<Pick<PlayerPrompt, 'hide'> | null>(null);
+  const externalDanmakuRef = useRef<boolean | null>(null);
   const paramsRef = useRef(params);
   paramsRef.current = params;
 
   useEffect(() => {
     const latest = paramsRef.current;
     const player = latest.artPlayerRef.current;
+    const externalDanmakuEnabled = !isShortDrama(latest.detail);
+    const previousExternal = externalDanmakuRef.current;
+    externalDanmakuRef.current = externalDanmakuEnabled;
     setDanmakuLoadNoticeVisibility(player, !latest.isVideoLoading);
     if (!player) return;
     syncNextEpisodeControl(
       player,
       latest.currentEpisodeIndex < latest.totalEpisodes - 1,
     );
-    // 分组刷新可能只移动绝对索引：更新会话与弹幕身份，保留相同地址的在途加载。
-    if (
+    if (getVodRuntimeSourceUrl(player.video) !== latest.videoUrl) return;
+    // 分组刷新可能只移动绝对索引；详情晚到也可能改变短剧判定。两者都只更新弹幕身份，保留相同地址的播放。
+    const episodeMoved =
       sessionEpisodeIndexRef.current !== null &&
-      sessionEpisodeIndexRef.current !== latest.currentEpisodeIndex &&
-      getVodRuntimeSourceUrl(player.video) === latest.videoUrl
-    ) {
+      sessionEpisodeIndexRef.current !== latest.currentEpisodeIndex;
+    const policyChanged =
+      previousExternal !== null && previousExternal !== externalDanmakuEnabled;
+    if (!episodeMoved && !policyChanged) return;
+    if (episodeMoved) {
       sessionEpisodeIndexRef.current = latest.currentEpisodeIndex;
-      void reloadDanmaku(
-        player,
-        {
-          source: latest.detail?.source || '',
-          videoId: latest.detail?.id || '',
-          episodeIndex: latest.currentEpisodeIndex,
-          searchTitle: latest.detail?.title || latest.videoTitle,
-          searchYear: latest.detail?.year || '',
-        },
-        latest.danmakuEnabledRef,
-      );
     }
+    void reloadDanmaku(
+      player,
+      {
+        source: latest.detail?.source || '',
+        videoId: latest.detail?.id || '',
+        episodeIndex: latest.currentEpisodeIndex,
+        searchTitle: latest.detail?.title || latest.videoTitle,
+        searchYear: latest.detail?.year || '',
+        externalDanmakuEnabled,
+      },
+      latest.danmakuEnabledRef,
+    );
   });
 
   useEffect(() => {

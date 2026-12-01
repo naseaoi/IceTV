@@ -48,6 +48,7 @@ export interface DanmakuLoadContext {
   episodeIndex: number;
   searchTitle: string;
   searchYear: string;
+  externalDanmakuEnabled?: boolean;
 }
 
 const MAX_CANDIDATE_ATTEMPTS = 6;
@@ -245,10 +246,13 @@ export async function loadDanmakuForEpisode(
   );
   if (!scopeKey) return [];
 
-  const { items, episodeId } = await loadThirdPartyDanmaku(context, scopeKey, {
-    ...options,
-    isCurrent: () => isEnabled() && options.isCurrent?.() !== false,
-  });
+  const { items, episodeId } =
+    context.externalDanmakuEnabled === false
+      ? NO_THIRD_PARTY
+      : await loadThirdPartyDanmaku(context, scopeKey, {
+          ...options,
+          isCurrent: () => isEnabled() && options.isCurrent?.() !== false,
+        });
   if (!isEnabled() || options.isCurrent?.() === false) return [];
   const offset = readDanmakuOffset(scopeKey);
   if (!isUserDanmakuEnabled()) return applyOffset(items, offset);

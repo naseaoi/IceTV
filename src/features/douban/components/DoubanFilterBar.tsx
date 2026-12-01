@@ -6,18 +6,27 @@ import DoubanCustomSelector from '@/components/DoubanCustomSelector';
 import DoubanSelector from '@/components/DoubanSelector';
 import { PAGE_CONTAINER_CLASS } from '@/components/page-container';
 import { useRuntimeConfig } from '@/components/RuntimeConfigProvider';
+import { scopeCustomCategories } from '@/features/douban/lib/custom-categories';
 import { getDefaultFeedQuery } from '@/features/douban/lib/feed-query';
 
 const ignoreSelection = () => undefined;
 
-export function DoubanFilterLoading({ type }: { type: string }) {
-  const { CUSTOM_CATEGORIES: categories } = useRuntimeConfig();
+export function DoubanFilterLoading({
+  type,
+  categoryId = null,
+}: {
+  type: string;
+  categoryId?: string | null;
+}) {
+  const { CUSTOM_CATEGORIES: allCategories } = useRuntimeConfig();
+  const categories = scopeCustomCategories(allCategories, categoryId);
   const query = getDefaultFeedQuery(type, categories);
   return (
     <div inert aria-hidden='true'>
       {type === 'custom' ? (
         <DoubanCustomSelector
           customCategories={categories}
+          hidePrimary={!!categoryId}
           primarySelection={query.primary}
           secondarySelection={query.secondary}
           onPrimaryChange={ignoreSelection}
