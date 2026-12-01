@@ -1264,6 +1264,36 @@ describe('source category config', () => {
     ).toThrow(ConfigFileValidationError);
     expect(JSON.stringify(config)).toBe(before);
   });
+  it.each(['', '   '])(
+    'omits empty source display names (%j)',
+    async (name) => {
+      const config = cloneBaseConfig();
+      config.SourceConfig = [
+        {
+          key: 'cms:main',
+          name,
+          api: 'https://example.com',
+          from: 'custom',
+        },
+      ];
+      config.CustomCategories = [
+        {
+          name: '短剧',
+          type: 'source',
+          query: 'cms:main:5',
+          channel: true,
+          from: 'custom',
+        },
+      ];
+      const { getPublicConfig } = await loadConfigModule(jest.fn(), {
+        adminConfig: config,
+      });
+      expect((await getPublicConfig()).CustomCategories).toEqual([
+        { name: '短剧', type: 'source', query: 'cms:main:5', channel: true },
+      ]);
+    },
+  );
+
   it.each([false, true])(
     'filters disabled, missing and adult source bindings, adult allowed=%s',
     async (allowed) => {
@@ -1296,9 +1326,23 @@ describe('source category config', () => {
         adminConfig: config,
       });
       expect((await getPublicConfig()).CustomCategories).toEqual([
-        { name: 'open', type: 'source', query: 'open:5', channel: true },
+        {
+          name: 'open',
+          type: 'source',
+          query: 'open:5',
+          channel: true,
+          sourceName: 'open',
+        },
         ...(allowed
-          ? [{ name: 'adult', type: 'source', query: 'adult:5', channel: true }]
+          ? [
+              {
+                name: 'adult',
+                type: 'source',
+                query: 'adult:5',
+                channel: true,
+                sourceName: 'adult',
+              },
+            ]
           : []),
         { name: '热门', type: 'movie', query: '热门', channel: false },
       ]);

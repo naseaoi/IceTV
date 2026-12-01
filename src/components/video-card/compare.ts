@@ -83,6 +83,7 @@ export function areVideoCardPropsEqual(
     prev.resumeTime === next.resumeTime &&
     prev.year === next.year &&
     prev.from === next.from &&
+    prev.animateEntrance === next.animateEntrance &&
     prev.currentEpisode === next.currentEpisode &&
     prev.hasUpdate === next.hasUpdate &&
     prev.trackingEnabled === next.trackingEnabled &&

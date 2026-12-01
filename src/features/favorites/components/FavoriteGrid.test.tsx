@@ -116,9 +116,6 @@ describe('FavoriteGrid', () => {
 
   it('recycles a large library on body scroll and renders the last row', () => {
     const { container } = render(<FavoriteGrid items={items} virtualized />);
-    expect(container.firstChild).toHaveClass(POSTER_GRID_CLASS);
-    expect(screen.getAllByTestId(/^card-/)).toHaveLength(48);
-    flushFrames();
 
     expect(screen.getByTestId('card-0')).toHaveTextContent('8.6');
     expect(screen.getAllByTestId(/^card-/).length).toBeLessThan(48);

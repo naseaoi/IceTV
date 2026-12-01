@@ -59,7 +59,12 @@ const pagesCache = createSharedServerCache<SourceCategoryPage>({
   ...getServerCacheBudget('search-pages'),
   freshMs: 10 * 60 * 1000,
   staleMs: 0,
-  shouldCache: (page) => page.items.length > 0,
+  // 父分类本身不挂影片的源每个新标签页都会先探测一次父分类，合法空页短暂共享以免逐个回源；
+  // 失败由 loader 抛出，不进缓存
+  getTtl: (page) => ({
+    freshMs: page.items.length > 0 ? 10 * 60 * 1000 : 60 * 1000,
+    staleMs: 0,
+  }),
 });
 
 export function assertCategorySourceSupported(site: ApiSite): void {
@@ -94,7 +99,7 @@ export function parseSourceClasses(value: unknown): SourceClass[] {
       throw new Error('无效分类条目');
     const row = entry as Record<string, unknown>;
     const id = parseInteger(row.type_id, 1);
-    const pid = parseInteger(row.type_pid, 0);
+    const pid = parseInteger(row.type_pid ?? 0, 0);
     if (id === null || pid === null || typeof row.type_name !== 'string')
       throw new Error('无效分类条目');
     return { id, pid, name: normalizeInlineText(row.type_name) };

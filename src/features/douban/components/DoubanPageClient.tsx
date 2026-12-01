@@ -22,12 +22,14 @@ import { useDoubanFeed } from '@/features/douban/hooks/useDoubanFeed';
 import { useInfiniteScroll } from '@/features/douban/hooks/useInfiniteScroll';
 import {
   findSourceCategory,
+  getCustomCategoryId,
   getCustomCategoryName,
 } from '@/features/douban/lib/custom-categories';
 import {
   DOUBAN_GRID_CLASS,
   DOUBAN_GRID_ITEM_CLASS,
   DOUBAN_GRID_LAYOUT,
+  DOUBAN_GRID_WITH_SUBTITLE_LAYOUT,
   DOUBAN_GRID_WRAPPER_CLASS,
 } from '@/features/douban/lib/grid-layout';
 import {
@@ -93,10 +95,20 @@ export function DoubanPageClient() {
     type === 'custom'
       ? findSourceCategory(customCategories, primarySelection)
       : undefined;
+  const hasSubtitle =
+    doubanData.length > 0
+      ? isSourceFeedItem(doubanData[0])
+      : Boolean(sourceCategory);
   const pageTitle =
     categoryId && customCategories[0]
       ? getCustomCategoryName(customCategories[0])
       : getDoubanPageTitle(type);
+
+  // 同名频道的入口指向组内首条，用组内其他成员的地址进入时也要高亮该入口
+  const activeCategoryId =
+    categoryId && customCategories[0]
+      ? getCustomCategoryId(customCategories[0])
+      : categoryId;
 
   const canLoadMore =
     hasMore && !loadFailed && !calendarStale && !isLoadingMore && !loading;
@@ -120,7 +132,7 @@ export function DoubanPageClient() {
         sourceClasses={
           sourceCategory ? getKnownSourceClasses(sourceCategory.query) : []
         }
-        hidePrimary={!!categoryId}
+        standalone={!!categoryId}
         primarySelection={primarySelection}
         secondarySelection={secondarySelection}
         onPrimaryChange={handlePrimaryChange}
@@ -134,7 +146,7 @@ export function DoubanPageClient() {
   });
 
   return (
-    <PageLayout activePath={getDoubanActivePath(type, categoryId)}>
+    <PageLayout activePath={getDoubanActivePath(type, activeCategoryId)}>
       <h1 className='sr-only'>{pageTitle}</h1>
       <DoubanFilterBar>{selectorNode}</DoubanFilterBar>
 
@@ -145,7 +157,7 @@ export function DoubanPageClient() {
               redirectPath={`/douban?${searchParams.toString()}`}
             />
           ) : loading ? (
-            <DoubanFeedLoading />
+            <DoubanFeedLoading subtitle={hasSubtitle} />
           ) : (
             <VirtualizedGrid
               items={doubanData}
@@ -160,6 +172,7 @@ export function DoubanPageClient() {
                     year={item.year}
                     episodes={item.episodes}
                     from='search'
+                    animateEntrance={false}
                     type={item.episodes > 1 ? 'tv' : 'movie'}
                   />
                 ) : (
@@ -176,7 +189,11 @@ export function DoubanPageClient() {
                   />
                 )
               }
-              layout={DOUBAN_GRID_LAYOUT}
+              layout={
+                hasSubtitle
+                  ? DOUBAN_GRID_WITH_SUBTITLE_LAYOUT
+                  : DOUBAN_GRID_LAYOUT
+              }
               fallbackClassName={DOUBAN_GRID_CLASS}
               fallbackItemClassName={DOUBAN_GRID_ITEM_CLASS}
             />

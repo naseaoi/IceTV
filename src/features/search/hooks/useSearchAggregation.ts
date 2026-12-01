@@ -6,10 +6,12 @@ import {
   compareYear,
   computeGroupStats,
 } from '@/features/search/lib/searchUtils';
+import { type ContentKind, getContentKind } from '@/lib/content-kind';
 import { normalizeWorkTitle } from '@/lib/source-match';
 import { SearchResult } from '@/lib/types';
 
 export type FilterState = {
+  contentType: 'all' | ContentKind;
   source: string;
   title: string;
   year: string;
@@ -247,6 +249,16 @@ function buildFilterCategories(
 
   return [
     { key: 'source', label: '来源', options: sourceOptions },
+    {
+      key: 'contentType',
+      label: '类型',
+      options: [
+        { label: '全部', value: 'all' },
+        { label: '影视', value: 'film' },
+        { label: '短剧', value: 'short-drama' },
+        { label: '漫剧', value: 'manju' },
+      ],
+    },
     { key: 'title', label: '标题', options: titleOptions },
     { key: 'year', label: '年份', options: yearOptions },
   ];
@@ -322,6 +334,25 @@ export function useSearchAggregation({
     [searchIndexState],
   );
 
+  // 不少源只给短剧或漫剧标子分类名（如「闪婚离婚」「女频恋爱」），逐条判定会漏判；
+  // 成员自身带明确标签时保留自身类型，未标注成员跟随同组的明确标签（短剧优先于漫剧），两种视图共用这一结论
+  const itemContentKinds = useMemo(() => {
+    const kinds = new Map<SearchResult, ContentKind>();
+    for (const [, group] of aggregatedResults) {
+      const ownKinds = group.map((item) => getContentKind(item));
+      const fallbackKind: ContentKind = ownKinds.includes('short-drama')
+        ? 'short-drama'
+        : ownKinds.includes('manju')
+          ? 'manju'
+          : 'film';
+      group.forEach((item, index) => {
+        const ownKind = ownKinds[index];
+        kinds.set(item, ownKind === 'film' ? fallbackKind : ownKind);
+      });
+    }
+    return kinds;
+  }, [aggregatedResults]);
+
   const aggregatedResultItems = useMemo<AggregatedResultItem[]>(() => {
     if (!matcher) return [];
     return aggregatedResults.map(([mapKey, group]) =>
@@ -350,10 +381,11 @@ export function useSearchAggregation({
 
   // 非聚合筛选排序
   const filteredAllResults = useMemo(() => {
-    const { source, title, year, yearOrder } = filterAll;
+    const { source, contentType, title, year, yearOrder } = filterAll;
 
     if (
       source === 'all' &&
+      contentType === 'all' &&
       title === 'all' &&
       year === 'all' &&
       yearOrder === 'none'
@@ -363,6 +395,8 @@ export function useSearchAggregation({
 
     const filtered = searchResults.filter((item) => {
       if (source !== 'all' && item.source !== source) return false;
+      const effectiveKind = itemContentKinds.get(item) ?? getContentKind(item);
+      if (contentType !== 'all' && effectiveKind !== contentType) return false;
       if (title !== 'all' && item.title !== title) return false;
       if (year !== 'all' && item.year !== year) return false;
       return true;
@@ -385,15 +419,16 @@ export function useSearchAggregation({
         ? a.title.localeCompare(b.title)
         : b.title.localeCompare(a.title);
     });
-  }, [searchResults, filterAll, trimmedSearchQuery]);
+  }, [searchResults, filterAll, trimmedSearchQuery, itemContentKinds]);
 
   // 聚合筛选+排序
   const filteredAggResults = useMemo(() => {
     if (!matcher) return [];
-    const { source, title, year, yearOrder } = filterAgg;
+    const { source, contentType, title, year, yearOrder } = filterAgg;
 
     if (
       source === 'all' &&
+      contentType === 'all' &&
       title === 'all' &&
       year === 'all' &&
       yearOrder === 'none'
@@ -404,14 +439,24 @@ export function useSearchAggregation({
     const filtered = aggregatedResultItems.flatMap((item) => {
       if (title !== 'all' && item.title !== title) return [];
       if (year !== 'all' && item.year !== year) return [];
+      const typeFilteredGroup =
+        contentType === 'all'
+          ? item.group
+          : item.group.filter(
+              (groupItem) =>
+                (itemContentKinds.get(groupItem) ??
+                  getContentKind(groupItem)) === contentType,
+            );
       const group =
         source === 'all'
-          ? item.group
-          : item.group.filter((groupItem) => groupItem.source === source);
+          ? typeFilteredGroup
+          : typeFilteredGroup.filter(
+              (groupItem) => groupItem.source === source,
+            );
       if (group.length === 0) return [];
 
       const filteredItem =
-        source === 'all'
+        group.length === item.group.length
           ? item
           : createAggregatedResultItem(item.mapKey, group, matcher);
       return [{ ...filteredItem, title: item.title, year: item.year }];
@@ -438,7 +483,13 @@ export function useSearchAggregation({
         ? aTitle.localeCompare(bTitle)
         : bTitle.localeCompare(aTitle);
     });
-  }, [aggregatedResultItems, filterAgg, trimmedSearchQuery, matcher]);
+  }, [
+    aggregatedResultItems,
+    filterAgg,
+    trimmedSearchQuery,
+    matcher,
+    itemContentKinds,
+  ]);
 
   // 聚合增量更新
   useEffect(() => {

@@ -1,10 +1,8 @@
-import type { SearchResult } from '@/lib/types';
+import { getContentKind } from '@/lib/content-kind';
 
-// 只认分类标签（源站写法有「短剧」「微短剧」「爽文短剧」「短剧大全」等），不按标题、集数或源站 key 猜测作品类型。
-export function isShortDrama(
-  detail: Pick<SearchResult, 'type_name' | 'class'> | null | undefined,
+// 短剧与漫剧在外部弹幕库里基本搜不到，同名改编多，按标题匹配易串到别的作品
+export function usesSiteDanmakuOnly(
+  detail: Parameters<typeof getContentKind>[0],
 ): boolean {
-  return [detail?.type_name, detail?.class].some((value) =>
-    value?.split(/[,，、/|;；\s]+/).some((tag) => /短[剧劇]/.test(tag)),
-  );
+  return getContentKind(detail) !== 'film';
 }

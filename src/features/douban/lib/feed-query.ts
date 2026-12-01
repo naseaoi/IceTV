@@ -32,6 +32,7 @@ export interface FeedQuery {
 export interface FeedPage {
   items: DoubanItem[];
   hasMore: boolean;
+  query?: FeedQuery;
   calendar?: { data: BangumiCalendarData[]; stale: boolean };
 }
 
@@ -210,12 +211,31 @@ export async function fetchFeedPage(
       ? parseSourceCategoryQuery(sourceCategory.query)
       : null;
     if (sourceCategory && binding) {
-      return fetchSourceCategoryPage(
-        binding.sourceKey,
-        sourceCategory.query,
-        query.secondary,
-        page,
-      );
+      const loadSourcePage = (secondary: string) =>
+        fetchSourceCategoryPage(
+          binding.sourceKey,
+          sourceCategory.query,
+          secondary,
+          page,
+        );
+      if (page === 0 && query.secondary === '') {
+        let secondary = getCustomDefaultSecondary(
+          customCategories,
+          query.primary,
+        );
+        if (!secondary) {
+          const parent = await loadSourcePage('');
+          secondary = getCustomDefaultSecondary(
+            customCategories,
+            query.primary,
+          );
+          if (parent.items.length > 0 || !secondary) return parent;
+        }
+        // 父分类探测与子分类加载属于同一次请求流程，空结果不进入列表状态
+        const result = await loadSourcePage(secondary);
+        return { ...result, query: { ...query, secondary } };
+      }
+      return loadSourcePage(query.secondary);
     }
     const category = customCategories.find(
       (cat) => cat.type === query.primary && cat.query === query.secondary,

@@ -1010,12 +1010,24 @@ export async function getPublicConfig() {
             ),
         )
       );
-    }).map((category) => ({
-      name: category.name || '',
-      type: category.type,
-      query: category.query,
-      channel: category.channel ?? false,
-    })),
+    }).map((category) => {
+      const binding =
+        category.type === 'source'
+          ? parseSourceCategoryQuery(category.query)
+          : null;
+      const sourceName = binding
+        ? config.SourceConfig.find(
+            (source) => source.key === binding.sourceKey,
+          )?.name.trim()
+        : undefined;
+      return {
+        name: category.name || '',
+        type: category.type,
+        query: category.query,
+        channel: category.channel ?? false,
+        ...(sourceName ? { sourceName } : {}),
+      };
+    }),
     FluidSearch: config.SiteConfig.FluidSearch,
   };
 }

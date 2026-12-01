@@ -108,7 +108,7 @@ function SearchPagePlaceholder({
             <div className={SEARCH_DESKTOP_BAR_ROW_CLASS}>
               <div className='min-w-0 flex-1'>
                 <div className={SEARCH_FILTER_GROUP_SHAPE_CLASS}>
-                  {Array.from({ length: 4 }, (_, index) => (
+                  {Array.from({ length: 5 }, (_, index) => (
                     <div
                       key={index}
                       className={`skeleton w-14 ${SEARCH_FILTER_TRIGGER_SHAPE_CLASS}`}

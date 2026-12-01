@@ -1,4 +1,11 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { useSearchParams } from 'next/navigation';
 import { type ReactNode, Suspense, useState } from 'react';
 
@@ -13,8 +20,21 @@ import {
   SEARCH_FILTER_GROUP_SHAPE_CLASS,
   SEARCH_FILTER_TRIGGER_SHAPE_CLASS,
 } from '@/features/search/lib/search-layout';
+import {
+  clearSearchSnapshotCache,
+  getSearchSnapshot,
+} from '@/features/search/lib/searchSnapshotCache';
+import { readFluidSearch } from '@/lib/local-preferences';
 import type { SearchResult } from '@/lib/types';
 
+jest.mock('@/lib/db.client', () => ({
+  ...jest.requireActual('@/lib/db.client'),
+  addSearchHistory: jest.fn(),
+}));
+jest.mock('@/lib/local-preferences', () => ({
+  ...jest.requireActual('@/lib/local-preferences'),
+  readFluidSearch: jest.fn(() => true),
+}));
 jest.mock('next/navigation', () => ({
   useRouter: () => ({ replace: jest.fn() }),
   useSearchParams: jest.fn(() => new URLSearchParams({ q: 'Title' })),
@@ -352,6 +372,7 @@ it('切回聚合视图时将已经合并消失的年份筛选重置为全部', (
   act(() =>
     jest.mocked(SearchResultFilter).mock.calls.at(-1)![0].onChange({
       source: 'all',
+      contentType: 'all',
       title: 'all',
       year: 'unknown',
       yearOrder: 'none',
@@ -367,4 +388,216 @@ it('切回聚合视图时将已经合并消失的年份筛选重置为全部', (
   expect(
     jest.mocked(useSearchAggregation).mock.calls.at(-1)![0].filterAgg.year,
   ).toBe('all');
+});
+
+describe('搜索类型本地筛选', () => {
+  const originalFetch = global.fetch;
+  const originalEventSource = global.EventSource;
+  const originalMatchMedia = window.matchMedia;
+  const film = { ...item, title: 'Title影视' };
+  const short = { ...item, id: '2', title: 'Title短剧', type_name: '爽文短剧' };
+  const manju = { ...item, id: '3', title: 'Title漫剧', type_name: 'AI漫剧' };
+
+  beforeEach(() => {
+    clearSearchSnapshotCache();
+    setup();
+    jest
+      .mocked(useSearchAggregation)
+      .mockImplementation(
+        jest.requireActual<
+          typeof import('@/features/search/hooks/useSearchAggregation')
+        >('@/features/search/hooks/useSearchAggregation').useSearchAggregation,
+      );
+    jest
+      .mocked(useSearchExecution)
+      .mockImplementation(
+        jest.requireActual<
+          typeof import('@/features/search/hooks/useSearchExecution')
+        >('@/features/search/hooks/useSearchExecution').useSearchExecution,
+      );
+    jest
+      .mocked(SearchResultFilter)
+      .mockImplementation(
+        jest.requireActual<
+          typeof import('@/features/search/components/SearchResultFilter')
+        >('@/features/search/components/SearchResultFilter').default,
+      );
+    jest.mocked(useSearchViewMode).mockImplementation(function useTestMode() {
+      return useState<'agg' | 'all'>('agg');
+    });
+  });
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+    global.EventSource = originalEventSource;
+    window.matchMedia = originalMatchMedia;
+    clearSearchSnapshotCache();
+    jest
+      .mocked(useSearchParams)
+      .mockReturnValue(
+        new URLSearchParams({ q: 'Title' }) as ReturnType<
+          typeof useSearchParams
+        >,
+      );
+    jest.mocked(SearchResultFilter).mockReset();
+  });
+
+  it.each([true, false])(
+    '切换类型与视图只筛选已加载结果，新关键词恢复全部（流式=%s）',
+    async (fluid) => {
+      jest.mocked(readFluidSearch).mockReturnValue(fluid);
+      const fetchMock = jest.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ results: [film, short, manju], totalSources: 1 }),
+      });
+      global.fetch = fetchMock;
+      const stream = {
+        close: jest.fn(),
+        onmessage: null as ((event: MessageEvent) => void) | null,
+      };
+      const createStream = jest.fn(() => stream);
+      global.EventSource = createStream as unknown as typeof EventSource;
+      const send = (payload: unknown) =>
+        act(() => {
+          stream.onmessage?.({ data: JSON.stringify(payload) } as MessageEvent);
+        });
+      const page = render(<SearchPageClient />);
+      if (fluid) {
+        send({ type: 'source_result', results: [film, short, manju] });
+        send({ type: 'complete', completedSources: 1 });
+      }
+      await screen.findByText(film.title);
+      expect(screen.getByText(short.title)).toBeInTheDocument();
+      expect(screen.getByText(manju.title)).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: '类型' }));
+      fireEvent.click(screen.getByRole('button', { name: '短剧' }));
+      expect(screen.queryByText(film.title)).not.toBeInTheDocument();
+      expect(screen.getByText(short.title)).toBeInTheDocument();
+      expect(screen.queryByText(manju.title)).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('checkbox', { name: '聚合' }));
+      expect(screen.queryByText(film.title)).not.toBeInTheDocument();
+      expect(screen.getByText(short.title)).toBeInTheDocument();
+      expect(screen.queryByText(manju.title)).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: '短剧' }));
+      fireEvent.click(screen.getByRole('button', { name: '漫剧' }));
+      expect(screen.queryByText(film.title)).not.toBeInTheDocument();
+      expect(screen.queryByText(short.title)).not.toBeInTheDocument();
+      expect(screen.getByText(manju.title)).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: '漫剧' }));
+      fireEvent.click(screen.getByRole('button', { name: '影视' }));
+      expect(screen.getByText(film.title)).toBeInTheDocument();
+      expect(screen.queryByText(short.title)).not.toBeInTheDocument();
+      expect(screen.queryByText(manju.title)).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('checkbox', { name: '聚合' }));
+      expect(screen.getByText(film.title)).toBeInTheDocument();
+      expect(screen.queryByText(short.title)).not.toBeInTheDocument();
+      expect(screen.queryByText(manju.title)).not.toBeInTheDocument();
+      expect(fetchMock).toHaveBeenCalledTimes(fluid ? 0 : 1);
+      expect(createStream).toHaveBeenCalledTimes(fluid ? 1 : 0);
+      expect(getSearchSnapshot('Title')?.results).toEqual([film, short, manju]);
+
+      jest
+        .mocked(useSearchParams)
+        .mockReturnValue(
+          new URLSearchParams({ q: 'Next' }) as ReturnType<
+            typeof useSearchParams
+          >,
+        );
+      page.rerender(<SearchPageClient />);
+      await waitFor(() =>
+        expect(
+          screen.getByRole('button', { name: '类型' }),
+        ).toBeInTheDocument(),
+      );
+      const lastFilters = jest
+        .mocked(useSearchAggregation)
+        .mock.calls.at(-1)![0];
+      expect(lastFilters.filterAll.contentType).toBe('all');
+      expect(lastFilters.filterAgg.contentType).toBe('all');
+      expect(fetchMock).toHaveBeenCalledTimes(fluid ? 0 : 2);
+      expect(createStream).toHaveBeenCalledTimes(fluid ? 2 : 0);
+      page.unmount();
+    },
+  );
+
+  it('流式搜索类型滤空时保持搜索态，完成后显示筛选空状态', async () => {
+    jest.mocked(readFluidSearch).mockReturnValue(true);
+    const stream = {
+      close: jest.fn(),
+      onmessage: null as ((event: MessageEvent) => void) | null,
+    };
+    global.EventSource = jest.fn(() => stream) as unknown as typeof EventSource;
+    render(<SearchPageClient />);
+    act(() =>
+      stream.onmessage?.({
+        data: JSON.stringify({ type: 'source_result', results: [film] }),
+      } as MessageEvent),
+    );
+    await screen.findByText(film.title);
+    fireEvent.click(screen.getByRole('button', { name: '类型' }));
+    fireEvent.click(screen.getByRole('button', { name: '短剧' }));
+    expect(
+      screen.getByRole('status', { name: '正在搜索' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('当前筛选无结果')).not.toBeInTheDocument();
+    expect(screen.queryByText('未找到相关结果')).not.toBeInTheDocument();
+    act(() =>
+      stream.onmessage?.({
+        data: JSON.stringify({ type: 'complete', completedSources: 1 }),
+      } as MessageEvent),
+    );
+    expect(screen.getByText('当前筛选无结果')).toBeInTheDocument();
+  });
+
+  it('手机面板沿用同一类型选项并提交本地筛选值', () => {
+    const MobileSearchFilterControls = jest.requireActual<
+      typeof import('@/features/search/components/MobileSearchFilterControls')
+    >('@/features/search/components/MobileSearchFilterControls').default;
+    window.matchMedia = jest.fn().mockReturnValue({
+      matches: false,
+      addEventListener: jest.fn(),
+      removeEventListener: jest.fn(),
+    });
+    const onChange = jest.fn();
+    render(
+      <MobileSearchFilterControls
+        resultCount={2}
+        categories={[
+          {
+            key: 'contentType',
+            label: '类型',
+            options: [
+              { label: '全部', value: 'all' },
+              { label: '影视', value: 'film' },
+              { label: '短剧', value: 'short-drama' },
+              { label: '漫剧', value: 'manju' },
+            ],
+          },
+        ]}
+        values={{ contentType: 'all', source: 'all' }}
+        onChange={onChange}
+        aggregate
+        onAggregateChange={jest.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '筛选' }));
+    const panel = within(screen.getByRole('dialog'));
+    expect(panel.getByRole('button', { name: '全部' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    fireEvent.click(panel.getByRole('button', { name: '短剧' }));
+    expect(onChange).toHaveBeenLastCalledWith({
+      contentType: 'short-drama',
+      source: 'all',
+    });
+    fireEvent.click(panel.getByRole('button', { name: '漫剧' }));
+    expect(onChange).toHaveBeenLastCalledWith({
+      contentType: 'manju',
+      source: 'all',
+    });
+  });
 });

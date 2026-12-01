@@ -4,7 +4,11 @@ import {
   DOUBAN_PAGE_SIZE,
 } from '@/features/douban/lib/grid-layout';
 
-export function DoubanFeedLoading() {
+export function DoubanFeedLoading({
+  subtitle = false,
+}: {
+  subtitle?: boolean;
+}) {
   return (
     <div
       data-douban-feed-loading
@@ -13,7 +17,7 @@ export function DoubanFeedLoading() {
       aria-label='正在加载'
     >
       {Array.from({ length: DOUBAN_PAGE_SIZE }, (_, index) => (
-        <DoubanCardSkeleton key={index} />
+        <DoubanCardSkeleton key={index} subtitle={subtitle} />
       ))}
     </div>
   );

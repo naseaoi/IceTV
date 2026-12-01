@@ -44,6 +44,7 @@ import type { SearchFailedSource } from '@/lib/search-failed-sources';
 
 const DEFAULT_FILTER_STATE: FilterState = {
   source: 'all',
+  contentType: 'all',
   title: 'all',
   year: 'all',
   yearOrder: 'none',
@@ -250,8 +251,21 @@ function AuthenticatedSearchPageClient() {
     ? filterOptions.categoriesAgg
     : filterOptions.categoriesAll;
   const filterValues = aggregate ? filterAgg : filterAll;
-  const setFilterValues = (values: FilterState) =>
-    aggregate ? setFilterAgg(values) : setFilterAll(values);
+  const setFilterValues = (values: FilterState) => {
+    if (aggregate) {
+      setFilterAgg(values);
+      setFilterAll((current) => ({
+        ...current,
+        contentType: values.contentType,
+      }));
+    } else {
+      setFilterAll(values);
+      setFilterAgg((current) => ({
+        ...current,
+        contentType: values.contentType,
+      }));
+    }
+  };
 
   const resetSearch = () => {
     clearSearchSnapshotCache(searchQuery);

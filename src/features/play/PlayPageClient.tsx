@@ -43,7 +43,7 @@ import {
   reloadDanmaku,
 } from '@/features/play/lib/danmaku/attach';
 import { ExternalDanmakuContext } from '@/features/play/lib/danmaku/external-context';
-import { isShortDrama } from '@/features/play/lib/danmaku/external-policy';
+import { usesSiteDanmakuOnly } from '@/features/play/lib/danmaku/external-policy';
 import { getEpisodeProgressView } from '@/features/play/lib/episodeProgress';
 import { fragmentMemoryCache } from '@/features/play/lib/fragmentMemoryCache';
 import {
@@ -222,7 +222,7 @@ function AuthenticatedPlayPageClient({
   useDanmakuWarmup({
     enabledRef: danmakuEnabledRef,
     title: videoTitle || searchTitle,
-    externalDanmakuEnabled: !!detail && !isShortDrama(detail),
+    externalDanmakuEnabled: !!detail && !usesSiteDanmakuOnly(detail),
   });
 
   const handleToggleDanmaku = useCallback(() => {
@@ -925,7 +925,7 @@ function AuthenticatedPlayPageClient({
       episodeIndex: currentEpisodeIndexRef.current,
       searchTitle: detailRef.current?.title || videoTitleRef.current || '',
       searchYear: videoYearRef.current || detailRef.current?.year || '',
-      externalDanmakuEnabled: !isShortDrama(detailRef.current),
+      externalDanmakuEnabled: !usesSiteDanmakuOnly(detailRef.current),
     };
   }, [
     currentSourceRef,
@@ -1131,7 +1131,7 @@ function AuthenticatedPlayPageClient({
   ]);
 
   const renderMainContent = (playbackError: string | null) => (
-    <ExternalDanmakuContext.Provider value={!isShortDrama(detail)}>
+    <ExternalDanmakuContext.Provider value={!usesSiteDanmakuOnly(detail)}>
       <PlayMainContent
         videoTitle={videoTitle}
         totalEpisodes={totalEpisodes}

@@ -20,7 +20,12 @@ import {
 } from '@/features/search/lib/search-layout';
 import { subscribePageScroll } from '@/hooks/usePageScroll';
 
-type SearchFilterKey = 'source' | 'title' | 'year' | 'yearOrder';
+type SearchFilterKey =
+  | 'source'
+  | 'contentType'
+  | 'title'
+  | 'year'
+  | 'yearOrder';
 
 interface SearchFilterOption {
   label: string;
@@ -43,6 +48,7 @@ const TRIGGER_CLASS = `relative z-10 ${SEARCH_FILTER_TRIGGER_SHAPE_CLASS} transi
 
 const DEFAULTS: Record<SearchFilterKey, string> = {
   source: 'all',
+  contentType: 'all',
   title: 'all',
   year: 'all',
   yearOrder: 'none',

@@ -9,7 +9,7 @@ import {
   getDanmakuMappingRevision,
   getPersistedEpisodeId,
 } from '@/features/play/lib/danmaku/episode-storage';
-import { isShortDrama } from '@/features/play/lib/danmaku/external-policy';
+import { usesSiteDanmakuOnly } from '@/features/play/lib/danmaku/external-policy';
 import type { DanmakuLoadContext } from '@/features/play/lib/danmaku/resolve';
 import { DanmakuEpisodeNotFoundError } from '@/features/play/lib/danmaku/types';
 import { readDetailSnapshot } from '@/features/play/lib/detailSnapshot';
@@ -243,8 +243,9 @@ export async function warmupDanmakuForNavigation(
   context: DanmakuLoadContext,
 ): Promise<void> {
   if (context.externalDanmakuEnabled === false) return;
-  // 入口通常还没有详情；只有快照已确认是短剧时才跳过
-  if (isShortDrama(readDetailSnapshot(context.source, context.videoId))) return;
+  // 入口通常还没有详情；只有快照已确认是短剧或漫剧时才跳过
+  if (usesSiteDanmakuOnly(readDetailSnapshot(context.source, context.videoId)))
+    return;
   if (!(await canWarmupForCurrentAccount())) return;
 
   await warmupDanmakuData(context);
@@ -256,7 +257,10 @@ export async function warmupDanmakuSearchForNavigation(
   const title = searchTitle.trim();
   if (!title) return;
   const target = findLocalPlaybackTargetByTitle(title);
-  if (target && isShortDrama(readDetailSnapshot(target.source, target.id))) {
+  if (
+    target &&
+    usesSiteDanmakuOnly(readDetailSnapshot(target.source, target.id))
+  ) {
     return;
   }
   if (!(await canWarmupForCurrentAccount())) return;

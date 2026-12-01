@@ -24,7 +24,7 @@ import {
   selectAutoSwitchCandidates,
 } from '@/features/play/lib/autoSourceSwitchPolicy';
 import { carryOverDanmakuEpisodeMapping } from '@/features/play/lib/danmaku/episode-storage';
-import { isShortDrama } from '@/features/play/lib/danmaku/external-policy';
+import { usesSiteDanmakuOnly } from '@/features/play/lib/danmaku/external-policy';
 import { hasDetailContentChange } from '@/features/play/lib/detailContentChange';
 import { saveDetailSnapshot } from '@/features/play/lib/detailSnapshot';
 import { resolveEpisodeTargetIndex } from '@/features/play/lib/episodeMapping';
@@ -569,7 +569,7 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
           recordSourceManualSelection(newSource);
         }
         sourceSwitchEpisodeAnchorRef.current = episodeAnchor;
-        if (preserveProgress && !isShortDrama(newDetail)) {
+        if (preserveProgress && !usesSiteDanmakuOnly(newDetail)) {
           carryOverDanmakuEpisodeMapping(
             [
               {

@@ -42,6 +42,17 @@ export function useCapsuleIndicator() {
               left: buttonRect.left - containerRect.left,
               width: buttonRect.width,
             });
+            // 选项多到横向滚动时，选中项（含恢复的上次选择）可能在可视区外；
+            // 只调外层横向滚动容器，scrollIntoView 会连带滚动页面
+            const scroller = container.parentElement;
+            if (scroller && scroller.scrollWidth > scroller.clientWidth) {
+              const scrollerRect = scroller.getBoundingClientRect();
+              if (buttonRect.left < scrollerRect.left) {
+                scroller.scrollLeft -= scrollerRect.left - buttonRect.left;
+              } else if (buttonRect.right > scrollerRect.right) {
+                scroller.scrollLeft += buttonRect.right - scrollerRect.right;
+              }
+            }
           }
         }
       }, 0);
@@ -94,6 +105,7 @@ export function CapsuleSelector({
               buttonRefs.current[index] = el;
             }}
             onClick={() => onChange(option.value)}
+            aria-pressed={isActive}
             className={`relative z-10 whitespace-nowrap rounded-full px-3 py-1 text-[13px] transition-colors duration-200 sm:px-3.5 sm:py-1.5 sm:text-sm ${
               isActive
                 ? 'cursor-default text-gray-900 dark:text-gray-100'

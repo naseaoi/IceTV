@@ -1,4 +1,4 @@
-import { isShortDrama } from '@/features/play/lib/danmaku/external-policy';
+import { usesSiteDanmakuOnly } from '@/features/play/lib/danmaku/external-policy';
 import type { SearchResult } from '@/lib/types';
 
 function getEpisodeGroupsSignature(detail: SearchResult): string {
@@ -15,6 +15,6 @@ export function hasDetailContentChange(
     next.episodes.length !== prev.episodes.length ||
     getEpisodeGroupsSignature(next) !== getEpisodeGroupsSignature(prev) ||
     (!!next.title && next.title !== prev.title) ||
-    isShortDrama(next) !== isShortDrama(prev)
+    usesSiteDanmakuOnly(next) !== usesSiteDanmakuOnly(prev)
   );
 }

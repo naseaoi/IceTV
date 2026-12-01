@@ -95,6 +95,52 @@ it('normalizes numeric/string class ids and preserves order', () => {
     { id: 1, pid: 0, name: '电影' },
   ]);
 });
+it('treats omitted, undefined and null parent ids as top-level classes', () => {
+  expect(
+    parseSourceClasses({
+      code: 1,
+      class: [
+        { type_id: 5, type_name: '短剧' },
+        { type_id: '6', type_pid: undefined, type_name: '漫剧' },
+        { type_id: 7, type_pid: null, type_name: '电影' },
+      ],
+    }),
+  ).toEqual([
+    { id: 5, pid: 0, name: '短剧' },
+    { id: 6, pid: 0, name: '漫剧' },
+    { id: 7, pid: 0, name: '电影' },
+  ]);
+});
+it.each([-1, '-1', '', ' ', 'abc', '1.2', 1.2, true, {}, [], Infinity])(
+  'rejects an invalid parent id %p',
+  (type_pid) => {
+    expect(() =>
+      parseSourceClasses({
+        class: [{ type_id: 5, type_pid, type_name: '短剧' }],
+      }),
+    ).toThrow('无效分类条目');
+  },
+);
+it('loads flat class tables for admin and returns a channel without children', async () => {
+  jest.mocked(requestSourceJson).mockResolvedValueOnce({
+    code: 1,
+    class: [
+      { type_id: 5, type_name: '短剧' },
+      { type_id: 6, type_pid: null, type_name: '漫剧' },
+    ],
+  });
+  expect(await getAdminSourceClasses(site.key)).toEqual({
+    classes: [
+      { id: 5, pid: 0, name: '短剧' },
+      { id: 6, pid: 0, name: '漫剧' },
+    ],
+  });
+  expect(await getSourceCategory(params(), user)).toMatchObject({
+    classes: [],
+    items: [{ id: '42' }],
+  });
+  expect(requestSourceJson).toHaveBeenCalledTimes(2);
+});
 it.each([
   {},
   { class: null },
@@ -210,14 +256,22 @@ it('partitions pages by source configuration, type and page', async () => {
   await getSourceCategory(params(), user);
   expect(requestSourceJson).toHaveBeenCalledTimes(6);
 });
-it('never caches empty lists or failures and propagates resource limits', async () => {
+it('shares empty lists one minute, never caches failures and propagates resource limits', async () => {
+  const now = Date.now();
+  jest.spyOn(Date, 'now').mockReturnValue(now);
   await loadSourceClasses(site);
   jest
     .mocked(requestSourceJson)
     .mockResolvedValueOnce({ code: 1, list: [] })
     .mockResolvedValueOnce({ code: 1, list: null, total: 0 });
   expect((await getSourceCategory(params(), user)).items).toEqual([]);
+  jest.spyOn(Date, 'now').mockReturnValue(now + 59_000);
   expect((await getSourceCategory(params(), user)).items).toEqual([]);
+  expect(requestSourceJson).toHaveBeenCalledTimes(2);
+  jest.spyOn(Date, 'now').mockReturnValue(now + 61_000);
+  expect((await getSourceCategory(params(), user)).items).toEqual([]);
+  expect(requestSourceJson).toHaveBeenCalledTimes(3);
+  jest.spyOn(Date, 'now').mockReturnValue(now + 122_000);
   jest
     .mocked(requestSourceJson)
     .mockResolvedValueOnce({ list: [{ bad: true }] });

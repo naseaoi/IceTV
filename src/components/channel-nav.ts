@@ -20,10 +20,16 @@ export function getChannelItems(runtimeConfig?: RuntimeConfig): ChannelItem[] {
   ];
 
   const categories = runtimeConfig?.CUSTOM_CATEGORIES ?? [];
+  const sourceChannelNames = new Set<string>();
   for (const category of categories) {
     if (category.channel) {
+      const label = getCustomCategoryName(category);
+      if (category.type === 'source') {
+        if (sourceChannelNames.has(label)) continue;
+        sourceChannelNames.add(label);
+      }
       items.push({
-        label: getCustomCategoryName(category),
+        label,
         href: getCustomCategoryHref(category),
       });
     }

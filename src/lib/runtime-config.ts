@@ -29,6 +29,7 @@ export interface RuntimeConfig {
     type: 'movie' | 'tv' | 'source';
     query: string;
     channel: boolean;
+    sourceName?: string;
   }[];
   FLUID_SEARCH: boolean;
   VOD_PAGE_TIMEOUT_SECONDS: number;

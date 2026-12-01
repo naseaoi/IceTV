@@ -7,7 +7,11 @@ import {
   findSourceCategory,
   getCustomPrimaryOptions,
 } from '@/features/douban/lib/custom-categories';
-import type { SourceCategoryClass } from '@/features/douban/lib/source-category-feed';
+import {
+  type SourceCategoryClass,
+  getSourceSecondaryOptions,
+  isSourceParentEmpty,
+} from '@/features/douban/lib/source-category-feed';
 
 import {
   CapsuleSelector,
@@ -19,8 +23,8 @@ interface DoubanCustomSelectorProps {
   customCategories: CustomCategory[];
   // 源站分类的子分类，随列表加载得到
   sourceClasses?: SourceCategoryClass[];
-  // 独立分类页只有一个分类，不显示一级筛选
-  hidePrimary?: boolean;
+  // 独立分类页；只有一个分类时不显示一级筛选
+  standalone?: boolean;
   primarySelection?: string;
   secondarySelection?: string;
   onPrimaryChange: (value: string) => void;
@@ -32,7 +36,7 @@ const NO_CLASSES: SourceCategoryClass[] = [];
 const DoubanCustomSelector: React.FC<DoubanCustomSelectorProps> = ({
   customCategories,
   sourceClasses = NO_CLASSES,
-  hidePrimary = false,
+  standalone = false,
   primarySelection,
   secondarySelection,
   onPrimaryChange,
@@ -48,20 +52,21 @@ const DoubanCustomSelector: React.FC<DoubanCustomSelectorProps> = ({
     () => getCustomPrimaryOptions(customCategories),
     [customCategories],
   );
+  const hidePrimary = standalone && primaryOptions.length <= 1;
 
-  // 豆瓣分组列出该组标签；源站分类列出全部与子分类
+  const sourceCategory = findSourceCategory(
+    customCategories,
+    primarySelection ?? '',
+  );
+  const emptyParent = sourceCategory
+    ? isSourceParentEmpty(sourceCategory.query)
+    : false;
+
+  // 子分类随列表到达，「全部」先占住这一行；空父分类改选子分类后保留行高
   const secondaryOptions = React.useMemo(() => {
     if (!primarySelection) return [];
-    if (findSourceCategory(customCategories, primarySelection)) {
-      return sourceClasses.length > 0
-        ? [
-            { label: '全部', value: '' },
-            ...sourceClasses.map((item) => ({
-              label: item.name,
-              value: String(item.id),
-            })),
-          ]
-        : [];
+    if (sourceCategory) {
+      return getSourceSecondaryOptions(sourceClasses, emptyParent);
     }
     const group = customCategories.filter(
       (cat) => cat.type === primarySelection,
@@ -71,7 +76,14 @@ const DoubanCustomSelector: React.FC<DoubanCustomSelectorProps> = ({
       label: cat.name || cat.query,
       value: cat.query,
     }));
-  }, [customCategories, hidePrimary, primarySelection, sourceClasses]);
+  }, [
+    customCategories,
+    hidePrimary,
+    primarySelection,
+    sourceClasses,
+    sourceCategory,
+    emptyParent,
+  ]);
 
   // 同步指示器位置
   useSyncIndicator(
@@ -140,9 +152,10 @@ const DoubanCustomSelector: React.FC<DoubanCustomSelectorProps> = ({
 
         {/* 二级选择器 */}
         {secondaryOptions.length > 0 && (
+          // 桌面端按固定基准宽度决定是否换行，子分类多少只影响横向滚动，不让整行在加载后折到第二行
           <div
             ref={secondaryScrollContainerRef}
-            className='max-w-full overflow-x-auto'
+            className='max-w-full overflow-x-auto md:min-w-0 md:grow md:basis-80'
           >
             <CapsuleSelector
               options={secondaryOptions}

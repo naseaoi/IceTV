@@ -1,3 +1,8 @@
+import {
+  getKnownSourceClasses,
+  getSourceSecondaryOptions,
+  isSourceParentEmpty,
+} from '@/features/douban/lib/source-category-feed';
 import type { RuntimeConfig } from '@/lib/runtime-config';
 
 export type CustomCategory = RuntimeConfig['CUSTOM_CATEGORIES'][number];
@@ -15,7 +20,7 @@ export function getCustomCategoryName(category: CustomCategory): string {
   return category.name.trim() || category.query;
 }
 
-// 独立页只含指定分类；合并入口只含未独立显示的分类
+// 同名源站频道共用独立页；合并入口只含未独立显示的分类
 export function scopeCustomCategories(
   categories: CustomCategory[],
   categoryId: string | null,
@@ -24,7 +29,17 @@ export function scopeCustomCategories(
     const match = categories.find(
       (category) => getCustomCategoryId(category) === categoryId,
     );
-    return match ? [match] : [];
+    if (!match) return [];
+    if (match.type === 'source' && match.channel) {
+      const name = getCustomCategoryName(match);
+      return categories.filter(
+        (category) =>
+          category.type === 'source' &&
+          category.channel &&
+          getCustomCategoryName(category) === name,
+      );
+    }
+    return [match];
   }
   return categories.filter((category) => !category.channel);
 }
@@ -52,8 +67,15 @@ export function getCustomPrimaryOptions(
   }
   for (const category of categories) {
     if (category.type === 'source') {
+      const name = getCustomCategoryName(category);
+      const hasSameName = categories.some(
+        (other) =>
+          other !== category &&
+          other.type === 'source' &&
+          getCustomCategoryName(other) === name,
+      );
       options.push({
-        label: getCustomCategoryName(category),
+        label: hasSameName ? category.sourceName || name : name,
         value: getCustomCategoryId(category),
       });
     }
@@ -61,12 +83,18 @@ export function getCustomPrimaryOptions(
   return options;
 }
 
-// 豆瓣分组默认第一个标签；源站分类默认父分类（空串表示全部）
+// 空串表示父分类；已知父分类为空时与筛选选项共用第一个子分类
 export function getCustomDefaultSecondary(
   categories: CustomCategory[],
   primary: string,
 ): string {
-  if (findSourceCategory(categories, primary)) return '';
+  const sourceCategory = findSourceCategory(categories, primary);
+  if (sourceCategory) {
+    return getSourceSecondaryOptions(
+      getKnownSourceClasses(sourceCategory.query),
+      isSourceParentEmpty(sourceCategory.query),
+    )[0].value;
+  }
   return categories.find((category) => category.type === primary)?.query ?? '';
 }
 
@@ -75,7 +103,11 @@ export function isCustomSelectionAvailable(
   primary: string,
   secondary: string,
 ): boolean {
-  if (findSourceCategory(categories, primary)) return true;
+  if (findSourceCategory(categories, primary)) {
+    return (
+      secondary !== '' || getCustomDefaultSecondary(categories, primary) === ''
+    );
+  }
   return categories.some(
     (category) => category.type === primary && category.query === secondary,
   );

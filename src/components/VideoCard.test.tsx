@@ -331,3 +331,25 @@ describe('单搜索结果交接详情', () => {
     );
   });
 });
+
+it('搜索卡片默认带入场动画，关闭入场动画时不加 animate-fade-in', () => {
+  const { container: withAnim } = render(
+    <CardInteractionProvider>
+      <VideoCard from='search' source='src' id='1' title='默认搜索卡片' />
+    </CardInteractionProvider>,
+  );
+  expect(withAnim.firstElementChild).toHaveClass('animate-fade-in');
+
+  const { container: withoutAnim } = render(
+    <CardInteractionProvider>
+      <VideoCard
+        from='search'
+        animateEntrance={false}
+        source='src'
+        id='2'
+        title='分类源站卡片'
+      />
+    </CardInteractionProvider>,
+  );
+  expect(withoutAnim.firstElementChild).not.toHaveClass('animate-fade-in');
+});

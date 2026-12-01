@@ -2,10 +2,10 @@ import { Suspense } from 'react';
 
 import { PAGE_CONTAINER_CLASS } from '@/components/page-container';
 import PageLayout from '@/components/PageLayout';
-import { DoubanFeedLoading } from '@/features/douban/components/DoubanFeedLoading';
 import {
   DoubanFilterBar,
   DoubanFilterLoading,
+  DoubanInitialFeedLoading,
 } from '@/features/douban/components/DoubanFilterBar';
 import { DoubanPageClient } from '@/features/douban/components/DoubanPageClient';
 import {
@@ -26,7 +26,7 @@ function DoubanPageFallback({
         <DoubanFilterLoading type={type} categoryId={categoryId} />
       </DoubanFilterBar>
       <div className={`${PAGE_CONTAINER_CLASS} pb-8 pt-1 md:pt-6`}>
-        <DoubanFeedLoading />
+        <DoubanInitialFeedLoading type={type} categoryId={categoryId} />
       </div>
     </PageLayout>
   );

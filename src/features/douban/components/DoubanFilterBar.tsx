@@ -6,8 +6,13 @@ import DoubanCustomSelector from '@/components/DoubanCustomSelector';
 import DoubanSelector from '@/components/DoubanSelector';
 import { PAGE_CONTAINER_CLASS } from '@/components/page-container';
 import { useRuntimeConfig } from '@/components/RuntimeConfigProvider';
-import { scopeCustomCategories } from '@/features/douban/lib/custom-categories';
-import { getDefaultFeedQuery } from '@/features/douban/lib/feed-query';
+import { DoubanFeedLoading } from '@/features/douban/components/DoubanFeedLoading';
+import {
+  findSourceCategory,
+  scopeCustomCategories,
+} from '@/features/douban/lib/custom-categories';
+import { getInitialFeedQuery } from '@/features/douban/lib/feed-store';
+import { getKnownSourceClasses } from '@/features/douban/lib/source-category-feed';
 
 const ignoreSelection = () => undefined;
 
@@ -20,13 +25,20 @@ export function DoubanFilterLoading({
 }) {
   const { CUSTOM_CATEGORIES: allCategories } = useRuntimeConfig();
   const categories = scopeCustomCategories(allCategories, categoryId);
-  const query = getDefaultFeedQuery(type, categories);
+  const query = getInitialFeedQuery(type, categories);
+  const sourceCategory =
+    type === 'custom'
+      ? findSourceCategory(categories, query.primary)
+      : undefined;
   return (
     <div inert aria-hidden='true'>
       {type === 'custom' ? (
         <DoubanCustomSelector
           customCategories={categories}
-          hidePrimary={!!categoryId}
+          sourceClasses={
+            sourceCategory ? getKnownSourceClasses(sourceCategory.query) : []
+          }
+          standalone={!!categoryId}
           primarySelection={query.primary}
           secondarySelection={query.secondary}
           onPrimaryChange={ignoreSelection}
@@ -47,6 +59,21 @@ export function DoubanFilterLoading({
       )}
     </div>
   );
+}
+
+export function DoubanInitialFeedLoading({
+  type,
+  categoryId = null,
+}: {
+  type: string;
+  categoryId?: string | null;
+}) {
+  const { CUSTOM_CATEGORIES: allCategories } = useRuntimeConfig();
+  const categories = scopeCustomCategories(allCategories, categoryId);
+  const query = getInitialFeedQuery(type, categories);
+  const isSourceCategory =
+    type === 'custom' && Boolean(findSourceCategory(categories, query.primary));
+  return <DoubanFeedLoading subtitle={isSourceCategory} />;
 }
 
 // 桌面端吸附在顶栏下方，底色与顶栏实底态一致；移动端顶栏会随滚动收起，筛选行随内容滚动

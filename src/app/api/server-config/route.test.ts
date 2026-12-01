@@ -182,8 +182,20 @@ describe('server config route', () => {
     'filters source categories for authenticated=%s',
     async (authenticated) => {
       const categories = [
-        { name: '可见', type: 'source', query: 'visible:5', channel: true },
-        { name: '无权限', type: 'source', query: 'private:5', channel: true },
+        {
+          name: '短剧',
+          type: 'source',
+          query: 'visible:5',
+          channel: true,
+          sourceName: '可见源站',
+        },
+        {
+          name: '短剧',
+          type: 'source',
+          query: 'private:5',
+          channel: true,
+          sourceName: '受限源站',
+        },
         { name: '热门', type: 'movie', query: '热门', channel: false },
       ];
       jest.mocked(getPublicConfig).mockResolvedValue({

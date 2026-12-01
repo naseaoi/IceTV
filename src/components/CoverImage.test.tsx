@@ -285,6 +285,49 @@ describe('CoverImage', () => {
     }
   });
 
+  it('200ms 计时器触发时若图片已完成则直接显示，不补播扫光与淡入', () => {
+    jest.useFakeTimers();
+    const animate = jest.fn(() => ({ cancel: jest.fn() }));
+    Object.defineProperty(HTMLElement.prototype, 'animate', {
+      configurable: true,
+      value: animate,
+    });
+
+    try {
+      render(
+        <CoverImage
+          src='https://covers.example.com/complete-before-timer.jpg'
+          alt='忙碌主线程封面'
+          priority
+        />,
+      );
+
+      const image = screen.getByTestId('cover-image');
+      Object.defineProperty(image, 'complete', {
+        configurable: true,
+        value: true,
+      });
+      Object.defineProperty(image, 'naturalWidth', {
+        configurable: true,
+        value: 270,
+      });
+
+      act(() => {
+        jest.advanceTimersByTime(200);
+      });
+
+      expect(
+        document.querySelector('[data-cover-loading-backdrop]'),
+      ).toHaveAttribute('data-cover-state', 'revealed');
+      expect(
+        document.querySelector('[data-cover-loading-backdrop] .skeleton-sweep'),
+      ).not.toBeInTheDocument();
+      expect(animate).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, 'animate');
+    }
+  });
+
   it('加载较慢时显示扫光并在完成后淡入', () => {
     jest.useFakeTimers();
     const animate = jest.fn(() => ({ cancel: jest.fn() }));

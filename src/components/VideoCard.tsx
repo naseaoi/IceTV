@@ -92,6 +92,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       resumeTime,
       year,
       from,
+      animateEntrance = from === 'search',
       currentEpisode,
       hasUpdate = false,
       trackingEnabled = true,
@@ -972,7 +973,11 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
     return (
       <>
         <div
-          className={`${POSTER_CARD_INTERACTION_CLASS} ${from === 'search' ? 'animate-fade-in' : ''}`}
+          className={
+            animateEntrance
+              ? `${POSTER_CARD_INTERACTION_CLASS} animate-fade-in`
+              : POSTER_CARD_INTERACTION_CLASS
+          }
           onClick={handleClick}
           onMouseEnter={handlePrefetch}
           onMouseLeave={cancelPrefetch}

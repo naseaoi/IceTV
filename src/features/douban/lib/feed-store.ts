@@ -1,6 +1,8 @@
+import { isCustomSelectionAvailable } from '@/features/douban/lib/custom-categories';
 import type { DoubanItem } from '@/lib/types';
 
 import {
+  type CustomCategory,
   type FeedQuery,
   getDefaultFeedQuery,
   getFeedQueryKey,
@@ -58,6 +60,24 @@ export function readLastFeedQuery(type: string): FeedQuery | null {
 
 export function rememberFeedQuery(query: FeedQuery) {
   lastQueryByType.set(query.type, query);
+}
+
+// 筛选骨架与分类页共用，骨架高亮的选项与列表到达后一致。
+// 合并入口与各独立分类共用 custom 的最近查询，不属于当前范围的回到默认
+export function getInitialFeedQuery(
+  type: string,
+  customCategories: CustomCategory[],
+): FeedQuery {
+  const remembered = readLastFeedQuery(type);
+  return remembered &&
+    (type !== 'custom' ||
+      isCustomSelectionAvailable(
+        customCategories,
+        remembered.primary,
+        remembered.secondary,
+      ))
+    ? remembered
+    : getDefaultFeedQuery(type, customCategories);
 }
 
 // 首页推荐作为分类默认视图的预览；分类自己加载过的数据更新、可能已翻页，不覆盖，也不改用户最近的筛选

@@ -6,7 +6,6 @@ import { useRuntimeConfig } from '@/components/RuntimeConfigProvider';
 import type { BangumiCalendarData } from '@/features/bangumi/lib/bangumi.client';
 import {
   findSourceCategory,
-  isCustomSelectionAvailable,
   scopeCustomCategories,
 } from '@/features/douban/lib/custom-categories';
 import {
@@ -15,7 +14,6 @@ import {
   appendUniqueItems,
   fetchFeedPage,
   getBangumiWeekdayItems,
-  getDefaultFeedQuery,
   getFeedQueryKey,
   isCalendarQuery,
   uniqueItems,
@@ -23,8 +21,8 @@ import {
 } from '@/features/douban/lib/feed-query';
 import {
   type FeedEntry,
+  getInitialFeedQuery,
   readFeedEntry,
-  readLastFeedQuery,
   rememberFeedQuery,
   writeFeedEntry,
 } from '@/features/douban/lib/feed-store';
@@ -48,6 +46,7 @@ type FeedAction =
   | {
       type: 'pageLoaded';
       key: string;
+      query?: FeedQuery;
       page: number;
       items: DoubanItem[];
       hasMore: boolean;
@@ -89,18 +88,7 @@ function createInitialFeedState(
   type: string,
   customCategories: CustomCategory[],
 ): FeedState {
-  // 合并入口与各独立分类共用 custom 的最近查询，不属于当前范围的回到默认
-  const remembered = readLastFeedQuery(type);
-  const query =
-    remembered &&
-    (type !== 'custom' ||
-      isCustomSelectionAvailable(
-        customCategories,
-        remembered.primary,
-        remembered.secondary,
-      ))
-      ? remembered
-      : getDefaultFeedQuery(type, customCategories);
+  const query = getInitialFeedQuery(type, customCategories);
   return createFeedState(query, customCategories, readFeedEntry(query));
 }
 
@@ -114,8 +102,11 @@ function feedReducer(state: FeedState, action: FeedAction): FeedState {
         return state;
       }
       const firstPage = action.page === 0;
+      const query = action.query ?? state.query;
       return {
         ...state,
+        query,
+        key: getFeedQueryKey(query),
         items: firstPage
           ? uniqueItems(action.items)
           : appendUniqueItems(state.items, action.items),
@@ -219,6 +210,7 @@ export function useDoubanFeed(
         dispatch({
           type: 'pageLoaded',
           key,
+          query: page.query,
           page: requestedPage,
           items: leading ? [...leading.items, ...page.items] : page.items,
           hasMore: page.hasMore,

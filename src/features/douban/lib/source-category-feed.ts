@@ -26,6 +26,24 @@ interface SourceCategoryResponse {
 
 // 子分类随列表一起返回；按分类记住，切换子分类时筛选行不会因新列表未到而消失
 const classesByQuery = new Map<string, SourceCategoryClass[]>();
+const emptyParents = new Set<string>();
+
+export function isSourceParentEmpty(query: string): boolean {
+  return emptyParents.has(query);
+}
+
+export function getSourceSecondaryOptions(
+  classes: SourceCategoryClass[],
+  emptyParent: boolean,
+): { label: string; value: string }[] {
+  const children = classes.map((item) => ({
+    label: item.name,
+    value: String(item.id),
+  }));
+  return emptyParent && children.length > 0
+    ? children
+    : [{ label: '全部', value: '' }, ...children];
+}
 
 export function getKnownSourceClasses(query: string): SourceCategoryClass[] {
   return classesByQuery.get(query) ?? [];
@@ -51,9 +69,19 @@ export function fetchSourceCategoryPage(
   const url = `/api/source-category?${params}`;
   const pending = pendingPages.get(url);
   if (pending) return pending;
-  const request = requestSourceCategoryPage(sourceKey, query, url).finally(() =>
-    pendingPages.delete(url),
-  );
+  const request = requestSourceCategoryPage(sourceKey, query, url)
+    .then((result) => {
+      if (
+        page === 0 &&
+        !subTypeId &&
+        result.items.length === 0 &&
+        getKnownSourceClasses(query).length > 0
+      ) {
+        emptyParents.add(query);
+      }
+      return result;
+    })
+    .finally(() => pendingPages.delete(url));
   pendingPages.set(url, request);
   return request;
 }
