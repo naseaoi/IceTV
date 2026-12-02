@@ -29,6 +29,12 @@ import {
   resolveXifanEpisodeUrlByPath,
   searchFromXifan,
 } from './xifan';
+import {
+  getDetailFromXingya,
+  isXingyaSource,
+  resolveXingyaEpisodeUrlByPath,
+  searchFromXingya,
+} from './xingya';
 
 export interface SpecialSourceAdapter {
   matches: (site: ApiSite) => boolean;
@@ -73,6 +79,13 @@ export const specialSourceAdapters = {
     search: searchFromXifan,
     detail: getDetailFromXifan,
     episode: { kind: 'xifan', resolve: resolveXifanEpisodeUrlByPath },
+    canStartFromSearch: false,
+  },
+  xingya: {
+    matches: isXingyaSource,
+    search: searchFromXingya,
+    detail: getDetailFromXingya,
+    episode: { kind: 'xingya', resolve: resolveXingyaEpisodeUrlByPath },
     canStartFromSearch: false,
   },
   tyyszy: {

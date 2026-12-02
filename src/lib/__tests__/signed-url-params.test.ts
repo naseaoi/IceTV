@@ -28,6 +28,18 @@ it.each([-120, 0, 20, 30])('已过期或剩余 %s 秒时不缓存', (seconds) =>
   ).toBe(0);
 });
 
+it.each(['qiniu.jxkfxz.com', 'qcapp.xingya.com.cn', 'cdn.example'])(
+  '%s 的 sign 标记签名地址，十六进制 t 不改变五分钟缓存上限',
+  (host) => {
+    for (const seconds of [-60, 20, 120, 48 * 3600]) {
+      const t = (Math.floor(now / 1000) + seconds).toString(16);
+      const url = `https://${host}/1.mp4?sign=0123456789abcdef0123456789abcdef&t=${t}`;
+      expect(hasSignedUrlParams(url)).toBe(true);
+      expect(getSignedUrlFreshMs(url, now)).toBe(300_000);
+    }
+  },
+);
+
 it('多种到期字段并存时使用最早期限，长期与未知签名最多缓存五分钟', () => {
   expect(
     getSignedUrlFreshMs(

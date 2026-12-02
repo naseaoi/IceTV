@@ -23,6 +23,7 @@ import {
 import * as tyyszy from '@/lib/downstream-sources/tyyszy';
 import * as xgcartoon from '@/lib/downstream-sources/xgcartoon';
 import * as xifan from '@/lib/downstream-sources/xifan';
+import * as xingya from '@/lib/downstream-sources/xingya';
 import { buildLazyEpisodeUrl, parseLazyEpisodeUrl } from '@/lib/lazy-episodes';
 import { resolvePlayableSourceForUser } from '@/lib/quick-search.server';
 import { clearSearchCachesForTests } from '@/lib/search-cache';
@@ -61,6 +62,12 @@ jest.mock('@/lib/downstream-sources/xifan', () => ({
   searchFromXifan: jest.fn(),
   getDetailFromXifan: jest.fn(),
   resolveXifanEpisodeUrlByPath: jest.fn(),
+}));
+jest.mock('@/lib/downstream-sources/xingya', () => ({
+  ...jest.requireActual('@/lib/downstream-sources/xingya'),
+  searchFromXingya: jest.fn(),
+  getDetailFromXingya: jest.fn(),
+  resolveXingyaEpisodeUrlByPath: jest.fn(),
 }));
 jest.mock('@/lib/downstream-sources/olevod', () => ({
   ...jest.requireActual('@/lib/downstream-sources/olevod'),
@@ -126,6 +133,13 @@ const fixtures: Record<keyof typeof specialSourceAdapters, Fixture> = {
     detail: xifan.getDetailFromXifan,
     resolve: xifan.resolveXifanEpisodeUrlByPath,
     path: '/anime/1/episode/1/source/2',
+  },
+  xingya: {
+    api: 'https://app.whjzjx.cn',
+    search: xingya.searchFromXingya,
+    detail: xingya.getDetailFromXingya,
+    resolve: xingya.resolveXingyaEpisodeUrlByPath,
+    path: '/drama/546/episode/103740',
   },
   tyyszy: {
     api: 'https://tyyszy.com/api.php/provide/vod',
@@ -381,6 +395,10 @@ it('rejects an unknown lazy kind without falling through to a resolver', async (
 });
 
 it.each([
+  ['https://app.whjzjx.cn', 'xingya'],
+  ['https://sub.app.whjzjx.cn/api', 'xingya'],
+  ['https://app.whjzjx.cn.cms.example/api', undefined],
+  ['https://cms.example/api?ref=app.whjzjx.cn', undefined],
   ['https://anime.girigirilove.icu', 'giri'],
   ['https://girigirilove.com/api', 'giri'],
   ['https://cn1.xgcartoon.com', 'xgcartoon'],
