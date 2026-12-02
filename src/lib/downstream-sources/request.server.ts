@@ -48,7 +48,8 @@ async function requestSource<T>(
     if (signal?.aborted) throw error;
     throw new Error(
       `${label}请求失败 (${getUpstreamErrorType(error) || 'unknown'})`,
-      { cause: error },
+      // JSON 解析错误可能包含上游正文，完整错误日志也须保持脱敏。
+      error instanceof SyntaxError ? undefined : { cause: error },
     );
   } finally {
     abortState.cleanup();
