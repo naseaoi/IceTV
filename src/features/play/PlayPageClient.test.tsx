@@ -8,7 +8,7 @@ import type Artplayer from 'artplayer';
 import type { ComponentProps, ReactNode } from 'react';
 import { Activity } from 'react';
 
-import { PlayDocumentTitleProvider } from '@/features/play/components/PlayDocumentTitle';
+import { DocumentTitleProvider } from '@/components/DocumentTitle';
 import type { PlayMainContent } from '@/features/play/components/PlayMainContent';
 import type { useArtPlayer } from '@/features/play/hooks/useArtPlayer';
 import type {
@@ -30,7 +30,7 @@ import { PLAYER_EXIT_EVENT } from '@/lib/navigation-return';
 import type { SearchResult } from '@/lib/types';
 
 function render(ui: ReactNode) {
-  return renderView(ui, { wrapper: PlayDocumentTitleProvider });
+  return renderView(ui, { wrapper: DocumentTitleProvider });
 }
 
 type PlayInitParams = Parameters<typeof usePlayInit>[0];

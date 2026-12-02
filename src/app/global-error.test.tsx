@@ -63,6 +63,10 @@ it.each([
     root = createRoot(document);
     act(() => root?.render(<GlobalError error={error} reset={reset} />));
     expect(document.documentElement.lang).toBe(language);
+    expect(document.querySelectorAll('title')).toHaveLength(1);
+    expect(document.title).toBe(
+      globals.__ICETV_DISPLAY_CONVERTER__('应用加载失败'),
+    );
     const first = document.querySelector('h1')?.textContent;
     expect(first).toBe(globals.__ICETV_DISPLAY_CONVERTER__('应用加载失败'));
     act(() =>

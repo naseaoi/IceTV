@@ -85,7 +85,7 @@
 - 旧源的迟到回调（超时、错误、起播、统计）先确认运行时仍属于当前加载（`getVodRuntimeSourceUrl()` / `pauseIfVodRuntimeReleased()`），换源流程内再看 `sourceSwitchInFlightRef`。漏判时旧源失败会触发回退或换源、覆盖用户刚选的源，旧集进度也会带进新集。
 - 播放页规范地址是 `/play/[source]/[id]`（`buildPlayPagePath()`），入口链接仍可用 `/play?…` 带标题、搜索词、`returnTo` 等入口参数。源与 ID 由客户端从 `usePathname()` 经 `parsePlayPagePath()` 解析，不依赖服务端传参：`replaceState` 缩址后前进后退恢复的是缩址前的旧路由渲染结果，服务端参数会对不上地址；无法解码的路径不渲染播放页（Next 先返回 400，路由页另以 404 兜底）。源或 ID 是 `.`、`..` 时路径段会被地址规范化折叠，`buildPlayPagePath()` 退回查询式 `/play?source=…&id=…`。详情落定与换源提交后经 `replacePlayPageUrl()` 以 `window.history.replaceState(null, …)` 把地址改成规范路径、去掉入口参数，Next 据此同步路由地址与 `useSearchParams()`；`returnTo` 移到 sessionStorage，按播放页地址各存一条、保留最近 20 条（`rememberPlayReturnTo()`）；带标题等入口参数的查询式地址视为新进入，没带 `returnTo` 时清掉该播放页的旧来源，已缩址页面刷新或换源时沿用并随地址迁移。返回按钮经 `readCurrentPlayReturnTo()` 读取。规范地址不带标题：候选源搜索改用详情标题与年份，原源详情不可用时用本人该源播放记录的标题转搜，两者都没有时直接报「未找到匹配结果」。state 必须传 `null`：沿用 `window.history.state` 时路由不同步，之后任一路由更新（刷新、开发热更新）会把地址栏改回换源前的源。页面状态和 `usePlayInit` 只在挂载时读一次地址参数，**不要让它们随 searchParams 变化重跑**，否则每次换源都重新搜索起播；`tab=reviews` 这类一次性入口参数由消费方打开对应面板后立即从地址移除，否则换源同步地址时参数串变化会再次触发；`replacePlayPageUrl()` 只移除入口参数、保留其余参数，起播时它可能早于消费方挂载。也不要用 `router.replace`，同路由软导航会重新请求服务端组件。
 
-- 播放页标签页标题由 `PlayDocumentTitleProvider` 的 React `<title>` 独占：它挂在播放 layout 的门禁与 Suspense 外，游客与加载回退显示站点名，`usePlayMediaSession` 在布局副作用里登记作品与当前集，Activity 隐藏与卸载时撤销、恢复时重新登记。`app/play/layout.tsx` 用 `metadata.title: null` 清除继承的站点标题，避免路由恢复时 Next 重新插入站点名覆盖播放标题。`SiteProvider` 配置刷新只更新非播放页的站点默认标题，保留页面自己的标题；标题不额外请求作品详情。
+- 播放页标签页标题使用[共享标题入口](frontend.md#标签页标题)：`DocumentTitleProvider` 挂在播放 layout 的门禁、Suspense 与段内错误 / 404 边界外，与 `metadata.title: null` 成对。`usePlayMediaSession` 只登记作品与当前集语义，起播决策等待时省略默认集，单集省略集标签；游客、加载回退与页面崩溃撤销登记后显示站点名。标题沿用已有详情，不额外回源。
 
 ## 起播与起播等待
 

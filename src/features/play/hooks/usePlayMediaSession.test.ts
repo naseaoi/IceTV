@@ -74,7 +74,7 @@ describe('usePlayMediaSession', () => {
 
   it('返回声明式页面标题，随集数更新', () => {
     const { result, rerender } = setup();
-    expect(result.current).toBe('孤独摇滚！ - 第 4 集 - IceTV');
+    expect(result.current).toBe('孤独摇滚！ - 第 4 集');
     rerender({
       artPlayerRef: { current: null },
       videoTitle: '孤独摇滚！',
@@ -85,7 +85,7 @@ describe('usePlayMediaSession', () => {
       onPreviousEpisode: jest.fn(),
       onNextEpisode: jest.fn(),
     });
-    expect(result.current).toBe('孤独摇滚！ - 第 5 集 - IceTV');
+    expect(result.current).toBe('孤独摇滚！ - 第 5 集');
   });
 
   it('系统控件可快退并切到上一集，没有下一集时不注册下一集', () => {
@@ -115,13 +115,12 @@ describe('usePlayMediaSession', () => {
 });
 
 describe('buildPlayDocumentTitle', () => {
-  it('没有标题时只显示站点名', () => {
+  it('没有作品标题时撤销播放语义', () => {
     expect(
       buildPlayDocumentTitle({
-        siteName: 'IceTV',
         videoTitle: ' ',
         episodeLabel: null,
       }),
-    ).toBe('IceTV');
+    ).toBeNull();
   });
 });

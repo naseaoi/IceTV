@@ -1,8 +1,10 @@
 'use client';
 
+import { usePathname, useRouter } from 'next/navigation';
 import {
   createContext,
   ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -14,7 +16,6 @@ import { useAuthSession } from '@/components/AuthProvider';
 import { clearSearchSnapshotCache } from '@/features/search/lib/searchSnapshotCache';
 import { useVisibilityPolling } from '@/hooks/useVisibilityPolling';
 import { watchDisplayLanguagePreference } from '@/lib/display-language';
-import { toDisplayText } from '@/lib/display-text';
 import {
   type ServerConfigPayload,
   applyClientServerConfig,
@@ -33,6 +34,7 @@ import {
   DEFAULT_FAVICON,
   withSiteIconCacheBuster,
 } from '@/lib/site-icon';
+import { resolveSiteName } from '@/lib/site-name';
 
 const SiteContext = createContext<{
   siteName: string;
@@ -40,7 +42,7 @@ const SiteContext = createContext<{
   announcement?: string;
   footerText: string;
 }>({
-  siteName: 'IceTV',
+  siteName: resolveSiteName(),
   siteIcon: '',
   announcement:
     '本网站仅提供影视信息搜索服务，所有内容均来自第三方网站。本站不存储任何视频资源，不对任何内容的准确性、合法性、完整性负责。',
@@ -59,14 +61,14 @@ function updateIconLink(selector: string, href: string) {
 export function SiteProvider({
   children,
   siteName,
-  metadataSiteName = siteName,
+  serverSiteName = siteName,
   siteIcon,
   announcement,
   footerText,
 }: {
   children: ReactNode;
   siteName: string;
-  metadataSiteName?: string;
+  serverSiteName?: string;
   siteIcon?: string;
   announcement?: string;
   footerText?: string;
@@ -78,25 +80,53 @@ export function SiteProvider({
       ? `${session.username}:${session.role}`
       : '';
   const previousAccount = useRef(account);
-  const previousSiteName = useRef(siteName);
+  const pendingFresh = useRef(false);
   const refreshRef = useRef<() => void>(() => {});
   const defaultAnnouncement =
     announcement ||
     '本网站仅提供影视信息搜索服务，所有内容均来自第三方网站。本站不存储任何视频资源，不对任何内容的准确性、合法性、完整性负责。';
   const defaultFooterText = normalizeSiteFooterText(footerText);
   const [siteState, setSiteState] = useState({
-    siteName,
+    siteName: resolveSiteName(siteName),
     siteIcon: siteIcon || '',
     announcement: defaultAnnouncement,
     footerText: defaultFooterText,
   });
+
+  const router = useRouter();
+  const pathname = usePathname();
+  const lastMetadataRefreshAt = useRef<number | null>(null);
+  const refreshMetadata = useCallback(() => {
+    if (
+      siteState.siteName === resolveSiteName(serverSiteName) ||
+      document.visibilityState !== 'visible' ||
+      pathname === '/play' ||
+      pathname?.startsWith('/play/') ||
+      pathname === '/live' ||
+      pathname?.startsWith('/live/')
+    )
+      return;
+    const now = Date.now();
+    // refresh 返回 void；以服务端新快照确认，未确认时沿用可见性轮询限频重试。
+    if (
+      lastMetadataRefreshAt.current !== null &&
+      now - lastMetadataRefreshAt.current < 60_000
+    )
+      return;
+    lastMetadataRefreshAt.current = now;
+    router.refresh();
+  }, [pathname, router, serverSiteName, siteState.siteName]);
+
+  useEffect(() => {
+    refreshMetadata();
+  }, [refreshMetadata]);
 
   useEffect(() => {
     let appliedData: ServerConfigPayload | undefined;
     const updateSite = (event: Event) => {
       const data = (event as CustomEvent<ServerConfigPayload>).detail;
       appliedData = data;
-      const nextSiteName = data.SiteName || siteName;
+      const nextSiteName = resolveSiteName(data.SiteName);
       const nextSiteIcon = withSiteIconCacheBuster(
         data.SiteIcon || '',
         Date.now(),
@@ -113,18 +143,6 @@ export function SiteProvider({
         footerText: nextFooterText,
       });
 
-      const pathname = window.location.pathname;
-      const isPlayPage = pathname === '/play' || pathname.startsWith('/play/');
-      // 仅刷新站点默认标题；播放页由 React 管理，其他页面保留自己的 metadata 标题。
-      if (
-        !isPlayPage &&
-        (document.title === toDisplayText(previousSiteName.current) ||
-          document.title === toDisplayText(siteName) ||
-          document.title === toDisplayText(metadataSiteName))
-      ) {
-        document.title = toDisplayText(nextSiteName);
-      }
-      previousSiteName.current = nextSiteName;
       updateIconLink("link[rel='icon']", nextSiteIcon || DEFAULT_FAVICON);
       updateIconLink(
         "link[rel='apple-touch-icon']",
@@ -135,8 +153,11 @@ export function SiteProvider({
 
     let cancelled = false;
     const refresh = (forceFresh = false) => {
+      pendingFresh.current ||= forceFresh;
       if (document.visibilityState !== 'visible') return;
-      fetchClientServerConfig({ forceFresh })
+      const fresh = pendingFresh.current;
+      pendingFresh.current = false;
+      fetchClientServerConfig({ forceFresh: fresh })
         .then((data) => {
           if (!cancelled && data !== appliedData) applyClientServerConfig(data);
         })
@@ -175,18 +196,16 @@ export function SiteProvider({
       channel?.close();
       window.removeEventListener(SERVER_CONFIG_UPDATED_EVENT, updateSite);
     };
-  }, [
-    account,
-    defaultAnnouncement,
-    defaultFooterText,
-    metadataSiteName,
-    siteName,
-  ]);
+  }, [account, defaultAnnouncement, defaultFooterText]);
 
   useVisibilityPolling({
     enabled: true,
     intervalMs: 60_000,
-    onPoll: () => refreshRef.current(),
+    minGapMs: 0,
+    onPoll: () => {
+      refreshRef.current();
+      refreshMetadata();
+    },
   });
 
   const value = useMemo(

@@ -32,6 +32,14 @@
 - `/me` 下各标签页的外壳（`PageLayout`、个人横幅、标签栏）由 `app/me/layout.tsx` 的 `MeShell` 提供，子页面与其 `loading.tsx` 只渲染内容区，**再套 `PageLayout` 会出现双层移动端顶栏与嵌套 `main`**。概览页及其骨架放在路由组 `app/me/(overview)/`，`app/me/` 根目录不放 `loading.tsx`，否则冷加载其他标签会先闪出概览骨架。海报网格统一用 `POSTER_GRID_CLASS`（`src/components/poster-grid-layout.ts`）。
 - 年度报告 `/recap/[year]`（本人）与 `/u/[profileId]/recap/[year]`（公开快照）是不套 `PageLayout` 的全屏层，跟随站点主题。两条路由的 layout 都套 `RecapRoot`（`src/features/annual-report/components/RecapRoot.tsx`），它引入 `recap.css`（专用动效与细字重映射，减弱动效在同文件降级）并单独加载 200/300 字重；全站 Inter 只加载 400–800，挪出 `.recap-root` 的 `font-extralight` / `font-light` 会静默回退成常规字重。卡片文案的人称、昵称、年份切换与退出链接都取自 `RecapAudience`（`lib/audience.ts`），不在卡片里写死「你」或 `/me`；公开快照隐藏作息时由 `buildSlides()` 跳过作息卡片。舞台的点击、滚轮与触摸只响应舞台自身 DOM 内的事件，经 portal 挂到 body 的弹窗（如分享面板）冒泡上来不翻页，键盘翻页在有 `ModalShell` 打开时暂停。翻页手势只在卡片滚动区已到边缘时生效，内容超高的卡片先滚动再翻页。桌面 9:16 舞台的启用条件是宽 ≥ 768px 且高 ≥ 600px，不用 `md:`，否则手机横屏会被挤成窄条。卡片内容垂直居中用 `SlideBody` 的 `center`（`safe center`），直接写 `justify-center` 会在矮视口裁掉顶部且无法滚回。
 
+## 标签页标题
+
+- metadata 页面只声明页面语义（如「设置」与年度报告年份），根布局的 `title.default` 与 `title.template` 统一追加配置站点名。有效站点名统一经 `src/lib/site-name.ts` 解析：配置名为空时取 `NEXT_PUBLIC_SITE_NAME`，环境默认名也为空时取 `IceTV`；metadata、根布局初值与服务端确认名、客户端配置事件共用此规则。根布局、metadata、公共配置投影和权限计算共用 React `cache` 包装的同一请求配置快照；配置读取失败沿错误边界处理，标题不额外请求作品详情。
+- 客户端动态标题统一通过 `src/components/DocumentTitle.tsx` 的 `useDocumentTitle()` 登记原始语义，`DocumentTitleProvider` 追加 `useSite().siteName`，无登记时输出站点名，SSR 首屏已有兜底。Provider 放在路由门禁、Suspense 和页面错误边界之外，并与该路由 layout 的 `metadata.title: null` 成对。React 19 会把 `<title>` 提升到 head，但不去重；保留 metadata 标题会形成两个节点并受插入顺序影响。业务代码禁止命令式写入 `document.title`。
+- 登记在布局副作用中进行，Activity 隐藏与卸载时撤销，恢复时重新登记；清理按登记对象身份判断，旧页面清理保留新页面的标题。简繁转换仅发生在最终显示边界，登记语义和站点状态保持原文。
+- 站点改名沿用配置保存事件与跨标签页失效广播：当前标签页保存成功后与其他标签页取到新配置后，客户端标题立即重算；隐藏页保存强制读取意图，恢复可见后补读。metadata 由 `SiteProvider` 比较客户端站点名与根布局传入的服务端确认名，可见且不在 `/play`、`/live` 及其子路径时调用 `router.refresh()`，媒体路由延后至离开，隐藏时暂停。未获服务端同名确认时按可见性轮询重试，间隔至少一分钟；同名与只改图标、公告等字段保持路由不变。迟到的服务端 props 仅参与确认，保留当前客户端配置状态。
+- 多实例的 metadata 与公共配置遵守[配置缓存 TTL](data-storage.md#运行时配置)，刷新可能命中旧实例快照，由后续确认重试达到最终一致；其他设备的变化遵守[运行配置检查节奏](#布局与导航)。根布局失败时全局错误页独立提供通用标题，不依赖数据库或站点上下文。
+
 ## 加载反馈与骨架
 
 - 简繁匹配的 OpenCC 字典经 `playback-source-match.ts` 动态加载，转换器首次匹配时才创建；作品身份仍按原规则归一化，不做简繁转换。仅用身份函数的模块从 `source-match.ts` 的轻量重导出取值；客户端播放筛选在异步流程里导入匹配模块，搜索聚合在关键词非空时并行加载，有结果但匹配模块尚未就绪时沿用搜索动画。同步渲染工具只接收已加载的筛选函数，避免静态依赖把字典重新带回各页面首屏分块。

@@ -1,8 +1,8 @@
 import type Artplayer from 'artplayer';
 import { MutableRefObject, useEffect, useRef } from 'react';
 
+import { useDocumentTitle } from '@/components/DocumentTitle';
 import { useSite } from '@/components/SiteProvider';
-import { usePlayDocumentTitle } from '@/features/play/components/PlayDocumentTitle';
 import { toDisplayText } from '@/lib/display-text';
 import { processImageUrl } from '@/lib/utils';
 
@@ -27,17 +27,15 @@ type MediaSessionAction =
   | 'nexttrack';
 
 export function buildPlayDocumentTitle({
-  siteName,
   videoTitle,
   episodeLabel,
 }: {
-  siteName: string;
   videoTitle: string;
   episodeLabel: string | null;
 }) {
   const title = videoTitle.trim();
-  if (!title) return siteName;
-  return [title, episodeLabel, siteName].filter(Boolean).join(' - ');
+  if (!title) return null;
+  return [title, episodeLabel].filter(Boolean).join(' - ');
 }
 
 function setActionHandler(
@@ -78,11 +76,10 @@ export function usePlayMediaSession({
   episodeHandlersRef.current = { onPreviousEpisode, onNextEpisode };
   const { siteName } = useSite();
   const documentTitle = buildPlayDocumentTitle({
-    siteName,
     videoTitle,
     episodeLabel,
   });
-  usePlayDocumentTitle(documentTitle);
+  useDocumentTitle(documentTitle);
 
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) {

@@ -2,14 +2,14 @@ import type { Metadata } from 'next';
 import { ReactNode } from 'react';
 
 import AuthenticatedRoute from '@/components/AuthenticatedRoute';
-import { PlayDocumentTitleProvider } from '@/features/play/components/PlayDocumentTitle';
+import { DocumentTitleProvider } from '@/components/DocumentTitle';
 
 // 播放标题由客户端详情与集数驱动，React <title> 独占节点，避免路由恢复时 metadata 覆盖。
 export const metadata: Metadata = { title: null };
 
 export default function PlayLayout({ children }: { children: ReactNode }) {
   return (
-    <PlayDocumentTitleProvider>
+    <DocumentTitleProvider>
       <AuthenticatedRoute
         activePath='/play'
         contentMode='player'
@@ -18,6 +18,6 @@ export default function PlayLayout({ children }: { children: ReactNode }) {
       >
         {children}
       </AuthenticatedRoute>
-    </PlayDocumentTitleProvider>
+    </DocumentTitleProvider>
   );
 }

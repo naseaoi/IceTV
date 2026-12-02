@@ -965,8 +965,8 @@ function getConfigVersion(config: AdminConfig): string {
   return JSON.stringify(config);
 }
 
-export async function getPublicConfig() {
-  const config = await getConfigForRead();
+export async function getPublicConfig(snapshot?: Readonly<AdminConfig>) {
+  const config = snapshot ?? (await getConfigForRead());
 
   return {
     SiteName: config.SiteConfig.SiteName,

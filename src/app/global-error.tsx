@@ -33,6 +33,7 @@ export default function GlobalError({
   return (
     <html lang={language}>
       <head>
+        <title>应用加载失败</title>
         {language !== 'zh-CN' && (
           // The root layout may have failed: block hydration until its standalone dictionary is ready.
           // eslint-disable-next-line @next/next/no-sync-scripts
