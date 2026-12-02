@@ -29,9 +29,12 @@ function renderOverlay(
   const playerEl = document.createElement('div');
   playerEl.className = 'art-mobile';
   const toggle = jest.fn();
+  const setting = { show: false };
   const artPlayerRef = {
     current: {
       toggle,
+      setting,
+      isDestroy: false,
       template: { $player: playerEl },
     } as unknown as Artplayer,
   };
@@ -55,7 +58,8 @@ function renderOverlay(
     onOpenSources: jest.fn(),
     onOpenReviews: jest.fn(),
     onOpenDanmakuSettings: jest.fn(),
-    onExit: jest.fn(),
+    onBack: jest.fn(),
+    onSwitchToNormal: jest.fn(),
     ...overrides,
   };
 
@@ -70,6 +74,7 @@ function renderOverlay(
     artEl,
     video,
     toggle,
+    setting,
     cleanupHost: () => host.remove(),
   };
 }
@@ -93,6 +98,20 @@ describe('VerticalImmersiveOverlay', () => {
       expect(props.onToggleFavorite).toHaveBeenCalledTimes(1);
       expect(props.onOpenReviews).toHaveBeenCalledTimes(1);
       expect(props.onOpenSources).toHaveBeenCalledTimes(1);
+    } finally {
+      cleanupHost();
+    }
+  });
+
+  it('returns to the previous page from the top-left and switches to the normal page from the top-right', () => {
+    const { props, cleanupHost } = renderOverlay();
+    try {
+      fireEvent.click(screen.getByRole('button', { name: '返回' }));
+      expect(props.onBack).toHaveBeenCalledTimes(1);
+      expect(props.onSwitchToNormal).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole('button', { name: '切换普通播放' }));
+      expect(props.onSwitchToNormal).toHaveBeenCalledTimes(1);
     } finally {
       cleanupHost();
     }
@@ -201,6 +220,30 @@ describe('VerticalImmersiveOverlay', () => {
       expect(onSendDanmaku).toHaveBeenNthCalledWith(2, '失败保留');
       expect(input.value).toBe('失败保留');
     } finally {
+      cleanupHost();
+    }
+  });
+
+  it('opens the player settings panel after the click finishes and treats it as modal', () => {
+    jest.useFakeTimers();
+    const { video, toggle, setting, cleanupHost } = renderOverlay();
+    try {
+      fireEvent.click(screen.getByRole('button', { name: '设置' }));
+      // 同步打开会被 ArtPlayer 的文档点击失焦判定立即关闭
+      expect(setting.show).toBe(false);
+      act(() => {
+        jest.runOnlyPendingTimers();
+      });
+      expect(setting.show).toBe(true);
+
+      fireEvent.click(video);
+      expect(toggle).not.toHaveBeenCalled();
+
+      setting.show = false;
+      fireEvent.click(video);
+      expect(toggle).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
       cleanupHost();
     }
   });

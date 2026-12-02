@@ -34,6 +34,8 @@ import {
   resolveVodStartupTimeouts,
   VOD_STARTUP_PROGRESS_POLL_MS,
 } from '@/features/play/lib/vodSourcePlaybackPolicy';
+import { useBackNavigation } from '@/hooks/useBackNavigation';
+import { useIsMobileViewport } from '@/hooks/useIsMobileViewport';
 import { SearchResult } from '@/lib/types';
 
 interface PlayMainContentProps {
@@ -420,8 +422,12 @@ export function PlayMainContent(props: PlayMainContentProps) {
       artRef,
       source: currentSource,
       id: currentId,
+      title: videoTitle,
+      detail,
     },
   );
+  const goBack = useBackNavigation('/');
+  const isMobileViewport = useIsMobileViewport();
 
   const [openEpisodesRequest, setOpenEpisodesRequest] = useState(0);
   const handleOpenEpisodes = useCallback(() => {
@@ -453,7 +459,10 @@ export function PlayMainContent(props: PlayMainContentProps) {
           : null
       }
       titleActions={
-        canReenter ? <EnterVerticalButton onClick={reenter} /> : undefined
+        // 窄屏的入口在侧栏操作行，这里只服务平板竖持的宽屏标题栏
+        canReenter && isMobileViewport === false ? (
+          <EnterVerticalButton onClick={reenter} />
+        ) : undefined
       }
       immersive={immersive}
       immersiveOverlay={
@@ -478,7 +487,8 @@ export function PlayMainContent(props: PlayMainContentProps) {
           onOpenSources={onOpenSources}
           onOpenReviews={handleOpenReviews}
           onOpenDanmakuSettings={handleOpenDanmakuSettings}
-          onExit={exitManually}
+          onBack={goBack}
+          onSwitchToNormal={exitManually}
         />
       }
       mobilePanelAlwaysVisible
@@ -513,7 +523,17 @@ export function PlayMainContent(props: PlayMainContentProps) {
           )}
           {/* 起播慢时最需要换源，提示须浮在加载遮罩（z-500）之上才能点击 */}
           {sourceRecommendation && !playbackError && (
-            <div className='absolute right-3 top-3 z-[505] max-w-[min(22rem,calc(100%-1.5rem))] animate-menu-in-down rounded-xl bg-black/80 px-3 py-2 text-xs text-white shadow-lg ring-1 ring-white/10 sm:right-4 sm:top-4'>
+            <div
+              className='absolute right-3 top-3 z-[505] max-w-[min(22rem,calc(100%-1.5rem))] animate-menu-in-down rounded-xl bg-black/80 px-3 py-2 text-xs text-white shadow-lg ring-1 ring-white/10 sm:right-4 sm:top-4'
+              // 竖屏时顶栏两侧有按钮且需避开刘海，提示放到顶栏下方
+              style={
+                immersive
+                  ? {
+                      top: 'calc(max(0.75rem, env(safe-area-inset-top)) + 3rem)',
+                    }
+                  : undefined
+              }
+            >
               <div className='font-medium'>
                 发现更优源：{sourceRecommendation.sourceName}
               </div>
@@ -577,6 +597,8 @@ export function PlayMainContent(props: PlayMainContentProps) {
           openEpisodesRequest={openEpisodesRequest}
           openReviewsRequest={openReviewsRequest}
           openDanmakuRequest={openDanmakuRequest}
+          immersive={immersive}
+          onEnterVertical={canReenter ? reenter : undefined}
         />
       }
     />

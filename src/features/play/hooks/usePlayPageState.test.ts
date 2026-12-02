@@ -34,5 +34,20 @@ describe('usePlayPageState 地址参数', () => {
 
     expect(result.current.currentSource).toBe('a/b');
     expect(result.current.currentId).toBe('编号');
+    expect(result.current.loadingStage).toBe('fetching');
+    expect(result.current.loadingMessage).toBe('正在获取视频详情...');
+  });
+
+  it('无明确目标源或需要选源时首帧加载阶段保持搜索播放源', () => {
+    const titleOnly = renderHook(() =>
+      usePlayPageState(params('title=%E6%B5%8B%E8%AF%95'), '/play'),
+    );
+    expect(titleOnly.result.current.loadingStage).toBe('searching');
+    expect(titleOnly.result.current.loadingMessage).toBe('正在搜索播放源...');
+
+    const prefer = renderHook(() =>
+      usePlayPageState(params('source=a&id=a-id&prefer=true'), '/play'),
+    );
+    expect(prefer.result.current.loadingStage).toBe('searching');
   });
 });

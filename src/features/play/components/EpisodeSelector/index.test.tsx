@@ -1,4 +1,10 @@
-import { act, render, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 
 import EpisodeSelector, {
   buildMobileEpisodeStrip,
@@ -293,7 +299,7 @@ describe('EpisodeSelector', () => {
         />,
       );
       const strip = container.querySelector(
-        '.overflow-x-auto',
+        '.overflow-x-auto.scroll-px-4',
       ) as HTMLDivElement;
 
       // 第 5 集锚点为第 2 集（下标 1），偏移 = widths[0] + gap = 44 + 8 = 52
@@ -493,5 +499,92 @@ describe('EpisodeSelector', () => {
     } finally {
       env.restore();
     }
+  });
+
+  it('宽屏下仅在 immersive 为真时响应打开请求，退出沉浸后关闭面板', () => {
+    const originalMatchMedia = Object.getOwnPropertyDescriptor(
+      window,
+      'matchMedia',
+    );
+    const matchMedia = jest.fn().mockImplementation((query: string) => ({
+      matches: query === '(min-width: 768px)',
+      addEventListener: jest.fn(),
+      removeEventListener: jest.fn(),
+    }));
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: matchMedia,
+    });
+    jest.useFakeTimers();
+
+    try {
+      const { rerender } = render(
+        <EpisodeSelector
+          totalEpisodes={0}
+          episodes_titles={[]}
+          openSourcesRequest={0}
+        />,
+      );
+
+      // immersive=false 且 MOBILE_QUERY 不匹配时不打开底部面板
+      rerender(
+        <EpisodeSelector
+          totalEpisodes={0}
+          episodes_titles={[]}
+          openSourcesRequest={1}
+        />,
+      );
+      expect(screen.queryByRole('dialog')).toBeNull();
+
+      // immersive=true 时即使宽屏也打开换源面板，且不会被 MobileSheet 自动关闭
+      rerender(
+        <EpisodeSelector
+          totalEpisodes={0}
+          episodes_titles={[]}
+          immersive
+          openSourcesRequest={2}
+        />,
+      );
+      expect(screen.getByRole('dialog', { name: '换源' })).toBeInTheDocument();
+
+      // 宽屏下 immersive 由 true 改为 false 时关闭已打开的面板
+      rerender(
+        <EpisodeSelector
+          totalEpisodes={0}
+          episodes_titles={[]}
+          immersive={false}
+          openSourcesRequest={2}
+        />,
+      );
+      act(() => {
+        jest.advanceTimersByTime(400);
+      });
+      expect(screen.queryByRole('dialog')).toBeNull();
+    } finally {
+      jest.useRealTimers();
+      restoreProperty(window, 'matchMedia', originalMatchMedia);
+    }
+  });
+
+  it('提供 onEnterVertical 时渲染竖屏播放按钮并触发回调，未提供时不渲染', () => {
+    const onEnterVertical = jest.fn();
+    const { rerender } = render(
+      <EpisodeSelector totalEpisodes={0} episodes_titles={[]} />,
+    );
+
+    expect(screen.queryByRole('button', { name: '竖屏播放' })).toBeNull();
+
+    rerender(
+      <EpisodeSelector
+        totalEpisodes={0}
+        episodes_titles={[]}
+        onEnterVertical={onEnterVertical}
+      />,
+    );
+
+    const button = screen.getByRole('button', { name: '竖屏播放' });
+    expect(button).toHaveAttribute('title', '竖屏播放');
+    fireEvent.click(button);
+    expect(onEnterVertical).toHaveBeenCalledTimes(1);
   });
 });

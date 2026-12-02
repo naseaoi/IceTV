@@ -9,6 +9,7 @@ import {
 import { useSearchParams } from 'next/navigation';
 import { type ReactNode, Suspense, useState } from 'react';
 
+import VideoCard, { type VideoCardProps } from '@/components/VideoCard';
 import { warmupDanmakuSearchForNavigation } from '@/features/play/lib/danmaku/navigation-warmup';
 import SearchPageClient from '@/features/search/components/SearchPageClient';
 import SearchResultFilter from '@/features/search/components/SearchResultFilter';
@@ -68,15 +69,9 @@ jest.mock('@/features/search/components/SearchResultFilter', () => ({
 }));
 jest.mock('@/components/VideoCard', () => ({
   __esModule: true,
-  default: ({
-    title,
-    animateEntrance,
-  }: {
-    title: string;
-    animateEntrance?: boolean;
-  }) => (
+  default: jest.fn(({ title, animateEntrance }: VideoCardProps) => (
     <div data-animate-entrance={String(Boolean(animateEntrance))}>{title}</div>
-  ),
+  )),
 }));
 jest.mock('@/features/play/lib/danmaku/navigation-warmup', () => ({
   warmupDanmakuSearchForNavigation: jest.fn(),
@@ -175,10 +170,49 @@ function setup({
     filterOptions: { categoriesAll: [], categoriesAgg: [] },
     filteredAllResults: results,
     filteredAggResults: [],
+    itemContentKinds: new Map(),
     getGroupRef: jest.fn(),
   });
   jest.mocked(useSearchViewMode).mockReturnValue(['agg', jest.fn()]);
 }
+
+describe('搜索卡片的竖版预判候选', () => {
+  it.each(['agg', 'all'] as const)(
+    '%s 视图复用组内分类补齐并排除影视',
+    async (view) => {
+      const results: SearchResult[] = [
+        { ...item, source: 'short', type_name: '短剧' },
+        { ...item, source: 'unlabelled', type_name: '女频恋爱' },
+        { ...item, source: 'manju', class: 'AI漫剧' },
+        { ...item, source: 'film', title: 'Film', type_name: '电影' },
+      ];
+      setup({ results });
+      jest.mocked(VideoCard).mockClear();
+      jest.mocked(useSearchViewMode).mockReturnValue([view, jest.fn()]);
+      jest
+        .mocked(useSearchAggregation)
+        .mockImplementation(
+          jest.requireActual<
+            typeof import('@/features/search/hooks/useSearchAggregation')
+          >('@/features/search/hooks/useSearchAggregation')
+            .useSearchAggregation,
+        );
+      render(<SearchPageClient />);
+      await waitFor(() => expect(screen.getByText('Film')).toBeInTheDocument());
+      const targets = jest
+        .mocked(VideoCard)
+        .mock.calls.flatMap(([props]) => props.portraitHintTargets ?? []);
+      expect(targets).toEqual(
+        expect.arrayContaining([
+          { source: 'short', id: '1' },
+          { source: 'unlabelled', id: '1' },
+          { source: 'manju', id: '1' },
+        ]),
+      );
+      expect(targets.some(({ source }) => source === 'film')).toBe(false);
+    },
+  );
+});
 
 describe('搜索筛选栏几何', () => {
   it('查询参数等待期间由外层路由边界承接', () => {
@@ -381,6 +415,7 @@ it('切回聚合视图时将已经合并消失的年份筛选重置为全部', (
     },
     filteredAllResults: [item],
     filteredAggResults: [],
+    itemContentKinds: new Map(),
     getGroupRef: jest.fn(),
   }));
   const { rerender } = render(<SearchPageClient />);
@@ -737,6 +772,7 @@ describe('搜索结果卡片入场动画', () => {
       filterOptions: { categoriesAll: [], categoriesAgg: [] },
       filteredAllResults: cachedResults,
       filteredAggResults: [makeAggItem(firstItem)],
+      itemContentKinds: new Map(),
       getGroupRef: jest.fn(),
     });
     aggView.rerender(<SearchPageClient />);
@@ -763,6 +799,7 @@ describe('搜索结果卡片入场动画', () => {
       filterOptions: { categoriesAll: [], categoriesAgg: [] },
       filteredAllResults: incoming,
       filteredAggResults: [makeAggItem(firstItem)],
+      itemContentKinds: new Map(),
       getGroupRef: jest.fn(),
     });
     rerender(<SearchPageClient />);

@@ -1,5 +1,13 @@
 import { act, renderHook } from '@testing-library/react';
 
+import { saveDetailSnapshot } from '@/features/play/lib/detailSnapshot';
+import {
+  hintPortraitOrientation,
+  readVideoOrientation,
+  rememberVideoOrientation,
+} from '@/features/play/lib/videoOrientationMemory';
+import type { SearchResult } from '@/lib/types';
+
 import { useVerticalImmersive } from './useVerticalImmersive';
 
 function createMockMatchMedia(initialMatches: boolean) {
@@ -42,174 +50,207 @@ function setVideoDimensions(
   });
 }
 
+interface HookProps {
+  source?: string;
+  id?: string;
+  title?: string;
+  detail?: { type_name?: string } | null;
+}
+
 describe('useVerticalImmersive', () => {
   const originalMatchMedia = window.matchMedia;
-  const originalInnerWidth = window.innerWidth;
 
   beforeEach(() => {
-    Object.defineProperty(window, 'innerWidth', {
-      configurable: true,
-      writable: true,
-      value: 390,
-    });
+    window.localStorage.clear();
   });
 
   afterEach(() => {
     window.matchMedia = originalMatchMedia;
-    Object.defineProperty(window, 'innerWidth', {
-      configurable: true,
-      writable: true,
-      value: originalInnerWidth,
-    });
   });
 
-  it('enters immersive on portrait video metadata and exits on landscape video resize', () => {
-    const media = createMockMatchMedia(true);
+  function setup(
+    initialProps: HookProps = {},
+    { viewport = true, width = 0, height = 0 } = {},
+  ) {
+    const media = createMockMatchMedia(viewport);
     window.matchMedia = media.matchMedia;
-
     const container = document.createElement('div');
     const video = document.createElement('video');
-    setVideoDimensions(video, 0, 0);
+    setVideoDimensions(video, width, height);
     container.appendChild(video);
-
-    const { result } = renderHook(
-      ({ source, id }) =>
+    const artRef = { current: container };
+    const hook = renderHook(
+      (props: HookProps) =>
         useVerticalImmersive({
-          artRef: { current: container },
-          source,
-          id,
+          artRef,
+          source: props.source ?? 'changzhang',
+          id: props.id ?? '150135',
+          title: props.title ?? '',
+          detail: props.detail ?? null,
         }),
-      { initialProps: { source: 'changzhang', id: '150135' } },
+      { initialProps },
     );
+    const emitDimensions = (w: number, h: number, event = 'loadedmetadata') =>
+      act(() => {
+        setVideoDimensions(video, w, h);
+        video.dispatchEvent(new Event(event));
+      });
+    return { ...hook, media, emitDimensions };
+  }
 
+  it('enters on portrait metadata, exits on landscape resize and remembers the measurement', () => {
+    const { result, emitDimensions } = setup();
     expect(result.current.immersive).toBe(false);
 
-    act(() => {
-      setVideoDimensions(video, 720, 1280);
-      video.dispatchEvent(new Event('loadedmetadata'));
-    });
-
+    emitDimensions(720, 1280);
     expect(result.current.immersive).toBe(true);
-    expect(result.current.canReenter).toBe(false);
+    expect(readVideoOrientation('changzhang', '150135')).toBe('portrait');
 
-    act(() => {
-      setVideoDimensions(video, 1920, 1080);
-      video.dispatchEvent(new Event('resize'));
-    });
-
+    emitDimensions(1920, 1080, 'resize');
     expect(result.current.immersive).toBe(false);
     expect(result.current.canReenter).toBe(false);
+    expect(readVideoOrientation('changzhang', '150135')).toBe('landscape');
   });
 
-  it('tracks manual exit per work and supports reenter', () => {
-    const media = createMockMatchMedia(true);
-    window.matchMedia = media.matchMedia;
+  it('enters before metadata from a portrait hint or a non-film detail', () => {
+    hintPortraitOrientation([{ source: 'changzhang', id: '150135' }]);
+    expect(setup().result.current.immersive).toBe(true);
 
-    const container = document.createElement('div');
-    const video = document.createElement('video');
-    setVideoDimensions(video, 720, 1280);
-    container.appendChild(video);
+    expect(
+      setup({ id: 'drama', detail: { type_name: '短剧' } }).result.current
+        .immersive,
+    ).toBe(true);
+    expect(
+      setup({ id: 'film', detail: { type_name: '动作片' } }).result.current
+        .immersive,
+    ).toBe(false);
+  });
 
-    const { result } = renderHook(() =>
-      useVerticalImmersive({
-        artRef: { current: container },
-        source: 'changzhang',
-        id: '150135',
-      }),
+  it('uses the saved detail snapshot classification before detail arrives, and yields to memory or fresh detail', () => {
+    const createSnapshot = (id: string, type_name: string): SearchResult => ({
+      id,
+      title: '测试',
+      poster: '',
+      episodes: ['https://example.com/1.m3u8'],
+      episodes_titles: ['第1集'],
+      source: 'changzhang',
+      source_name: '厂长',
+      year: '2026',
+      type_name,
+    });
+    saveDetailSnapshot(
+      'changzhang',
+      'snap-drama',
+      createSnapshot('snap-drama', '短剧'),
+    );
+    saveDetailSnapshot(
+      'changzhang',
+      'snap-film',
+      createSnapshot('snap-film', '电影'),
     );
 
+    const dramaHook = setup({ id: 'snap-drama', detail: null });
+    expect(dramaHook.result.current.immersive).toBe(true);
+
+    // 真实详情晚到并改判为普通影片时，立即覆盖快照判定
+    dramaHook.rerender({ id: 'snap-drama', detail: { type_name: '电影' } });
+    expect(dramaHook.result.current.immersive).toBe(false);
+
+    expect(
+      setup({ id: 'snap-film', detail: null }).result.current.immersive,
+    ).toBe(false);
+
+    // 实测横版记忆优先于短剧快照
+    rememberVideoOrientation('changzhang', 'snap-drama', 'landscape');
+    expect(
+      setup({ id: 'snap-drama', detail: null }).result.current.immersive,
+    ).toBe(false);
+  });
+
+  it('lets a measured landscape video override the portrait hint', () => {
+    hintPortraitOrientation([{ source: 'changzhang', id: '150135' }]);
+    const { result, emitDimensions } = setup();
     expect(result.current.immersive).toBe(true);
 
-    act(() => {
-      result.current.exitManually();
-    });
+    emitDimensions(1920, 1080);
+    expect(result.current.immersive).toBe(false);
+    expect(readVideoOrientation('changzhang', '150135')).toBe('landscape');
+  });
 
+  it('switches to the normal page manually and back', () => {
+    const { result } = setup({}, { width: 720, height: 1280 });
+    expect(result.current.immersive).toBe(true);
+
+    act(() => result.current.exitManually());
     expect(result.current.immersive).toBe(false);
     expect(result.current.canReenter).toBe(true);
 
-    act(() => {
-      result.current.reenter();
-    });
-
+    act(() => result.current.reenter());
     expect(result.current.immersive).toBe(true);
     expect(result.current.canReenter).toBe(false);
   });
 
-  it('exits on orientation change without marking manual exit and reenters on portrait', () => {
-    const media = createMockMatchMedia(true);
-    window.matchMedia = media.matchMedia;
-
-    const container = document.createElement('div');
-    const video = document.createElement('video');
-    setVideoDimensions(video, 720, 1280);
-    container.appendChild(video);
-
-    const { result } = renderHook(() =>
-      useVerticalImmersive({
-        artRef: { current: container },
-        source: 'changzhang',
-        id: '150135',
-      }),
-    );
-
+  it('keeps a manual switch made before the title arrived across a later source switch', () => {
+    hintPortraitOrientation([
+      { source: 'changzhang', id: '150135' },
+      { source: 'other', id: '200' },
+    ]);
+    const { result, rerender } = setup({ title: '' });
     expect(result.current.immersive).toBe(true);
 
-    act(() => {
-      Object.defineProperty(window, 'innerWidth', {
-        configurable: true,
-        writable: true,
-        value: 844,
-      });
-      media.setMatches(false);
-      window.dispatchEvent(new Event('resize'));
-    });
-
+    act(() => result.current.exitManually());
+    rerender({ title: '短剧A' });
     expect(result.current.immersive).toBe(false);
 
-    act(() => {
-      Object.defineProperty(window, 'innerWidth', {
-        configurable: true,
-        writable: true,
-        value: 390,
-      });
-      media.setMatches(true);
-      window.dispatchEvent(new Event('resize'));
-    });
+    rerender({ source: 'other', id: '200', title: '短剧A' });
+    expect(result.current.immersive).toBe(false);
+    expect(result.current.canReenter).toBe(true);
+  });
 
+  it('follows the touch portrait media query, leaving on landscape and returning on portrait', () => {
+    const { result, media } = setup({}, { width: 720, height: 1280 });
+    expect(result.current.immersive).toBe(true);
+
+    act(() => media.setMatches(false));
+    expect(result.current.immersive).toBe(false);
+    expect(result.current.canReenter).toBe(false);
+
+    act(() => media.setMatches(true));
     expect(result.current.immersive).toBe(true);
   });
 
-  it('resets old dimensions on source switch and re-evaluates on new metadata', () => {
-    const media = createMockMatchMedia(true);
-    window.matchMedia = media.matchMedia;
-
-    const container = document.createElement('div');
-    const video = document.createElement('video');
-    setVideoDimensions(video, 720, 1280);
-    container.appendChild(video);
-    const artRef = { current: container };
-
-    const { result, rerender } = renderHook(
-      ({ source, id }) =>
-        useVerticalImmersive({
-          artRef,
-          source,
-          id,
-        }),
-      { initialProps: { source: 'changzhang', id: '150135' } },
+  it('keeps the orientation and the manual choice across a source switch of the same work', () => {
+    const { result, rerender, emitDimensions } = setup(
+      { title: '短剧A' },
+      { width: 720, height: 1280 },
     );
-
     expect(result.current.immersive).toBe(true);
 
-    // 换源后清空旧尺寸，等新视频元数据落定后再按新视频判断
-    rerender({ source: 'other', id: '200' });
+    // 新源元数据到达前沿用上一源的实测；旧元素残留的宽高不记到新源名下
+    rerender({ source: 'other', id: '200', title: '短剧A' });
+    expect(result.current.immersive).toBe(true);
+    expect(readVideoOrientation('other', '200')).toBeNull();
+
+    emitDimensions(1920, 1080);
     expect(result.current.immersive).toBe(false);
+    expect(readVideoOrientation('other', '200')).toBe('landscape');
 
-    act(() => {
-      setVideoDimensions(video, 720, 1280);
-      video.dispatchEvent(new Event('loadedmetadata'));
-    });
+    emitDimensions(720, 1280);
+    act(() => result.current.exitManually());
+    rerender({ source: 'third', id: '300', title: '短剧A' });
+    emitDimensions(720, 1280);
+    expect(result.current.immersive).toBe(false);
+    expect(result.current.canReenter).toBe(true);
+  });
 
+  it('does not carry the orientation over to a different work', () => {
+    const { result, rerender } = setup(
+      { title: '短剧A' },
+      { width: 720, height: 1280 },
+    );
     expect(result.current.immersive).toBe(true);
+
+    rerender({ source: 'other', id: '200', title: '电影B' });
+    expect(result.current.immersive).toBe(false);
   });
 });

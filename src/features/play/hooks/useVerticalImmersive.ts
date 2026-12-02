@@ -1,19 +1,39 @@
 'use client';
 
-import { type RefObject, useCallback, useEffect, useState } from 'react';
+import {
+  type RefObject,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 import { usePlayerVideoElement } from '@/features/play/hooks/usePlayerVideoElement';
+import { readDetailSnapshot } from '@/features/play/lib/detailSnapshot';
 import {
   canReenterVerticalImmersive,
   getVerticalImmersiveWorkKey,
+  isPortraitVideo,
+  isVerticalImmersiveViewport,
+  resolveVideoOrientation,
   shouldEnterVerticalImmersive,
   VERTICAL_IMMERSIVE_MEDIA_QUERY,
 } from '@/features/play/lib/verticalImmersive';
+import {
+  type VideoOrientation,
+  readVideoOrientation,
+  rememberVideoOrientation,
+} from '@/features/play/lib/videoOrientationMemory';
+import { getContentKind } from '@/lib/content-kind';
 
 interface UseVerticalImmersiveOptions {
   artRef: RefObject<HTMLDivElement | null>;
   source: string;
   id: string;
+  /** 作品标题，同一作品换源后沿用手动切换与方向 */
+  title: string;
+  detail: Parameters<typeof getContentKind>[0];
 }
 
 export interface UseVerticalImmersiveResult {
@@ -23,88 +43,84 @@ export interface UseVerticalImmersiveResult {
   reenter: () => void;
 }
 
-interface VideoDimensions {
-  width: number;
-  height: number;
+interface Measurement {
+  workKey: string;
+  orientation: VideoOrientation;
 }
 
-function readViewportState() {
-  if (
-    typeof window === 'undefined' ||
-    typeof window.matchMedia !== 'function'
-  ) {
-    return { coarsePortraitMatches: false, viewportWidth: 0 };
-  }
-  return {
-    coarsePortraitMatches: window.matchMedia(VERTICAL_IMMERSIVE_MEDIA_QUERY)
-      .matches,
-    viewportWidth: window.innerWidth,
-  };
+function subscribeViewport(onChange: () => void) {
+  if (typeof window.matchMedia !== 'function') return () => {};
+  const mediaQuery = window.matchMedia(VERTICAL_IMMERSIVE_MEDIA_QUERY);
+  mediaQuery.addEventListener('change', onChange);
+  return () => mediaQuery.removeEventListener('change', onChange);
 }
+
+// 服务端与水合首帧按非竖屏渲染，避免外层容器类不一致
+const readServerViewportMatches = () => false;
 
 export function useVerticalImmersive({
   artRef,
   source,
   id,
+  title,
+  detail,
 }: UseVerticalImmersiveOptions): UseVerticalImmersiveResult {
   const workKey = getVerticalImmersiveWorkKey(source, id);
-  const [viewport, setViewport] = useState(readViewportState);
-  const [dimensions, setDimensions] = useState<VideoDimensions | null>(null);
-  const [dismissedWorkKeys, setDismissedWorkKeys] = useState<Set<string>>(
-    () => new Set(),
+  const viewportMatches = useSyncExternalStore(
+    subscribeViewport,
+    isVerticalImmersiveViewport,
+    readServerViewportMatches,
+  );
+  // 当前源的实测方向；换源后保留为上一源的实测，作为新源元数据到达前的沿用值
+  const [measurement, setMeasurement] = useState<
+    (Measurement & { title: string }) | null
+  >(null);
+  const [dismissed, setDismissed] = useState<{
+    workKeys: ReadonlySet<string>;
+    title: string;
+  }>(() => ({ workKeys: new Set(), title: '' }));
+
+  // 视口不符时不读本地记录：水合首帧与服务端一致，且横持时无需预判
+  const remembered = useMemo(
+    () => (viewportMatches ? readVideoOrientation(source, id) : null),
+    [viewportMatches, source, id],
+  );
+  // 详情尚未由初始化副作用提交时，先同步读本地快照的分类，避免首帧落入普通布局
+  const snapshotDetail = useMemo(
+    () =>
+      viewportMatches && !detail && !remembered
+        ? readDetailSnapshot(source, id)
+        : null,
+    [viewportMatches, detail, remembered, source, id],
   );
 
-  // 监听触屏竖屏媒体查询与视口宽度变化
-  useEffect(() => {
-    if (
-      typeof window === 'undefined' ||
-      typeof window.matchMedia !== 'function'
-    ) {
-      return;
-    }
-
-    const mediaQuery = window.matchMedia(VERTICAL_IMMERSIVE_MEDIA_QUERY);
-    const syncViewport = () => {
-      const next = {
-        coarsePortraitMatches: mediaQuery.matches,
-        viewportWidth: window.innerWidth,
-      };
-      setViewport((prev) =>
-        prev.coarsePortraitMatches === next.coarsePortraitMatches &&
-        prev.viewportWidth === next.viewportWidth
-          ? prev
-          : next,
-      );
-    };
-
-    syncViewport();
-    mediaQuery.addEventListener('change', syncViewport);
-    window.addEventListener('resize', syncViewport);
-    return () => {
-      mediaQuery.removeEventListener('change', syncViewport);
-      window.removeEventListener('resize', syncViewport);
-    };
-  }, []);
-
-  // 换源后清空旧视频尺寸，等新源元数据落定再重新判断
-  useEffect(() => {
-    setDimensions(null);
-  }, [workKey]);
-
-  // 在 loadedmetadata / resize 时同步视频真实宽高
+  // 只在元数据事件或换了视频元素时读取：换源时 workKey 先变，旧元素上残留的宽高不能记到新源名下
+  const latestRef = useRef({ workKey, source, id, title });
+  latestRef.current = { workKey, source, id, title };
   const video = usePlayerVideoElement(artRef);
   useEffect(() => {
     if (!video) return;
     const readVideoDimensions = () => {
+      const {
+        workKey: key,
+        source: src,
+        id: vid,
+        title: name,
+      } = latestRef.current;
       const width = video.videoWidth;
       const height = video.videoHeight;
-      if (width > 0 && height > 0) {
-        setDimensions((prev) =>
-          prev?.width === width && prev?.height === height
-            ? prev
-            : { width, height },
-        );
-      }
+      if (!key || !(width > 0 && height > 0)) return;
+      const orientation: VideoOrientation = isPortraitVideo(width, height)
+        ? 'portrait'
+        : 'landscape';
+      rememberVideoOrientation(src, vid, orientation);
+      setMeasurement((prev) =>
+        prev?.workKey === key &&
+        prev.orientation === orientation &&
+        prev.title === name
+          ? prev
+          : { workKey: key, orientation, title: name },
+      );
     };
     readVideoDimensions();
     video.addEventListener('loadedmetadata', readVideoDimensions);
@@ -115,37 +131,50 @@ export function useVerticalImmersive({
     };
   }, [video]);
 
+  const measured =
+    measurement?.workKey === workKey ? measurement.orientation : null;
+  const carriedOver =
+    measurement && measurement.workKey !== workKey && title
+      ? measurement.title === title
+        ? measurement.orientation
+        : null
+      : null;
+  const classificationDetail = detail ?? snapshotDetail;
+  const orientation = resolveVideoOrientation({
+    measured,
+    remembered,
+    carriedOver,
+    portraitByContentKind:
+      Boolean(classificationDetail) &&
+      getContentKind(classificationDetail) !== 'film',
+  });
+
+  // 详情返回前就切回普通页时标题为空，标题到达后补记，换源后仍按标题保持
+  if (title && dismissed.workKeys.has(workKey) && dismissed.title !== title) {
+    setDismissed({ workKeys: dismissed.workKeys, title });
+  }
+  const isDismissed =
+    dismissed.workKeys.has(workKey) ||
+    (Boolean(title) && dismissed.title === title);
   const conditionInput = {
-    coarsePortraitMatches: viewport.coarsePortraitMatches,
-    viewportWidth: viewport.viewportWidth,
-    videoWidth: dimensions?.width ?? 0,
-    videoHeight: dimensions?.height ?? 0,
-    workKey,
-    dismissedWorkKeys,
+    viewportMatches,
+    orientation,
+    dismissed: isDismissed,
+  };
+  const immersive = shouldEnterVerticalImmersive(conditionInput);
+  const canReenter = canReenterVerticalImmersive(conditionInput);
+
+  const exitManually = () => {
+    setDismissed((prev) => {
+      const workKeys = new Set(prev.workKeys);
+      if (workKey) workKeys.add(workKey);
+      return { workKeys, title };
+    });
   };
 
-  const immersive = shouldEnterVerticalImmersive(conditionInput);
-  const canReenter = !immersive && canReenterVerticalImmersive(conditionInput);
-
-  const exitManually = useCallback(() => {
-    if (!workKey) return;
-    setDismissedWorkKeys((prev) => {
-      if (prev.has(workKey)) return prev;
-      const next = new Set(prev);
-      next.add(workKey);
-      return next;
-    });
-  }, [workKey, setDismissedWorkKeys]);
-
-  const reenter = useCallback(() => {
-    if (!workKey) return;
-    setDismissedWorkKeys((prev) => {
-      if (!prev.has(workKey)) return prev;
-      const next = new Set(prev);
-      next.delete(workKey);
-      return next;
-    });
-  }, [workKey, setDismissedWorkKeys]);
+  const reenter = () => {
+    setDismissed({ workKeys: new Set(), title: '' });
+  };
 
   return {
     immersive,

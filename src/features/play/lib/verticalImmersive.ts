@@ -1,20 +1,21 @@
+import type { VideoOrientation } from '@/features/play/lib/videoOrientationMemory';
+
+// 触屏竖持即可（手机与平板），横持留在普通播放页
 export const VERTICAL_IMMERSIVE_MEDIA_QUERY =
   '(pointer: coarse) and (orientation: portrait)';
-export const VERTICAL_IMMERSIVE_MAX_WIDTH = 768;
+
+export function isVerticalImmersiveViewport(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia(VERTICAL_IMMERSIVE_MEDIA_QUERY).matches
+  );
+}
 
 // 纵向拖动接管、切集位移与松手速度阈值
 export const VERTICAL_SWIPE_LOCK_THRESHOLD_PX = 10;
 export const VERTICAL_SWIPE_COMMIT_HEIGHT_RATIO = 0.18;
 export const VERTICAL_SWIPE_COMMIT_VELOCITY_PX_PER_MS = 0.45;
-
-export interface VerticalImmersiveConditionInput {
-  coarsePortraitMatches: boolean;
-  viewportWidth: number;
-  videoWidth: number;
-  videoHeight: number;
-  workKey: string;
-  dismissedWorkKeys: ReadonlySet<string>;
-}
 
 export function isPortraitVideo(
   videoWidth: number,
@@ -29,18 +30,6 @@ export function isPortraitVideo(
   );
 }
 
-export function isMobilePortraitViewport(
-  coarsePortraitMatches: boolean,
-  viewportWidth: number,
-): boolean {
-  return (
-    coarsePortraitMatches &&
-    Number.isFinite(viewportWidth) &&
-    viewportWidth > 0 &&
-    viewportWidth < VERTICAL_IMMERSIVE_MAX_WIDTH
-  );
-}
-
 export function getVerticalImmersiveWorkKey(
   source: string,
   id: string,
@@ -48,35 +37,51 @@ export function getVerticalImmersiveWorkKey(
   return source && id ? `${source}+${id}` : '';
 }
 
+export interface VideoOrientationSignals {
+  /** 当前视频元数据实测 */
+  measured: VideoOrientation | null;
+  /** 本地记住的该作品方向（实测或入口预判） */
+  remembered: VideoOrientation | null;
+  /** 同一作品换源前的实测方向，新源元数据到达前沿用 */
+  carriedOver: VideoOrientation | null;
+  /** 详情分类为短剧、漫剧 */
+  portraitByContentKind: boolean;
+}
+
+// 元数据到达前按可靠程度依次取信号，实测到达后以实测为准
+export function resolveVideoOrientation(
+  signals: VideoOrientationSignals,
+): VideoOrientation | null {
+  return (
+    signals.measured ??
+    signals.remembered ??
+    signals.carriedOver ??
+    (signals.portraitByContentKind ? 'portrait' : null)
+  );
+}
+
+export interface VerticalImmersiveConditionInput {
+  viewportMatches: boolean;
+  orientation: VideoOrientation | null;
+  dismissed: boolean;
+}
+
 export function shouldEnterVerticalImmersive(
   input: VerticalImmersiveConditionInput,
 ): boolean {
-  if (
-    !isMobilePortraitViewport(input.coarsePortraitMatches, input.viewportWidth)
-  ) {
-    return false;
-  }
-  if (!isPortraitVideo(input.videoWidth, input.videoHeight)) {
-    return false;
-  }
-  if (input.workKey && input.dismissedWorkKeys.has(input.workKey)) {
-    return false;
-  }
-  return true;
+  return (
+    input.viewportMatches &&
+    input.orientation === 'portrait' &&
+    !input.dismissed
+  );
 }
 
 export function canReenterVerticalImmersive(
   input: VerticalImmersiveConditionInput,
 ): boolean {
-  if (
-    !isMobilePortraitViewport(input.coarsePortraitMatches, input.viewportWidth)
-  ) {
-    return false;
-  }
-  if (!isPortraitVideo(input.videoWidth, input.videoHeight)) {
-    return false;
-  }
-  return Boolean(input.workKey && input.dismissedWorkKeys.has(input.workKey));
+  return (
+    input.viewportMatches && input.orientation === 'portrait' && input.dismissed
+  );
 }
 
 export type VerticalSwipeLock = 'vertical' | 'horizontal' | null;

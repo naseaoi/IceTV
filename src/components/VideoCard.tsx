@@ -39,6 +39,7 @@ import {
   warmupDanmakuSearchForNavigation,
 } from '@/features/play/lib/danmaku/navigation-warmup';
 import { saveDetailSnapshot } from '@/features/play/lib/detailSnapshot';
+import { hintPortraitOrientation } from '@/features/play/lib/videoOrientationMemory';
 import { useLongPress } from '@/hooks/useLongPress';
 import { buildExternalSubjectUrl } from '@/hooks/usePosterPlay';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth.client';
@@ -109,6 +110,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       isAggregate = false,
       origin = 'vod',
       aggregateGroup,
+      portraitHintTargets,
     }: VideoCardProps,
     ref,
   ) {
@@ -566,6 +568,10 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       const url = buildPlayUrl();
       if (!url) return;
 
+      if (origin === 'vod' && portraitHintTargets?.length) {
+        hintPortraitOrientation(portraitHintTargets);
+      }
+
       const authInfo = getAuthInfoFromBrowserCookie();
       if (authInfo?.username) {
         if (
@@ -594,6 +600,8 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
     }, [
       router,
       buildPlayUrl,
+      origin,
+      portraitHintTargets,
       from,
       actualSource,
       actualId,

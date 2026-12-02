@@ -61,9 +61,19 @@ export function usePlayPageState(
   const [pathTarget] = useState(() =>
     pathname ? parsePlayPagePath(pathname) : null,
   );
+  const initialSource = pathTarget?.source || searchParams.get('source') || '';
+  const initialId = pathTarget?.id || searchParams.get('id') || '';
+  const initialNeedPrefer = searchParams.get('prefer') === 'true';
+  const hasDirectTarget = Boolean(
+    initialSource && initialId && !initialNeedPrefer,
+  );
   const [loading, setLoading] = useState(true);
-  const [loadingStage, setLoadingStage] = useState<LoadingStage>('searching');
-  const [loadingMessage, setLoadingMessage] = useState('正在搜索播放源...');
+  const [loadingStage, setLoadingStage] = useState<LoadingStage>(
+    hasDirectTarget ? 'fetching' : 'searching',
+  );
+  const [loadingMessage, setLoadingMessage] = useState(
+    hasDirectTarget ? '正在获取视频详情...' : '正在搜索播放源...',
+  );
   const [error, setError] = useState<string | null>(null);
   const [detail, setDetail] = useState<SearchResult | null>(null);
 
@@ -105,19 +115,13 @@ export function usePlayPageState(
   const [videoYear, setVideoYear] = useState(searchParams.get('year') || '');
   const [videoCover, setVideoCover] = useState('');
   const [videoDoubanId, setVideoDoubanId] = useState(0);
-  const [currentSource, setCurrentSource] = useState(
-    pathTarget?.source || searchParams.get('source') || '',
-  );
-  const [currentId, setCurrentId] = useState(
-    pathTarget?.id || searchParams.get('id') || '',
-  );
+  const [currentSource, setCurrentSource] = useState(initialSource);
+  const [currentId, setCurrentId] = useState(initialId);
 
   const [searchTitle] = useState(searchParams.get('stitle') || '');
   const [searchType] = useState(searchParams.get('stype') || '');
 
-  const [needPrefer, setNeedPrefer] = useState(
-    searchParams.get('prefer') === 'true',
-  );
+  const [needPrefer, setNeedPrefer] = useState(initialNeedPrefer);
   const needPreferRef = useRef(needPrefer);
   useEffect(() => {
     needPreferRef.current = needPrefer;

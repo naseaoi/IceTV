@@ -1558,8 +1558,9 @@ div[data-media-provider] video {
   bottom: calc(var(--art-control-height) + 27px) !important;
 }
 
-/* 手机竖屏播放器矮于面板，播放器裁切溢出部分；限高后在面板内滚动，顶部留 8px */
-.art-video-player.art-mobile .art-settings {
+/* 播放器矮于面板时（手机竖屏、窄窗口）播放器会裁切溢出部分；限高后在面板内滚动，顶部留 8px。
+   不按 .art-mobile 限定：它只看 UA，iPad Safari 与手机「桌面版网站」都拿到桌面 UA */
+.art-video-player .art-settings {
   max-height: calc(100% - var(--art-control-height) - 35px) !important;
   overflow: hidden auto !important;
 }
@@ -1912,19 +1913,51 @@ div[data-media-provider] video {
   padding-top: calc(env(safe-area-inset-top) + 3.5rem) !important;
 }
 
-/* 底部叠放的标题高度随行数变化，提示移到顶栏与退出按钮同行 */
+/* 底部叠放的标题高度随行数变化，提示移到顶栏、夹在左右两个按钮之间 */
 [data-player-video][data-immersive='true']
   .art-video-player
   .ice-player-prompt {
   top: max(0.75rem, env(safe-area-inset-top));
   bottom: auto !important;
-  max-width: calc(100% - 72px);
+  max-width: calc(100% - 120px);
 }
 
 [data-player-video][data-immersive='true']
   .art-video-player
   .ice-player-prompt-start {
   left: 60px;
+}
+
+[data-player-video][data-immersive='true']
+  .art-video-player
+  .ice-player-prompt-end {
+  right: 60px;
+}
+
+/* 播放器自成层叠上下文，设置面板压不过沉浸层与加载、错误等状态遮罩；面板打开时一并隐藏，面板改为带遮罩的底部抽屉，点遮罩由 ArtPlayer 失焦关闭 */
+[data-player-video][data-immersive='true']:has(.art-setting-show)
+  :is([data-vertical-immersive-overlay], [data-player-overlay]) {
+  visibility: hidden;
+}
+
+[data-player-video][data-immersive='true']
+  .art-video-player.art-setting-show::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 89;
+  background: rgba(0, 0, 0, 0.5);
+}
+
+[data-player-video][data-immersive='true'] .art-video-player .art-settings {
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  width: auto !important;
+  max-height: 75dvh !important;
+  border-width: 1px 0 0 !important;
+  border-radius: 16px 16px 0 0 !important;
+  padding: 8px 8px calc(10px + env(safe-area-inset-bottom)) !important;
 }
 
 /* 搜索结果卡片渐显动画 */

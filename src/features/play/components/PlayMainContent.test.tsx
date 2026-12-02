@@ -51,6 +51,10 @@ jest.mock('@/components/BackButton', () => ({
   BackButton: () => <button type='button'>返回</button>,
 }));
 
+jest.mock('@/hooks/useBackNavigation', () => ({
+  useBackNavigation: () => jest.fn(),
+}));
+
 jest.mock('@/features/play/components/EpisodeSelector', () => ({
   __esModule: true,
   default: ({ detailLoading }: { detailLoading: boolean }) => (

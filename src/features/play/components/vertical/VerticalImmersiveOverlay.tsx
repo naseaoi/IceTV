@@ -10,6 +10,8 @@ import {
   MessageSquareOff,
   MessageSquareText,
   Play,
+  RectangleHorizontal,
+  Settings,
   SlidersHorizontal,
 } from 'lucide-react';
 import { type RefObject, useEffect, useRef, useState } from 'react';
@@ -46,7 +48,8 @@ interface VerticalImmersiveOverlayProps {
   onOpenSources: () => void;
   onOpenReviews: () => void;
   onOpenDanmakuSettings?: () => void;
-  onExit: () => void;
+  onBack: () => void;
+  onSwitchToNormal: () => void;
 }
 
 const SWIPE_SNAP_BACK_MS = 260;
@@ -77,6 +80,8 @@ function prefersReducedMotion(): boolean {
   );
 }
 
+const TOP_BUTTON_CLASS =
+  'pointer-events-auto flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-black/55 text-white ring-1 ring-white/10 transition-colors active:bg-black/75';
 const ACTION_BUTTON_CLASS =
   'flex min-w-[44px] flex-col items-center gap-1 transition-transform active:scale-90';
 const ACTION_ICON_SHADOW_CLASS = 'drop-shadow-[0_2px_4px_rgba(0,0,0,0.65)]';
@@ -102,7 +107,8 @@ export function VerticalImmersiveOverlay({
   onOpenSources,
   onOpenReviews,
   onOpenDanmakuSettings,
-  onExit,
+  onBack,
+  onSwitchToNormal,
 }: VerticalImmersiveOverlayProps) {
   const runtimeConfig = useRuntimeConfig();
   const danmakuFeatureEnabled = runtimeConfig.ENABLE_DANMAKU;
@@ -137,11 +143,37 @@ export function VerticalImmersiveOverlay({
     onEpisodeChange,
   };
 
+  // 复用播放器自带设置面板。按钮在播放器外，ArtPlayer 会把这次点击当作失焦并关闭面板，
+  // 因此等本次点击派发完再打开
+  const openSettingsTimerRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (openSettingsTimerRef.current !== null) {
+        window.clearTimeout(openSettingsTimerRef.current);
+      }
+    },
+    [],
+  );
+  const handleOpenSettings = () => {
+    if (openSettingsTimerRef.current !== null) {
+      window.clearTimeout(openSettingsTimerRef.current);
+    }
+    openSettingsTimerRef.current = window.setTimeout(() => {
+      openSettingsTimerRef.current = null;
+      const player = artPlayerRef?.current;
+      if (!player || player.isDestroy) return;
+      player.setting.show = true;
+    }, 0);
+  };
+
   // 纵向滑动切集与单击切换播放/暂停；横向拖动和长按 3 倍速交回播放器原有手势
   useEffect(() => {
     const artEl = artRef.current;
     const host = artEl?.parentElement;
     if (!artEl || !host) return;
+
+    // 设置面板打开时为模态，触摸与点击只交给 ArtPlayer 处理面板操作与点外关闭
+    const isSettingsOpen = () => Boolean(artPlayerRef?.current?.setting?.show);
 
     let tracking = false;
     let startX = 0;
@@ -182,6 +214,7 @@ export function VerticalImmersiveOverlay({
 
     const handleTouchStart = (event: TouchEvent) => {
       if (event.touches.length !== 1) return;
+      if (isSettingsOpen()) return;
       if (isGestureIgnoredTarget(event.target)) return;
       if (isTextInputFocused()) {
         (document.activeElement as HTMLElement).blur();
@@ -291,6 +324,7 @@ export function VerticalImmersiveOverlay({
 
     const handleClick = (event: MouseEvent) => {
       if (Date.now() < suppressClickUntil) return;
+      if (isSettingsOpen()) return;
       if (isGestureIgnoredTarget(event.target)) return;
       if (isTextInputFocused()) return;
       if (!(event.target instanceof Node) || !artEl.contains(event.target)) {
@@ -361,23 +395,36 @@ export function VerticalImmersiveOverlay({
       data-vertical-immersive-overlay
       className='pointer-events-none absolute inset-0 z-20 flex flex-col justify-between'
     >
-      {/* 顶部栏：只留左上角退出按钮 */}
+      {/* 顶部栏：左上返回来源页，右上切回普通播放页 */}
       <div
-        className='relative z-10 flex items-center px-3.5'
+        className='relative z-10 flex items-center justify-between px-3.5'
         style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top))' }}
       >
         <button
           type='button'
           data-vertical-ignore-gesture
-          aria-label='退出竖屏播放'
-          title='退出竖屏播放'
+          aria-label='返回'
+          title='返回'
           onClick={(event) => {
             event.stopPropagation();
-            onExit();
+            onBack();
           }}
-          className='pointer-events-auto flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-black/55 text-white ring-1 ring-white/10 transition-colors active:bg-black/75'
+          className={TOP_BUTTON_CLASS}
         >
           <ArrowLeft className='h-5 w-5' />
+        </button>
+        <button
+          type='button'
+          data-vertical-ignore-gesture
+          aria-label='切换普通播放'
+          title='切换普通播放'
+          onClick={(event) => {
+            event.stopPropagation();
+            onSwitchToNormal();
+          }}
+          className={TOP_BUTTON_CLASS}
+        >
+          <RectangleHorizontal className='h-5 w-5' />
         </button>
       </div>
 
@@ -415,7 +462,7 @@ export function VerticalImmersiveOverlay({
             )}
           </div>
 
-          {/* 右侧竖排操作列：收藏、评价、换源 */}
+          {/* 右侧竖排操作列：收藏、评价、换源、设置 */}
           <div
             data-vertical-ignore-gesture
             className='pointer-events-auto mb-3 flex shrink-0 flex-col items-center gap-5'
@@ -466,6 +513,22 @@ export function VerticalImmersiveOverlay({
                 className={`h-7 w-7 text-white ${ACTION_ICON_SHADOW_CLASS}`}
               />
               <span className={ACTION_LABEL_CLASS}>换源</span>
+            </button>
+
+            <button
+              type='button'
+              aria-label='设置'
+              onClick={(event) => {
+                event.stopPropagation();
+                handleOpenSettings();
+              }}
+              className={ACTION_BUTTON_CLASS}
+            >
+              <Settings
+                strokeWidth={2.5}
+                className={`h-7 w-7 text-white ${ACTION_ICON_SHADOW_CLASS}`}
+              />
+              <span className={ACTION_LABEL_CLASS}>设置</span>
             </button>
           </div>
         </div>

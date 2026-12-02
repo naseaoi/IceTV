@@ -41,6 +41,7 @@ import {
   SEARCH_RESULTS_CONTAINER_CLASS,
 } from '@/features/search/lib/search-layout';
 import { normalizeSearchQueryInput } from '@/features/search/lib/searchQuery';
+import { getContentKind } from '@/lib/content-kind';
 import type { SearchFailedSource } from '@/lib/search-failed-sources';
 
 const DEFAULT_FILTER_STATE: FilterState = {
@@ -176,6 +177,7 @@ function AuthenticatedSearchPageClient() {
     filterOptions,
     filteredAllResults,
     filteredAggResults,
+    itemContentKinds,
     getGroupRef,
     isMatchingLoading,
   } = useSearchAggregation({
@@ -426,6 +428,13 @@ function AuthenticatedSearchPageClient() {
                       }
                       type={item.type}
                       aggregateGroup={item.group}
+                      portraitHintTargets={item.group
+                        .filter(
+                          (candidate) =>
+                            (itemContentKinds.get(candidate) ??
+                              getContentKind(candidate)) !== 'film',
+                        )
+                        .map(({ source, id }) => ({ source, id }))}
                     />
                   );
                 }}
@@ -450,6 +459,12 @@ function AuthenticatedSearchPageClient() {
                     year={item.year}
                     from='search'
                     animateEntrance={shouldAnimateEntrance([item])}
+                    portraitHintTargets={
+                      (itemContentKinds.get(item) ?? getContentKind(item)) !==
+                      'film'
+                        ? [{ source: item.source, id: item.id }]
+                        : undefined
+                    }
                     type={item.episodes.length > 1 ? 'tv' : 'movie'}
                   />
                 )}

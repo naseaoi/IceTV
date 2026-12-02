@@ -1,10 +1,10 @@
 import {
   canReenterVerticalImmersive,
   getVerticalImmersiveWorkKey,
-  isMobilePortraitViewport,
   isPortraitVideo,
   resolveVerticalSwipeAction,
   resolveVerticalSwipeLock,
+  resolveVideoOrientation,
   shouldEnterVerticalImmersive,
 } from './verticalImmersive';
 
@@ -22,77 +22,84 @@ describe('verticalImmersive', () => {
     });
   });
 
-  describe('isMobilePortraitViewport', () => {
-    it('requires coarse portrait media match and width < 768', () => {
-      expect(isMobilePortraitViewport(true, 390)).toBe(true);
-      expect(isMobilePortraitViewport(true, 767)).toBe(true);
-      expect(isMobilePortraitViewport(true, 768)).toBe(false);
-      expect(isMobilePortraitViewport(true, 1024)).toBe(false);
-      expect(isMobilePortraitViewport(false, 390)).toBe(false);
-      expect(isMobilePortraitViewport(true, 0)).toBe(false);
+  describe('getVerticalImmersiveWorkKey', () => {
+    it('joins source and id, empty when either is missing', () => {
+      expect(getVerticalImmersiveWorkKey('changzhang', '150135')).toBe(
+        'changzhang+150135',
+      );
+      expect(getVerticalImmersiveWorkKey('', '150135')).toBe('');
+    });
+  });
+
+  describe('resolveVideoOrientation', () => {
+    const none = {
+      measured: null,
+      remembered: null,
+      carriedOver: null,
+      portraitByContentKind: false,
+    };
+
+    it('prefers measurement, then memory, then carry-over, then content kind', () => {
+      expect(
+        resolveVideoOrientation({
+          measured: 'landscape',
+          remembered: 'portrait',
+          carriedOver: 'portrait',
+          portraitByContentKind: true,
+        }),
+      ).toBe('landscape');
+      expect(
+        resolveVideoOrientation({
+          ...none,
+          remembered: 'landscape',
+          carriedOver: 'portrait',
+          portraitByContentKind: true,
+        }),
+      ).toBe('landscape');
+      expect(
+        resolveVideoOrientation({
+          ...none,
+          carriedOver: 'landscape',
+          portraitByContentKind: true,
+        }),
+      ).toBe('landscape');
+      expect(
+        resolveVideoOrientation({ ...none, portraitByContentKind: true }),
+      ).toBe('portrait');
+      expect(resolveVideoOrientation(none)).toBeNull();
     });
   });
 
   describe('shouldEnterVerticalImmersive & canReenterVerticalImmersive', () => {
-    const baseInput = {
-      coarsePortraitMatches: true,
-      viewportWidth: 390,
-      videoWidth: 720,
-      videoHeight: 1280,
-      workKey: getVerticalImmersiveWorkKey('changzhang', '150135'),
-      dismissedWorkKeys: new Set<string>(),
+    const base = {
+      viewportMatches: true,
+      orientation: 'portrait' as const,
+      dismissed: false,
     };
 
-    it('enters when all conditions match and work is not dismissed', () => {
-      expect(shouldEnterVerticalImmersive(baseInput)).toBe(true);
-      expect(canReenterVerticalImmersive(baseInput)).toBe(false);
-    });
-
-    it('does not enter when current work was manually dismissed, but allows reenter', () => {
-      const input = {
-        ...baseInput,
-        dismissedWorkKeys: new Set(['changzhang+150135']),
-      };
-      expect(shouldEnterVerticalImmersive(input)).toBe(false);
-      expect(canReenterVerticalImmersive(input)).toBe(true);
-    });
-
-    it('does not block other works when a different work was dismissed', () => {
-      const input = {
-        ...baseInput,
-        dismissedWorkKeys: new Set(['other+999']),
-      };
-      expect(shouldEnterVerticalImmersive(input)).toBe(true);
-      expect(canReenterVerticalImmersive(input)).toBe(false);
-    });
-
-    it('exits automatically on landscape viewport or landscape video', () => {
+    it('enters only on a matching viewport with a portrait orientation', () => {
+      expect(shouldEnterVerticalImmersive(base)).toBe(true);
+      expect(canReenterVerticalImmersive(base)).toBe(false);
       expect(
-        shouldEnterVerticalImmersive({
-          ...baseInput,
-          coarsePortraitMatches: false,
-        }),
+        shouldEnterVerticalImmersive({ ...base, viewportMatches: false }),
       ).toBe(false);
       expect(
-        shouldEnterVerticalImmersive({
-          ...baseInput,
-          viewportWidth: 844,
-        }),
+        shouldEnterVerticalImmersive({ ...base, orientation: 'landscape' }),
+      ).toBe(false);
+      expect(shouldEnterVerticalImmersive({ ...base, orientation: null })).toBe(
+        false,
+      );
+    });
+
+    it('offers reentry only for a manually dismissed portrait video', () => {
+      const dismissed = { ...base, dismissed: true };
+      expect(shouldEnterVerticalImmersive(dismissed)).toBe(false);
+      expect(canReenterVerticalImmersive(dismissed)).toBe(true);
+      expect(
+        canReenterVerticalImmersive({ ...dismissed, viewportMatches: false }),
       ).toBe(false);
       expect(
-        shouldEnterVerticalImmersive({
-          ...baseInput,
-          videoWidth: 1920,
-          videoHeight: 1080,
-        }),
-      ).toBe(false);
-      expect(
-        canReenterVerticalImmersive({
-          ...baseInput,
-          videoWidth: 1920,
-          videoHeight: 1080,
-          dismissedWorkKeys: new Set(['changzhang+150135']),
-        }),
+        canReenterVerticalImmersive({ ...dismissed, orientation: 'landscape' }),
       ).toBe(false);
     });
   });

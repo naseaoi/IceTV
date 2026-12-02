@@ -5,6 +5,11 @@ import { CardInteractionProvider } from '@/components/CardInteractionProvider';
 import VideoCard from '@/components/VideoCard';
 import { WatchRecordContext } from '@/components/watch-record-context';
 import {
+  readVideoOrientation,
+  rememberVideoOrientation,
+} from '@/features/play/lib/videoOrientationMemory';
+import { removeStorage } from '@/lib/browser-storage';
+import {
   deleteFavorite,
   getFavoriteForWork,
   saveFavorite,
@@ -304,6 +309,72 @@ it('目录或直播收藏不提供追更', async () => {
   );
   await openMenu();
   expect(screen.queryByRole('menuitem', { name: /追更/ })).toBeNull();
+});
+
+describe('点击播放交接竖版预判', () => {
+  beforeEach(() => {
+    window.matchMedia = jest.fn().mockReturnValue({ matches: true });
+    removeStorage('icetv-video-orientation');
+  });
+
+  it('渲染、悬停与聚焦保持无记录，点击后写入全部候选且保留实测', () => {
+    const targets = [
+      { source: 'short', id: '1' },
+      { source: 'manju', id: '2' },
+      { source: 'measured', id: '3' },
+    ];
+    rememberVideoOrientation('measured', '3', 'landscape');
+    render(
+      <CardInteractionProvider>
+        <VideoCard
+          from='search'
+          isAggregate
+          title='三体'
+          aggregateGroup={targets.map(({ source, id }) => result(source, id))}
+          portraitHintTargets={targets}
+        />
+      </CardInteractionProvider>,
+    );
+    fireEvent.mouseEnter(screen.getByText('三体'));
+    fireEvent.focus(screen.getByText('三体'));
+    expect(readVideoOrientation('short', '1')).toBeNull();
+    expect(readVideoOrientation('manju', '2')).toBeNull();
+
+    fireEvent.click(screen.getByText('三体'));
+    expect(readVideoOrientation('short', '1')).toBe('portrait');
+    expect(readVideoOrientation('manju', '2')).toBe('portrait');
+    expect(readVideoOrientation('measured', '3')).toBe('landscape');
+  });
+
+  it('影视卡片点击后保持无预判', () => {
+    render(
+      <CardInteractionProvider>
+        <VideoCard from='search' source='film' id='1' title='三体' />
+      </CardInteractionProvider>,
+    );
+    fireEvent.click(screen.getByText('三体'));
+    expect(readVideoOrientation('film', '1')).toBeNull();
+  });
+
+  it('分类信息晚到后更新点击处理，菜单播放同样写入预判', async () => {
+    const card = (hint: boolean) => (
+      <CardInteractionProvider>
+        <VideoCard
+          from='search'
+          source='short'
+          id='1'
+          title='三体'
+          portraitHintTargets={hint ? [{ source: 'short', id: '1' }] : []}
+        />
+      </CardInteractionProvider>
+    );
+    const { rerender } = render(card(false));
+    rerender(card(true));
+    await openMenu();
+    expect(readVideoOrientation('short', '1')).toBeNull();
+    fireEvent.click(screen.getByRole('menuitem', { name: '立即播放' }));
+    expect(readVideoOrientation('short', '1')).toBe('portrait');
+  });
 });
 
 describe('单搜索结果交接详情', () => {

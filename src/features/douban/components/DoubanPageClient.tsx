@@ -41,6 +41,7 @@ import {
   getKnownSourceClasses,
   isSourceFeedItem,
 } from '@/features/douban/lib/source-category-feed';
+import { getContentKind } from '@/lib/content-kind';
 
 function SourceCategoryLoginPrompt({ redirectPath }: { redirectPath: string }) {
   return (
@@ -173,6 +174,12 @@ export function DoubanPageClient() {
                     episodes={item.episodes}
                     from='search'
                     animateEntrance={false}
+                    portraitHintTargets={
+                      getContentKind({ type_name: sourceCategory?.name }) !==
+                      'film'
+                        ? [{ source: item.source, id: item.id }]
+                        : undefined
+                    }
                     type={item.episodes > 1 ? 'tv' : 'movie'}
                   />
                 ) : (

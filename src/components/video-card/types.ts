@@ -37,6 +37,8 @@ export interface VideoCardProps {
   isAggregate?: boolean;
   origin?: 'vod' | 'live';
   aggregateGroup?: SearchResult[];
+  /** 点击播放时写入竖版预判的候选作品 */
+  portraitHintTargets?: Pick<SearchResult, 'source' | 'id'>[];
 }
 
 export interface VideoCardDisplayConfig {

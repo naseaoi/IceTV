@@ -178,9 +178,14 @@
 
 ## 竖屏沉浸播放
 
-- 手机竖屏命中竖版视频（`videoHeight > videoWidth`）时，`PlayerPageLayout` 只切换 `data-player-video` 的容器类与 `data-immersive` 属性，标题区与侧栏保持挂载并用 `hidden` 隐藏。**`artRef` 节点必须保留在原父元素下、不得换父元素或移入 portal**，否则 ArtPlayer 实例会被重建或播放中断。
-- 右侧竖排操作列依次放收藏、评价与换源（白色实心图标加投影，收藏复用 `FavoriteHeartButton`，已收藏为红心并带粒子动效）；换源、选集、评价与弹幕设置均复用侧栏 `EpisodeSelector` 的 `MobileSheet`（经 `createPortal` 挂到 `document.body`、`z-[1200]`，高于沉浸层 `z-[1050]`），由 `openSourcesRequest` / `openEpisodesRequest` / `openReviewsRequest` / `openDanmakuRequest` 触发，打开面板时均保持沉浸不退出。
-- 底部自下而上依次为弹幕栏（`ENABLE_DANMAKU` 开启时显示，承接 `safe-area-inset-bottom`）、选集栏（单集时隐藏）、进度条与左下信息区。左下信息区高度随标题行数变化，续播等播放器操作提示在沉浸模式下移到顶栏、与退出按钮同行。弹幕栏含弹幕开关、弹幕设置及（`ENABLE_USER_DANMAKU` 开启时的）发送框；发送经 `attach.ts` 的 `emitUserDanmaku()` 复用插件的 `beforeEmit` 校验与上报，并通过 `api.emit(..., { priority: true })` 带边框本地回显，不另写发送请求逻辑。
+- 触屏竖持（`(pointer: coarse) and (orientation: portrait)`，不限宽度，平板竖持同样进入，横持留在普通播放页）且判定为竖版视频时进入沉浸；`PlayerPageLayout` 只切换 `data-player-video` 的容器类与 `data-immersive` 属性，标题区与侧栏保持挂载并用 `hidden` 隐藏。**`artRef` 节点必须保留在原父元素下、不得换父元素或移入 portal**，否则 ArtPlayer 实例会被重建或播放中断。
+- 视频方向在元数据到达前就要定下，否则先以普通页加载再跳进沉浸。`useVerticalImmersive` 按优先级取：当前源实测（`videoHeight > videoWidth`）→ `videoOrientationMemory.ts` 按 source+id 记住的方向 → 同标题上一源的实测（换源时沿用）→ 详情分类不是电影（`getContentKind`；详情未提交前同步读本机详情快照）。没有记忆与快照的入口（收藏后从未播放、首次打开的链接）只能等详情到达，首次会先以普通布局出现；不为此推迟挂载播放器外壳，否则电影首开也要先等整页加载。实测写回记忆并覆盖预判；短剧、漫剧频道与搜索结果点卡片时用 `hintPortraitOrientation()` 写入预判，已有记录不覆盖。视口匹配只经 `useSyncExternalStore` 读取，服务端快照为不匹配，水合首帧与服务端一致。
+- 实测只在 `loadedmetadata` / `resize` 或换了 `<video>` 元素时读取：换源时 source/id 先变，旧元素上残留的宽高不能记到新源名下。
+- 左上返回走 `useBackNavigation`，回到进入播放页的来源页；右上切到普通播放页。手动切回按 source+id 与标题记录，同一作品换源后仍保持普通页；普通页手机操作行在收藏右侧、平板标题行各有一个竖屏入口，仅在当前视频判定为竖版且被手动切回时显示。
+- 沉浸期间 `EpisodeSelector` 收到 `immersive`，打开请求不再要求手机宽度，`MobileSheet` 以 `allowWide` 在平板宽度下显示且不因宽屏自动关闭；退出沉浸时若视口已是宽屏则关闭面板。
+- 右侧竖排操作列依次放收藏、评价、换源与设置（白色实心图标加投影，收藏复用 `FavoriteHeartButton`，已收藏为红心并带粒子动效）；换源、选集、评价与弹幕设置均复用侧栏 `EpisodeSelector` 的 `MobileSheet`（经 `createPortal` 挂到 `document.body`、`z-[1200]`，高于沉浸层 `z-[1050]`），由 `openSourcesRequest` / `openEpisodesRequest` / `openReviewsRequest` / `openDanmakuRequest` 触发，打开面板时均保持沉浸不退出。
+- 设置复用 ArtPlayer 自带设置面板，不另做一份设置逻辑。按钮在播放器外，ArtPlayer 在 `document` 点击时把播放器外的点击当作失焦并关闭面板，所以要等本次点击派发完（`setTimeout 0`）再设 `setting.show`。`.art-video-player` 带 `isolation: isolate`，面板压不过沉浸层和加载、错误等状态遮罩（`data-player-overlay`），`globals.css` 在面板打开时把两者一并隐藏，并把面板改为带遮罩的底部抽屉；点遮罩由 ArtPlayer 失焦关闭，面板打开期间沉浸层不响应滑动切集与单击暂停。
+- 底部自下而上依次为弹幕栏（`ENABLE_DANMAKU` 开启时显示，承接 `safe-area-inset-bottom`）、选集栏（单集时隐藏）、进度条与左下信息区。左下信息区高度随标题行数变化，续播等播放器操作提示在沉浸模式下移到顶栏、夹在返回与切换按钮之间，换源建议提示下移到顶栏下方。弹幕栏含弹幕开关、弹幕设置及（`ENABLE_USER_DANMAKU` 开启时的）发送框；发送经 `attach.ts` 的 `emitUserDanmaku()` 复用插件的 `beforeEmit` 校验与上报，并通过 `api.emit(..., { priority: true })` 带边框本地回显，不另写发送请求逻辑。
 - `useBodyScrollLock` 按活跃锁计数管理 `html.style.overflow`，沉浸模式与 `MobileSheet` 叠加锁定后关闭面板仍保持沉浸且页面不滚动。
 - 滑动与播放器手势分工：仅当单指纵向位移超过横向且超过锁定阈值时才接管并阻止默认滚动以跟手切集；横向拖动与触屏长按 3 倍速仍交给 `<video>` 与 `bindPlayerMobileControls()` 处理（进入 3 倍速后本次触摸不再接管纵向切集）；从按钮、输入框、进度条、遮罩和播放器操作提示开始的触摸或输入框获得焦点时不触发滑动切集与单击暂停，`MobileSheet` 位于 `body` 上，其内触摸不会冒泡到播放器宿主。
 

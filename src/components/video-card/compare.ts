@@ -98,6 +98,15 @@ export function areVideoCardPropsEqual(
     prev.isBangumi === next.isBangumi &&
     prev.isAggregate === next.isAggregate &&
     prev.origin === next.origin &&
+    (prev.portraitHintTargets === next.portraitHintTargets ||
+      (!!prev.portraitHintTargets &&
+        !!next.portraitHintTargets &&
+        prev.portraitHintTargets.length === next.portraitHintTargets.length &&
+        prev.portraitHintTargets.every(
+          (item, index) =>
+            item.source === next.portraitHintTargets?.[index].source &&
+            item.id === next.portraitHintTargets?.[index].id,
+        ))) &&
     isSameAggregateGroup(prev.aggregateGroup, next.aggregateGroup)
   );
 }

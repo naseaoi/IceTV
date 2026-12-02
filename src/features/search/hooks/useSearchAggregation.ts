@@ -538,6 +538,7 @@ export function useSearchAggregation({
     filterOptions,
     filteredAllResults,
     filteredAggResults,
+    itemContentKinds,
     getGroupRef,
   };
 }
