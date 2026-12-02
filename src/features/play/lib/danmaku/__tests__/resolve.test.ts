@@ -416,6 +416,48 @@ describe('loadDanmakuForEpisode with user danmaku', () => {
     },
   );
 
+  it.each([
+    { external: 'failed', site: 'data', count: 1, failures: 1 },
+    { external: 'disabled', site: 'failed', count: 0, failures: 1 },
+    { external: 'empty', site: 'empty', count: 0, failures: 0 },
+    { external: 'failed', site: 'failed', count: 0, failures: 2 },
+    { external: 'data', site: 'failed', count: 10, failures: 1 },
+  ])(
+    '外部=$external、站内=$site 时保留可用数据并回报失败环节',
+    async ({ external, site, count, failures }) => {
+      const warning = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const onError = jest.fn();
+      if (external === 'failed') {
+        (fetchDanmakuComments as jest.Mock).mockRejectedValue(
+          new Error('external'),
+        );
+      } else if (external === 'empty') {
+        (fetchDanmakuComments as jest.Mock).mockResolvedValue([]);
+      }
+      if (site === 'failed') {
+        (fetchUserDanmaku as jest.Mock).mockRejectedValue(new Error('site'));
+      } else {
+        (fetchUserDanmaku as jest.Mock).mockResolvedValue({
+          items:
+            site === 'data'
+              ? [{ ...thirdParty[0], id: 'user', mine: true }]
+              : [],
+          limit: 100,
+        });
+      }
+      const items = await loadDanmakuForEpisode(
+        { ...context, externalDanmakuEnabled: external !== 'disabled' },
+        () => true,
+        { onError },
+      );
+      expect(items).toHaveLength(count);
+      expect(onError).toHaveBeenCalledTimes(failures);
+      if (external === 'disabled')
+        expect(fetchDanmakuComments).not.toHaveBeenCalled();
+      warning.mockRestore();
+    },
+  );
+
   it('短剧关闭弹幕时跳过站内加载与发送目标回填', async () => {
     const onUserTarget = jest.fn();
     await loadDanmakuForEpisode(

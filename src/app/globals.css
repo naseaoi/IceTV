@@ -1645,8 +1645,9 @@ div[data-media-provider] video {
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3) !important;
 }
 
-/* --- 长按倍速常驻提示（与顶部居中 notice 同位置同视觉，有其他 notice 时让位） --- */
-.ice-fast-forward-notice {
+/* --- 持续状态提示（与顶部居中 notice 同位置同视觉，有其他 notice 时让位） --- */
+.ice-fast-forward-notice,
+.ice-danmaku-loading-notice {
   position: absolute;
   top: 0;
   left: 0;
@@ -1658,7 +1659,8 @@ div[data-media-provider] video {
   pointer-events: none;
 }
 
-.ice-fast-forward-notice-inner {
+.ice-fast-forward-notice-inner,
+.ice-danmaku-loading-notice-inner {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -1672,7 +1674,15 @@ div[data-media-provider] video {
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
 }
 
-.art-video-player.art-notice-show .ice-fast-forward-notice {
+.ice-danmaku-loading-notice-inner .ice-spinner {
+  width: 14px;
+  height: 14px;
+  margin-right: 2px;
+}
+
+.art-video-player.art-notice-show .ice-fast-forward-notice,
+.art-video-player.art-notice-show .ice-danmaku-loading-notice,
+.art-video-player:has(.ice-fast-forward-notice) .ice-danmaku-loading-notice {
   display: none;
 }
 
@@ -1909,7 +1919,10 @@ div[data-media-provider] video {
 [data-player-video][data-immersive='true'] .art-video-player .art-notice,
 [data-player-video][data-immersive='true']
   .art-video-player
-  .ice-fast-forward-notice {
+  .ice-fast-forward-notice,
+[data-player-video][data-immersive='true']
+  .art-video-player
+  .ice-danmaku-loading-notice {
   padding-top: calc(env(safe-area-inset-top) + 3.5rem) !important;
 }
 

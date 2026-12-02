@@ -271,6 +271,7 @@ export async function loadDanmakuForEpisode(
   } catch (error) {
     if (!isEnabled() || options.isCurrent?.() === false) return [];
     console.warn('用户弹幕加载失败:', error);
+    options.onError?.(error);
     return applyOffset(items, offset);
   }
 }

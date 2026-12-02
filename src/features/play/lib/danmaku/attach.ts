@@ -377,14 +377,21 @@ function finishDanmakuLoad(
   if (!context) return;
   activeDanmakuContexts.delete(player);
   const loadEnabled = isContextLoadEnabled(context, enabledRef);
-  context.status = loadEnabled && !context.failed ? 'loaded' : 'unloaded';
-  const result: DanmakuLoadResult = context.failed
-    ? context.retryAfterSeconds
-      ? { status: 'rate-limited', retryAfterSeconds: context.retryAfterSeconds }
-      : { status: 'error' }
-    : count > 0
+  const result: DanmakuLoadResult =
+    count > 0
       ? { status: 'loaded', count }
-      : { status: 'empty' };
+      : context.failed
+        ? context.retryAfterSeconds
+          ? {
+              status: 'rate-limited',
+              retryAfterSeconds: context.retryAfterSeconds,
+            }
+          : { status: 'error' }
+        : { status: 'empty' };
+  context.status =
+    loadEnabled && (result.status === 'loaded' || result.status === 'empty')
+      ? 'loaded'
+      : 'unloaded';
   context.result = context.loadEnabled ? result : { status: 'disabled' };
   if (
     attachedDanmakuContexts.get(player) === context &&
