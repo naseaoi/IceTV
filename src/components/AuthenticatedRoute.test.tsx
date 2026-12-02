@@ -1,10 +1,18 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { usePathname, useSearchParams } from 'next/navigation';
 import { type ReactNode, Suspense } from 'react';
+import { hydrateRoot } from 'react-dom/client';
+import { renderToString } from 'react-dom/server';
 
 import { installCryptoPolyfill } from '@/app/api/test-utils/crypto-polyfill';
 import ContinueWatchingLayout from '@/app/continue-watching/layout';
 import AuthenticatedRoute from '@/components/AuthenticatedRoute';
 import { useAuthSession } from '@/components/AuthProvider';
+
+jest.mock('next/navigation', () => ({
+  usePathname: jest.fn(() => window.location.pathname),
+  useSearchParams: jest.fn(() => new URLSearchParams(window.location.search)),
+}));
 
 jest.mock('@/components/PageLayout', () => ({
   __esModule: true,
@@ -80,6 +88,68 @@ describe('AuthenticatedRoute', () => {
     );
     window.history.replaceState(null, '', '/');
   });
+
+  it.each([
+    ['/play', '/play/xingya/546', 'episode=2&title=测试'],
+    ['/settings', '/settings', 'tab=player'],
+  ])(
+    '登录链接在 %s 服务端输出与水合时保留完整路由',
+    async (activePath, pathname, query) => {
+      const searchParams = new URLSearchParams(query);
+      jest.mocked(usePathname).mockReturnValue(pathname);
+      jest
+        .mocked(useSearchParams)
+        .mockReturnValue(searchParams as ReturnType<typeof useSearchParams>);
+      // 模拟 SSR：路由上下文提供请求地址，浏览器全局不是请求地址来源。
+      window.history.replaceState(null, '', '/');
+      const element = (
+        <AuthenticatedRoute activePath={activePath} message='请先登录'>
+          <div>受保护业务</div>
+        </AuthenticatedRoute>
+      );
+      const container = document.createElement('div');
+      container.innerHTML = renderToString(element);
+      const expectedHref = `/login?redirect=${encodeURIComponent(`${pathname}?${searchParams}`)}`;
+      expect(container.querySelector('a')).toHaveAttribute(
+        'href',
+        expectedHref,
+      );
+      expect(container.textContent).not.toContain('受保护业务');
+
+      window.history.replaceState(null, '', `${pathname}?${searchParams}`);
+      const onRecoverableError = jest.fn();
+      const consoleError = jest
+        .spyOn(console, 'error')
+        .mockImplementation(() => {});
+      let root: ReturnType<typeof hydrateRoot> | undefined;
+      try {
+        await act(async () => {
+          root = hydrateRoot(container, element, { onRecoverableError });
+        });
+        expect(container.querySelector('a')).toHaveAttribute(
+          'href',
+          expectedHref,
+        );
+        expect(onRecoverableError).not.toHaveBeenCalled();
+        expect(consoleError).not.toHaveBeenCalled();
+      } finally {
+        await act(async () => root?.unmount());
+        consoleError.mockRestore();
+        jest
+          .mocked(usePathname)
+          .mockImplementation(() => window.location.pathname);
+        jest
+          .mocked(useSearchParams)
+          .mockImplementation(
+            () =>
+              new URLSearchParams(window.location.search) as ReturnType<
+                typeof useSearchParams
+              >,
+          );
+        window.history.replaceState(null, '', '/');
+      }
+    },
+  );
 
   it('游客直接显示登录提示且不挂载受保护内容', () => {
     render(

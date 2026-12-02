@@ -2,6 +2,7 @@
 
 import { LockKeyhole, RefreshCw, ShieldAlert } from 'lucide-react';
 import Link from 'next/link';
+import { usePathname, useSearchParams } from 'next/navigation';
 import { ReactNode } from 'react';
 
 import { useAuthSession } from '@/components/AuthProvider';
@@ -42,6 +43,8 @@ export default function AuthenticatedRoute({
   forbiddenMessage = '当前账号没有访问该页面的权限。',
 }: AuthenticatedRouteProps) {
   const { session, isRefreshing, refreshSession } = useAuthSession();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
 
   const isAuthenticated = session.status === 'authenticated';
   const isForbidden =
@@ -65,10 +68,8 @@ export default function AuthenticatedRoute({
     return children;
   }
 
-  const redirectPath =
-    typeof window === 'undefined'
-      ? activePath
-      : `${window.location.pathname}${window.location.search}`;
+  const query = searchParams.toString();
+  const redirectPath = `${pathname}${query ? `?${query}` : ''}`;
   const isError = session.status === 'error';
   const isBlocked = !isRefreshing && (isError || isForbidden);
 
