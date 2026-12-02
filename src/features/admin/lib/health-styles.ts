@@ -6,6 +6,8 @@ export const HEALTH_DAILY_CLASS = {
   none: 'bg-gray-200 dark:bg-gray-700',
 } as const;
 
+export const HEALTH_UNSCORED_FILL_CLASS = 'bg-gray-400 dark:bg-gray-500';
+
 export const HEALTH_SCORE_CLASS = {
   good: 'text-emerald-600 dark:text-emerald-400',
   normal: 'text-gray-700 dark:text-gray-300',

@@ -1,6 +1,13 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 
+import {
+  HEALTH_MINI_DAY_CLASS,
+  HEALTH_MINI_STRIP_CLASS,
+  HEALTH_SCORE_BLOCK_CLASS,
+} from '@/features/admin/components/HealthScore';
+import type { SourceUsageItem } from '@/features/admin/hooks/useSourceInsights';
 import type { AdminSourceAlertDetail } from '@/features/admin/lib/admin-alerts';
+import { HEALTH_SCORE_CLASS } from '@/features/admin/lib/health-styles';
 import {
   type SourceHealthReportItem,
   buildSourceHealthDaily,
@@ -8,6 +15,11 @@ import {
 
 import { SortableSourceRow } from './SortableSourceRow';
 import type { SourceRouteStatsView } from './sourceRouteView';
+import {
+  SOURCE_ROW_COLUMNS,
+  SourceColumnHeaders,
+  SourceColumnSkeleton,
+} from './sourceRowColumns';
 
 jest.mock('@dnd-kit/sortable', () => ({
   useSortable: () => ({
@@ -42,6 +54,7 @@ describe('SortableSourceRow', () => {
     sourceHealth = null as SourceHealthReportItem | null,
     sourceAlert = null as AdminSourceAlertDetail | null,
     isHighlighted = false,
+    sourceUsage = null as SourceUsageItem | null,
   } = {}) {
     render(
       <ul>
@@ -51,6 +64,7 @@ describe('SortableSourceRow', () => {
           validationStatus={null}
           sourceRouteStats={sourceRouteStats}
           sourceHealth={sourceHealth}
+          sourceUsage={sourceUsage}
           sourceAlert={sourceAlert}
           isHighlighted={isHighlighted}
           healthDays={7}
@@ -134,15 +148,10 @@ describe('SortableSourceRow', () => {
       expect(triggers).toHaveLength(1);
       const trigger = triggers[0];
       expect(
-        within(trigger).getByText(
-          tier === 'insufficient' ? '样本不足' : '质量 88',
-        ),
+        within(trigger).getByText(tier === 'insufficient' ? '—' : '88'),
       ).toBeInTheDocument();
-      if (tier === 'offline' || tier === 'poor') {
-        expect(
-          within(trigger).getByText(tier === 'offline' ? '失联' : '低质'),
-        ).toBeInTheDocument();
-      }
+      if (tier === 'offline')
+        expect(within(trigger).getByText('失联')).toBeInTheDocument();
       fireEvent.click(trigger);
       expect(screen.getByRole('tooltip')).toBeInTheDocument();
     },
@@ -153,17 +162,29 @@ describe('SortableSourceRow', () => {
     fireEvent.click(screen.getByRole('button', { name: /测试源运行状态/ }));
     const panel = within(screen.getByRole('tooltip'));
     for (const text of [
-      '近 7 天 · 优质',
-      '质量 88',
-      '搜索可用 90% · 30 次',
-      '平均耗时 200 毫秒',
-      '播放可用（含测速） 80% · 10 上报者日',
-      '播放流畅 90% · 25 上报者日 · 6 人',
-      '卡顿率 2.0% · 每 10 分钟 1.2 次 · 观察 1.0 小时',
-      '分片直连 HLS 卡顿率 1.6% · 每 10 分钟 1.0 次 · 1.0 小时 · 未归因等待 2 分钟',
-    ]) {
+      '近 7 天',
+      '优质',
+      '88',
+      '30 次 · 平均 200 毫秒',
+      '10 上报者日 · 含测速',
+      '25 上报者日 · 6 人',
+      '2.0%',
+      '1.2',
+      '分片直连 HLS',
+      '1.6%',
+      '1.0',
+      '未归因等待 2 分钟',
+    ])
       expect(panel.getByText(text)).toBeInTheDocument();
-    }
+    expect(
+      within(panel.getByRole('region', { name: '搜索可用' })).getByText('90%'),
+    ).toBeInTheDocument();
+    expect(
+      within(panel.getByRole('region', { name: '播放可用' })).getByText('80%'),
+    ).toBeInTheDocument();
+    expect(
+      within(panel.getByRole('region', { name: '播放流畅' })).getByText('90%'),
+    ).toBeInTheDocument();
     expect(panel.getByText(/^最近可用/)).toBeInTheDocument();
     const strip = panel.getByLabelText('逐日运行状态（UTC）');
     expect(strip.children).toHaveLength(7);
@@ -244,7 +265,7 @@ describe('SortableSourceRow', () => {
     const trigger = screen.getByRole('button', { name: /测试源运行状态/ });
     expect(within(trigger).getByText('持续失效')).toBeInTheDocument();
     expect(within(trigger).getByText('卡顿多')).toBeInTheDocument();
-    expect(within(trigger).getByText('质量 88')).toBeInTheDocument();
+    expect(within(trigger).getByText('88')).toBeInTheDocument();
     expect(screen.getByRole('listitem')).toHaveAttribute(
       'data-source-key',
       source.key,
@@ -308,7 +329,9 @@ describe('SortableSourceRow', () => {
     expect(onValidate).toHaveBeenCalledWith(source.key);
     expect(onDelete).toHaveBeenCalledWith(source.key);
     expect(onToggleAdminOnly).toHaveBeenCalledWith(source.key);
-    expect(screen.getByText('直连 — · 代理 —')).toBeInTheDocument();
+    expect(screen.getByLabelText('直连 —')).toHaveTextContent('—');
+    expect(screen.getByLabelText('代理 —')).toHaveTextContent('—');
+    expect(screen.getByLabelText('挽回 —')).toHaveTextContent('—');
   });
 
   it('applies the suggested route from the advice chip', () => {
@@ -375,9 +398,99 @@ describe('SortableSourceRow', () => {
         },
       },
     });
-    const summary = screen.getByText('直连 75% · 代理 100%');
+    const summary = screen.getByLabelText('线路成功率');
+    expect(within(summary).getByLabelText('直连 75%')).toHaveTextContent('75%');
+    expect(within(summary).getByLabelText('代理 100%')).toHaveTextContent(
+      '100%',
+    );
+    expect(within(summary).getByLabelText('挽回 —')).toHaveTextContent('—');
     expect(summary.getAttribute('title')).toContain(
       '首选直连 3/4 · 首选代理 1/1',
+    );
+  });
+  it('表头、实际行与骨架共用列宽和断点，缺失数据仍保留完整列', () => {
+    renderRow();
+    const header = render(<SourceColumnHeaders />);
+    const skeleton = render(<SourceColumnSkeleton />);
+    const row = screen.getByRole('listitem');
+    for (const key of [
+      'quality',
+      'usage',
+      'routes',
+      'mode',
+      'enabled',
+      'more',
+    ] as const) {
+      for (const container of [row, header.container, skeleton.container]) {
+        expect(
+          container.querySelector(`[data-source-column="${key}"]`),
+        ).toHaveClass(...SOURCE_ROW_COLUMNS[key].split(' '));
+      }
+    }
+    const score = screen
+      .getByRole('button', { name: /测试源运行状态/ })
+      .querySelector('span')!.firstElementChild!;
+    const headerScore = header.container.querySelector(
+      '[data-source-column="quality"] > span',
+    );
+    const skeletonScore = skeleton.container.querySelector(
+      '[data-source-column="quality"] > div',
+    );
+    for (const block of [score, headerScore, skeletonScore]) {
+      expect(block).toHaveClass(...HEALTH_SCORE_BLOCK_CLASS.split(' '));
+    }
+    for (const block of [score, skeletonScore!]) {
+      const strip = block.lastElementChild!;
+      expect(strip).toHaveClass(...HEALTH_MINI_STRIP_CLASS.split(' '));
+      expect(strip.children).toHaveLength(7);
+      Array.from(strip.children).forEach((day) =>
+        expect(day).toHaveClass(...HEALTH_MINI_DAY_CLASS.split(' ')),
+      );
+    }
+    expect(
+      header.container.querySelector('[data-source-column="mode"]'),
+    ).toHaveClass('pl-2.5');
+    expect(screen.getByRole('button', { name: '测试源流量路由' })).toHaveClass(
+      'pl-2.5',
+      'w-full',
+      'justify-between',
+    );
+  });
+
+  it('观看分开展示时长与人数，并保留作品数提示', () => {
+    renderRow({
+      sourceUsage: {
+        source: source.key,
+        sourceName: source.name,
+        watchSeconds: 1440,
+        userCount: 1,
+        workCount: 3,
+      },
+    });
+    expect(screen.getByText('0.4h')).toBeInTheDocument();
+    expect(screen.getByText('1 人')).toBeInTheDocument();
+    expect(screen.getByText('0.4h').parentElement).toHaveAttribute(
+      'title',
+      expect.stringContaining('3 部作品'),
+    );
+  });
+
+  it('线路低成功率采用健康告警语义色，缺失挽回样本仍占位', () => {
+    renderRow({
+      sourceRouteStats: {
+        browser: {
+          successCount: 1,
+          failureCount: 3,
+          totalCount: 4,
+          successRate: 0.25,
+        },
+      },
+    });
+    expect(screen.getByLabelText('直连 25%')).toHaveClass(
+      ...HEALTH_SCORE_CLASS.poor.split(' '),
+    );
+    expect(screen.getByLabelText('挽回 —')).toHaveClass(
+      ...HEALTH_SCORE_CLASS.insufficient.split(' '),
     );
   });
 });

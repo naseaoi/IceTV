@@ -17,10 +17,10 @@ type OpenMode = 'hover' | 'touch' | 'keyboard';
 let closeActiveHealthStatus: ((immediate?: boolean) => void) | null = null;
 
 const BADGE_CLASS =
-  'inline-flex w-20 items-center justify-center rounded px-1.5 text-xs leading-5';
-const SCORE_CLASS = 'w-20 text-left text-xs leading-5 tabular-nums';
+  'inline-flex items-center justify-center whitespace-nowrap rounded px-1.5 text-xs leading-5';
+const SCORE_CLASS = 'text-right text-xs leading-5 tabular-nums';
 const TRIGGER_CLASS =
-  'inline-flex w-20 shrink-0 items-center justify-end gap-2 rounded outline-none focus-visible:ring-2 focus-visible:ring-brand-500 md:w-44';
+  'inline-flex shrink-0 items-center justify-end gap-2 rounded outline-none focus-visible:ring-2 focus-visible:ring-brand-500';
 
 export function AdminHealthStatus({
   label,
@@ -30,6 +30,8 @@ export function AdminHealthStatus({
   loading = false,
   disabled = false,
   children,
+  scoreContent,
+  className = '',
 }: {
   label: string;
   scoreLabel: string;
@@ -38,6 +40,8 @@ export function AdminHealthStatus({
   loading?: boolean;
   disabled?: boolean;
   children: ReactNode;
+  scoreContent?: ReactNode;
+  className?: string;
 }) {
   const [mode, setMode] = useState<OpenMode | null>(null);
   const [replaced, setReplaced] = useState(false);
@@ -184,23 +188,20 @@ export function AdminHealthStatus({
           }
         }}
         onBlur={(event) => blur(event.relatedTarget)}
-        className={TRIGGER_CLASS}
+        className={`${TRIGGER_CLASS} ${className}`}
       >
         {loading ? (
-          <span
-            className={`${BADGE_CLASS} skeleton md:w-44`}
-            aria-hidden='true'
-          >
-            <span className='invisible'>加载中</span>
+          <span className={`${BADGE_CLASS} skeleton`} aria-hidden='true'>
+            <span className='invisible'>{scoreLabel}</span>
           </span>
         ) : (
           <>
             {badges.length > 0 && (
-              <span className='inline-flex w-20 shrink-0 flex-col gap-1'>
-                {badges.map((badge) => (
+              <span className='inline-flex shrink-0 flex-col items-end gap-1'>
+                {badges.map((badge, index) => (
                   <span
                     key={badge.label}
-                    className={`${BADGE_CLASS} ${badge.className}`}
+                    className={`${BADGE_CLASS} ${index > 0 ? 'hidden md:inline-flex' : ''} ${badge.className}`}
                   >
                     {badge.label}
                   </span>
@@ -208,9 +209,9 @@ export function AdminHealthStatus({
               </span>
             )}
             <span
-              className={`${SCORE_CLASS} ${badges.length ? 'hidden md:inline-block' : 'inline-block'} ${scoreClassName}`}
+              className={`${scoreContent ? '' : SCORE_CLASS} ${badges.length ? 'hidden md:inline-block' : 'inline-block'} ${scoreClassName}`}
             >
-              {scoreLabel}
+              {scoreContent ?? scoreLabel}
             </span>
           </>
         )}
@@ -227,7 +228,7 @@ export function AdminHealthStatus({
             data-open={presence.visible}
             onPointerEnter={(event) => enter(event.pointerType)}
             onPointerLeave={leave}
-            className='motion-popover fixed left-0 top-0 z-[10000] w-72 max-w-[calc(100vw-1rem)] overflow-y-auto overscroll-contain rounded-xl bg-white p-3 text-xs leading-5 text-gray-700 shadow-xl ring-1 ring-black/[0.08] dark:bg-gray-900 dark:text-gray-200 dark:ring-white/10'
+            className='motion-popover fixed left-0 top-0 z-[10000] w-80 max-w-[calc(100vw-1rem)] overflow-y-auto overscroll-contain rounded-xl bg-white p-3 text-xs leading-5 text-gray-700 shadow-xl ring-1 ring-black/[0.08] dark:bg-gray-900 dark:text-gray-200 dark:ring-white/10'
           >
             {children}
           </div>,
@@ -235,10 +236,6 @@ export function AdminHealthStatus({
         )}
     </>
   );
-}
-
-export function AdminHealthMetrics({ lines }: { lines: readonly string[] }) {
-  return lines.map((line) => <p key={line}>{line}</p>);
 }
 
 export function AdminHealthDailyStrip<Status extends string>({

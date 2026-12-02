@@ -15,6 +15,29 @@ function renderStatus(disabled = false) {
   );
 }
 
+it('结构化详情入口保留 portal 和键盘打开行为', () => {
+  const { container } = render(
+    <AdminHealthStatus
+      label='结构化运行状态'
+      scoreLabel='80'
+      scoreClassName='text-gray-700'
+      scoreContent={<span>80</span>}
+    >
+      <section aria-label='搜索可用'>95%</section>
+    </AdminHealthStatus>,
+  );
+  const trigger = screen.getByRole('button');
+  fireEvent.click(trigger, { detail: 0 });
+  const panel = screen.getByRole('tooltip');
+  expect(panel.parentElement).toBe(document.body);
+  expect(container).not.toContainElement(panel);
+  expect(screen.getByRole('region', { name: '搜索可用' })).toHaveTextContent(
+    '95%',
+  );
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+});
+
 function pointer(element: Element, type: string, pointerType = 'mouse') {
   const event = new MouseEvent(type, { bubbles: true });
   Object.defineProperty(event, 'pointerType', { value: pointerType });

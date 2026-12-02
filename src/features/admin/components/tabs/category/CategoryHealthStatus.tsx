@@ -1,18 +1,15 @@
 'use client';
 
-import {
-  AdminHealthDailyStrip,
-  AdminHealthMetrics,
-  AdminHealthStatus,
-} from '@/features/admin/components/AdminHealthStatus';
+import { AdminHealthStatus } from '@/features/admin/components/AdminHealthStatus';
+import { HealthScore } from '@/features/admin/components/HealthScore';
 import type { CategoryHealthReportItem } from '@/lib/category-health-types';
 
+import { CategoryHealthPanel } from './CategoryHealthPanel';
 import {
   CATEGORY_DAILY_STATUS,
   CATEGORY_HEALTH_CHIP_CLASS,
   CATEGORY_HEALTH_LABEL,
   CATEGORY_HEALTH_SCORE_CLASS,
-  describeCategoryHealth,
 } from './categoryHealthView';
 
 export function CategoryHealthStatus({
@@ -28,20 +25,15 @@ export function CategoryHealthStatus({
   days: number;
   name: string;
 }) {
-  const level = item?.level ?? 'insufficient';
+  const current = error ? undefined : item;
+  const level = current?.level ?? 'insufficient';
   const label = error
     ? '读取失败'
-    : item
+    : current
       ? CATEGORY_HEALTH_LABEL[level]
       : '暂无数据';
-  const chipClass =
-    !error && item ? CATEGORY_HEALTH_CHIP_CLASS[level] : undefined;
-  const scoreLabel =
-    error || !item
-      ? label
-      : item.score === null
-        ? '样本不足'
-        : `质量 ${item.score}`;
+  const chipClass = current ? CATEGORY_HEALTH_CHIP_CLASS[level] : undefined;
+  const scoreLabel = String(current?.score ?? '—');
   return (
     <AdminHealthStatus
       label={`${name}运行状态：${loading ? '加载中' : label}`}
@@ -49,17 +41,23 @@ export function CategoryHealthStatus({
       disabled={error || !item}
       scoreLabel={scoreLabel}
       scoreClassName={CATEGORY_HEALTH_SCORE_CLASS[level]}
+      className='w-full'
       badges={chipClass ? [{ label, className: chipClass }] : []}
+      scoreContent={
+        <HealthScore
+          scoreLabel={scoreLabel}
+          daily={
+            current?.daily ??
+            Array.from({ length: days }, (_, index) => ({
+              date: String(index),
+              status: 'none' as const,
+            }))
+          }
+          statuses={CATEGORY_DAILY_STATUS}
+        />
+      }
     >
-      {item && (
-        <>
-          <AdminHealthMetrics lines={describeCategoryHealth(item, days)} />
-          <AdminHealthDailyStrip
-            daily={item.daily}
-            statuses={CATEGORY_DAILY_STATUS}
-          />
-        </>
-      )}
+      {current && <CategoryHealthPanel item={current} days={days} />}
     </AdminHealthStatus>
   );
 }

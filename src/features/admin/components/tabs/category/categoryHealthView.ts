@@ -68,20 +68,6 @@ export function formatCategoryLatency(ms: number): string {
   return ms < 1000 ? `${Math.round(ms)} 毫秒` : `${(ms / 1000).toFixed(1)} 秒`;
 }
 
-export function describeCategoryHealth(
-  item: CategoryHealthReportItem,
-  days: number,
-): string[] {
-  return [
-    `近 ${days} 天 · ${CATEGORY_HEALTH_LABEL[item.level]}`,
-    ...(item.score === null ? [] : [`质量 ${item.score}`]),
-    `可用率 ${item.availability === null ? '无样本' : `${Math.round(item.availability * 100)}%`} · ${item.total} 次请求`,
-    `有内容 ${item.okCount} · 空 ${item.emptyCount} · 失败 ${item.errorCount}`,
-    `平均耗时 ${item.avgLatencyMs === null ? '无样本' : formatCategoryLatency(item.avgLatencyMs)}`,
-    `最近有内容 ${item.lastContentDate ? `${item.lastContentDate}（UTC）` : '暂无记录'}`,
-  ];
-}
-
 export function describeCategoryCheck(
   result: CategoryHealthCheckResult,
 ): string {

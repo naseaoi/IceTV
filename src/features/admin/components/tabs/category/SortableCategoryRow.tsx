@@ -142,7 +142,10 @@ export function SortableCategoryRow({
       </div>
       <div className='flex w-full shrink-0 items-center justify-end gap-3 sm:w-auto'>
         {category.type === 'source' && (
-          <div className='mr-auto flex items-center gap-2 sm:mr-0'>
+          <div
+            className='relative w-[5.5rem] shrink-0 pl-6 md:w-[10.5rem]'
+            data-category-column='health'
+          >
             <CategoryHealthStatus
               item={health}
               loading={healthLoading}
@@ -151,7 +154,11 @@ export function SortableCategoryRow({
               name={category.name || category.query}
             />
             {isChecking && (
-              <span role='status' aria-label='正在检测分类'>
+              <span
+                role='status'
+                aria-label='正在检测分类'
+                className='absolute left-0 top-1/2 -translate-y-1/2'
+              >
                 <Spinner className='h-4 w-4 text-brand-500' />
               </span>
             )}

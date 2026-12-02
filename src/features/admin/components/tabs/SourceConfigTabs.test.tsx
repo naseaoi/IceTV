@@ -10,6 +10,7 @@ import type { AdminConfig } from '@/types/admin';
 
 import CategoryConfig from './CategoryConfigTab';
 import LiveSourceConfig from './LiveSourceConfigTab';
+import { SOURCE_ROW_COLUMNS } from './video-source/sourceRowColumns';
 import VideoSourceConfig from './VideoSourceConfigTab';
 
 let mockOnDragEnd: (event: DragEndEvent) => void;
@@ -141,6 +142,30 @@ const cases = [
 beforeEach(() => {
   jest.clearAllMocks();
   (adminGet as jest.Mock).mockResolvedValue({ stats: [], days: 7, items: [] });
+});
+
+it('视频源表头与每个源行共用固定列和断点', async () => {
+  let container: HTMLElement;
+  await act(async () => {
+    ({ container } = render(
+      <VideoSourceConfig config={config} refreshConfig={jest.fn()} />,
+    ));
+  });
+  const list = container!.querySelector('[data-list="source-list"]')!;
+  for (const key of [
+    'quality',
+    'usage',
+    'routes',
+    'mode',
+    'enabled',
+    'more',
+  ] as const) {
+    const columns = list.querySelectorAll(`[data-source-column="${key}"]`);
+    expect(columns).toHaveLength(config.SourceConfig.length + 1);
+    columns.forEach((column) =>
+      expect(column).toHaveClass(...SOURCE_ROW_COLUMNS[key].split(' ')),
+    );
+  }
 });
 
 it('视频源检测完成后重新读取质量并刷新告警', async () => {

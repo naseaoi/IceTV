@@ -4,6 +4,7 @@ import type {
 } from '@/lib/category-health-types';
 import type { CategoryHealthRow } from '@/lib/types';
 
+export const CATEGORY_HEALTH_MIN_SAMPLES = 5;
 export const CATEGORY_HEALTH_RETENTION_DAYS = 30;
 export const CATEGORY_HEALTH_PROBE_CONCURRENCY = 2;
 export const CATEGORY_HEALTH_TIMEOUT_MS = 10_000;
@@ -62,7 +63,9 @@ export function scoreCategoryHealth(
   const total = okCount + emptyCount + errorCount;
   const success = okCount + emptyCount;
   const score =
-    total < 5 ? null : Math.round(((success + 1) / (total + 2)) * 100);
+    total < CATEGORY_HEALTH_MIN_SAMPLES
+      ? null
+      : Math.round(((success + 1) / (total + 2)) * 100);
   const avgLatencyMs =
     latencySamples > 0 ? latencyMsSum / latencySamples : null;
   let level: CategoryHealthReportItem['level'];

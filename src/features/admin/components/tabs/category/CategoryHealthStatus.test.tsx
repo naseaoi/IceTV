@@ -14,10 +14,10 @@ import { CategoryHealthStatus } from './CategoryHealthStatus';
 const item: CategoryHealthReportItem = {
   query: 'a:1',
   level: 'empty',
-  score: 20,
-  total: 3,
+  score: 86,
+  total: 5,
   okCount: 0,
-  emptyCount: 3,
+  emptyCount: 5,
   errorCount: 0,
   availability: 1,
   avgLatencyMs: 100,
@@ -41,10 +41,8 @@ it('点按打开详情，逐日数据按日期表达，Escape 关闭', async () 
   const trigger = screen.getByRole('button', { name: '短剧运行状态：无内容' });
   fireEvent.click(trigger);
   const tooltip = screen.getByRole('tooltip');
-  expect(within(tooltip).getByText('质量 20')).toBeInTheDocument();
-  expect(
-    within(tooltip).getByText('可用率 100% · 3 次请求'),
-  ).toBeInTheDocument();
+  expect(within(tooltip).getByText('86')).toBeInTheDocument();
+  expect(within(tooltip).getByText('5 次请求')).toBeInTheDocument();
   expect(within(tooltip).getByTitle('2026-12-01：无样本')).toBeInTheDocument();
   expect(within(tooltip).getByTitle('2026-12-02：无内容')).toBeInTheDocument();
   fireEvent.keyDown(document, { key: 'Escape' });
@@ -54,10 +52,16 @@ it('点按打开详情，逐日数据按日期表达，Escape 关闭', async () 
   );
 });
 
-it('样本不足时行内和详情各只表述一次', () => {
+it('样本不足时行内显示空分数，详情保留等级与未计分依据', () => {
   render(
     <CategoryHealthStatus
-      item={{ ...item, level: 'insufficient', score: null }}
+      item={{
+        ...item,
+        level: 'insufficient',
+        score: null,
+        total: 3,
+        emptyCount: 3,
+      }}
       loading={false}
       error={false}
       days={7}
@@ -65,11 +69,13 @@ it('样本不足时行内和详情各只表述一次', () => {
     />,
   );
   const trigger = screen.getByRole('button');
-  expect(within(trigger).getAllByText('样本不足')).toHaveLength(1);
+  expect(within(trigger).getByText('—')).toBeInTheDocument();
   fireEvent.click(trigger);
   expect(
-    within(screen.getByRole('tooltip')).getAllByText(/样本不足/),
-  ).toHaveLength(1);
+    within(screen.getByRole('tooltip')).getByText(
+      '3 次请求 · 样本不足，未计分',
+    ),
+  ).toBeInTheDocument();
 });
 
 it.each([

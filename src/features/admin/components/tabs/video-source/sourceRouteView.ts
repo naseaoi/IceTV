@@ -197,16 +197,6 @@ export function getSourceRouteAdvice(
   return null;
 }
 
-function rate(stats?: RouteModeStats): string {
-  return stats && stats.successRate !== null ? percent(stats.successRate) : '—';
-}
-
-export function formatRouteSummary(view: SourceRouteStatsView | null): string {
-  const parts = [`直连 ${rate(view?.browser)}`, `代理 ${rate(view?.server)}`];
-  if (view?.serverFallback) parts.push(`挽回 ${rate(view.serverFallback)}`);
-  return parts.join(' · ');
-}
-
 export function formatRouteDetails(
   view: SourceRouteStatsView | null,
   days: number,

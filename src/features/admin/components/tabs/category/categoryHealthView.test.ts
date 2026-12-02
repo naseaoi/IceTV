@@ -3,7 +3,6 @@ import type { CategoryHealthReportItem } from '@/lib/category-health-types';
 import {
   CATEGORY_HEALTH_CHIP_CLASS,
   describeCategoryCheck,
-  describeCategoryHealth,
   matchesCategoryStatus,
 } from './categoryHealthView';
 
@@ -80,32 +79,6 @@ describe('分类运行状态展示与筛选', () => {
     expect(
       matchesCategoryStatus({ type: 'source', disabled: true }, 'all', item),
     ).toBe(true);
-  });
-  it('详情展示可用率、三种请求数、耗时和 UTC 日期', () => {
-    const text = describeCategoryHealth(item, 7).join('\n');
-    expect(text).toContain('近 7 天');
-    expect(text).toContain('50% · 10 次请求');
-    expect(text).toContain('有内容 3 · 空 2 · 失败 5');
-    expect(text).toContain('1.2 秒');
-    expect(text).toContain('2026-12-01（UTC）');
-  });
-  it('零可用率与无样本分开表达', () => {
-    expect(
-      describeCategoryHealth({ ...item, availability: 0 }, 7).join(),
-    ).toContain('可用率 0%');
-    const text = describeCategoryHealth(
-      {
-        ...item,
-        level: 'insufficient',
-        availability: null,
-        avgLatencyMs: null,
-        lastContentDate: null,
-      },
-      7,
-    ).join();
-    expect(text).toContain('可用率 无样本');
-    expect(text).toContain('平均耗时 无样本');
-    expect(text).toContain('最近有内容 暂无记录');
   });
   it('检测结果分别表达有内容、空结果与业务失败', () => {
     const result = { query: 'a:1', latencyMs: 80, itemCount: 12 };
