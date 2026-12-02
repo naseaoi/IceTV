@@ -174,11 +174,9 @@ export function DoubanPageClient() {
                     episodes={item.episodes}
                     from='search'
                     animateEntrance={false}
-                    portraitHintTargets={
+                    portraitHint={
                       getContentKind({ type_name: sourceCategory?.name }) !==
                       'film'
-                        ? [{ source: item.source, id: item.id }]
-                        : undefined
                     }
                     type={item.episodes > 1 ? 'tv' : 'movie'}
                   />

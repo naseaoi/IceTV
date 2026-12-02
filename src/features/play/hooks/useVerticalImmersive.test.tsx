@@ -2,7 +2,6 @@ import { act, renderHook } from '@testing-library/react';
 
 import { saveDetailSnapshot } from '@/features/play/lib/detailSnapshot';
 import {
-  hintPortraitOrientation,
   readVideoOrientation,
   rememberVideoOrientation,
 } from '@/features/play/lib/videoOrientationMemory';
@@ -55,6 +54,7 @@ interface HookProps {
   id?: string;
   title?: string;
   detail?: { type_name?: string } | null;
+  portraitHint?: boolean;
 }
 
 describe('useVerticalImmersive', () => {
@@ -87,6 +87,7 @@ describe('useVerticalImmersive', () => {
           id: props.id ?? '150135',
           title: props.title ?? '',
           detail: props.detail ?? null,
+          portraitHint: props.portraitHint ?? false,
         }),
       { initialProps },
     );
@@ -113,8 +114,7 @@ describe('useVerticalImmersive', () => {
   });
 
   it('enters before metadata from a portrait hint or a non-film detail', () => {
-    hintPortraitOrientation([{ source: 'changzhang', id: '150135' }]);
-    expect(setup().result.current.immersive).toBe(true);
+    expect(setup({ portraitHint: true }).result.current.immersive).toBe(true);
 
     expect(
       setup({ id: 'drama', detail: { type_name: '短剧' } }).result.current
@@ -168,8 +168,7 @@ describe('useVerticalImmersive', () => {
   });
 
   it('lets a measured landscape video override the portrait hint', () => {
-    hintPortraitOrientation([{ source: 'changzhang', id: '150135' }]);
-    const { result, emitDimensions } = setup();
+    const { result, emitDimensions } = setup({ portraitHint: true });
     expect(result.current.immersive).toBe(true);
 
     emitDimensions(1920, 1080);
@@ -191,18 +190,19 @@ describe('useVerticalImmersive', () => {
   });
 
   it('keeps a manual switch made before the title arrived across a later source switch', () => {
-    hintPortraitOrientation([
-      { source: 'changzhang', id: '150135' },
-      { source: 'other', id: '200' },
-    ]);
-    const { result, rerender } = setup({ title: '' });
+    const { result, rerender } = setup({ title: '', portraitHint: true });
     expect(result.current.immersive).toBe(true);
 
     act(() => result.current.exitManually());
-    rerender({ title: '短剧A' });
+    rerender({ title: '短剧A', portraitHint: true });
     expect(result.current.immersive).toBe(false);
 
-    rerender({ source: 'other', id: '200', title: '短剧A' });
+    rerender({
+      source: 'other',
+      id: '200',
+      title: '短剧A',
+      portraitHint: true,
+    });
     expect(result.current.immersive).toBe(false);
     expect(result.current.canReenter).toBe(true);
   });
@@ -241,6 +241,53 @@ describe('useVerticalImmersive', () => {
     emitDimensions(720, 1280);
     expect(result.current.immersive).toBe(false);
     expect(result.current.canReenter).toBe(true);
+  });
+
+  it('ignores legacy unmeasured entries and persists only measured orientation', () => {
+    window.localStorage.setItem(
+      'icetv-video-orientation',
+      JSON.stringify({ 'changzhang+150135': { o: 'p' } }),
+    );
+    expect(readVideoOrientation('changzhang', '150135')).toBeNull();
+    const { result, emitDimensions } = setup();
+    expect(result.current.immersive).toBe(false);
+
+    emitDimensions(720, 1280);
+    expect(readVideoOrientation('changzhang', '150135')).toBe('portrait');
+    expect(
+      JSON.parse(window.localStorage.getItem('icetv-video-orientation')!),
+    ).toEqual({ 'changzhang+150135': { o: 'p', measured: 1 } });
+  });
+
+  it.each([
+    { portraitHint: true, detail: null },
+    { portraitHint: false, detail: { type_name: '短剧' } },
+    { portraitHint: true, detail: { type_name: '短剧' } },
+  ])(
+    'keeps the previous source landscape measurement ahead of weak hints: %j',
+    (hints) => {
+      const { result, rerender, emitDimensions } = setup({
+        source: 'a',
+        id: '1',
+        title: '短剧A',
+        ...hints,
+      });
+      emitDimensions(1920, 1080);
+      expect(result.current.immersive).toBe(false);
+
+      rerender({ source: 'b', id: '2', title: '短剧A', ...hints });
+      expect(result.current.immersive).toBe(false);
+      expect(result.current.canReenter).toBe(false);
+      expect(readVideoOrientation('b', '2')).toBeNull();
+
+      emitDimensions(720, 1280);
+      expect(result.current.immersive).toBe(true);
+    },
+  );
+
+  it('prefers measured landscape memory over the URL hint', () => {
+    rememberVideoOrientation('changzhang', '150135', 'landscape');
+    expect(setup({ portraitHint: true }).result.current.immersive).toBe(false);
   });
 
   it('does not carry the orientation over to a different work', () => {

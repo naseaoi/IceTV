@@ -120,6 +120,7 @@ export function usePlayPageState(
 
   const [searchTitle] = useState(searchParams.get('stitle') || '');
   const [searchType] = useState(searchParams.get('stype') || '');
+  const [portraitHint] = useState(() => searchParams.get('portrait') === '1');
 
   const [needPrefer, setNeedPrefer] = useState(initialNeedPrefer);
   const needPreferRef = useRef(needPrefer);
@@ -264,6 +265,7 @@ export function usePlayPageState(
     setCurrentId,
     searchTitle,
     searchType,
+    portraitHint,
     needPrefer,
     setNeedPrefer,
     needPreferRef,

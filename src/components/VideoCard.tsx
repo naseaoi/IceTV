@@ -39,7 +39,6 @@ import {
   warmupDanmakuSearchForNavigation,
 } from '@/features/play/lib/danmaku/navigation-warmup';
 import { saveDetailSnapshot } from '@/features/play/lib/detailSnapshot';
-import { hintPortraitOrientation } from '@/features/play/lib/videoOrientationMemory';
 import { useLongPress } from '@/hooks/useLongPress';
 import { buildExternalSubjectUrl } from '@/hooks/usePosterPlay';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth.client';
@@ -110,7 +109,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       isAggregate = false,
       origin = 'vod',
       aggregateGroup,
-      portraitHintTargets,
+      portraitHint,
     }: VideoCardProps,
     ref,
   ) {
@@ -436,6 +435,8 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       if (origin === 'live' && actualSource && actualId) {
         return `/live?source=${encodeURIComponent(actualSource.replace('live_', ''))}&id=${encodeURIComponent(actualId.replace('live_', ''))}`;
       }
+      const portraitParam =
+        origin === 'vod' && portraitHint ? '&portrait=1' : '';
       if (playsByTitle) {
         const localTarget = findLocalPlaybackTargetByTitle(
           actualTitle,
@@ -450,7 +451,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
             actualQuery
               ? `&stitle=${encodeURIComponent(actualQuery.trim())}`
               : ''
-          }`;
+          }${portraitParam}`;
         }
       }
       if (playsByTitle || (isAggregate && !actualSource && !actualId)) {
@@ -463,7 +464,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
           isDirectStartup ? '&directStart=true' : ''
         }${
           actualQuery ? `&stitle=${encodeURIComponent(actualQuery.trim())}` : ''
-        }`;
+        }${portraitParam}`;
       }
       if (actualSource && actualId) {
         const detail = aggregateGroup?.find(
@@ -484,11 +485,12 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
           isDirectStartup ? '&directStart=true' : ''
         }${
           actualQuery ? `&stitle=${encodeURIComponent(actualQuery.trim())}` : ''
-        }${actualSearchType ? `&stype=${actualSearchType}` : ''}`;
+        }${actualSearchType ? `&stype=${actualSearchType}` : ''}${portraitParam}`;
       }
       return null;
     }, [
       origin,
+      portraitHint,
       playsByTitle,
       actualSource,
       actualId,
@@ -568,10 +570,6 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       const url = buildPlayUrl();
       if (!url) return;
 
-      if (origin === 'vod' && portraitHintTargets?.length) {
-        hintPortraitOrientation(portraitHintTargets);
-      }
-
       const authInfo = getAuthInfoFromBrowserCookie();
       if (authInfo?.username) {
         if (
@@ -600,8 +598,6 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
     }, [
       router,
       buildPlayUrl,
-      origin,
-      portraitHintTargets,
       from,
       actualSource,
       actualId,

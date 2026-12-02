@@ -40,12 +40,12 @@ export function getVerticalImmersiveWorkKey(
 export interface VideoOrientationSignals {
   /** 当前视频元数据实测 */
   measured: VideoOrientation | null;
-  /** 本地记住的该作品方向（实测或入口预判） */
+  /** 本地记住的该作品实测方向 */
   remembered: VideoOrientation | null;
   /** 同一作品换源前的实测方向，新源元数据到达前沿用 */
   carriedOver: VideoOrientation | null;
-  /** 详情分类为短剧、漫剧 */
-  portraitByContentKind: boolean;
+  /** URL 入口提示或详情 / 快照分类为短剧、漫剧，同属弱信号 */
+  portraitHinted: boolean;
 }
 
 // 元数据到达前按可靠程度依次取信号，实测到达后以实测为准
@@ -56,7 +56,7 @@ export function resolveVideoOrientation(
     signals.measured ??
     signals.remembered ??
     signals.carriedOver ??
-    (signals.portraitByContentKind ? 'portrait' : null)
+    (signals.portraitHinted ? 'portrait' : null)
   );
 }
 

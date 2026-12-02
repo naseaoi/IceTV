@@ -33,6 +33,26 @@ import {
 import { readFluidSearch } from '@/lib/local-preferences';
 import type { SearchResult } from '@/lib/types';
 
+const mockPush = jest.fn();
+
+jest.mock('@/components/CoverImage', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+jest.mock('@/components/CardInteractionProvider', () => ({
+  useCardInteractionManager: () => ({
+    showActionSheet: jest.fn(),
+    hideActionSheet: jest.fn(),
+    showConfirm: jest.fn(),
+    ensureFavoritesLoaded: jest.fn(),
+    getFavoriteStatus: jest.fn(),
+  }),
+  useFavoriteStatus: () => false,
+}));
+jest.mock('@/hooks/useLongPress', () => ({
+  useLongPress: () => ({}),
+}));
+
 jest.mock('@/lib/db.client', () => ({
   ...jest.requireActual('@/lib/db.client'),
   addSearchHistory: jest.fn(),
@@ -42,7 +62,11 @@ jest.mock('@/lib/local-preferences', () => ({
   readFluidSearch: jest.fn(() => true),
 }));
 jest.mock('next/navigation', () => ({
-  useRouter: () => ({ replace: jest.fn() }),
+  useRouter: () => ({
+    replace: jest.fn(),
+    push: mockPush,
+    prefetch: jest.fn(),
+  }),
   useSearchParams: jest.fn(() => new URLSearchParams({ q: 'Title' })),
 }));
 jest.mock('@/components/AuthenticatedRoute', () => ({
@@ -74,6 +98,7 @@ jest.mock('@/components/VideoCard', () => ({
   )),
 }));
 jest.mock('@/features/play/lib/danmaku/navigation-warmup', () => ({
+  warmupDanmakuForNavigation: jest.fn(),
   warmupDanmakuSearchForNavigation: jest.fn(),
 }));
 jest.mock('@/features/search/components/MobileSearchFilterControls', () => ({
@@ -176,7 +201,27 @@ function setup({
   jest.mocked(useSearchViewMode).mockReturnValue(['agg', jest.fn()]);
 }
 
-describe('搜索卡片的竖版预判候选', () => {
+describe('搜索卡片的竖版 URL 提示', () => {
+  const originalMatchMedia = window.matchMedia;
+  const mockCardImplementation = jest
+    .mocked(VideoCard)
+    .getMockImplementation()!;
+
+  beforeEach(() => {
+    mockPush.mockClear();
+    window.matchMedia = jest.fn().mockReturnValue({ matches: true });
+    const ActualVideoCard = jest.requireActual<
+      typeof import('@/components/VideoCard')
+    >('@/components/VideoCard').default;
+    jest
+      .mocked(VideoCard)
+      .mockImplementation((props) => <ActualVideoCard {...props} />);
+  });
+
+  afterEach(() => {
+    window.matchMedia = originalMatchMedia;
+    jest.mocked(VideoCard).mockImplementation(mockCardImplementation);
+  });
   it.each(['agg', 'all'] as const)(
     '%s 视图复用组内分类补齐并排除影视',
     async (view) => {
@@ -199,17 +244,18 @@ describe('搜索卡片的竖版预判候选', () => {
         );
       render(<SearchPageClient />);
       await waitFor(() => expect(screen.getByText('Film')).toBeInTheDocument());
-      const targets = jest
-        .mocked(VideoCard)
-        .mock.calls.flatMap(([props]) => props.portraitHintTargets ?? []);
-      expect(targets).toEqual(
-        expect.arrayContaining([
-          { source: 'short', id: '1' },
-          { source: 'unlabelled', id: '1' },
-          { source: 'manju', id: '1' },
-        ]),
-      );
-      expect(targets.some(({ source }) => source === 'film')).toBe(false);
+      const cards = screen.getAllByText('Title');
+      expect(cards.length).toBeGreaterThan(0);
+      for (const card of cards) {
+        mockPush.mockClear();
+        fireEvent.click(card);
+        const url = new URL(mockPush.mock.calls[0][0], 'http://localhost');
+        expect(url.searchParams.get('portrait')).toBe('1');
+      }
+      mockPush.mockClear();
+      fireEvent.click(screen.getByText('Film'));
+      const filmUrl = new URL(mockPush.mock.calls[0][0], 'http://localhost');
+      expect(filmUrl.searchParams.has('portrait')).toBe(false);
     },
   );
 });

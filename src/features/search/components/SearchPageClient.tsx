@@ -428,13 +428,11 @@ function AuthenticatedSearchPageClient() {
                       }
                       type={item.type}
                       aggregateGroup={item.group}
-                      portraitHintTargets={item.group
-                        .filter(
-                          (candidate) =>
-                            (itemContentKinds.get(candidate) ??
-                              getContentKind(candidate)) !== 'film',
-                        )
-                        .map(({ source, id }) => ({ source, id }))}
+                      portraitHint={item.group.some(
+                        (candidate) =>
+                          (itemContentKinds.get(candidate) ??
+                            getContentKind(candidate)) !== 'film',
+                      )}
                     />
                   );
                 }}
@@ -459,11 +457,9 @@ function AuthenticatedSearchPageClient() {
                     year={item.year}
                     from='search'
                     animateEntrance={shouldAnimateEntrance([item])}
-                    portraitHintTargets={
+                    portraitHint={
                       (itemContentKinds.get(item) ?? getContentKind(item)) !==
                       'film'
-                        ? [{ source: item.source, id: item.id }]
-                        : undefined
                     }
                     type={item.episodes.length > 1 ? 'tv' : 'movie'}
                   />

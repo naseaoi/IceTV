@@ -101,6 +101,7 @@ describe('PlayMainContent', () => {
     videoTitle: '测试视频',
     totalEpisodes: 1,
     detail,
+    portraitHint: false,
     detailLoading: false,
     currentEpisodeIndex: 0,
     isEpisodeSelectorCollapsed: false,

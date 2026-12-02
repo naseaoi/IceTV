@@ -36,16 +36,16 @@ describe('verticalImmersive', () => {
       measured: null,
       remembered: null,
       carriedOver: null,
-      portraitByContentKind: false,
+      portraitHinted: false,
     };
 
-    it('prefers measurement, then memory, then carry-over, then content kind', () => {
+    it('prefers measurement, then measured memory, then carry-over, then weak hints', () => {
       expect(
         resolveVideoOrientation({
           measured: 'landscape',
           remembered: 'portrait',
           carriedOver: 'portrait',
-          portraitByContentKind: true,
+          portraitHinted: true,
         }),
       ).toBe('landscape');
       expect(
@@ -53,19 +53,19 @@ describe('verticalImmersive', () => {
           ...none,
           remembered: 'landscape',
           carriedOver: 'portrait',
-          portraitByContentKind: true,
+          portraitHinted: true,
         }),
       ).toBe('landscape');
       expect(
         resolveVideoOrientation({
           ...none,
           carriedOver: 'landscape',
-          portraitByContentKind: true,
+          portraitHinted: true,
         }),
       ).toBe('landscape');
-      expect(
-        resolveVideoOrientation({ ...none, portraitByContentKind: true }),
-      ).toBe('portrait');
+      expect(resolveVideoOrientation({ ...none, portraitHinted: true })).toBe(
+        'portrait',
+      );
       expect(resolveVideoOrientation(none)).toBeNull();
     });
   });

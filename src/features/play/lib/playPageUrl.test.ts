@@ -42,11 +42,12 @@ describe('播放页短地址', () => {
   });
 
   it('带来源的入口记下来源，刷新短地址后仍能读到', () => {
-    visit('/play?source=a&id=1&title=x&returnTo=%2Fsearch%3Fq%3Dx');
+    visit('/play?source=a&id=1&title=x&portrait=1&returnTo=%2Fsearch%3Fq%3Dx');
 
     replacePlayPageUrl({ source: 'a', id: '1' });
 
     expect(window.location.pathname).toBe('/play/a/1');
+    expect(window.location.search).toBe('');
     expect(readCurrentPlayReturnTo()).toBe('/search?q=x');
   });
 

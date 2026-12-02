@@ -1136,6 +1136,7 @@ function AuthenticatedPlayPageClient({
         videoTitle={videoTitle}
         totalEpisodes={totalEpisodes}
         detail={detail}
+        portraitHint={state.portraitHint}
         detailLoading={loading && !detail}
         currentEpisodeIndex={loading ? -1 : currentEpisodeIndex}
         episodeProgress={episodeProgress}

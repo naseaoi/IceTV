@@ -5,11 +5,6 @@ import { CardInteractionProvider } from '@/components/CardInteractionProvider';
 import VideoCard from '@/components/VideoCard';
 import { WatchRecordContext } from '@/components/watch-record-context';
 import {
-  readVideoOrientation,
-  rememberVideoOrientation,
-} from '@/features/play/lib/videoOrientationMemory';
-import { removeStorage } from '@/lib/browser-storage';
-import {
   deleteFavorite,
   getFavoriteForWork,
   saveFavorite,
@@ -18,6 +13,14 @@ import {
 } from '@/lib/db.client';
 import { showToast } from '@/lib/toast';
 import type { SearchResult } from '@/lib/types';
+import { findLocalPlaybackTargetByTitle } from '@/lib/video-prefetch';
+
+const mockPush = jest.fn();
+
+jest.mock('@/lib/video-prefetch', () => ({
+  ...jest.requireActual('@/lib/video-prefetch'),
+  findLocalPlaybackTargetByTitle: jest.fn(() => null),
+}));
 
 jest.mock('@/lib/toast', () => ({
   showToast: jest.fn(),
@@ -68,7 +71,7 @@ jest.mock('@/hooks/useLongPress', () => ({
   useLongPress: () => ({}),
 }));
 jest.mock('next/navigation', () => ({
-  useRouter: () => ({ prefetch: jest.fn(), push: jest.fn() }),
+  useRouter: () => ({ prefetch: jest.fn(), push: mockPush }),
 }));
 jest.mock('@/lib/db.client', () => ({
   ...jest.requireActual('@/lib/db.client'),
@@ -311,52 +314,92 @@ it('目录或直播收藏不提供追更', async () => {
   expect(screen.queryByRole('menuitem', { name: /追更/ })).toBeNull();
 });
 
-describe('点击播放交接竖版预判', () => {
+describe('点击播放交接竖版提示', () => {
   beforeEach(() => {
     window.matchMedia = jest.fn().mockReturnValue({ matches: true });
-    removeStorage('icetv-video-orientation');
+    mockPush.mockClear();
+    jest.mocked(findLocalPlaybackTargetByTitle).mockReturnValue(null);
   });
 
-  it('渲染、悬停与聚焦保持无记录，点击后写入全部候选且保留实测', () => {
-    const targets = [
-      { source: 'short', id: '1' },
-      { source: 'manju', id: '2' },
-      { source: 'measured', id: '3' },
-    ];
-    rememberVideoOrientation('measured', '3', 'landscape');
+  it.each([true, false])('聚合卡片通过 URL 传递提示 %s', (portraitHint) => {
     render(
       <CardInteractionProvider>
         <VideoCard
           from='search'
           isAggregate
           title='三体'
-          aggregateGroup={targets.map(({ source, id }) => result(source, id))}
-          portraitHintTargets={targets}
+          aggregateGroup={[result('short', '1'), result('manju', '2')]}
+          portraitHint={portraitHint}
         />
       </CardInteractionProvider>,
     );
     fireEvent.mouseEnter(screen.getByText('三体'));
     fireEvent.focus(screen.getByText('三体'));
-    expect(readVideoOrientation('short', '1')).toBeNull();
-    expect(readVideoOrientation('manju', '2')).toBeNull();
+    expect(mockPush).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByText('三体'));
-    expect(readVideoOrientation('short', '1')).toBe('portrait');
-    expect(readVideoOrientation('manju', '2')).toBe('portrait');
-    expect(readVideoOrientation('measured', '3')).toBe('landscape');
+    const url = new URL(mockPush.mock.calls[0][0], 'http://localhost');
+    expect(url.searchParams.get('portrait')).toBe(portraitHint ? '1' : null);
   });
 
-  it('影视卡片点击后保持无预判', () => {
+  it.each([true, false])('固定源卡片通过 URL 传递提示 %s', (portraitHint) => {
     render(
       <CardInteractionProvider>
-        <VideoCard from='search' source='film' id='1' title='三体' />
+        <VideoCard
+          from='search'
+          source='src'
+          id='1'
+          title='三体'
+          portraitHint={portraitHint}
+        />
       </CardInteractionProvider>,
     );
     fireEvent.click(screen.getByText('三体'));
-    expect(readVideoOrientation('film', '1')).toBeNull();
+    const url = new URL(mockPush.mock.calls[0][0], 'http://localhost');
+    expect(url.searchParams.get('source')).toBe('src');
+    expect(url.searchParams.get('portrait')).toBe(portraitHint ? '1' : null);
   });
 
-  it('分类信息晚到后更新点击处理，菜单播放同样写入预判', async () => {
+  it.each([true, false])(
+    '标题入口命中本地播放目标=%s 时传递提示',
+    (localTarget) => {
+      if (localTarget) {
+        jest
+          .mocked(findLocalPlaybackTargetByTitle)
+          .mockReturnValue({ source: 'local', id: '9' });
+      }
+      render(
+        <CardInteractionProvider>
+          <VideoCard from='douban' title='三体' portraitHint />
+        </CardInteractionProvider>,
+      );
+      fireEvent.click(screen.getByText('三体'));
+      const url = new URL(mockPush.mock.calls[0][0], 'http://localhost');
+      expect(url.searchParams.get('portrait')).toBe('1');
+      expect(url.searchParams.get('source')).toBe(localTarget ? 'local' : null);
+    },
+  );
+
+  it('直播入口保持直播 URL', () => {
+    render(
+      <CardInteractionProvider>
+        <VideoCard
+          from='favorite'
+          origin='live'
+          source='live_src'
+          id='live_1'
+          title='三体'
+          portraitHint
+        />
+      </CardInteractionProvider>,
+    );
+    fireEvent.click(screen.getByText('三体'));
+    const url = new URL(mockPush.mock.calls[0][0], 'http://localhost');
+    expect(url.pathname).toBe('/live');
+    expect(url.searchParams.has('portrait')).toBe(false);
+  });
+
+  it('分类信息晚到后更新 URL，菜单播放同样传递提示', async () => {
     const card = (hint: boolean) => (
       <CardInteractionProvider>
         <VideoCard
@@ -364,16 +407,17 @@ describe('点击播放交接竖版预判', () => {
           source='short'
           id='1'
           title='三体'
-          portraitHintTargets={hint ? [{ source: 'short', id: '1' }] : []}
+          portraitHint={hint}
         />
       </CardInteractionProvider>
     );
     const { rerender } = render(card(false));
     rerender(card(true));
     await openMenu();
-    expect(readVideoOrientation('short', '1')).toBeNull();
+    expect(mockPush).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('menuitem', { name: '立即播放' }));
-    expect(readVideoOrientation('short', '1')).toBe('portrait');
+    const url = new URL(mockPush.mock.calls[0][0], 'http://localhost');
+    expect(url.searchParams.get('portrait')).toBe('1');
   });
 });
 

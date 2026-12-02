@@ -4,11 +4,11 @@ import type { ReactNode } from 'react';
 import { DoubanPageClient } from '@/features/douban/components/DoubanPageClient';
 import { useDoubanFeed } from '@/features/douban/hooks/useDoubanFeed';
 import type { SourceFeedItem } from '@/features/douban/lib/source-category-feed';
-import { readVideoOrientation } from '@/features/play/lib/videoOrientationMemory';
-import { removeStorage } from '@/lib/browser-storage';
+
+const mockPush = jest.fn();
 
 jest.mock('next/navigation', () => ({
-  useRouter: () => ({ push: jest.fn(), prefetch: jest.fn() }),
+  useRouter: () => ({ push: mockPush, prefetch: jest.fn() }),
   useSearchParams: () =>
     new URLSearchParams({ type: 'custom', c: 'source:alpha:5' }),
 }));
@@ -82,12 +82,12 @@ jest.mock('@/features/play/lib/danmaku/navigation-warmup', () => ({
 describe('源站分类卡片点击预判', () => {
   beforeEach(() => {
     window.matchMedia = jest.fn().mockReturnValue({ matches: true });
-    removeStorage('icetv-video-orientation');
+    mockPush.mockClear();
   });
 
   it.each([
-    ['短剧', 'portrait'],
-    ['漫剧', 'portrait'],
+    ['短剧', '1'],
+    ['漫剧', '1'],
     ['电影', null],
   ] as const)('按当前选中频道 %s 判定', (name, expected) => {
     const item: SourceFeedItem = {
@@ -123,10 +123,10 @@ describe('源站分类卡片点击预判', () => {
       calendarStale: false,
     });
     render(<DoubanPageClient />);
-    expect(readVideoOrientation('beta', '1')).toBeNull();
     fireEvent.mouseEnter(screen.getByText('作品'));
-    expect(readVideoOrientation('beta', '1')).toBeNull();
+    expect(mockPush).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText('作品'));
-    expect(readVideoOrientation('beta', '1')).toBe(expected);
+    const url = new URL(mockPush.mock.calls[0][0], 'http://localhost');
+    expect(url.searchParams.get('portrait')).toBe(expected);
   });
 });

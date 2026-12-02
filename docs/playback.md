@@ -179,7 +179,7 @@
 ## 竖屏沉浸播放
 
 - 触屏竖持（`(pointer: coarse) and (orientation: portrait)`，不限宽度，平板竖持同样进入，横持留在普通播放页）且判定为竖版视频时进入沉浸；`PlayerPageLayout` 只切换 `data-player-video` 的容器类与 `data-immersive` 属性，标题区与侧栏保持挂载并用 `hidden` 隐藏。**`artRef` 节点必须保留在原父元素下、不得换父元素或移入 portal**，否则 ArtPlayer 实例会被重建或播放中断。
-- 视频方向在元数据到达前就要定下，否则先以普通页加载再跳进沉浸。`useVerticalImmersive` 按优先级取：当前源实测（`videoHeight > videoWidth`）→ `videoOrientationMemory.ts` 按 source+id 记住的方向 → 同标题上一源的实测（换源时沿用）→ 详情分类不是电影（`getContentKind`；详情未提交前同步读本机详情快照）。没有记忆与快照的入口（收藏后从未播放、首次打开的链接）只能等详情到达，首次会先以普通布局出现；不为此推迟挂载播放器外壳，否则电影首开也要先等整页加载。实测写回记忆并覆盖预判；短剧、漫剧频道与搜索结果点卡片时用 `hintPortraitOrientation()` 写入预判，已有记录不覆盖。视口匹配只经 `useSyncExternalStore` 读取，服务端快照为不匹配，水合首帧与服务端一致。
+- 视频方向在元数据到达前就要定下，否则先以普通页加载再跳进沉浸。`useVerticalImmersive` 按优先级取：当前源实测（`videoHeight > videoWidth`）→ `videoOrientationMemory.ts` 按 source+id 记住的实测方向 → 同标题上一源的实测（换源时沿用）→ URL 入口提示或详情 / 快照分类为短剧、漫剧（`getContentKind`）。方向记忆只存实测，读取只认带 `measured: 1` 的条目。短剧、漫剧频道与搜索结果卡片经 `portrait=1` 参数传递提示，播放页挂载时读取一次，缩址后由页面状态保留；入口提示与详情分类同属弱信号。详情未提交且没有实测记忆与入口提示时，同步读本机详情快照取得分类。入口缺少记忆、提示与快照时，先以普通布局挂载播放器外壳，详情或实测到达后再判定。视口匹配只经 `useSyncExternalStore` 读取，服务端快照为不匹配，水合首帧与服务端一致。
 - 实测只在 `loadedmetadata` / `resize` 或换了 `<video>` 元素时读取：换源时 source/id 先变，旧元素上残留的宽高不能记到新源名下。
 - 左上返回走 `useBackNavigation`，回到进入播放页的来源页；右上切到普通播放页。手动切回按 source+id 与标题记录，同一作品换源后仍保持普通页；普通页手机操作行在收藏右侧、平板标题行各有一个竖屏入口，仅在当前视频判定为竖版且被手动切回时显示。
 - 沉浸期间 `EpisodeSelector` 收到 `immersive`，打开请求不再要求手机宽度，`MobileSheet` 以 `allowWide` 在平板宽度下显示且不因宽屏自动关闭；退出沉浸时若视口已是宽屏则关闭面板。

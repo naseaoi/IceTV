@@ -34,6 +34,7 @@ interface UseVerticalImmersiveOptions {
   /** 作品标题，同一作品换源后沿用手动切换与方向 */
   title: string;
   detail: Parameters<typeof getContentKind>[0];
+  portraitHint: boolean;
 }
 
 export interface UseVerticalImmersiveResult {
@@ -64,6 +65,7 @@ export function useVerticalImmersive({
   id,
   title,
   detail,
+  portraitHint,
 }: UseVerticalImmersiveOptions): UseVerticalImmersiveResult {
   const workKey = getVerticalImmersiveWorkKey(source, id);
   const viewportMatches = useSyncExternalStore(
@@ -88,10 +90,10 @@ export function useVerticalImmersive({
   // 详情尚未由初始化副作用提交时，先同步读本地快照的分类，避免首帧落入普通布局
   const snapshotDetail = useMemo(
     () =>
-      viewportMatches && !detail && !remembered
+      viewportMatches && !detail && !remembered && !portraitHint
         ? readDetailSnapshot(source, id)
         : null,
-    [viewportMatches, detail, remembered, source, id],
+    [viewportMatches, detail, remembered, portraitHint, source, id],
   );
 
   // 只在元数据事件或换了视频元素时读取：换源时 workKey 先变，旧元素上残留的宽高不能记到新源名下
@@ -144,9 +146,10 @@ export function useVerticalImmersive({
     measured,
     remembered,
     carriedOver,
-    portraitByContentKind:
-      Boolean(classificationDetail) &&
-      getContentKind(classificationDetail) !== 'film',
+    portraitHinted:
+      portraitHint ||
+      (Boolean(classificationDetail) &&
+        getContentKind(classificationDetail) !== 'film'),
   });
 
   // 详情返回前就切回普通页时标题为空，标题到达后补记，换源后仍按标题保持

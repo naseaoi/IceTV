@@ -2,8 +2,7 @@ import { readStorage, writeStorage } from '@/lib/browser-storage';
 
 export type VideoOrientation = 'portrait' | 'landscape';
 
-// 按 source+id 记住作品画面方向，播放页据此在视频元数据到达前决定是否直接以竖屏呈现。
-// 实测结果覆盖预判；预判只在没有任何记录时写入，避免分类猜测盖掉实测
+// 按 source+id 只记住作品实测画面方向，播放页据此在视频元数据到达前决定是否直接以竖屏呈现。
 const STORAGE_KEY = 'icetv-video-orientation';
 const MAX_ENTRIES = 300;
 
@@ -42,8 +41,9 @@ function writeMap(map: StoredMap): void {
 function toOrientation(
   entry: StoredEntry | undefined,
 ): VideoOrientation | null {
-  if (entry?.o === 'p') return 'portrait';
-  if (entry?.o === 'l') return 'landscape';
+  if (entry?.measured !== 1) return null;
+  if (entry.o === 'p') return 'portrait';
+  if (entry.o === 'l') return 'landscape';
   return null;
 }
 
@@ -55,7 +55,7 @@ export function readVideoOrientation(
   return toOrientation(readMap()[buildKey(source, id)]);
 }
 
-/** 记录实测方向，覆盖已有预判 */
+/** 记录实测方向 */
 export function rememberVideoOrientation(
   source: string,
   id: string,
@@ -69,21 +69,4 @@ export function rememberVideoOrientation(
   delete map[key];
   map[key] = { o, measured: 1 };
   writeMap(map);
-}
-
-/** 入口按作品分类写入竖版预判；已有记录（含实测）时不覆盖 */
-export function hintPortraitOrientation(
-  targets: ReadonlyArray<{ source: string; id: string }>,
-): void {
-  if (typeof window === 'undefined') return;
-  const map = readMap();
-  let changed = false;
-  for (const { source, id } of targets) {
-    if (!source || !id) continue;
-    const key = buildKey(source, id);
-    if (map[key]) continue;
-    map[key] = { o: 'p' };
-    changed = true;
-  }
-  if (changed) writeMap(map);
 }

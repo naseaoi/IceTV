@@ -42,6 +42,7 @@ interface PlayMainContentProps {
   videoTitle: string;
   totalEpisodes: number;
   detail: SearchResult | null;
+  portraitHint: boolean;
   detailLoading: boolean;
   currentEpisodeIndex: number;
   episodeProgress?: (EpisodeProgressView | null)[];
@@ -253,6 +254,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
     videoTitle,
     totalEpisodes,
     detail,
+    portraitHint,
     detailLoading,
     currentEpisodeIndex,
     episodeProgress,
@@ -424,6 +426,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
       id: currentId,
       title: videoTitle,
       detail,
+      portraitHint,
     },
   );
   const goBack = useBackNavigation('/');
