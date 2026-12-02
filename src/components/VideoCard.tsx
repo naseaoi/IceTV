@@ -34,6 +34,7 @@ import type {
 import { VideoCardPoster } from '@/components/video-card/VideoCardPoster';
 import { VideoCardTitle } from '@/components/video-card/VideoCardTitle';
 import { useOpenWatchRecord } from '@/components/watch-record-context';
+import { usesSiteDanmakuOnly } from '@/features/play/lib/danmaku/external-policy';
 import {
   warmupDanmakuForNavigation,
   warmupDanmakuSearchForNavigation,
@@ -110,6 +111,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       origin = 'vod',
       aggregateGroup,
       portraitHint,
+      categoryLabels,
     }: VideoCardProps,
     ref,
   ) {
@@ -506,7 +508,19 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       from,
     ]);
 
+    // 聚合入口尚未选源，只有全部候选都明确使用站内弹幕时才跳过预热。
+    const siteDanmakuOnly =
+      usesSiteDanmakuOnly({ type_name: categoryLabels }) ||
+      (isAggregate
+        ? !!aggregateGroup?.length && aggregateGroup.every(usesSiteDanmakuOnly)
+        : usesSiteDanmakuOnly(
+            aggregateGroup?.find(
+              (item) => item.source === actualSource && item.id === actualId,
+            ),
+          ));
+
     const warmupDanmaku = useCallback(() => {
+      if (siteDanmakuOnly) return;
       const localTarget = playsByTitle
         ? findLocalPlaybackTargetByTitle(actualTitle, actualYear)
         : null;
@@ -536,6 +550,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       from,
       isAggregate,
       resumeEpisodeIndex,
+      siteDanmakuOnly,
     ]);
 
     // 点击时同时预热播放详情、聚合搜索和弹幕数据
@@ -623,7 +638,9 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       }
       prefetchTimerRef.current = window.setTimeout(() => {
         prefetchTimerRef.current = null;
-        void warmupDanmakuSearchForNavigation(actualTitle);
+        if (!siteDanmakuOnly) {
+          void warmupDanmakuSearchForNavigation(actualTitle);
+        }
         if (isAggregate) return;
         if (playsByTitle || !actualSource || !actualId) {
           warmupSearchForTitle(actualQuery || actualTitle);
@@ -642,6 +659,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       origin,
       router,
       shouldTrackFavoriteStatus,
+      siteDanmakuOnly,
     ]);
 
     const cancelPrefetch = useCallback(() => {

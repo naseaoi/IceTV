@@ -41,6 +41,8 @@ function isSameAggregateGroup(
       item.year === nextItem.year &&
       item.source_name === nextItem.source_name &&
       item.douban_id === nextItem.douban_id &&
+      item.type_name === nextItem.type_name &&
+      item.class === nextItem.class &&
       item.episodes.length === nextItem.episodes.length &&
       item.episodes_titles.length === nextItem.episodes_titles.length
     );
@@ -99,6 +101,7 @@ export function areVideoCardPropsEqual(
     prev.isAggregate === next.isAggregate &&
     prev.origin === next.origin &&
     prev.portraitHint === next.portraitHint &&
+    prev.categoryLabels === next.categoryLabels &&
     isSameAggregateGroup(prev.aggregateGroup, next.aggregateGroup)
   );
 }

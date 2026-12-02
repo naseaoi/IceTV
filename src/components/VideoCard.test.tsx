@@ -5,6 +5,10 @@ import { CardInteractionProvider } from '@/components/CardInteractionProvider';
 import VideoCard from '@/components/VideoCard';
 import { WatchRecordContext } from '@/components/watch-record-context';
 import {
+  warmupDanmakuForNavigation,
+  warmupDanmakuSearchForNavigation,
+} from '@/features/play/lib/danmaku/navigation-warmup';
+import {
   deleteFavorite,
   getFavoriteForWork,
   saveFavorite,
@@ -418,6 +422,109 @@ describe('点击播放交接竖版提示', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: '立即播放' }));
     const url = new URL(mockPush.mock.calls[0][0], 'http://localhost');
     expect(url.searchParams.get('portrait')).toBe('1');
+  });
+});
+
+describe('已知分类的弹幕入口预热', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    window.matchMedia = jest.fn().mockReturnValue({ matches: true });
+    document.cookie =
+      'auth_meta=' + encodeURIComponent(JSON.stringify({ username: 'tester' }));
+    jest.mocked(warmupDanmakuForNavigation).mockClear();
+    jest.mocked(warmupDanmakuSearchForNavigation).mockClear();
+  });
+
+  afterEach(() => {
+    jest.clearAllTimers();
+    jest.useRealTimers();
+    document.cookie = 'auth_meta=; Max-Age=0';
+  });
+
+  it.each([
+    { aggregate: false, labels: ['短剧'], expected: false },
+    { aggregate: false, labels: ['AI漫剧'], expected: false },
+    { aggregate: false, labels: ['国产剧'], expected: true },
+    { aggregate: false, labels: [''], expected: true },
+    { aggregate: true, labels: ['短剧', '漫剧'], expected: false },
+    { aggregate: true, labels: ['短剧', '国产剧'], expected: true },
+    { aggregate: true, labels: ['短剧', ''], expected: true },
+  ])(
+    '聚合=$aggregate 分类=$labels 时预热=$expected',
+    ({ aggregate, labels, expected }) => {
+      const group = labels.map((type_name, i) => ({
+        ...result('src', String(i + 1)),
+        type_name,
+        episodes: [],
+      }));
+      render(
+        <CardInteractionProvider>
+          <VideoCard
+            from='search'
+            source={aggregate ? undefined : 'src'}
+            id={aggregate ? undefined : '1'}
+            title='三体'
+            isAggregate={aggregate}
+            aggregateGroup={group}
+            portraitHint
+          />
+        </CardInteractionProvider>,
+      );
+      const title = screen.getByText('三体');
+      fireEvent.mouseEnter(title);
+      act(() => jest.advanceTimersByTime(200));
+      fireEvent.click(title);
+      expect(warmupDanmakuSearchForNavigation).toHaveBeenCalledTimes(
+        expected ? 1 : 0,
+      );
+      expect(warmupDanmakuForNavigation).toHaveBeenCalledTimes(
+        expected ? 1 : 0,
+      );
+    },
+  );
+
+  it('分类频道标签晚到后重新判断预热，竖版提示保持独立', () => {
+    const card = (categoryLabels: string) => (
+      <CardInteractionProvider>
+        <VideoCard
+          from='search'
+          source='src'
+          id='1'
+          title='三体'
+          categoryLabels={categoryLabels}
+        />
+      </CardInteractionProvider>
+    );
+    const { rerender } = render(card(''));
+    rerender(card('电视剧,短剧'));
+    const title = screen.getByText('三体');
+    fireEvent.mouseEnter(title);
+    act(() => jest.advanceTimersByTime(200));
+    fireEvent.click(title);
+    expect(warmupDanmakuSearchForNavigation).not.toHaveBeenCalled();
+    expect(warmupDanmakuForNavigation).not.toHaveBeenCalled();
+  });
+
+  it('同一候选的分类晚到后重新判断预热', () => {
+    const card = (type_name: string) => (
+      <CardInteractionProvider>
+        <VideoCard
+          from='search'
+          source='src'
+          id='1'
+          title='三体'
+          aggregateGroup={[{ ...result('src', '1'), type_name, episodes: [] }]}
+        />
+      </CardInteractionProvider>
+    );
+    const { rerender } = render(card(''));
+    rerender(card('短剧'));
+    const title = screen.getByText('三体');
+    fireEvent.mouseEnter(title);
+    act(() => jest.advanceTimersByTime(200));
+    fireEvent.click(title);
+    expect(warmupDanmakuSearchForNavigation).not.toHaveBeenCalled();
+    expect(warmupDanmakuForNavigation).not.toHaveBeenCalled();
   });
 });
 

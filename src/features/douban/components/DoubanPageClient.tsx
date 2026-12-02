@@ -96,6 +96,16 @@ export function DoubanPageClient() {
     type === 'custom'
       ? findSourceCategory(customCategories, primarySelection)
       : undefined;
+  const categoryLabels = sourceCategory
+    ? [
+        sourceCategory.name,
+        getKnownSourceClasses(sourceCategory.query).find(
+          (category) => String(category.id) === secondarySelection,
+        )?.name,
+      ]
+        .filter(Boolean)
+        .join(',')
+    : undefined;
   const hasSubtitle =
     doubanData.length > 0
       ? isSourceFeedItem(doubanData[0])
@@ -174,6 +184,7 @@ export function DoubanPageClient() {
                     episodes={item.episodes}
                     from='search'
                     animateEntrance={false}
+                    categoryLabels={categoryLabels}
                     portraitHint={
                       getContentKind({ type_name: sourceCategory?.name }) !==
                       'film'

@@ -1,9 +1,13 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 
 import { DoubanPageClient } from '@/features/douban/components/DoubanPageClient';
 import { useDoubanFeed } from '@/features/douban/hooks/useDoubanFeed';
 import type { SourceFeedItem } from '@/features/douban/lib/source-category-feed';
+import {
+  warmupDanmakuForNavigation,
+  warmupDanmakuSearchForNavigation,
+} from '@/features/play/lib/danmaku/navigation-warmup';
 
 const mockPush = jest.fn();
 
@@ -83,12 +87,24 @@ describe('源站分类卡片点击预判', () => {
   beforeEach(() => {
     window.matchMedia = jest.fn().mockReturnValue({ matches: true });
     mockPush.mockClear();
+    jest.useFakeTimers();
+    jest.mocked(warmupDanmakuForNavigation).mockClear();
+    jest.mocked(warmupDanmakuSearchForNavigation).mockClear();
+    document.cookie =
+      'auth_meta=' + encodeURIComponent(JSON.stringify({ username: 'tester' }));
+  });
+
+  afterEach(() => {
+    jest.clearAllTimers();
+    jest.useRealTimers();
+    document.cookie = 'auth_meta=; Max-Age=0';
   });
 
   it.each([
     ['短剧', '1'],
     ['漫剧', '1'],
     ['电影', null],
+    ['动态漫', null],
   ] as const)('按当前选中频道 %s 判定', (name, expected) => {
     const item: SourceFeedItem = {
       id: '1',
@@ -123,9 +139,15 @@ describe('源站分类卡片点击预判', () => {
       calendarStale: false,
     });
     render(<DoubanPageClient />);
-    fireEvent.mouseEnter(screen.getByText('作品'));
+    const title = screen.getByText('作品');
+    fireEvent.mouseEnter(title);
+    act(() => jest.advanceTimersByTime(200));
     expect(mockPush).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByText('作品'));
+    fireEvent.click(title);
+    expect(warmupDanmakuSearchForNavigation).toHaveBeenCalledTimes(
+      expected ? 0 : 1,
+    );
+    expect(warmupDanmakuForNavigation).toHaveBeenCalledTimes(expected ? 0 : 1);
     const url = new URL(mockPush.mock.calls[0][0], 'http://localhost');
     expect(url.searchParams.get('portrait')).toBe(expected);
   });

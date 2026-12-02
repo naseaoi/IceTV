@@ -461,6 +461,7 @@ function AuthenticatedSearchPageClient() {
                       (itemContentKinds.get(item) ?? getContentKind(item)) !==
                       'film'
                     }
+                    aggregateGroup={[item]}
                     type={item.episodes.length > 1 ? 'tv' : 'movie'}
                   />
                 )}
