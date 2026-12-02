@@ -7,6 +7,7 @@ import {
 import { createSharedPlaybackTask } from '@/features/play/lib/sharedPlaybackTask';
 import { resolveVodM3U8ProxyTimeoutMs } from '@/features/play/lib/vodSourcePlaybackPolicy';
 import { getServerCacheBudget } from '@/lib/cache-budget-profile';
+import { waitForSharedLoad } from '@/lib/concurrency';
 import { getConfigForRead } from '@/lib/config';
 import {
   fetchResponseThroughProxy,
@@ -76,7 +77,7 @@ const m3u8LoadInflight = new Map<
   }
 >();
 
-async function getProxyRequestTimeoutMs(
+export async function getProxyRequestTimeoutMs(
   source: string | null,
 ): Promise<number> {
   const config = await getConfigForRead();
@@ -206,7 +207,7 @@ export function loadM3U8Data(
     if (!existing.task.signal.aborted)
       return existing.task.consume(context.signal);
     // 等被取消的缓存 loader 退出，防止新消费者接到共享缓存内部的旧在途结果。
-    return existing.done.then(() =>
+    return waitForSharedLoad(() => existing.done, context.signal).then(() =>
       loadM3U8Data(url, ua, source, isLive, skipCache, context),
     );
   }
@@ -214,7 +215,10 @@ export function loadM3U8Data(
   let done!: Promise<unknown>;
   const task = createSharedPlaybackTask<M3U8LoadResult>((signal) => {
     const load = () =>
-      fetchM3U8Data(url, ua, source, isLive, { ...context, signal });
+      fetchM3U8Data(url, ua, source, isLive, {
+        ...context,
+        signal,
+      });
     const pending = skipCache
       ? load()
       : m3u8Cache

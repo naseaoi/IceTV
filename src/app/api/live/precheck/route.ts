@@ -3,7 +3,9 @@
 import { isLiveEntryEnabledInConfig } from '@/features/live/lib/live';
 import { isGuardFailure, requireActiveUser } from '@/lib/api-auth';
 import { getConfigForRead } from '@/lib/config';
+import { createTimedAbortController } from '@/lib/downstream-sources/shared';
 import { canUserWatchLive } from '@/lib/live-access.server';
+import { getUpstreamFailureStatus } from '@/lib/proxy-diagnostics';
 import { normalizeRuntimeParams } from '@/lib/runtime-params';
 import {
   fetchWithUrlGuard,
@@ -37,18 +39,24 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Missing url' }, { status: 400 });
   }
 
-  const validation = await validateProxyUrlForRequest(url);
-  if (!validation.ok) {
-    return NextResponse.json({ error: 'Invalid URL' }, { status: 403 });
-  }
-
-  const liveSource = config.LiveConfig?.find((s: any) => s.key === source);
-  if (!liveSource) {
-    return NextResponse.json({ error: 'Source not found' }, { status: 404 });
-  }
-  const ua = liveSource.ua || 'AptvPlayer/1.4.10';
-
+  const timeoutMs = runtimeParams.LivePrecheckTimeoutSeconds * 1000;
+  const abortState = createTimedAbortController(request.signal, timeoutMs);
+  const signal = AbortSignal.any([request.signal, abortState.signal]);
   try {
+    const validation = await validateProxyUrlForRequest(url, {
+      signal,
+      timeoutMs,
+    });
+    if (!validation.ok) {
+      return NextResponse.json({ error: 'Invalid URL' }, { status: 403 });
+    }
+
+    const liveSource = config.LiveConfig?.find((s: any) => s.key === source);
+    if (!liveSource) {
+      return NextResponse.json({ error: 'Source not found' }, { status: 404 });
+    }
+    const ua = liveSource.ua || 'AptvPlayer/1.4.10';
+
     const response = await fetchWithUrlGuard(validation.url, {
       useProxyPool: false,
       cache: 'no-cache',
@@ -58,8 +66,10 @@ export async function GET(request: NextRequest) {
         'User-Agent': ua,
       },
       skipInitialValidation: true,
-      timeoutMs: runtimeParams.LivePrecheckTimeoutSeconds * 1000,
+      timeoutMs,
+      signal,
     });
+    abortState.cleanup();
 
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});
@@ -79,13 +89,18 @@ export async function GET(request: NextRequest) {
     }
     return NextResponse.json({ success: true, type: 'm3u8' }, { status: 200 });
   } catch (error) {
+    if (request.signal.aborted) {
+      return NextResponse.json({ error: '请求已取消' }, { status: 499 });
+    }
     if (error instanceof UrlValidationError) {
       return NextResponse.json({ error: 'Invalid URL' }, { status: 403 });
     }
 
     return NextResponse.json(
-      { error: 'Failed to fetch', message: error },
-      { status: 500 },
+      { error: 'Failed to fetch' },
+      { status: getUpstreamFailureStatus(error) },
     );
+  } finally {
+    abortState.cleanup();
   }
 }

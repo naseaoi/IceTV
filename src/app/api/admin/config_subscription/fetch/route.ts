@@ -22,7 +22,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: '缺少URL参数' }, { status: 400 });
     }
 
-    const response = await fetchWithUrlGuard(url);
+    const response = await fetchWithUrlGuard(url, { signal: request.signal });
 
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});
@@ -48,6 +48,9 @@ export async function POST(request: NextRequest) {
       message: '配置拉取成功',
     });
   } catch (error) {
+    if (request.signal.aborted) {
+      return NextResponse.json({ error: '请求已取消' }, { status: 499 });
+    }
     if (error instanceof UrlValidationError) {
       return NextResponse.json({ error: error.reason }, { status: 403 });
     }

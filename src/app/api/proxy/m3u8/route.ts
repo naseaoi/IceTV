@@ -32,6 +32,7 @@ import {
 } from '@/lib/url-guard';
 
 import {
+  getProxyRequestTimeoutMs,
   isCacheableM3U8Entry,
   loadM3U8Data,
   peekM3U8Cache,
@@ -138,35 +139,40 @@ async function handleGet(request: NextRequest, auth?: ActiveUserInfo) {
     }
   }
 
-  const validation = await validateProxyUrlForRequest(url);
-  if (!validation.ok) {
-    const diagnostic = createProxyFailureDiagnostic({
-      route: 'm3u8',
-      source,
-      targetUrl: url,
-      stage: 'validation',
-      reason: 'invalid-url',
-      status: 403,
-      message: 'Invalid URL',
-      // 只进服务端日志，区分 DNS 解析失败与解析到内网等被拦截地址
-      error: new UrlValidationError(validation.reason),
-      elapsedMs: Date.now() - startedAt,
-      proxyMode,
-      isLive,
-      userAction,
-      userInitiated,
-    });
-    logProxyFailure(diagnostic);
-    return NextResponse.json(toProxyFailurePayload(diagnostic), {
-      status: diagnostic.status,
-    });
-  }
-
-  const skipCache = shouldSkipM3U8Cache(validation.url, isLive);
-  if (warmOnly && skipCache) return warmOnlyResponse();
-  const ua = await resolveProxyUserAgent(source);
-
+  const timeoutMs = await getProxyRequestTimeoutMs(source);
+  const signal = request.signal;
   try {
+    const validation = await validateProxyUrlForRequest(url, {
+      signal,
+      timeoutMs,
+    });
+    if (!validation.ok) {
+      const diagnostic = createProxyFailureDiagnostic({
+        route: 'm3u8',
+        source,
+        targetUrl: url,
+        stage: 'validation',
+        reason: 'invalid-url',
+        status: 403,
+        message: 'Invalid URL',
+        // 只进服务端日志，区分 DNS 解析失败与解析到内网等被拦截地址
+        error: new UrlValidationError(validation.reason),
+        elapsedMs: Date.now() - startedAt,
+        proxyMode,
+        isLive,
+        userAction,
+        userInitiated,
+      });
+      logProxyFailure(diagnostic);
+      return NextResponse.json(toProxyFailurePayload(diagnostic), {
+        status: diagnostic.status,
+      });
+    }
+
+    const skipCache = shouldSkipM3U8Cache(validation.url, isLive);
+    if (warmOnly && skipCache) return warmOnlyResponse();
+    const ua = await resolveProxyUserAgent(source);
+
     // 查询 VOD 清单缓存（fresh/stale 皆命中；stale 命中时触发后台刷新）
     const cached = skipCache
       ? null
@@ -221,7 +227,7 @@ async function handleGet(request: NextRequest, auth?: ActiveUserInfo) {
       skipCache,
       {
         identity,
-        signal: request.signal,
+        signal,
         proxyPoolStickyKey,
         startedAt,
         proxyMode,
@@ -261,12 +267,15 @@ async function handleGet(request: NextRequest, auth?: ActiveUserInfo) {
       headers,
     });
   } catch (error) {
+    if (request.signal.aborted) {
+      return NextResponse.json({ error: '请求已取消' }, { status: 499 });
+    }
     const busy = resourceLimitResponse(error);
     if (busy) return busy;
     const diagnostic = classifyProxyFailure(error, {
       route: 'm3u8',
       source,
-      targetUrl: validation.url,
+      targetUrl: url,
       stage: 'upstream',
       reason: 'upstream-fetch',
       status: 502,

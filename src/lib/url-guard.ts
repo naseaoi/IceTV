@@ -1,6 +1,7 @@
 import { lookup } from 'dns/promises';
 import net from 'net';
 
+import { waitForSharedLoad } from '@/lib/concurrency';
 import { isDevProxyActive } from '@/lib/dev-proxy';
 import { createTimedAbortController } from '@/lib/downstream-sources/shared';
 import { UpstreamCooldownError } from '@/lib/server-resource-errors';
@@ -79,20 +80,27 @@ export function validateProxyUrl(raw: string): UrlValidationResult {
 
 export async function validateProxyUrlForRequest(
   raw: string,
+  options: { signal?: AbortSignal | null; timeoutMs?: number } = {},
 ): Promise<UrlValidationResult> {
-  const parsed = validateProxyUrl(raw);
-  if (!parsed.ok) {
-    return parsed;
-  }
-
+  const abortState = createTimedAbortController(
+    options.signal ?? undefined,
+    resolveFetchTimeoutMs(options.timeoutMs),
+  );
   try {
-    await assertSafeNetworkTarget(parsed.url);
+    abortState.signal.throwIfAborted();
+    const parsed = validateProxyUrl(raw);
+    if (!parsed.ok) return parsed;
+    await assertSafeNetworkTarget(parsed.url, abortState.signal);
+    abortState.signal.throwIfAborted();
     return parsed;
   } catch (error) {
+    abortState.signal.throwIfAborted();
     if (error instanceof UrlValidationError) {
       return { ok: false, reason: error.reason };
     }
     return { ok: false, reason: 'Blocked destination' };
+  } finally {
+    abortState.cleanup();
   }
 }
 
@@ -110,64 +118,61 @@ export async function fetchWithUrlGuard(
   } = init;
   let currentUrl = raw;
   const requestedRedirect = fetchInit.redirect;
-  const fetchTimeoutMs =
-    Number.isFinite(timeoutMs) && Number(timeoutMs) > 0
-      ? Math.floor(Number(timeoutMs))
-      : getFetchTimeoutMs();
+  const fetchTimeoutMs = resolveFetchTimeoutMs(timeoutMs);
+  const abortState = createTimedAbortController(
+    fetchInit.signal ?? undefined,
+    fetchTimeoutMs,
+  );
+  // cleanup 只结束响应头预算；父级取消仍须传到已交付的响应正文。
+  const signal = fetchInit.signal
+    ? AbortSignal.any([fetchInit.signal, abortState.signal])
+    : abortState.signal;
 
-  for (let redirectCount = 0; redirectCount <= MAX_REDIRECTS; redirectCount++) {
-    const validation =
-      skipInitialValidation && redirectCount === 0
-        ? { ok: true as const, url: currentUrl }
-        : await validateProxyUrlForRequest(currentUrl);
-    if (!validation.ok) {
-      throw new UrlValidationError(validation.reason);
-    }
-
-    const abortState = createTimedAbortController(
-      fetchInit.signal ?? undefined,
-      fetchTimeoutMs,
-    );
-    let response: Response;
-    try {
-      response = await loadUpstream(
+  try {
+    for (
+      let redirectCount = 0;
+      redirectCount <= MAX_REDIRECTS;
+      redirectCount++
+    ) {
+      const validation =
+        skipInitialValidation && redirectCount === 0
+          ? { ok: true as const, url: currentUrl }
+          : await validateProxyUrlForRequest(currentUrl, {
+              signal,
+              timeoutMs: fetchTimeoutMs,
+            });
+      if (!validation.ok) {
+        throw new UrlValidationError(validation.reason);
+      }
+      signal.throwIfAborted();
+      const response = await loadUpstream(
         validation.url,
         fetchInit,
         resourceContext,
-        fetchInit.signal
-          ? AbortSignal.any([fetchInit.signal, abortState.signal])
-          : abortState.signal,
+        signal,
         useProxyPool,
         proxyPoolStickyKey,
       );
-    } finally {
-      abortState.cleanup();
-    }
 
-    if (
-      !isRedirectResponse(response.status) ||
-      requestedRedirect === 'manual'
-    ) {
-      return response;
-    }
+      if (
+        !isRedirectResponse(response.status) ||
+        requestedRedirect === 'manual'
+      ) {
+        return response;
+      }
 
-    const location = response.headers.get('location');
-    if (!location) {
-      return response;
+      const location = response.headers.get('location');
+      if (!location) return response;
+      await response.body?.cancel();
+      if (requestedRedirect === 'error') {
+        throw new UrlValidationError('Redirect not allowed');
+      }
+      currentUrl = new URL(location, validation.url).toString();
     }
-
-    if (response.body) {
-      await response.body.cancel();
-    }
-
-    if (requestedRedirect === 'error') {
-      throw new UrlValidationError('Redirect not allowed');
-    }
-
-    currentUrl = new URL(location, validation.url).toString();
+    throw new UrlValidationError('Too many redirects');
+  } finally {
+    abortState.cleanup();
   }
-
-  throw new UrlValidationError('Too many redirects');
 }
 
 // 换出口只发生在响应交付之前；节点网络失败或对该站处于冷却时按请求体安全性顺延
@@ -247,6 +252,12 @@ export function resetUrlGuardDnsLookupForTests(): void {
   dnsLookup = lookup;
 }
 
+function resolveFetchTimeoutMs(timeoutMs?: number): number {
+  return Number.isFinite(timeoutMs) && Number(timeoutMs) > 0
+    ? Math.floor(Number(timeoutMs))
+    : getFetchTimeoutMs();
+}
+
 function getFetchTimeoutMs(): number {
   const configured = Number.parseInt(
     process.env.PROXY_FETCH_TIMEOUT_MS || '',
@@ -292,7 +303,10 @@ function isBlockedHostname(hostname: string): boolean {
   );
 }
 
-async function assertSafeNetworkTarget(raw: string): Promise<void> {
+async function assertSafeNetworkTarget(
+  raw: string,
+  signal: AbortSignal,
+): Promise<void> {
   const parsed = new URL(raw);
   const hostname = normalizeHostname(parsed.hostname);
 
@@ -313,8 +327,9 @@ async function assertSafeNetworkTarget(raw: string): Promise<void> {
 
   let addresses: { address: string }[];
   try {
-    addresses = await lookupHostname(hostname);
+    addresses = await lookupHostname(hostname, signal);
   } catch {
+    signal.throwIfAborted();
     throw new UrlValidationError('DNS lookup failed');
   }
 
@@ -328,6 +343,13 @@ async function assertSafeNetworkTarget(raw: string): Promise<void> {
 }
 
 async function lookupHostname(
+  hostname: string,
+  signal: AbortSignal,
+): Promise<{ address: string }[]> {
+  return waitForSharedLoad(() => lookupAndCacheHostname(hostname), signal);
+}
+
+async function lookupAndCacheHostname(
   hostname: string,
 ): Promise<{ address: string }[]> {
   const ttlMs = getDnsCacheTtlMs();
@@ -348,17 +370,23 @@ async function lookupHostname(
   } catch (error) {
     const negativeTtlMs = getDnsNegativeCacheTtlMs();
     if (negativeTtlMs > 0) {
+      const completedAt = Date.now();
       setDnsCacheEntry(
         hostname,
-        { addresses: [], expiresAt: now + negativeTtlMs, failed: true },
-        now,
+        { addresses: [], expiresAt: completedAt + negativeTtlMs, failed: true },
+        completedAt,
       );
     }
     throw error;
   }
 
   if (ttlMs > 0) {
-    setDnsCacheEntry(hostname, { addresses, expiresAt: now + ttlMs }, now);
+    const completedAt = Date.now();
+    setDnsCacheEntry(
+      hostname,
+      { addresses, expiresAt: completedAt + ttlMs },
+      completedAt,
+    );
   }
   return addresses;
 }

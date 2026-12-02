@@ -159,6 +159,64 @@ describe('m3u8 upstream identity', () => {
     },
   );
 
+  it.each([false, true])(
+    '等待旧 loader 退出的新消费者可立即取消（skipCache=%s）',
+    async (skipCache) => {
+      let started!: () => void;
+      const ready = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      let finish!: (response: Response) => void;
+      let upstreamSignal!: AbortSignal;
+      mockFetch.mockReset().mockImplementation((_url, init) => {
+        upstreamSignal = init.signal;
+        started();
+        return new Promise<Response>((resolve) => {
+          finish = resolve;
+        });
+      });
+      const url = `https://cdn.example/slow-exit/${skipCache}.m3u8`;
+      const context = {
+        startedAt: Date.now(),
+        proxyMode: 'server-proxy',
+        userAction: null,
+        userInitiated: false,
+      };
+      const a = new AbortController();
+      const first = loadM3U8Data(url, 'test', SOURCE, false, skipCache, {
+        ...context,
+        signal: a.signal,
+      });
+      const firstCancelled = expect(first).rejects.toMatchObject({
+        name: 'AbortError',
+      });
+      await ready;
+      a.abort();
+      await firstCancelled;
+      expect(upstreamSignal.aborted).toBe(true);
+
+      const b = new AbortController();
+      const reason = Object.assign(new Error('client disconnected'), {
+        name: 'ResponseAborted',
+      });
+      const second = loadM3U8Data(url, 'test', SOURCE, false, skipCache, {
+        ...context,
+        signal: b.signal,
+      });
+      const secondCancelled = expect(second).rejects.toBe(reason);
+      b.abort(reason);
+      try {
+        // 旧 loader 此时尚未退出，B 已经结束等待。
+        await secondCancelled;
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+      } finally {
+        finish(new Response(mediaPlaylist('late.ts')));
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it('shares raw results and in-flight loads across sticky contexts without a proxy pool', async () => {
     const url = 'https://cdn.example/sticky-shared/master.m3u8';
     let finish!: (value: Response) => void;
@@ -208,6 +266,7 @@ describe('m3u8 upstream identity', () => {
     const request = (warm: boolean) =>
       ({
         url: `http://localhost/api/proxy/m3u8?url=${encodeURIComponent(url)}&source=${SOURCE}`,
+        signal: new AbortController().signal,
         headers: new Headers(warm ? { 'X-IceTV-Warm-Only': '1' } : {}),
       }) as NextRequest;
     const authorize = (proxyPoolStickyKey: string) =>
@@ -309,6 +368,7 @@ describe('m3u8 upstream identity', () => {
       const url = `https://cdn.example/identity/${via}.m3u8?token=test`;
       const response = await GET({
         url: `http://localhost/api/proxy/m3u8?url=${encodeURIComponent(url)}`,
+        signal: new AbortController().signal,
         headers: new Headers({ 'x-real-ip': '203.0.113.8' }),
       } as NextRequest);
 
@@ -388,6 +448,7 @@ describe('m3u8 upstream identity', () => {
       try {
         const response = await handler({
           url,
+          signal: new AbortController().signal,
           headers: new Headers(),
         } as NextRequest);
         expect(response.status).toBe(200);
@@ -430,6 +491,7 @@ describe('warm-only m3u8', () => {
   const request = (url: string, warm = true, live = false) =>
     ({
       url: `http://localhost/api/proxy/m3u8?url=${encodeURIComponent(url)}&source=${SOURCE}${live ? '&icetv-live=1' : ''}`,
+      signal: new AbortController().signal,
       headers: new Headers(warm ? { 'X-IceTV-Warm-Only': '1' } : {}),
     }) as NextRequest;
   const upstream = (content = mediaPlaylist('seg.ts'), finalUrl = '') => {
@@ -496,7 +558,10 @@ describe('warm-only m3u8', () => {
     expect((await GET(request(url))).status).toBe(204);
     expect(mockAuthorization).toHaveBeenCalled();
     expect(mockQuota).toHaveBeenCalledTimes(1);
-    expect(mockValidate).toHaveBeenCalledWith(url);
+    expect(mockValidate).toHaveBeenCalledWith(url, {
+      signal: expect.any(AbortSignal),
+      timeoutMs: 30_000,
+    });
     expect(mockFetch).not.toHaveBeenCalled();
     expect(mockRewrite).not.toHaveBeenCalled();
   });

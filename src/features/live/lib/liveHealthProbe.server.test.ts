@@ -19,6 +19,7 @@ import {
   probeLiveLine,
 } from './liveHealthProbe.server';
 
+jest.mock('@/lib/dev-proxy', () => ({ isDevProxyActive: () => false }));
 jest.mock('@/lib/url-guard', () => ({
   fetchWithUrlGuard: jest.fn(),
   validateProxyUrlForRequest: jest.fn(),
@@ -43,11 +44,67 @@ const context = (bytes?: number) => ({
 const probe = (ctx = context()) =>
   probeLiveLine('https://live.example/index.m3u8', 'test-ua', ctx);
 
+async function advanceTime(ms: number) {
+  jest.advanceTimersByTime(ms);
+  for (let i = 0; i < 4; i++) {
+    jest.runAllTicks();
+    await new Promise<void>((resolve) =>
+      jest.requireActual('timers').setImmediate(resolve),
+    );
+  }
+}
+
 beforeEach(() => {
   jest.resetAllMocks();
   jest.mocked(isServerRelayPaused).mockResolvedValue(false);
 });
 afterEach(() => jest.useRealTimers());
+
+it('releases the host slot at the deadline while environment-proxy DNS is pending', async () => {
+  jest.useFakeTimers();
+  const guard =
+    jest.requireActual<typeof import('@/lib/url-guard')>('@/lib/url-guard');
+  guard.clearUrlGuardDnsCacheForTests();
+  let resolveDns!: (value: { address: string }[]) => void;
+  const dns = jest.fn(
+    () =>
+      new Promise((resolve) => {
+        resolveDns = resolve;
+      }),
+  );
+  guard.setUrlGuardDnsLookupForTests(dns as never);
+  jest
+    .mocked(validateProxyUrlForRequest)
+    .mockImplementation(guard.validateProxyUrlForRequest);
+  jest
+    .mocked(getProxyUrlForTarget)
+    .mockReturnValue(new URL('http://proxy.example:8080'));
+  const ctx = context();
+  try {
+    const pending = probe(ctx);
+    await advanceTime(0);
+    expect(dns).toHaveBeenCalledTimes(1);
+    let released = false;
+    const next = ctx.withHost('https://live.example/another', async () => {
+      released = true;
+    });
+    expect(released).toBe(false);
+    await advanceTime(POLICY.requestTimeoutMs);
+    expect(await pending).toMatchObject({
+      status: 'failed',
+      reason: 'timeout',
+    });
+    await next;
+    expect(released).toBe(true);
+    resolveDns([{ address: '93.184.216.34' }]);
+    await advanceTime(0);
+    expect(fetchStreamThroughProxy).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  } finally {
+    guard.resetUrlGuardDnsLookupForTests();
+    guard.clearUrlGuardDnsCacheForTests();
+  }
+});
 
 it('samples the latest segment with live quota, UA and pool bypass', async () => {
   fetchMock

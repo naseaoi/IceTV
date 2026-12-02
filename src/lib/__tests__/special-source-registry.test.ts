@@ -347,7 +347,11 @@ describe.each(entries)(
         expect(await response.json()).toEqual({
           url: 'https://media.example/resolved.m3u8',
         });
-        expect(fixture.resolve).toHaveBeenCalledWith(site, fixture.path);
+        expect(fixture.resolve).toHaveBeenCalledWith(
+          site,
+          fixture.path,
+          expect.any(AbortSignal),
+        );
         expect(fixture.resolve).toHaveBeenCalledTimes(1);
       });
 

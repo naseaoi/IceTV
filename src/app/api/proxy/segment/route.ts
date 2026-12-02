@@ -11,6 +11,7 @@ import type { ActiveUserInfo } from '@/lib/api-auth';
 import { getOptionalActiveUser } from '@/lib/api-auth';
 import { getClientIp } from '@/lib/client-ip';
 import { getConfigForRead } from '@/lib/config';
+import { createTimedAbortController } from '@/lib/downstream-sources/shared';
 import {
   isServerRelayPaused,
   serverRelayPausedResponse,
@@ -169,41 +170,46 @@ async function handleGet(request: NextRequest, auth?: ActiveUserInfo) {
     }
   }
 
-  const validation = await validateProxyUrlForRequest(url);
-  if (!validation.ok) {
-    const diagnostic = createProxyFailureDiagnostic({
-      route: 'segment',
-      source,
-      targetUrl: url,
-      stage: 'validation',
-      reason: 'invalid-url',
-      status: 403,
-      message: 'Invalid URL',
-      // 只进服务端日志，区分 DNS 解析失败与解析到内网等被拦截地址
-      error: new UrlValidationError(validation.reason),
-      elapsedMs: Date.now() - startedAt,
-      proxyMode,
-      isLive: isLiveStream,
-      range,
-      userAction,
-      userInitiated,
-    });
-    logProxyFailure(diagnostic);
-    return NextResponse.json(toProxyFailurePayload(diagnostic), {
-      status: diagnostic.status,
-    });
-  }
-
-  const ua = await resolveProxyUserAgent(source, config);
   const siteConfig = config.SiteConfig;
   const runtimeParams = normalizeRuntimeParams(siteConfig);
   const timeoutMs = resolveVodSegmentProxyTimeoutMs(
     source,
     runtimeParams.ProxyRequestTimeoutSeconds * 1000,
   );
-
+  const abortState = createTimedAbortController(request.signal, timeoutMs);
+  const signal = AbortSignal.any([request.signal, abortState.signal]);
   let pendingBody: ReadableStream<Uint8Array> | null = null;
   try {
+    const validation = await validateProxyUrlForRequest(url, {
+      signal,
+      timeoutMs,
+    });
+    if (!validation.ok) {
+      const diagnostic = createProxyFailureDiagnostic({
+        route: 'segment',
+        source,
+        targetUrl: url,
+        stage: 'validation',
+        reason: 'invalid-url',
+        status: 403,
+        message: 'Invalid URL',
+        // 只进服务端日志，区分 DNS 解析失败与解析到内网等被拦截地址
+        error: new UrlValidationError(validation.reason),
+        elapsedMs: Date.now() - startedAt,
+        proxyMode,
+        isLive: isLiveStream,
+        range,
+        userAction,
+        userInitiated,
+      });
+      logProxyFailure(diagnostic);
+      return NextResponse.json(toProxyFailurePayload(diagnostic), {
+        status: diagnostic.status,
+      });
+    }
+
+    const ua = await resolveProxyUserAgent(source, config);
+    signal.throwIfAborted();
     const headers: Record<string, string> = {
       'User-Agent': ua,
       'Accept-Encoding': 'identity',
@@ -226,9 +232,10 @@ async function handleGet(request: NextRequest, auth?: ActiveUserInfo) {
               accept: '*/*',
               headers,
               resourceContext,
-              signal: request.signal,
+              signal,
             },
           );
+          abortState.cleanup();
           pendingBody = response.body;
           assertContentLength(response.headers, MAX_SEGMENT_BYTES);
           assertSegmentContentType(response.headers, {
@@ -256,6 +263,7 @@ async function handleGet(request: NextRequest, auth?: ActiveUserInfo) {
         } catch (error) {
           await pendingBody?.cancel().catch(() => {});
           pendingBody = null;
+          signal.throwIfAborted();
           const busy = resourceLimitResponse(error);
           if (busy) return busy;
           logProxyFailure(
@@ -289,8 +297,9 @@ async function handleGet(request: NextRequest, auth?: ActiveUserInfo) {
       useProxyPool:
         !isLiveStream && siteConfig.UpstreamProxyPoolSegments === true,
       resourceContext,
-      signal: request.signal,
+      signal,
     });
+    abortState.cleanup();
     pendingBody = response.body;
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});
@@ -361,12 +370,15 @@ async function handleGet(request: NextRequest, auth?: ActiveUserInfo) {
     );
   } catch (error) {
     await pendingBody?.cancel().catch(() => {});
+    if (request.signal.aborted) {
+      return NextResponse.json({ error: '请求已取消' }, { status: 499 });
+    }
     const busy = resourceLimitResponse(error);
     if (busy) return busy;
     const diagnostic = classifyProxyFailure(error, {
       route: 'segment',
       source,
-      targetUrl: validation.url,
+      targetUrl: url,
       stage: 'upstream',
       reason: 'upstream-fetch',
       status: 500,
@@ -382,6 +394,8 @@ async function handleGet(request: NextRequest, auth?: ActiveUserInfo) {
     return NextResponse.json(toProxyFailurePayload(diagnostic), {
       status: diagnostic.status,
     });
+  } finally {
+    abortState.cleanup();
   }
 }
 

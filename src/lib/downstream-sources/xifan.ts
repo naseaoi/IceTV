@@ -179,6 +179,7 @@ export async function getDetailFromXifan(
 export async function resolveXifanEpisodeUrlByPath(
   _apiSite: ApiSite,
   path: string,
+  signal?: AbortSignal,
 ): Promise<string> {
   const match =
     /^\/anime\/([1-9]\d*)\/episode\/([1-9]\d*)\/source\/([1-9]\d*)$/.exec(path);
@@ -192,11 +193,15 @@ export async function resolveXifanEpisodeUrlByPath(
   const selectedSource = PLAYBACK_SOURCES.find((item) => item.id === sourceId);
   if (!selectedSource) throw new Error('无效的稀饭播放线路');
   const data = object(
-    await requestXifan('/functions/v1/issue-web-playback', {
-      action: 'fallback',
-      episode_id: Number(episodeId),
-      source_id: Number(sourceId),
-    }),
+    await requestXifan(
+      '/functions/v1/issue-web-playback',
+      {
+        action: 'fallback',
+        episode_id: Number(episodeId),
+        source_id: Number(sourceId),
+      },
+      signal,
+    ),
   );
   const candidate =
     data.ok === true && Array.isArray(data.candidates)
@@ -218,7 +223,7 @@ export async function resolveXifanEpisodeUrlByPath(
   if (hasSignedUrlParams(url.href) && getSignedUrlFreshMs(url.href) <= 0) {
     throw new Error('稀饭播放地址即将过期，请重试');
   }
-  const validation = await validateProxyUrlForRequest(url.href);
+  const validation = await validateProxyUrlForRequest(url.href, { signal });
   if (!validation.ok) throw new Error('稀饭播放地址不可用');
   return validation.url;
 }

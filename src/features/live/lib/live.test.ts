@@ -1,3 +1,5 @@
+/** @jest-environment node */
+
 import { gzipSync } from 'node:zlib';
 
 import {

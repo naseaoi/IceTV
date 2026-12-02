@@ -18,6 +18,16 @@ const upstreamPool = jest.requireMock<
   typeof import('../upstream-proxy-pool.server')
 >('@/lib/upstream-proxy-pool.server');
 
+async function advanceTime(ms: number) {
+  jest.advanceTimersByTime(ms);
+  for (let i = 0; i < 4; i++) {
+    jest.runAllTicks();
+    await new Promise<void>((resolve) =>
+      jest.requireActual('timers').setImmediate(resolve),
+    );
+  }
+}
+
 describe('upstream route failover', () => {
   const originalPool = process.env.UPSTREAM_PROXY_POOL;
   const proxy = 'http://proxy.example:8080';
@@ -231,6 +241,140 @@ describe('url guard', () => {
     global.fetch = originalFetch;
     resetUrlGuardDnsLookupForTests();
     jest.useRealTimers();
+  });
+
+  it('rejects hanging DNS at the validation deadline without negative caching', async () => {
+    jest.useFakeTimers();
+    lookup.mockImplementationOnce(() => new Promise(() => {}));
+    const pending = validateProxyUrlForRequest('https://slow.example/a', {
+      timeoutMs: 100,
+    });
+    const rejected = expect(pending).rejects.toThrow('timeout');
+    await advanceTime(100);
+    await rejected;
+    expect(getUrlGuardDnsCacheSizeForTests()).toBe(0);
+    await expect(
+      validateProxyUrlForRequest('https://slow.example/a'),
+    ).resolves.toMatchObject({ ok: true });
+    expect(lookup).toHaveBeenCalledTimes(2);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('preserves the caller abort reason while DNS is pending', async () => {
+    jest.useFakeTimers();
+    lookup.mockImplementationOnce(() => new Promise(() => {}));
+    const controller = new AbortController();
+    const reason = new Error('caller stopped');
+    const pending = validateProxyUrlForRequest('https://slow.example/a', {
+      signal: controller.signal,
+      timeoutMs: 100,
+    });
+    const rejected = expect(pending).rejects.toBe(reason);
+    controller.abort(reason);
+    await rejected;
+    expect(getUrlGuardDnsCacheSizeForTests()).toBe(0);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it.each(['timeout', 'abort'] as const)(
+    'never fetches after late DNS success following %s',
+    async (mode) => {
+      jest.useFakeTimers();
+      let resolveDns!: (value: { address: string }[]) => void;
+      lookup.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveDns = resolve;
+          }),
+      );
+      const controller = new AbortController();
+      const reason = new Error(mode);
+      const pending = fetchWithUrlGuard('https://late.example/a', {
+        timeoutMs: 100,
+        signal: controller.signal,
+      });
+      const rejected = expect(pending).rejects.toThrow(mode);
+      if (mode === 'timeout') await advanceTime(100);
+      else controller.abort(reason);
+      await rejected;
+      expect(getUrlGuardDnsCacheSizeForTests()).toBe(0);
+      resolveDns([{ address: '93.184.216.34' }]);
+      await advanceTime(0);
+      expect(global.fetch).not.toHaveBeenCalled();
+      await expect(
+        validateProxyUrlForRequest('https://late.example/a'),
+      ).resolves.toMatchObject({ ok: true });
+      expect(lookup).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('handles late DNS rejection and caches the real DNS failure only', async () => {
+    jest.useFakeTimers();
+    let rejectDns!: (reason: Error) => void;
+    lookup.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectDns = reject;
+        }),
+    );
+    const pending = validateProxyUrlForRequest(
+      'https://late-failure.example/a',
+      { timeoutMs: 100 },
+    );
+    const rejected = expect(pending).rejects.toThrow('timeout');
+    await advanceTime(100);
+    await rejected;
+    expect(getUrlGuardDnsCacheSizeForTests()).toBe(0);
+    rejectDns(new Error('ENOTFOUND'));
+    await advanceTime(0);
+    await expect(
+      validateProxyUrlForRequest('https://late-failure.example/a'),
+    ).resolves.toEqual({ ok: false, reason: 'DNS lookup failed' });
+    expect(lookup).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses one deadline across redirects including their DNS validation', async () => {
+    jest.useFakeTimers();
+    lookup.mockImplementation(
+      () =>
+        new Promise((resolve) =>
+          setTimeout(() => resolve([{ address: '93.184.216.34' }]), 60),
+        ),
+    );
+    const cancel = jest.fn();
+    (global.fetch as jest.Mock).mockResolvedValue({
+      status: 302,
+      body: { cancel },
+      headers: { get: () => 'https://redirect.example/next' },
+    });
+    const pending = fetchWithUrlGuard('https://initial.example/a', {
+      timeoutMs: 100,
+    });
+    const rejected = expect(pending).rejects.toThrow('timeout');
+    await advanceTime(60);
+    await advanceTime(40);
+    await rejected;
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    await advanceTime(100);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the configured default timeout for standalone DNS validation', async () => {
+    jest.useFakeTimers();
+    const previous = process.env.PROXY_FETCH_TIMEOUT_MS;
+    process.env.PROXY_FETCH_TIMEOUT_MS = '125';
+    try {
+      lookup.mockImplementationOnce(() => new Promise(() => {}));
+      const rejected = expect(
+        validateProxyUrlForRequest('https://slow.example/a'),
+      ).rejects.toThrow('timeout');
+      await advanceTime(125);
+      await rejected;
+    } finally {
+      if (previous === undefined) delete process.env.PROXY_FETCH_TIMEOUT_MS;
+      else process.env.PROXY_FETCH_TIMEOUT_MS = previous;
+    }
   });
 
   it('preserves signed URL escapes through validation and upstream fetch', async () => {

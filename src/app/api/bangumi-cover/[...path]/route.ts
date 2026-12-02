@@ -32,6 +32,7 @@ type RouteContext = {
 async function handleBangumiCover(
   context: RouteContext,
   method: 'GET' | 'HEAD',
+  signal: AbortSignal,
 ) {
   const { path = [] } = await context.params;
   const targetUrl = getBangumiCoverTargetUrl(path);
@@ -48,7 +49,12 @@ async function handleBangumiCover(
     normalizeRuntimeParams(config.SiteConfig).ImageProxyTimeoutSeconds * 1000;
 
   try {
-    const imageResponse = await fetchBangumiCover(targetUrl, method, timeoutMs);
+    const imageResponse = await fetchBangumiCover(
+      targetUrl,
+      method,
+      timeoutMs,
+      signal,
+    );
     const responseHeaders = createBangumiCoverHeaders(imageResponse.headers);
 
     if (!responseHeaders) {
@@ -82,6 +88,9 @@ async function handleBangumiCover(
       },
     );
   } catch (error) {
+    if (signal.aborted) {
+      return NextResponse.json({ error: '请求已取消' }, { status: 499 });
+    }
     const busy = resourceLimitResponse(error);
     if (busy) return busy;
     if (error instanceof UrlValidationError) {
@@ -102,12 +111,14 @@ async function fetchBangumiCover(
   targetUrl: URL,
   method: 'GET' | 'HEAD',
   timeoutMs: number,
+  signal: AbortSignal,
 ): Promise<
   Omit<ProxyStreamResult, 'body'> & { body: ProxyStreamResult['body'] | null }
 > {
   const proxyUrl = getProxyUrlForTarget(targetUrl);
   if (proxyUrl) {
     return fetchStreamThroughProxy(targetUrl, proxyUrl, {
+      signal,
       timeoutMs,
       userAgent: BANGUMI_COVER_USER_AGENT,
       maxBytes: BANGUMI_COVER_MAX_BYTES,
@@ -125,6 +136,7 @@ async function fetchBangumiCover(
       Referer: 'https://bgm.tv/',
       'User-Agent': BANGUMI_COVER_USER_AGENT,
     },
+    signal,
     timeoutMs,
   });
 
@@ -178,11 +190,9 @@ function createBangumiCoverHeaders(sourceHeaders: Headers): Headers | null {
 }
 
 export async function GET(request: NextRequest, context: RouteContext) {
-  void request;
-  return handleBangumiCover(context, 'GET');
+  return handleBangumiCover(context, 'GET', request.signal);
 }
 
 export async function HEAD(request: NextRequest, context: RouteContext) {
-  void request;
-  return handleBangumiCover(context, 'HEAD');
+  return handleBangumiCover(context, 'HEAD', request.signal);
 }

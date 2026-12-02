@@ -8,8 +8,16 @@ import { createFragmentMemoryCache } from '@/features/play/lib/fragmentMemoryCac
 import { recordRelayHostResult } from '@/features/play/lib/relayHostHealth.server';
 import { normalizeSegmentCacheKey } from '@/lib/segment-cache-key';
 import { ResourceLimitError } from '@/lib/server-resource-errors';
+import { recordSourceProxyFailure } from '@/lib/source-proxy-failures.server';
 import { getUpstreamRoutes } from '@/lib/upstream-proxy-pool.server';
 import { withUpstreamResponse } from '@/lib/upstream-resource-guard.server';
+import {
+  clearUrlGuardDnsCacheForTests,
+  resetUrlGuardDnsLookupForTests,
+  setUrlGuardDnsLookupForTests,
+} from '@/lib/url-guard';
+
+jest.mock('@/lib/dev-proxy', () => ({ isDevProxyActive: () => false }));
 
 jest.mock('@/lib/source-proxy-failures.server', () => ({
   recordSourceProxyFailure: jest.fn(),
@@ -24,6 +32,7 @@ jest.mock('@/lib/config', () => ({
     SourceConfig: [],
     SiteConfig: {
       UpstreamProxyPoolSegments: mockSegmentsEnabled,
+      ProxyRequestTimeoutSeconds: 1,
       DisableYellowFilter: false,
     },
   }),
@@ -45,13 +54,14 @@ jest.mock('@/app/api/proxy/utils', () => ({
 }));
 jest.mock('@/lib/url-guard', () => ({
   ...jest.requireActual('@/lib/url-guard'),
-  validateProxyUrlForRequest: async (url: string) => ({ ok: true, url }),
+  validateProxyUrlForRequest: (...args: unknown[]) => mockValidateUrl(...args),
 }));
 jest.mock('@/lib/upstream-proxy-pool.server', () => ({
   ...jest.requireActual('@/lib/upstream-proxy-pool.server'),
   fetchViaUpstreamRoute: (...args: unknown[]) => mockOrigin(...args),
 }));
 
+const mockValidateUrl = jest.fn();
 const mockRequireActiveUser = jest.fn();
 const mockQuota = jest.fn<Promise<null>, unknown[]>(async () => null);
 const mockOrigin = jest.fn();
@@ -89,11 +99,25 @@ function resourceUrl(content: string, path: string): string {
   return match[0];
 }
 
+async function advanceTime(ms: number) {
+  jest.advanceTimersByTime(ms);
+  for (let i = 0; i < 4; i++) {
+    jest.runAllTicks();
+    await new Promise<void>((resolve) =>
+      jest.requireActual('timers').setImmediate(resolve),
+    );
+  }
+}
+
 describe('signed playback sticky context', () => {
   const originalSecret = process.env.AUTH_SECRET;
   const originalPool = process.env.UPSTREAM_PROXY_POOL;
 
   beforeEach(async () => {
+    mockValidateUrl
+      .mockReset()
+      .mockImplementation(async (url: string) => ({ ok: true, url }));
+    clearUrlGuardDnsCacheForTests();
     await recordRelayHostResult('https://cdn.example', false, null);
     process.env.AUTH_SECRET = 'sticky-test-secret-with-at-least-32-chars';
     process.env.UPSTREAM_PROXY_POOL =
@@ -121,12 +145,172 @@ describe('signed playback sticky context', () => {
   });
 
   afterEach(() => {
+    jest.useRealTimers();
+    clearUrlGuardDnsCacheForTests();
+    resetUrlGuardDnsLookupForTests();
     jest.restoreAllMocks();
     if (originalSecret === undefined) delete process.env.AUTH_SECRET;
     else process.env.AUTH_SECRET = originalSecret;
     if (originalPool === undefined) delete process.env.UPSTREAM_PROXY_POOL;
     else process.env.UPSTREAM_PROXY_POOL = originalPool;
     getUpstreamRoutes('example.com');
+  });
+
+  it.each([
+    ['m3u8', manifest],
+    ['segment', segment],
+    ['key', key],
+  ] as const)(
+    'returns a controlled timeout for hanging DNS in %s',
+    async (path, handler) => {
+      jest.useFakeTimers();
+      jest.spyOn(console, 'warn').mockImplementation(() => {});
+      let resolveDns!: (value: { address: string }[]) => void;
+      let dnsStarted!: () => void;
+      const ready = new Promise<void>((resolve) => {
+        dnsStarted = resolve;
+      });
+      const dns = jest.fn(
+        () =>
+          new Promise((resolve) => {
+            resolveDns = resolve;
+            dnsStarted();
+          }),
+      );
+      setUrlGuardDnsLookupForTests(dns as never);
+      mockValidateUrl.mockImplementation(
+        jest.requireActual('@/lib/url-guard').validateProxyUrlForRequest,
+      );
+      let completed = false;
+      const pending = handler(
+        request(
+          `http://localhost/api/proxy/${path}?url=${encodeURIComponent(`https://dns-hanging-${path}.example/${path}`)}`,
+        ),
+      ).then((response) => {
+        completed = true;
+        return response;
+      });
+      await ready;
+      await advanceTime(0);
+      expect(dns).toHaveBeenCalledTimes(1);
+      await advanceTime(999);
+      expect(completed).toBe(false);
+      await advanceTime(1);
+      expect(completed).toBe(true);
+      const response = await pending;
+      expect(response.status).toBe(504);
+      const payload = response.json();
+      await advanceTime(0);
+      expect((await payload).error).not.toMatch(/invalid|blocked/i);
+      expect(mockOrigin).not.toHaveBeenCalled();
+      resolveDns([{ address: '93.184.216.34' }]);
+      await advanceTime(0);
+      expect(mockOrigin).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['m3u8', manifest, false],
+    ['m3u8', manifest, true],
+    ['key', key, false],
+    ['key', key, true],
+    ['segment', segment, false],
+    ['segment', segment, true],
+  ] as const)(
+    '%s 等待响应头时区分预算超时与 ResponseAborted',
+    async (path, handler, cancelled) => {
+      jest.useFakeTimers();
+      jest.spyOn(console, 'warn').mockImplementation(() => {});
+      jest.mocked(recordSourceProxyFailure).mockClear();
+      setUrlGuardDnsLookupForTests((async () => [
+        { address: '93.184.216.34' },
+      ]) as never);
+      mockValidateUrl.mockImplementation(
+        jest.requireActual('@/lib/url-guard').validateProxyUrlForRequest,
+      );
+      let originStarted!: () => void;
+      const ready = new Promise<void>((resolve) => {
+        originStarted = resolve;
+      });
+      mockOrigin.mockImplementation(
+        (_route, _url, init) =>
+          new Promise((_resolve, reject) => {
+            originStarted();
+            init.signal.addEventListener(
+              'abort',
+              () => reject(init.signal.reason),
+              { once: true },
+            );
+          }),
+      );
+      const controller = new AbortController();
+      const req = request(
+        `http://localhost/api/proxy/${path}?url=${encodeURIComponent(`https://headers-${path}.example/media?token=${cancelled}`)}`,
+      );
+      const pending = handler({
+        ...req,
+        signal: controller.signal,
+      } as NextRequest);
+      await ready;
+      await advanceTime(0);
+      expect(mockOrigin).toHaveBeenCalledTimes(1);
+      if (cancelled)
+        controller.abort(
+          Object.assign(new Error('client disconnected'), {
+            name: 'ResponseAborted',
+          }),
+        );
+      await advanceTime(cancelled ? 0 : 1000);
+      const response = await pending;
+      expect(response.status).toBe(cancelled ? 499 : 504);
+      if (cancelled) expect(recordSourceProxyFailure).not.toHaveBeenCalled();
+      else
+        expect(recordSourceProxyFailure).toHaveBeenCalledWith(
+          expect.objectContaining({ reason: 'upstream-timeout' }),
+        );
+    },
+  );
+
+  it('共享清单慢正文独立于头部预算', async () => {
+    jest.useFakeTimers();
+    let body!: ReadableStreamDefaultController<Uint8Array>;
+    let signal!: AbortSignal;
+    let originStarted!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      originStarted = resolve;
+    });
+    mockOrigin.mockImplementation(async (_route, url, init) => {
+      originStarted();
+      signal = init.signal;
+      const response = new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            body = controller;
+          },
+        }),
+        {
+          headers: { 'content-type': 'application/vnd.apple.mpegurl' },
+        },
+      );
+      Object.defineProperty(response, 'url', { value: url });
+      return response;
+    });
+    const url = `http://localhost/api/proxy/m3u8?url=${encodeURIComponent('https://slow-body.example/media.m3u8?token=slow')}`;
+    const pending = manifest(request(url));
+    await ready;
+    await advanceTime(0);
+    await advanceTime(2000);
+    expect(signal.aborted).toBe(false);
+    expect(mockOrigin).toHaveBeenCalledTimes(1);
+    // 计时边界已验证，正文后的异步签名使用真实事件循环。
+    jest.useRealTimers();
+    body.enqueue(
+      new TextEncoder().encode(
+        '#EXTM3U\n#EXTINF:6,\nsegment.ts\n#EXT-X-ENDLIST',
+      ),
+    );
+    body.close();
+    expect((await pending).status).toBe(200);
   });
 
   it.each([429, 503] as const)(

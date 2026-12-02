@@ -9,6 +9,7 @@ import {
   removeConfigFileEntries,
 } from '@/lib/config-file-json';
 import { db } from '@/lib/db';
+import { getUpstreamFailureStatus } from '@/lib/proxy-diagnostics';
 import { validateProxyUrlForRequest } from '@/lib/url-guard';
 import type { AdminConfig } from '@/types/admin';
 
@@ -37,6 +38,7 @@ interface BaseBody {
 
 async function validateSourceApiUrl(
   api: string,
+  signal: AbortSignal,
 ): Promise<{ ok: true; api: string } | { ok: false; response: NextResponse }> {
   const cleanApi = api.trim();
   if (!cleanApi) {
@@ -46,7 +48,7 @@ async function validateSourceApiUrl(
     };
   }
 
-  const validation = await validateProxyUrlForRequest(cleanApi);
+  const validation = await validateProxyUrlForRequest(cleanApi, { signal });
   if (!validation.ok) {
     return {
       ok: false,
@@ -118,7 +120,7 @@ export async function POST(request: NextRequest) {
             { error: '该标识用于目录收藏，请使用其他源标识' },
             { status: 400 },
           );
-        const sourceApi = await validateSourceApiUrl(cleanApi);
+        const sourceApi = await validateSourceApiUrl(cleanApi, request.signal);
         if (!sourceApi.ok) {
           return sourceApi.response;
         }
@@ -155,7 +157,7 @@ export async function POST(request: NextRequest) {
             { error: '该标识用于目录收藏，请使用其他源标识' },
             { status: 400 },
           );
-        const sourceApi = await validateSourceApiUrl(cleanApi);
+        const sourceApi = await validateSourceApiUrl(cleanApi, request.signal);
         if (!sourceApi.ok) {
           return sourceApi.response;
         }
@@ -466,6 +468,15 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     const conflict = configConflictResponse(error);
     if (conflict) return conflict;
+    if (request.signal.aborted) {
+      return NextResponse.json({ error: '请求已取消' }, { status: 499 });
+    }
+    if (getUpstreamFailureStatus(error) === 504) {
+      return NextResponse.json(
+        { error: '视频源地址校验超时' },
+        { status: 504 },
+      );
+    }
     console.error('视频源管理操作失败:', error);
     return NextResponse.json({ error: '视频源管理操作失败' }, { status: 500 });
   }

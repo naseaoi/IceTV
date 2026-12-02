@@ -8,6 +8,12 @@ import { UrlValidationError } from '@/lib/url-guard';
 
 installWebPolyfills();
 
+jest.mock('@/lib/dev-proxy', () => ({ isDevProxyActive: () => false }));
+const mockNetwork = jest.fn();
+jest.mock('@/lib/upstream-proxy-pool.server', () => ({
+  ...jest.requireActual('@/lib/upstream-proxy-pool.server'),
+  fetchViaUpstreamRoute: (...args: unknown[]) => mockNetwork(...args),
+}));
 const mockFetch = jest.fn();
 const mockProxyUrl = jest.fn();
 const mockProxyFetch = jest.fn();
@@ -26,7 +32,7 @@ jest.mock('@/lib/http-proxy-json', () => ({
 }));
 
 const { GET, HEAD } = require('./route') as typeof import('./route');
-const request = {} as NextRequest;
+const request = { signal: new AbortController().signal } as NextRequest;
 const context = {
   params: Promise.resolve({ path: ['l', 'ab', 'cd', '1.jpg'] }),
 };
@@ -56,7 +62,7 @@ it('HEAD 无正文时返回 200 并保留图片缓存头', async () => {
   expect(response.headers.get('cache-control')).toContain('public');
   expect(mockFetch).toHaveBeenCalledWith(
     'https://lain.bgm.tv/pic/cover/l/ab/cd/1.jpg',
-    expect.objectContaining({ method: 'HEAD' }),
+    expect.objectContaining({ method: 'HEAD', signal: request.signal }),
   );
 });
 
@@ -72,6 +78,45 @@ it('代理模式 HEAD 取消兼容 GET 正文并返回 200', async () => {
   expect(response.status).toBe(200);
   expect(await response.text()).toBe('');
   expect(cancel).toHaveBeenCalled();
+  expect(mockProxyFetch).toHaveBeenCalledWith(
+    expect.any(URL),
+    expect.any(URL),
+    expect.objectContaining({ signal: request.signal }),
+  );
+});
+
+it('取消 DNS 等待后迟到结果不发请求', async () => {
+  const actual =
+    jest.requireActual<typeof import('@/lib/url-guard')>('@/lib/url-guard');
+  const network = mockNetwork.mockReset();
+  let resolveDns!: (value: { address: string }[]) => void;
+  let started!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  actual.clearUrlGuardDnsCacheForTests();
+  actual.setUrlGuardDnsLookupForTests(
+    (() =>
+      new Promise((resolve) => {
+        resolveDns = resolve;
+        started();
+      })) as never,
+  );
+  mockFetch.mockImplementation(actual.fetchWithUrlGuard);
+  const controller = new AbortController();
+  try {
+    const pending = GET({ signal: controller.signal } as NextRequest, context);
+    await ready;
+    controller.abort(new Error('client cancelled'));
+    expect((await pending).status).toBe(499);
+    resolveDns([{ address: '93.184.216.34' }]);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(network).not.toHaveBeenCalled();
+  } finally {
+    actual.resetUrlGuardDnsLookupForTests();
+    actual.clearUrlGuardDnsCacheForTests();
+    network.mockRestore();
+  }
 });
 
 it('GET 无正文返回 502', async () => {

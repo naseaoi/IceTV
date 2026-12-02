@@ -46,7 +46,11 @@ export interface SpecialSourceAdapter {
   detail?: (site: ApiSite, id: string) => Promise<SearchResult>;
   episode?: {
     kind: LazyEpisodeKind;
-    resolve: (site: ApiSite, path: string) => Promise<string | null>;
+    resolve: (
+      site: ApiSite,
+      path: string,
+      signal?: AbortSignal,
+    ) => Promise<string | null>;
   };
   // 允许 quick 跳过详情等待；候选仍须通过字段完整性与媒体地址检查。
   canStartFromSearch: boolean;

@@ -328,7 +328,7 @@ export async function resolveXingyaEpisodeUrlByPath(
       throw new Error('星芽返回的播放地址无效');
     }
     url.protocol = 'https:';
-    const validation = await validateProxyUrlForRequest(url.href);
+    const validation = await validateProxyUrlForRequest(url.href, { signal });
     if (!validation.ok) throw new Error('星芽播放地址不可用');
     return validation.url;
   });
