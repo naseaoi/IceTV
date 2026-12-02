@@ -1153,61 +1153,77 @@ it('分类多选拖拽保持相对顺序并与保存栏共存', async () => {
   expect(screen.getByRole('region', { name: '批量操作' })).toBeInTheDocument();
 });
 
-it.each([500, 501])('分类批量选择 %i 项时遵守提交上限', async (count) => {
-  const batchConfig = {
-    ...config,
-    CustomCategories: Array.from({ length: count }, (_, index) => ({
-      name: index < 500 ? `组内分类${index}` : '额外分类',
-      query: `batch:${index}`,
-      type: 'movie' as const,
-      from: 'custom' as const,
-    })),
-  };
-  jest.mocked(adminPost).mockResolvedValue({});
-  const refreshConfig = jest.fn();
-  await act(async () => {
-    render(
-      <CategoryConfig config={batchConfig} refreshConfig={refreshConfig} />,
-    );
-  });
-  const search = screen.getByRole('searchbox', { name: '搜索分类' });
-  fireEvent.change(search, { target: { value: '组内分类' } });
-  fireEvent.click(screen.getByRole('checkbox', { name: '全选当前分类' }));
-  if (count === 501) {
-    fireEvent.change(search, { target: { value: '额外分类' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: '全选当前分类' }));
-    for (const label of ['启用', '禁用', '删除']) {
-      fireEvent.click(screen.getByRole('button', { name: '批量操作' }));
-      fireEvent.click(screen.getByRole('menuitem', { name: label }));
-      expect(
-        screen.queryByRole('button', { name: '确认' }),
-      ).not.toBeInTheDocument();
-      expect(showToast).toHaveBeenLastCalledWith(
-        '一次最多操作 500 个分类，当前已选 501 个',
-        'error',
-      );
-    }
-    expect(screen.getByText('已选 501 个分类')).toBeInTheDocument();
-    expect(adminPost).not.toHaveBeenCalled();
-    expect(refreshConfig).not.toHaveBeenCalled();
-    return;
-  }
-  fireEvent.click(screen.getByRole('button', { name: '批量操作' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '禁用' }));
-  await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: '确认' }));
-  });
-  expect(adminPost).toHaveBeenCalledTimes(1);
-  expect(adminPost).toHaveBeenCalledWith(
-    '/api/admin/category',
-    {
-      action: 'batch_disable',
-      categories: batchConfig.CustomCategories.map(({ type, query }) => ({
-        type,
-        query,
+it.each([500, 501])(
+  '分类批量选择 %i 项时遵守提交上限',
+  async (count) => {
+    const batchConfig = {
+      ...config,
+      CustomCategories: Array.from({ length: count }, (_, index) => ({
+        name: index < 500 ? `组内分类${index}` : '额外分类',
+        query: `batch:${index}`,
+        type: 'movie' as const,
+        from: 'custom' as const,
       })),
-    },
-    '操作失败',
-  );
-  expect(refreshConfig).toHaveBeenCalledTimes(1);
-});
+    };
+    jest.mocked(adminPost).mockResolvedValue({});
+    const refreshConfig = jest.fn();
+    await act(async () => {
+      render(
+        <CategoryConfig config={batchConfig} refreshConfig={refreshConfig} />,
+      );
+    });
+    const search = screen.getByRole('searchbox', { name: '搜索分类' });
+    const selectAll = screen.getByRole('checkbox', { name: '全选当前分类' });
+    fireEvent.change(search, { target: { value: '组内分类' } });
+    fireEvent.click(selectAll);
+    const selectionBar = screen.getByRole('region', { name: '批量操作' });
+    const batchMenuButton = within(selectionBar).getByRole('button', {
+      name: '批量操作',
+    });
+    const selectBatchAction = (label: string) => {
+      fireEvent.click(batchMenuButton);
+      const menu = screen.getByRole('menu', { name: '批量操作' });
+      fireEvent.click(within(menu).getByRole('menuitem', { name: label }));
+    };
+    if (count === 501) {
+      fireEvent.change(search, { target: { value: '额外分类' } });
+      fireEvent.click(selectAll);
+      for (const label of ['启用', '禁用', '删除']) {
+        selectBatchAction(label);
+        expect(
+          screen.queryByText('确认', { selector: 'button' }),
+        ).not.toBeInTheDocument();
+        expect(showToast).toHaveBeenLastCalledWith(
+          '一次最多操作 500 个分类，当前已选 501 个',
+          'error',
+        );
+      }
+      expect(
+        within(selectionBar).getByText('已选 501 个分类'),
+      ).toBeInTheDocument();
+      expect(adminPost).not.toHaveBeenCalled();
+      expect(refreshConfig).not.toHaveBeenCalled();
+      return;
+    }
+    selectBatchAction('禁用');
+    const confirmButton = screen.getByText('确认', { selector: 'button' });
+    await act(async () => {
+      fireEvent.click(confirmButton);
+    });
+    expect(adminPost).toHaveBeenCalledTimes(1);
+    expect(adminPost).toHaveBeenCalledWith(
+      '/api/admin/category',
+      {
+        action: 'batch_disable',
+        categories: batchConfig.CustomCategories.map(({ type, query }) => ({
+          type,
+          query,
+        })),
+      },
+      '操作失败',
+    );
+    expect(refreshConfig).toHaveBeenCalledTimes(1);
+  },
+  // 保留 500 行的真实提交重渲染，为开发模式渲染与 CI 调度留出余量。
+  10_000,
+);
