@@ -1,9 +1,6 @@
 'use client';
 
-import { ChevronUp } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
-
-import { adminFloatingBarPrimaryButton } from '@/features/admin/components/AdminSaveBar';
+import AdminBatchMenu from '@/features/admin/components/AdminBatchMenu';
 import type { SourceProxyMode } from '@/lib/proxy-modes';
 
 interface BatchSourceMenuProps {
@@ -45,36 +42,6 @@ export function BatchSourceMenu({
   onSetProxyMode,
   onSetAdminOnly,
 }: BatchSourceMenuProps) {
-  const [isOpen, setIsOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement | null>(null);
-  const disabled = selectedCount === 0;
-
-  useEffect(() => {
-    if (!isOpen) return;
-
-    const handlePointerDown = (event: PointerEvent) => {
-      if (!menuRef.current?.contains(event.target as Node)) {
-        setIsOpen(false);
-      }
-    };
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setIsOpen(false);
-    };
-
-    document.addEventListener('pointerdown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isOpen]);
-
-  const handleAction = (action: () => void) => {
-    setIsOpen(false);
-    action();
-  };
-
   const routeItems: Array<{
     label: string;
     mode: SourceProxyMode;
@@ -91,99 +58,55 @@ export function BatchSourceMenu({
   ];
 
   return (
-    <div ref={menuRef} className='relative'>
-      <button
-        type='button'
-        onClick={() => setIsOpen((value) => !value)}
-        disabled={disabled}
-        aria-haspopup='menu'
-        aria-expanded={isOpen}
-        className={adminFloatingBarPrimaryButton}
-      >
-        <span>批量操作</span>
-        <ChevronUp aria-hidden='true' className='h-3.5 w-3.5' />
-      </button>
-
-      {isOpen && (
-        <div
-          role='menu'
-          aria-label='批量操作'
-          className='absolute bottom-full right-0 z-30 mb-2 max-h-[70vh] w-max overflow-y-auto rounded-lg border border-gray-200 bg-white py-1 shadow-lg dark:border-gray-700 dark:bg-gray-900'
-        >
-          <button
-            type='button'
-            role='menuitem'
-            onClick={() => handleAction(onEnable)}
-            disabled={isEnableLoading}
-            className='block w-full whitespace-nowrap px-3 py-2 text-right text-sm text-gray-700 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-200 dark:hover:bg-gray-800'
-          >
-            {isEnableLoading ? '启用中...' : '启用'}
-          </button>
-          <button
-            type='button'
-            role='menuitem'
-            onClick={() => handleAction(onDisable)}
-            disabled={isDisableLoading}
-            className='block w-full whitespace-nowrap px-3 py-2 text-right text-sm text-gray-700 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-200 dark:hover:bg-gray-800'
-          >
-            {isDisableLoading ? '禁用中...' : '禁用'}
-          </button>
-          <button
-            type='button'
-            role='menuitem'
-            onClick={() => handleAction(onValidate)}
-            disabled={isValidationLoading}
-            className='block w-full whitespace-nowrap px-3 py-2 text-right text-sm text-gray-700 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-200 dark:hover:bg-gray-800'
-          >
-            {isValidationLoading ? '检测中...' : '检测'}
-          </button>
-
-          <div className='my-1 border-t border-gray-200 dark:border-gray-700' />
-          <div className='px-3 py-1.5 text-right text-xs text-gray-500 dark:text-gray-400'>
-            流量路由
-          </div>
-          {routeItems.map((item) => (
-            <button
-              key={item.mode}
-              type='button'
-              role='menuitem'
-              onClick={() => handleAction(() => onSetProxyMode(item.mode))}
-              disabled={item.loading}
-              className='block w-full whitespace-nowrap px-3 py-2 text-right text-sm text-gray-700 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-200 dark:hover:bg-gray-800'
-            >
-              {item.loading ? '设置中...' : item.label}
-            </button>
-          ))}
-
-          <div className='my-1 border-t border-gray-200 dark:border-gray-700' />
-          <div className='px-3 py-1.5 text-right text-xs text-gray-500 dark:text-gray-400'>
-            可见范围
-          </div>
-          {scopeItems.map((item) => (
-            <button
-              key={item.label}
-              type='button'
-              role='menuitem'
-              onClick={() => handleAction(() => onSetAdminOnly(item.adminOnly))}
-              disabled={item.loading}
-              className='block w-full whitespace-nowrap px-3 py-2 text-right text-sm text-gray-700 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-200 dark:hover:bg-gray-800'
-            >
-              {item.loading ? '设置中...' : item.label}
-            </button>
-          ))}
-
-          <div className='my-1 border-t border-gray-200 dark:border-gray-700' />
-          <button
-            type='button'
-            role='menuitem'
-            onClick={() => handleAction(onDelete)}
-            disabled={isDeleteLoading}
-            className='block w-full whitespace-nowrap px-3 py-2 text-right text-sm text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-950/30'
-          >
-            {isDeleteLoading ? '删除中...' : '删除'}
-          </button>
-        </div>
-      )}
-    </div>
+    <AdminBatchMenu
+      disabled={selectedCount === 0}
+      groups={[
+        {
+          items: [
+            {
+              label: isEnableLoading ? '启用中...' : '启用',
+              disabled: isEnableLoading,
+              onSelect: onEnable,
+            },
+            {
+              label: isDisableLoading ? '禁用中...' : '禁用',
+              disabled: isDisableLoading,
+              onSelect: onDisable,
+            },
+            {
+              label: isValidationLoading ? '检测中...' : '检测',
+              disabled: isValidationLoading,
+              onSelect: onValidate,
+            },
+          ],
+        },
+        {
+          label: '流量路由',
+          items: routeItems.map((item) => ({
+            label: item.loading ? '设置中...' : item.label,
+            disabled: item.loading,
+            onSelect: () => onSetProxyMode(item.mode),
+          })),
+        },
+        {
+          label: '可见范围',
+          items: scopeItems.map((item) => ({
+            label: item.loading ? '设置中...' : item.label,
+            disabled: item.loading,
+            onSelect: () => onSetAdminOnly(item.adminOnly),
+          })),
+        },
+        {
+          items: [
+            {
+              label: isDeleteLoading ? '删除中...' : '删除',
+              disabled: isDeleteLoading,
+              danger: true,
+              onSelect: onDelete,
+            },
+          ],
+        },
+      ]}
+    />
   );
 }

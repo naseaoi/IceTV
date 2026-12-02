@@ -8,6 +8,7 @@ import {
   assertAnnualRecapMessages,
   assertAnnualRecapStorage,
 } from '@/lib/__tests__/__fixtures__/annual-recap-contract';
+import { assertCategoryHealthStorage } from '@/lib/__tests__/__fixtures__/category-health-contract';
 import { assertMessageSummaries } from '@/lib/__tests__/__fixtures__/message-summary-contract';
 import {
   assertPlayRecordEpisodeProgress,
@@ -1439,5 +1440,16 @@ it('写历史失败时会话和时间桶同时回滚', async () => {
     );
   } finally {
     raw.close();
+  }
+});
+
+it('atomically accumulates case-sensitive category health buckets and purges by UTC date', async () => {
+  const storage = new LocalSqliteStorage(':memory:');
+  try {
+    await assertCategoryHealthStorage(storage);
+  } finally {
+    (
+      storage as unknown as { db: import('better-sqlite3').Database }
+    ).db.close();
   }
 });

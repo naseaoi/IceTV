@@ -8,14 +8,8 @@ import type { CSSProperties } from 'react';
 import MoreMenu from '@/components/MoreMenu';
 import Select from '@/components/Select';
 import { AdminStatusSwitch } from '@/features/admin/components/AdminStatusSwitch';
-import {
-  describeSourceHealth,
-  formatLastOkDate,
-  isSourceStuttering,
-  SOURCE_HEALTH_CHIP_CLASS,
-  SOURCE_HEALTH_SCORE_CLASS,
-  SOURCE_HEALTH_TIER_LABEL,
-} from '@/features/admin/components/tabs/video-source/sourceHealthView';
+import { SourceHealthStatus } from '@/features/admin/components/tabs/video-source/SourceHealthStatus';
+import { SOURCE_HEALTH_CHIP_CLASS } from '@/features/admin/components/tabs/video-source/sourceHealthView';
 import {
   type SourceRouteStatsView,
   formatRouteDetails,
@@ -138,12 +132,6 @@ export function SortableSourceRow({
     ? `${SOURCE_USAGE_DAYS}天观看 ${usageHours.toFixed(1)} 小时 · ${sourceUsage.userCount} 位用户 · ${sourceUsage.workCount} 部作品`
     : `${SOURCE_USAGE_DAYS}天内无人观看`;
   const description = [source.api, source.detail].filter(Boolean).join(' · ');
-  const healthChipClass = sourceHealth
-    ? SOURCE_HEALTH_CHIP_CLASS[sourceHealth.tier]
-    : undefined;
-  const healthTitle = sourceHealth
-    ? describeSourceHealth(sourceHealth, healthDays)
-    : '暂无质量数据';
   return (
     <li
       ref={setNodeRef}
@@ -198,33 +186,6 @@ export function SortableSourceRow({
               已停用
             </span>
           )}
-          {sourceAlert && (
-            <span
-              className={`rounded px-1.5 text-xs ${SOURCE_HEALTH_CHIP_CLASS.offline}`}
-              title={`最后成功后有 ${sourceAlert.failureDays} 天搜索失败，共 ${sourceAlert.failureCount} 次`}
-            >
-              持续失效 · {formatLastOkDate(sourceAlert.lastSuccessDate)}成功
-            </span>
-          )}
-          {!sourceAlert && sourceHealth && healthChipClass && (
-            <span
-              className={`rounded px-1.5 text-xs ${healthChipClass}`}
-              title={healthTitle}
-            >
-              {SOURCE_HEALTH_TIER_LABEL[sourceHealth.tier]}
-              {sourceHealth.tier === 'offline' &&
-                sourceHealth.lastOkDate &&
-                ` · ${formatLastOkDate(sourceHealth.lastOkDate)}可用`}
-            </span>
-          )}
-          {isSourceStuttering(sourceHealth) && (
-            <span
-              className={`rounded px-1.5 text-xs ${SOURCE_HEALTH_CHIP_CLASS.poor}`}
-              title={healthTitle}
-            >
-              卡顿多
-            </span>
-          )}
           {routeAdvice?.kind === 'mode' && (
             <button
               type='button'
@@ -272,21 +233,12 @@ export function SortableSourceRow({
         </p>
       </div>
       <div className='flex w-full shrink-0 items-center justify-end gap-3 sm:w-auto'>
-        <span
-          className='hidden whitespace-nowrap text-xs tabular-nums text-gray-500 dark:text-gray-400 md:inline'
-          title={healthTitle}
-        >
-          质量{' '}
-          <span
-            className={`font-medium ${
-              sourceHealth
-                ? SOURCE_HEALTH_SCORE_CLASS[sourceHealth.tier]
-                : SOURCE_HEALTH_SCORE_CLASS.insufficient
-            }`}
-          >
-            {sourceHealth?.score ?? '—'}
-          </span>
-        </span>
+        <SourceHealthStatus
+          item={sourceHealth}
+          alert={sourceAlert}
+          days={healthDays}
+          name={source.name}
+        />
         <span
           className='hidden whitespace-nowrap text-xs tabular-nums text-gray-500 dark:text-gray-400 xl:inline'
           title={usageTitle}

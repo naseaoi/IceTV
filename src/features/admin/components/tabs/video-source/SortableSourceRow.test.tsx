@@ -1,4 +1,10 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+
+import type { AdminSourceAlertDetail } from '@/features/admin/lib/admin-alerts';
+import {
+  type SourceHealthReportItem,
+  buildSourceHealthDaily,
+} from '@/lib/source-quality-policy';
 
 import { SortableSourceRow } from './SortableSourceRow';
 import type { SourceRouteStatsView } from './sourceRouteView';
@@ -33,6 +39,9 @@ describe('SortableSourceRow', () => {
     onToggleNsfw = jest.fn(),
     proxyMode = source.proxyMode as 'auto' | 'browser' | 'server',
     sourceRouteStats = null as SourceRouteStatsView | null,
+    sourceHealth = null as SourceHealthReportItem | null,
+    sourceAlert = null as AdminSourceAlertDetail | null,
+    isHighlighted = false,
   } = {}) {
     render(
       <ul>
@@ -41,7 +50,9 @@ describe('SortableSourceRow', () => {
           isSelected={false}
           validationStatus={null}
           sourceRouteStats={sourceRouteStats}
-          sourceHealth={null}
+          sourceHealth={sourceHealth}
+          sourceAlert={sourceAlert}
+          isHighlighted={isHighlighted}
           healthDays={7}
           isProxyModeLoading={false}
           isToggleLoading={false}
@@ -70,6 +81,209 @@ describe('SortableSourceRow', () => {
       onToggleNsfw,
     };
   }
+
+  const health: SourceHealthReportItem = {
+    source: source.key,
+    score: 88,
+    tier: 'good',
+    searchAttempts: 30,
+    searchAvailability: 0.9,
+    avgSearchLatencyMs: 200,
+    playReporterDays: 10,
+    playSuccessRate: 0.8,
+    smoothReporterDays: 25,
+    smoothAccounts: 6,
+    smoothRate: 0.9,
+    stallRatio: 0.02,
+    stallsPer10Min: 1.2,
+    smoothWatchMs: 3_600_000,
+    smoothBreakdown: [
+      {
+        source: source.key,
+        reporterDays: 25,
+        routeMode: 'browser',
+        mediaType: 'hls',
+        watchMs: 3_600_000,
+        stallMs: 60_000,
+        stallCount: 6,
+        unknownMs: 120_000,
+      },
+    ],
+    lastOkDate: '2026-12-01',
+    daily: (
+      ['ok', 'degraded', 'down', 'none', 'ok', 'down', 'ok'] as const
+    ).map((status, index) => ({
+      date: `2026-11-${24 + index}`,
+      status,
+    })),
+  };
+
+  it.each(['good', 'normal', 'poor', 'offline', 'insufficient'] as const)(
+    '%s 只有一个状态入口，徽标和分数共用触发器',
+    (tier) => {
+      renderRow({
+        sourceHealth: {
+          ...health,
+          tier,
+          score: tier === 'insufficient' ? null : 88,
+        },
+      });
+      const triggers = screen.getAllByRole('button', {
+        name: /测试源运行状态/,
+      });
+      expect(triggers).toHaveLength(1);
+      const trigger = triggers[0];
+      expect(
+        within(trigger).getByText(
+          tier === 'insufficient' ? '样本不足' : '质量 88',
+        ),
+      ).toBeInTheDocument();
+      if (tier === 'offline' || tier === 'poor') {
+        expect(
+          within(trigger).getByText(tier === 'offline' ? '失联' : '低质'),
+        ).toBeInTheDocument();
+      }
+      fireEvent.click(trigger);
+      expect(screen.getByRole('tooltip')).toBeInTheDocument();
+    },
+  );
+
+  it('浮层保留全部指标和分层诊断，按报告显示七天状态与图例', () => {
+    renderRow({ sourceHealth: health });
+    fireEvent.click(screen.getByRole('button', { name: /测试源运行状态/ }));
+    const panel = within(screen.getByRole('tooltip'));
+    for (const text of [
+      '近 7 天 · 优质',
+      '质量 88',
+      '搜索可用 90% · 30 次',
+      '平均耗时 200 毫秒',
+      '播放可用（含测速） 80% · 10 上报者日',
+      '播放流畅 90% · 25 上报者日 · 6 人',
+      '卡顿率 2.0% · 每 10 分钟 1.2 次 · 观察 1.0 小时',
+      '分片直连 HLS 卡顿率 1.6% · 每 10 分钟 1.0 次 · 1.0 小时 · 未归因等待 2 分钟',
+    ]) {
+      expect(panel.getByText(text)).toBeInTheDocument();
+    }
+    expect(panel.getByText(/^最近可用/)).toBeInTheDocument();
+    const strip = panel.getByLabelText('逐日运行状态（UTC）');
+    expect(strip.children).toHaveLength(7);
+    const labels = {
+      ok: '正常',
+      degraded: '不稳',
+      down: '异常',
+      none: '无样本',
+    };
+    const colors = {
+      ok: 'bg-emerald-500',
+      degraded: 'bg-yellow-500',
+      down: 'bg-red-500',
+      none: 'bg-gray-200',
+    };
+    health.daily.forEach((day) => {
+      const cell = within(strip).getByTitle(
+        `${day.date}：${labels[day.status]}`,
+      );
+      expect(cell.firstElementChild).toHaveClass(colors[day.status]);
+    });
+    for (const label of Object.values(labels)) {
+      expect(
+        within(strip.nextElementSibling as HTMLElement).getByText(label),
+      ).toBeInTheDocument();
+    }
+  });
+
+  it.each([
+    ['全空搜索日', false, '正常'],
+    ['仅卡顿降级日', true, '不稳'],
+  ] as const)('%s 使用综合可用性文案', (_name, stuttering, label) => {
+    const date = '2026-12-01';
+    const daily = buildSourceHealthDaily(
+      [date],
+      [
+        {
+          source: source.key,
+          bucketDate: date,
+          okCount: stuttering ? 10 : 0,
+          emptyCount: stuttering ? 0 : 10,
+          errorCount: 0,
+          latencyMsSum: 1000,
+          latencySamples: 10,
+        },
+      ],
+      [],
+      stuttering
+        ? ['a', 'b', 'c'].map((reporter) => ({
+            source: source.key,
+            bucketDate: date,
+            reporter,
+            watchMs: 600_000,
+            stallMs: 60_000,
+            stallCount: 10,
+            stuttering: true,
+          }))
+        : [],
+    );
+    renderRow({ sourceHealth: { ...health, daily } });
+    fireEvent.click(screen.getByRole('button', { name: /测试源运行状态/ }));
+    expect(
+      within(screen.getByRole('tooltip')).getByTitle(`${date}：${label}`),
+    ).toBeInTheDocument();
+  });
+
+  it('持续失效与卡顿共用入口，保留告警依据和行定位', () => {
+    renderRow({
+      sourceHealth: { ...health, tier: 'offline', smoothRate: 0.5 },
+      sourceAlert: {
+        source: source.key,
+        failureDays: 3,
+        failureCount: 20,
+        lastSuccessDate: '2026-12-01',
+      },
+      isHighlighted: true,
+    });
+    const trigger = screen.getByRole('button', { name: /测试源运行状态/ });
+    expect(within(trigger).getByText('持续失效')).toBeInTheDocument();
+    expect(within(trigger).getByText('卡顿多')).toBeInTheDocument();
+    expect(within(trigger).getByText('质量 88')).toBeInTheDocument();
+    expect(screen.getByRole('listitem')).toHaveAttribute(
+      'data-source-key',
+      source.key,
+    );
+    expect(screen.getByRole('listitem')).toHaveClass('bg-red-50');
+    fireEvent.click(trigger);
+    expect(
+      within(screen.getByRole('tooltip')).getByText(
+        '最后成功后有 3 天搜索失败，共 20 次',
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('tooltip')).getByText(/^持续失效 · .*成功$/),
+    ).toBeInTheDocument();
+  });
+
+  it('无健康数据时禁用入口，有告警时仍可查看依据', () => {
+    renderRow();
+    expect(
+      screen.getByRole('button', { name: /测试源运行状态/ }),
+    ).toBeDisabled();
+  });
+
+  it('仅有持续失效告警时可打开浮层', () => {
+    renderRow({
+      sourceAlert: {
+        source: source.key,
+        failureDays: 3,
+        failureCount: 20,
+        lastSuccessDate: null,
+      },
+    });
+    const trigger = screen.getByRole('button', { name: /测试源运行状态/ });
+    expect(trigger).toBeEnabled();
+    fireEvent.click(trigger);
+    expect(
+      within(screen.getByRole('tooltip')).getByText('持续失效 · 30 天内无成功'),
+    ).toBeInTheDocument();
+  });
 
   it('renders status as an explicit switch', () => {
     const { onToggleEnable } = renderRow();

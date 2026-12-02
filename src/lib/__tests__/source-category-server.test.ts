@@ -1,12 +1,18 @@
 /** @jest-environment node */
 
 import type { ActiveUserInfo } from '@/lib/api-auth';
-import { getAvailableApiSites, getConfigForRead } from '@/lib/config';
+import {
+  getAvailableApiSites,
+  getConfigForRead,
+  getConfigFresh,
+} from '@/lib/config';
+import { db } from '@/lib/db';
 import { getSpecialSourceAdapter } from '@/lib/downstream-sources/registry.server';
 import { requestSourceJson } from '@/lib/downstream-sources/request.server';
 import { ResourceLimitError } from '@/lib/server-resource-errors';
 
 import {
+  checkSourceCategory,
   getAdminSourceClasses,
   getSourceCategory,
   loadSourceClasses,
@@ -16,6 +22,7 @@ import {
 jest.mock('@/lib/config', () => ({
   getAvailableApiSites: jest.fn(),
   getConfigForRead: jest.fn(),
+  getConfigFresh: jest.fn(),
 }));
 jest.mock('@/lib/downstream-sources/registry.server', () => ({
   getSpecialSourceAdapter: jest.fn(),
@@ -65,6 +72,7 @@ function params(extra = '') {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  jest.spyOn(db, 'recordCategoryHealth').mockResolvedValue(undefined);
   site = {
     key: `cms-${++serial}`,
     name: 'CMS',
@@ -75,6 +83,7 @@ beforeEach(() => {
     SourceConfig: [site],
   };
   jest.mocked(getConfigForRead).mockResolvedValue(config as never);
+  jest.mocked(getConfigFresh).mockResolvedValue(config as never);
   jest.mocked(getAvailableApiSites).mockResolvedValue([site]);
   jest.mocked(getSpecialSourceAdapter).mockReturnValue(undefined);
   jest
@@ -307,4 +316,175 @@ it('handles missing optional CMS fields safely', async () => {
       remarks: '',
     },
   ]);
+});
+
+it('samples only real first-page loaders and attributes child content to the binding', async () => {
+  await getSourceCategory(params('&t=501'), user);
+  await getSourceCategory(params('&t=501'), user);
+  await getSourceCategory(params('&t=501&page=2'), user);
+  expect(db.recordCategoryHealth).toHaveBeenCalledTimes(1);
+  expect(db.recordCategoryHealth).toHaveBeenCalledWith(
+    expect.objectContaining({
+      query: `${site.key}:5`,
+      okCount: 1,
+      latencySamples: 1,
+    }),
+  );
+});
+
+it.each(['ok', 'empty', 'error', 'classes-error', 'resource'])(
+  'samples real %s outcomes without counting resource rejection',
+  async (kind) => {
+    if (kind !== 'classes-error') await loadSourceClasses(site);
+    if (kind === 'error' || kind === 'classes-error')
+      jest
+        .mocked(requestSourceJson)
+        .mockRejectedValueOnce(new Error('upstream'));
+    if (kind === 'resource')
+      jest
+        .mocked(requestSourceJson)
+        .mockRejectedValueOnce(new ResourceLimitError());
+    if (kind === 'empty')
+      jest
+        .mocked(requestSourceJson)
+        .mockResolvedValueOnce({ code: 1, list: null, total: 0 });
+    const pending = getSourceCategory(params(), user);
+    if (['error', 'classes-error', 'resource'].includes(kind))
+      await expect(pending).rejects.toThrow();
+    else await pending;
+    if (kind === 'resource')
+      expect(db.recordCategoryHealth).not.toHaveBeenCalled();
+    else
+      expect(db.recordCategoryHealth).toHaveBeenCalledWith(
+        expect.objectContaining({
+          query: `${site.key}:5`,
+          okCount: kind === 'ok' ? 1 : 0,
+          emptyCount: kind === 'empty' ? 1 : 0,
+          errorCount: kind.includes('error') ? 1 : 0,
+          latencySamples: kind.includes('error') ? 0 : 1,
+        }),
+      );
+  },
+);
+
+it('does not count invalid child selection, later-page class failures or caller cancellation', async () => {
+  await expect(getSourceCategory(params('&t=1'), user)).rejects.toThrow();
+  expect(db.recordCategoryHealth).not.toHaveBeenCalled();
+  site.api += '&partition=other';
+  jest
+    .mocked(requestSourceJson)
+    .mockRejectedValueOnce(new Error('classes failed'));
+  await expect(getSourceCategory(params('&page=2'), user)).rejects.toThrow();
+  expect(db.recordCategoryHealth).not.toHaveBeenCalled();
+  const controller = new AbortController();
+  await loadSourceClasses(site);
+  jest.mocked(requestSourceJson).mockImplementationOnce(async () => {
+    controller.abort();
+    return listPayload;
+  });
+  await getSourceCategory(params(), user, controller.signal);
+  expect(db.recordCategoryHealth).not.toHaveBeenCalled();
+});
+
+it('keeps category results when the sample write fails', async () => {
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  jest
+    .mocked(db.recordCategoryHealth)
+    .mockRejectedValueOnce(new Error('database down'));
+  expect((await getSourceCategory(params(), user)).items).toHaveLength(1);
+  expect(console.warn).toHaveBeenCalled();
+});
+
+it('manual checks include disabled bindings, bypass warm caches and sample once', async () => {
+  await getSourceCategory(params(), user);
+  jest.mocked(db.recordCategoryHealth).mockClear();
+  jest.mocked(requestSourceJson).mockClear();
+  config.CustomCategories[0].disabled = true;
+  expect(await checkSourceCategory(`${site.key}:5`)).toMatchObject({
+    query: `${site.key}:5`,
+    outcome: 'ok',
+    itemCount: 1,
+    latencyMs: expect.any(Number),
+  });
+  expect(requestSourceJson).toHaveBeenCalledTimes(2);
+  expect(db.recordCategoryHealth).toHaveBeenCalledTimes(1);
+});
+
+it('manual checks reject malformed, missing and special bindings before sampling', async () => {
+  await expect(checkSourceCategory('invalid')).rejects.toMatchObject({
+    status: 400,
+  });
+  await expect(checkSourceCategory('missing:1')).rejects.toMatchObject({
+    status: 404,
+  });
+  config.SourceConfig = [];
+  await expect(checkSourceCategory(`${site.key}:5`)).rejects.toMatchObject({
+    status: 404,
+  });
+  config.SourceConfig = [site];
+  jest.mocked(getSpecialSourceAdapter).mockReturnValue({} as never);
+  await expect(checkSourceCategory(`${site.key}:5`)).rejects.toMatchObject({
+    status: 400,
+  });
+  expect(db.recordCategoryHealth).not.toHaveBeenCalled();
+  expect(requestSourceJson).not.toHaveBeenCalled();
+});
+
+it('manual checks share a ten-second budget across class and list requests', async () => {
+  jest.useFakeTimers();
+  try {
+    jest
+      .mocked(requestSourceJson)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) =>
+            setTimeout(() => resolve(classPayload), 6000),
+          ),
+      );
+    jest.mocked(requestSourceJson).mockImplementationOnce(
+      (_label, _url, options) =>
+        new Promise((_resolve, reject) => {
+          options?.signal?.addEventListener(
+            'abort',
+            () => reject(options.signal?.reason),
+            { once: true },
+          );
+        }),
+    );
+    const pending = checkSourceCategory(`${site.key}:5`);
+    const settle = () =>
+      new Promise<void>((resolve) =>
+        jest.requireActual('timers').setImmediate(resolve),
+      );
+    await settle();
+    jest.advanceTimersByTime(6000);
+    await settle();
+    jest.advanceTimersByTime(4000);
+    expect(await pending).toMatchObject({
+      outcome: 'error',
+      latencyMs: 10_000,
+      error: '分类检测超时',
+    });
+    expect(db.recordCategoryHealth).not.toHaveBeenCalled();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('manual checks propagate resource limits and caller cancellation without samples', async () => {
+  jest
+    .mocked(requestSourceJson)
+    .mockRejectedValueOnce(new ResourceLimitError());
+  await expect(checkSourceCategory(`${site.key}:5`)).rejects.toBeInstanceOf(
+    ResourceLimitError,
+  );
+  const controller = new AbortController();
+  jest.mocked(requestSourceJson).mockImplementationOnce(async () => {
+    controller.abort();
+    throw controller.signal.reason;
+  });
+  await expect(
+    checkSourceCategory(`${site.key}:5`, controller.signal),
+  ).rejects.toThrow();
+  expect(db.recordCategoryHealth).not.toHaveBeenCalled();
 });

@@ -15,7 +15,11 @@ export async function GET(request: NextRequest) {
     const user = await requireActiveUser(request);
     if (isGuardFailure(user)) return user.response;
     return NextResponse.json(
-      await getSourceCategory(request.nextUrl.searchParams, user),
+      await getSourceCategory(
+        request.nextUrl.searchParams,
+        user,
+        request.signal,
+      ),
       {
         headers: { 'Cache-Control': 'private, no-store' },
       },

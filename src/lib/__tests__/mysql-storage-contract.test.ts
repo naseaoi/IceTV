@@ -1,4 +1,5 @@
 /** @jest-environment node */
+
 import {
   type InviteCode,
   MAX_INVITE_CODES,
@@ -7,6 +8,7 @@ import { adminUserStatements } from '@/features/admin/services/userQueryStorage'
 import { buildFavoriteUpdateMessage } from '@/features/favorites/lib/favorite-tracking';
 import { favoriteProjection } from '@/features/favorites/lib/library-storage';
 import { assertAnnualRecapStorage } from '@/lib/__tests__/__fixtures__/annual-recap-contract';
+import { assertCategoryHealthStorage } from '@/lib/__tests__/__fixtures__/category-health-contract';
 import {
   assertPlayRecordEpisodeProgress,
   assertPlayRecordOrdering,
@@ -41,6 +43,7 @@ import {
   isTrackingEnabled,
 } from '@/lib/play-records';
 import type {
+  CategoryHealthRow,
   SourceProxyFailureDelta,
   SourceSmoothBreakdownItem,
   SourceSmoothReporterDaily,
@@ -100,6 +103,7 @@ type HealthPlayRow = {
 type FakeState = ListFakeState & {
   announcements: Map<string, AnnouncementRow>;
   proxyFailures: SourceProxyFailureDelta[];
+  categoryHealth: CategoryHealthRow[];
   healthSearch: HealthSearchRow[];
   healthPlay: HealthPlayRow[];
   healthSmooth: SourceSmoothReportInput[];
@@ -149,6 +153,7 @@ function cloneState(state: FakeState): FakeState {
       [...state.announcements].map(([id, row]) => [id, { ...row }]),
     ),
     proxyFailures: state.proxyFailures.map((row) => ({ ...row })),
+    categoryHealth: state.categoryHealth.map((row) => ({ ...row })),
     healthSearch: state.healthSearch.map((row) => ({ ...row })),
     healthPlay: state.healthPlay.map((row) => ({ ...row })),
     healthSmooth: state.healthSmooth.map((row) => ({ ...row })),
@@ -206,6 +211,7 @@ function createState(): FakeState {
     listLikes: [],
     announcements: new Map(),
     proxyFailures: [],
+    categoryHealth: [],
     healthSearch: [],
     healthPlay: [],
     healthSmooth: [],
@@ -1694,6 +1700,44 @@ function createFakePool() {
       return [[], []];
     }
 
+    if (normalized.startsWith('INSERT INTO category_health (')) {
+      const [
+        query,
+        bucketDate,
+        okCount,
+        emptyCount,
+        errorCount,
+        latencyMsSum,
+        latencySamples,
+      ] = params as [string, string, number, number, number, number, number];
+      const existing = currentState.categoryHealth.find(
+        (row) => row.query === query && row.bucketDate === bucketDate,
+      );
+      if (existing) {
+        existing.okCount += okCount;
+        existing.emptyCount += emptyCount;
+        existing.errorCount += errorCount;
+        existing.latencyMsSum += latencyMsSum;
+        existing.latencySamples += latencySamples;
+      } else {
+        currentState.categoryHealth.push({
+          query,
+          bucketDate,
+          okCount,
+          emptyCount,
+          errorCount,
+          latencyMsSum,
+          latencySamples,
+        });
+      }
+      return [[], []];
+    }
+    if (normalized === 'DELETE FROM category_health WHERE bucket_date < ?') {
+      currentState.categoryHealth = currentState.categoryHealth.filter(
+        (row) => row.bucketDate >= (params[0] as string),
+      );
+      return [[], []];
+    }
     if (normalized.startsWith('INSERT INTO source_health_search (')) {
       const [
         source,
@@ -3467,6 +3511,22 @@ function createFakePool() {
     }
     if (
       normalized ===
+      'SELECT category_query AS query, bucket_date AS bucketDate, ok_count AS okCount, empty_count AS emptyCount, error_count AS errorCount, latency_ms_sum AS latencyMsSum, latency_samples AS latencySamples FROM category_health WHERE bucket_date >= ? ORDER BY bucket_date ASC, category_query ASC'
+    ) {
+      return [
+        currentState.categoryHealth
+          .filter((row) => row.bucketDate >= (params[0] as string))
+          .sort(
+            (a, b) =>
+              a.bucketDate.localeCompare(b.bucketDate) ||
+              a.query.localeCompare(b.query),
+          )
+          .map((row) => ({ ...row })),
+        [],
+      ];
+    }
+    if (
+      normalized ===
       'SELECT source, bucket_date AS bucketDate, ok_count AS okCount, empty_count AS emptyCount, error_count AS errorCount, latency_ms_sum AS latencyMsSum, latency_samples AS latencySamples FROM source_health_search WHERE bucket_date >= ? ORDER BY bucket_date ASC, source ASC'
     ) {
       return [
@@ -5084,6 +5144,12 @@ it('播放记录会话序号与并发 CAS 契约', async () => {
 
 it('每集进度换源继承、逐集写入与迟到保护契约', async () => {
   await assertPlayRecordEpisodeProgress(
+    new MySqlStorage('mysql://demo:demo@localhost:3306/icetv'),
+  );
+});
+
+it('atomically accumulates category health buckets and purges by UTC date', async () => {
+  await assertCategoryHealthStorage(
     new MySqlStorage('mysql://demo:demo@localhost:3306/icetv'),
   );
 });

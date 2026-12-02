@@ -1,4 +1,8 @@
 import {
+  HEALTH_CHIP_CLASS,
+  HEALTH_SCORE_CLASS,
+} from '@/features/admin/lib/health-styles';
+import {
   type SourceHealthReportItem,
   type SourceHealthTier,
   hasSourceSmoothDimension,
@@ -28,20 +32,12 @@ export const SOURCE_HEALTH_TIER_LABEL: Record<SourceHealthTier, string> = {
   insufficient: '样本不足',
 };
 
-export const SOURCE_HEALTH_SCORE_CLASS: Record<SourceHealthTier, string> = {
-  good: 'text-emerald-600 dark:text-emerald-400',
-  normal: 'text-gray-700 dark:text-gray-300',
-  poor: 'text-amber-600 dark:text-amber-400',
-  offline: 'text-red-600 dark:text-red-400',
-  insufficient: 'text-gray-400 dark:text-gray-500',
-};
+export const SOURCE_HEALTH_SCORE_CLASS: Record<SourceHealthTier, string> =
+  HEALTH_SCORE_CLASS;
 
 export const SOURCE_HEALTH_CHIP_CLASS: Partial<
   Record<SourceHealthTier, string>
-> = {
-  poor: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/20 dark:text-yellow-300',
-  offline: 'bg-red-100 text-red-800 dark:bg-red-900/20 dark:text-red-300',
-};
+> = HEALTH_CHIP_CLASS;
 
 export function sortByHealth<T extends { key: string }>(
   sources: readonly T[],

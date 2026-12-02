@@ -1,6 +1,7 @@
 import { unstable_rethrow } from 'next/navigation';
 import { NextRequest, NextResponse } from 'next/server';
 
+import { MAX_BATCH_CATEGORIES } from '@/features/admin/lib/category-limits';
 import { isGuardFailure, requireAdmin } from '@/lib/api-auth';
 import { configConflictResponse } from '@/lib/api-config-error';
 import { getConfig, invalidateConfigCache, saveConfig } from '@/lib/config';
@@ -13,7 +14,16 @@ import type { AdminConfig } from '@/types/admin';
 export const runtime = 'nodejs';
 
 // 支持的操作类型
-type Action = 'add' | 'edit' | 'disable' | 'enable' | 'delete' | 'sort';
+type Action =
+  | 'add'
+  | 'edit'
+  | 'disable'
+  | 'enable'
+  | 'delete'
+  | 'sort'
+  | 'batch_enable'
+  | 'batch_disable'
+  | 'batch_delete';
 
 interface BaseBody {
   action?: Action;
@@ -75,6 +85,9 @@ export async function POST(request: NextRequest) {
       'enable',
       'delete',
       'sort',
+      'batch_enable',
+      'batch_disable',
+      'batch_delete',
     ];
     if (!action || !ACTIONS.includes(action)) {
       return NextResponse.json({ error: '参数格式错误' }, { status: 400 });
@@ -212,6 +225,51 @@ export async function POST(request: NextRequest) {
         if (idx === -1)
           return NextResponse.json({ error: '分类不存在' }, { status: 404 });
         adminConfig.CustomCategories.splice(idx, 1);
+        break;
+      }
+      case 'batch_enable':
+      case 'batch_disable':
+      case 'batch_delete': {
+        const items: unknown = body.categories;
+        if (
+          !Array.isArray(items) ||
+          items.length === 0 ||
+          items.length > MAX_BATCH_CATEGORIES
+        ) {
+          return NextResponse.json(
+            { error: `分类列表须包含 1 至 ${MAX_BATCH_CATEGORIES} 项` },
+            { status: 400 },
+          );
+        }
+        const keys = new Set<string>();
+        for (const item of items) {
+          if (
+            !item ||
+            typeof item !== 'object' ||
+            !['movie', 'tv', 'source'].includes(item.type) ||
+            typeof item.query !== 'string' ||
+            !item.query.trim() ||
+            item.query.length > 200
+          ) {
+            return NextResponse.json(
+              { error: '分类身份格式错误' },
+              { status: 400 },
+            );
+          }
+          keys.add(`${item.type}:${item.query}`);
+        }
+        // 与视频源批量操作一致，已被其他管理员移除的项直接跳过。
+        if (action === 'batch_delete') {
+          adminConfig.CustomCategories = adminConfig.CustomCategories.filter(
+            (category) => !keys.has(`${category.type}:${category.query}`),
+          );
+        } else {
+          adminConfig.CustomCategories.forEach((category) => {
+            if (keys.has(`${category.type}:${category.query}`)) {
+              category.disabled = action === 'batch_disable';
+            }
+          });
+        }
         break;
       }
       case 'sort': {

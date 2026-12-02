@@ -1,3 +1,4 @@
+import { cleanupCategoryHealth } from '@/lib/category-health.server';
 import { db } from '@/lib/db';
 import { cleanupSourceHealth } from '@/lib/source-health.server';
 import { SOURCE_ROUTE_STATS_RETENTION_DAYS } from '@/lib/source-quality-policy';
@@ -27,6 +28,7 @@ export async function executeCronTask(task: CronTask): Promise<void> {
     await cleanupInviteCodes();
     await db.purgeUserNotices(Date.now() - 30 * 86400000);
     await cleanupSourceHealth();
+    await cleanupCategoryHealth();
     const cutoff = new Date();
     cutoff.setUTCDate(cutoff.getUTCDate() - SOURCE_ROUTE_STATS_RETENTION_DAYS);
     await db.purgeSourceRouteStatsBefore(cutoff.toISOString().slice(0, 10));

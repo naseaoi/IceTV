@@ -4,6 +4,7 @@ import {
   assertAnnualRecapMessages,
   assertAnnualRecapStorage,
 } from '@/lib/__tests__/__fixtures__/annual-recap-contract';
+import { assertCategoryHealthStorage } from '@/lib/__tests__/__fixtures__/category-health-contract';
 import { assertMessageSummaries } from '@/lib/__tests__/__fixtures__/message-summary-contract';
 import {
   assertPlayRecordEpisodeProgress,
@@ -87,6 +88,10 @@ const baseFavorite: Favorite = {
 
 describeLive('MySQL 追更查询（真实实例）', () => {
   let storage: MySqlStorage;
+
+  it('atomically accumulates case-sensitive category health buckets and purges by UTC date', async () => {
+    await assertCategoryHealthStorage(storage);
+  });
 
   it('combines message counts with the latest item without delaying read state', async () => {
     await assertMessageSummaries(storage);

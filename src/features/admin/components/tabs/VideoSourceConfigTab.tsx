@@ -15,7 +15,6 @@ import {
   restrictToVerticalAxis,
 } from '@dnd-kit/modifiers';
 import {
-  arrayMove,
   SortableContext,
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
@@ -67,6 +66,7 @@ import {
   checkboxStyles,
 } from '@/features/admin/lib/buttonStyles';
 import { ADMIN_LIST_EMPTY_CLASS } from '@/features/admin/lib/list-layout';
+import { moveSelectedKeys } from '@/features/admin/lib/move-selected-keys';
 import { DataSource } from '@/features/admin/types/internal';
 import { useModalState } from '@/hooks/useModalState';
 import {
@@ -90,25 +90,6 @@ const SOURCE_FOCUS_HIGHLIGHT_MS = 4000;
 type SourceSortMode = 'manual' | 'quality';
 const NO_SOURCES: DataSource[] = [];
 const getSourceKey = (source: DataSource) => source.key;
-
-// 拖动已勾选的行时，其余勾选行按原相对顺序聚拢到被拖行的落点
-function moveSourceKeys(
-  keys: string[],
-  activeKey: string,
-  overKey: string,
-  selected: Set<string>,
-): string[] {
-  const from = keys.indexOf(activeKey);
-  const to = keys.indexOf(overKey);
-  // 拖动途中该行被删除等情况下 key 已不在列表里，保持原顺序
-  if (from < 0 || to < 0) return keys;
-  const moved = arrayMove(keys, from, to);
-  if (!selected.has(activeKey) || selected.size < 2) return moved;
-  const group = keys.filter((key) => selected.has(key));
-  return moved
-    .filter((key) => key === activeKey || !selected.has(key))
-    .flatMap((key) => (key === activeKey ? group : [key]));
-}
 
 const VideoSourceConfig = ({
   config,
@@ -406,7 +387,7 @@ const VideoSourceConfig = ({
     const { active, over } = event;
     if (isSortingLocked || !over || active.id === over.id) return;
     setOrder(
-      moveSourceKeys(
+      moveSelectedKeys(
         sources.map(getSourceKey),
         String(active.id),
         String(over.id),

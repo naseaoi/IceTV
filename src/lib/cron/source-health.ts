@@ -1,6 +1,10 @@
+import { CATEGORY_HEALTH_PROBE_CONCURRENCY } from '@/lib/category-health-policy';
 import { getConfigForRead } from '@/lib/config';
 import { probeSourceSearch } from '@/lib/downstream';
+import { getSpecialSourceAdapter } from '@/lib/downstream-sources/registry.server';
 import { runWithConcurrency } from '@/lib/downstream-sources/shared';
+import { parseSourceCategoryQuery } from '@/lib/source-category';
+import { checkSourceCategory } from '@/lib/source-category.server';
 import { flushSourceHealthSearch } from '@/lib/source-health.server';
 import {
   SOURCE_HEALTH_PROBE_CONCURRENCY,
@@ -39,6 +43,34 @@ export async function probeConfiguredSources(now = new Date()): Promise<void> {
         }
       }),
       SOURCE_HEALTH_PROBE_CONCURRENCY,
+    );
+    const queries = new Set(
+      config.CustomCategories.filter((category) => {
+        if (category.type !== 'source' || category.disabled) return false;
+        const binding = parseSourceCategoryQuery(category.query);
+        const source = config.SourceConfig.find(
+          (entry) => entry.key === binding?.sourceKey,
+        );
+        return (
+          source &&
+          !source.disabled &&
+          !isAdultSourceBlocked(
+            source,
+            config.SiteConfig.DisableYellowFilter,
+          ) &&
+          !getSpecialSourceAdapter(source)
+        );
+      }).map((category) => category.query),
+    );
+    await runWithConcurrency(
+      [...queries].map((query) => async () => {
+        try {
+          await checkSourceCategory(query, undefined, config);
+        } catch (error) {
+          console.warn('Category health probe deferred', error);
+        }
+      }),
+      CATEGORY_HEALTH_PROBE_CONCURRENCY,
     );
   } catch (error) {
     console.warn('Source health cron failed', error);

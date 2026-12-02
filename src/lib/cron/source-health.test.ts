@@ -2,6 +2,8 @@
 
 import { getConfigForRead } from '@/lib/config';
 import { probeSourceSearch } from '@/lib/downstream';
+import { getSpecialSourceAdapter } from '@/lib/downstream-sources/registry.server';
+import { checkSourceCategory } from '@/lib/source-category.server';
 import { flushSourceHealthSearch } from '@/lib/source-health.server';
 import {
   SOURCE_HEALTH_PROBE_CONCURRENCY,
@@ -14,6 +16,12 @@ import {
   probeConfiguredSources,
 } from './source-health';
 
+jest.mock('@/lib/downstream-sources/registry.server', () => ({
+  getSpecialSourceAdapter: jest.fn(),
+}));
+jest.mock('@/lib/source-category.server', () => ({
+  checkSourceCategory: jest.fn(),
+}));
 jest.mock('@/lib/config', () => ({ getConfigForRead: jest.fn() }));
 jest.mock('@/lib/downstream', () => ({ probeSourceSearch: jest.fn() }));
 jest.mock('@/lib/source-health.server', () => ({
@@ -34,6 +42,7 @@ const site = (key: string, disabled = false) => ({
 beforeEach(() => {
   jest.resetAllMocks();
   configMock.mockResolvedValue({
+    CustomCategories: [],
     SiteConfig: { DisableYellowFilter: false },
     SourceConfig: [],
   });
@@ -66,6 +75,7 @@ it('rotates distinct keyword pairs by UTC day and covers the entire list', () =>
 it('probes only enabled sources with both daily keywords then drains the health buffer', async () => {
   const enabled = [site('a'), site('b')];
   configMock.mockResolvedValue({
+    CustomCategories: [],
     SiteConfig: { DisableYellowFilter: false },
     SourceConfig: [...enabled, site('disabled', true)],
   });
@@ -91,6 +101,7 @@ it('bounds concurrency and keeps processing after one source rejects', async () 
     (_, i) => site(`s${i}`),
   );
   configMock.mockResolvedValue({
+    CustomCategories: [],
     SiteConfig: { DisableYellowFilter: false },
     SourceConfig: sources,
   });
@@ -122,10 +133,59 @@ it('still flushes when configuration fails and contains storage errors', async (
 
 it('flushes even when no sources are enabled', async () => {
   configMock.mockResolvedValue({
+    CustomCategories: [],
     SiteConfig: { DisableYellowFilter: false },
     SourceConfig: [site('disabled', true)],
   });
   await probeConfiguredSources(now);
   expect(probeMock).not.toHaveBeenCalled();
   expect(flushMock).toHaveBeenCalledTimes(2);
+});
+
+it('probes eligible source categories with concurrency two and continues after rejection', async () => {
+  const sources = [
+    site('a'),
+    site('b'),
+    site('c'),
+    site('disabled', true),
+    { ...site('adult'), nsfw: true },
+    site('special'),
+  ];
+  const config = {
+    SiteConfig: { DisableYellowFilter: false },
+    SourceConfig: sources,
+    CustomCategories: [
+      ...sources.map((source) => ({
+        type: 'source',
+        query: `${source.key}:5`,
+      })),
+      { type: 'source', query: 'a:6', disabled: true },
+      { type: 'source', query: 'missing:5' },
+      { type: 'source', query: 'invalid' },
+      { type: 'movie', query: 'a:7' },
+      { type: 'source', query: 'a:5' },
+    ],
+  };
+  configMock.mockResolvedValue(config);
+  jest
+    .mocked(getSpecialSourceAdapter)
+    .mockImplementation((source) =>
+      source.key === 'special' ? ({} as never) : undefined,
+    );
+  let active = 0;
+  let peak = 0;
+  jest.mocked(checkSourceCategory).mockImplementation(async (query) => {
+    active++;
+    peak = Math.max(peak, active);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    active--;
+    if (query === 'a:5') throw new Error('deferred');
+    return { query, outcome: 'ok', latencyMs: 5, itemCount: 1 };
+  });
+  await probeConfiguredSources(now);
+  expect(peak).toBe(2);
+  expect(
+    jest.mocked(checkSourceCategory).mock.calls.map(([query]) => query),
+  ).toEqual(['a:5', 'b:5', 'c:5']);
+  expect(checkSourceCategory).toHaveBeenCalledWith('b:5', undefined, config);
 });
