@@ -46,6 +46,8 @@ function respond(data: Record<string, unknown>) {
 describe('SiteProvider', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    document.title = 'IceTV';
+    window.history.replaceState(null, '', '/');
     invalidateClientServerConfig();
     global.fetch = mockFetch;
     window.__runtimeConfigReady = false;
@@ -59,6 +61,55 @@ describe('SiteProvider', () => {
       .querySelectorAll('link[data-test-icon]')
       .forEach((link) => link.remove());
   });
+
+  it.each([
+    ['/play/source/id', 'IceTV'],
+    ['/play', '作品 - 第2集 - IceTV'],
+    ['/settings', '设置'],
+    ['/warning', '安全警告 - IceTV'],
+    ['/recap/2026', '2026 年度观影报告'],
+    ['/u/profile/recap/2026', '2026 年度观影报告'],
+  ])('配置刷新保留 %s 的页面标题', async (path, title) => {
+    window.history.replaceState(null, '', path);
+    document.title = title;
+    mockGetAuthInfo.mockReturnValue({ username: 'alice', role: 'owner' });
+    mockFetch.mockResolvedValueOnce(respond({ SiteName: '新站点' }));
+    render(
+      <SiteProvider {...baseProps} siteName='后台站点' metadataSiteName='IceTV'>
+        <SiteDetails />
+      </SiteProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent('新站点'),
+    );
+    expect(document.title).toBe(title);
+  });
+
+  it.each(['/', '/douban?type=movie'])(
+    'SSR 默认名与配置名不同时，%s 刷新为配置名',
+    async (path) => {
+      window.history.replaceState(null, '', path);
+      document.title = '环境站点';
+      mockGetAuthInfo.mockReturnValue({ username: 'alice', role: 'owner' });
+      mockFetch.mockResolvedValueOnce(respond({ SiteName: '后台站点' }));
+      render(
+        <SiteProvider
+          {...baseProps}
+          siteName='后台站点'
+          metadataSiteName='环境站点'
+        >
+          <SiteDetails />
+        </SiteProvider>,
+      );
+      await waitFor(() => expect(document.title).toBe('后台站点'));
+
+      mockFetch.mockResolvedValueOnce(respond({ SiteName: '更新站点' }));
+      await act(async () => {
+        await syncClientConfigAfterSave();
+      });
+      expect(document.title).toBe('更新站点');
+    },
+  );
 
   it('游客直接使用根布局注入的运行时配置', async () => {
     mockGetAuthInfo.mockReturnValue(null);

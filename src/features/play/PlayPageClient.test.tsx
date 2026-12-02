@@ -1,7 +1,14 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render as renderView,
+  screen,
+} from '@testing-library/react';
 import type Artplayer from 'artplayer';
 import type { ComponentProps, ReactNode } from 'react';
+import { Activity } from 'react';
 
+import { PlayDocumentTitleProvider } from '@/features/play/components/PlayDocumentTitle';
 import type { PlayMainContent } from '@/features/play/components/PlayMainContent';
 import type { useArtPlayer } from '@/features/play/hooks/useArtPlayer';
 import type {
@@ -21,6 +28,10 @@ import { deduplicatePlayRecords } from '@/lib/db.client';
 import { buildLazyEpisodeUrl } from '@/lib/lazy-episodes';
 import { PLAYER_EXIT_EVENT } from '@/lib/navigation-return';
 import type { SearchResult } from '@/lib/types';
+
+function render(ui: ReactNode) {
+  return renderView(ui, { wrapper: PlayDocumentTitleProvider });
+}
 
 type PlayInitParams = Parameters<typeof usePlayInit>[0];
 type ArtPlayerParams = Parameters<typeof useArtPlayer>[0];
@@ -329,6 +340,43 @@ describe('PlayPageClient', () => {
     });
     expect(document.title).toContain('第3集');
     expect(lastArg(mockPlayMainContent).currentEpisodeIndex).toBe(2);
+  });
+
+  it('门禁或加载回退没有播放组件时保留唯一站点标题', () => {
+    const { rerender } = render(<p>需要登录</p>);
+    expect(document.title).toBe('IceTV');
+    expect(document.querySelectorAll('title')).toHaveLength(1);
+    rerender(<PlayPageClient />);
+    expect(document.title).toContain('测试剧');
+    expect(document.querySelectorAll('title')).toHaveLength(1);
+    rerender(<p>正在加载</p>);
+    expect(document.title).toBe('IceTV');
+    expect(document.querySelectorAll('title')).toHaveLength(1);
+  });
+
+  it('路由隐藏后重新显示恢复 React 标题，离开后移除播放标题', () => {
+    const page = (mode: 'visible' | 'hidden') => (
+      <Activity mode={mode}>
+        <PlayPageClient />
+      </Activity>
+    );
+    const { rerender, unmount } = render(page('visible'));
+    act(() => {
+      latestPlayInit().setDetail(LAZY_DETAIL);
+      latestPlayInit().setCurrentEpisodeIndex(2);
+      latestPlayInit().setLoading(false);
+    });
+    const title = document.title;
+    expect(title).toContain('第3集');
+    expect(document.querySelectorAll('title')).toHaveLength(1);
+    rerender(page('hidden'));
+    expect(document.title).toBe('IceTV');
+    expect(document.querySelectorAll('title')).toHaveLength(1);
+    rerender(page('visible'));
+    expect(document.title).toBe(title);
+    expect(document.querySelectorAll('title')).toHaveLength(1);
+    unmount();
+    expect(document.querySelectorAll('title')).toHaveLength(0);
   });
 
   it('首播和换集暂缓测速，当前源起播、失败或错误后放行', async () => {

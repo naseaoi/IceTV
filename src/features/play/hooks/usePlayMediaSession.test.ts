@@ -72,11 +72,20 @@ describe('usePlayMediaSession', () => {
     return { ...view, player, video, onPreviousEpisode, onNextEpisode };
   }
 
-  it('页面标题带作品与集数，离开播放页还原站点名', () => {
-    const { unmount } = setup();
-    expect(document.title).toBe('孤独摇滚！ - 第 4 集 - IceTV');
-    unmount();
-    expect(document.title).toBe('IceTV');
+  it('返回声明式页面标题，随集数更新', () => {
+    const { result, rerender } = setup();
+    expect(result.current).toBe('孤独摇滚！ - 第 4 集 - IceTV');
+    rerender({
+      artPlayerRef: { current: null },
+      videoTitle: '孤独摇滚！',
+      episodeLabel: '第 5 集',
+      videoCover: '',
+      hasPreviousEpisode: true,
+      hasNextEpisode: false,
+      onPreviousEpisode: jest.fn(),
+      onNextEpisode: jest.fn(),
+    });
+    expect(result.current).toBe('孤独摇滚！ - 第 5 集 - IceTV');
   });
 
   it('系统控件可快退并切到上一集，没有下一集时不注册下一集', () => {

@@ -2,6 +2,7 @@ import type Artplayer from 'artplayer';
 import { MutableRefObject, useEffect, useRef } from 'react';
 
 import { useSite } from '@/components/SiteProvider';
+import { usePlayDocumentTitle } from '@/features/play/components/PlayDocumentTitle';
 import { toDisplayText } from '@/lib/display-text';
 import { processImageUrl } from '@/lib/utils';
 
@@ -75,25 +76,13 @@ export function usePlayMediaSession({
 }) {
   const episodeHandlersRef = useRef({ onPreviousEpisode, onNextEpisode });
   episodeHandlersRef.current = { onPreviousEpisode, onNextEpisode };
-  // SiteProvider 拿到运行时配置后会直接改写 document.title，依赖整个对象才能在其后重新设置
-  const site = useSite();
-  const { siteName } = site;
-
-  useEffect(() => {
-    document.title = toDisplayText(
-      buildPlayDocumentTitle({
-        siteName,
-        videoTitle,
-        episodeLabel,
-      }),
-    );
-  }, [site, siteName, videoTitle, episodeLabel]);
-
-  useEffect(() => {
-    return () => {
-      document.title = toDisplayText(siteName);
-    };
-  }, [siteName]);
+  const { siteName } = useSite();
+  const documentTitle = buildPlayDocumentTitle({
+    siteName,
+    videoTitle,
+    episodeLabel,
+  });
+  usePlayDocumentTitle(documentTitle);
 
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) {
@@ -209,4 +198,6 @@ export function usePlayMediaSession({
       setActionHandler('nexttrack', null);
     };
   }, [hasPreviousEpisode, hasNextEpisode]);
+
+  return documentTitle;
 }

@@ -59,12 +59,14 @@ function updateIconLink(selector: string, href: string) {
 export function SiteProvider({
   children,
   siteName,
+  metadataSiteName = siteName,
   siteIcon,
   announcement,
   footerText,
 }: {
   children: ReactNode;
   siteName: string;
+  metadataSiteName?: string;
   siteIcon?: string;
   announcement?: string;
   footerText?: string;
@@ -76,6 +78,7 @@ export function SiteProvider({
       ? `${session.username}:${session.role}`
       : '';
   const previousAccount = useRef(account);
+  const previousSiteName = useRef(siteName);
   const refreshRef = useRef<() => void>(() => {});
   const defaultAnnouncement =
     announcement ||
@@ -110,7 +113,18 @@ export function SiteProvider({
         footerText: nextFooterText,
       });
 
-      document.title = toDisplayText(nextSiteName);
+      const pathname = window.location.pathname;
+      const isPlayPage = pathname === '/play' || pathname.startsWith('/play/');
+      // 仅刷新站点默认标题；播放页由 React 管理，其他页面保留自己的 metadata 标题。
+      if (
+        !isPlayPage &&
+        (document.title === toDisplayText(previousSiteName.current) ||
+          document.title === toDisplayText(siteName) ||
+          document.title === toDisplayText(metadataSiteName))
+      ) {
+        document.title = toDisplayText(nextSiteName);
+      }
+      previousSiteName.current = nextSiteName;
       updateIconLink("link[rel='icon']", nextSiteIcon || DEFAULT_FAVICON);
       updateIconLink(
         "link[rel='apple-touch-icon']",
@@ -161,7 +175,13 @@ export function SiteProvider({
       channel?.close();
       window.removeEventListener(SERVER_CONFIG_UPDATED_EVENT, updateSite);
     };
-  }, [account, defaultAnnouncement, defaultFooterText, siteName]);
+  }, [
+    account,
+    defaultAnnouncement,
+    defaultFooterText,
+    metadataSiteName,
+    siteName,
+  ]);
 
   useVisibilityPolling({
     enabled: true,

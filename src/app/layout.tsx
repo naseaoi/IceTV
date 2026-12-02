@@ -187,6 +187,7 @@ export default async function RootLayout({
             <AuthProvider initialSession={initialAuthSession}>
               <SiteProvider
                 siteName={initialSiteName}
+                metadataSiteName={siteName}
                 siteIcon={initialSiteIcon}
                 announcement={initialAnnouncement}
                 footerText={initialFooterText}
