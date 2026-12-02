@@ -44,10 +44,31 @@ export interface DoubanRecommendApiResponse {
   }>;
 }
 
+// 热门分类响应可能混入没有作品身份的条目；服务端首页与客户端补载共用此边界。
+export function filterDoubanCategoryItems<
+  T extends DoubanCategoryApiResponse['items'][number],
+>(items: T[]): T[] {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    if (
+      !item ||
+      typeof item.id !== 'string' ||
+      !item.id.trim() ||
+      typeof item.title !== 'string' ||
+      !item.title.trim() ||
+      seen.has(item.id)
+    ) {
+      return false;
+    }
+    seen.add(item.id);
+    return true;
+  });
+}
+
 export function normalizeDoubanCategoryItems(
   items: DoubanCategoryApiResponse['items'],
 ): DoubanItem[] {
-  return items.map((item) => ({
+  return filterDoubanCategoryItems(items).map((item) => ({
     id: item.id,
     title: item.title,
     poster: item.pic?.normal || item.pic?.large || '',

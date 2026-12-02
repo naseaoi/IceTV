@@ -6,6 +6,7 @@ import { getPublicConfig } from '@/lib/config';
 import { fetchDoubanData } from '@/lib/douban';
 import { processDoubanImageUrl } from '@/lib/douban-image-url';
 import { readServerDoubanImageProxyType } from '@/lib/douban-image-url.server';
+import { filterDoubanCategoryItems } from '@/lib/douban-normalize';
 import { buildDoubanRecentHotUrl } from '@/lib/douban-upstream-url';
 import { createSharedServerCache } from '@/lib/shared-server-cache';
 import { DoubanItem } from '@/lib/types';
@@ -84,7 +85,7 @@ async function getServerDoubanRecentHot(params: {
     fetchDoubanData<DoubanCategoryApiResponse>(target, { cache: 'no-store' }),
   );
 
-  return doubanData.items.map((item) => ({
+  return filterDoubanCategoryItems(doubanData.items).map((item) => ({
     id: item.id,
     title: item.title,
     poster: processDoubanImageUrl(
