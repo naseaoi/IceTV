@@ -37,6 +37,7 @@ import {
 } from '@/features/play/lib/playPageUrl';
 import { calculateSourceScore } from '@/features/play/lib/playUtils';
 import {
+  classifySourceProbeFailure,
   SOURCE_PROBE_CONCURRENCY,
   SourceProbeDeferredError,
 } from '@/features/play/lib/sourceProbeRequestPolicy';
@@ -337,6 +338,7 @@ async function preferBestSource(
         loadSpeed: '未知',
         pingTime: 0,
         hasError: true,
+        failureKind: 'invalid',
       });
       return null;
     }
@@ -389,6 +391,7 @@ async function preferBestSource(
           loadSpeed: '未知',
           pingTime: 0,
           hasError: true,
+          failureKind: classifySourceProbeFailure(error),
         });
       }
       return null;

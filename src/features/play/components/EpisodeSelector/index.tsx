@@ -44,6 +44,8 @@ import { TabBar } from '@/features/play/components/EpisodeSelector/TabBar';
 import { useDoubanRating } from '@/features/play/hooks/useDoubanRating';
 import type { DanmakuReloadHandler } from '@/features/play/lib/danmaku/types';
 import type { EpisodeProgressView } from '@/features/play/lib/episodeProgress';
+import type { SourcePlaybackDisplay } from '@/features/play/lib/playTypes';
+import type { VideoInfo } from '@/features/play/lib/sourceProbeStore';
 import { useVideoReviews } from '@/features/reviews/hooks/useVideoReviews';
 import { MOBILE_QUERY } from '@/hooks/useIsMobileViewport';
 import {
@@ -215,13 +217,6 @@ const ReviewsTab = dynamic(
   { loading: EpisodeTabLoading },
 );
 
-interface VideoInfo {
-  quality: string;
-  loadSpeed: string;
-  pingTime: number;
-  hasError?: boolean;
-}
-
 interface EpisodeSelectorProps {
   totalEpisodes: number;
   episodes_titles: string[];
@@ -231,6 +226,7 @@ interface EpisodeSelectorProps {
   onSourceChange?: (source: string, id: string, title: string) => void;
   currentSource?: string;
   currentId?: string;
+  sourcePlaybackDisplay?: SourcePlaybackDisplay;
   videoTitle?: string;
   searchKeyword?: string;
   availableSources?: SearchResult[];
@@ -299,6 +295,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   onSourceChange,
   currentSource,
   currentId,
+  sourcePlaybackDisplay,
   episodeProgress,
   videoTitle,
   searchKeyword,
@@ -633,6 +630,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
         isActive={true}
         currentSource={currentSource}
         currentId={currentId}
+        sourcePlaybackDisplay={sourcePlaybackDisplay}
         currentEpisodeIndex={Math.max(0, value - 1)}
         videoTitle={videoTitle}
         searchKeyword={searchKeyword}

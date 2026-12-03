@@ -9,11 +9,18 @@ import type {
 import { useSkipConfig } from '@/features/play/hooks/useSkipConfig';
 import { useSourceSwitch } from '@/features/play/hooks/useSourceSwitch';
 import { AUTO_SOURCE_SWITCH_MAX_ATTEMPTS } from '@/features/play/lib/autoSourceSwitchPolicy';
-import { holdBackgroundSourceProbes } from '@/features/play/lib/sourceProbeStore';
+import { resolveLazyEpisodeUrl } from '@/features/play/lib/lazyEpisode';
+import {
+  getSnapshot,
+  holdBackgroundSourceProbes,
+  resetProbes,
+  writePlayerInfo,
+} from '@/features/play/lib/sourceProbeStore';
 import {
   createVodPlaybackIntent,
   reportVodPlaybackOutcome,
 } from '@/features/play/lib/vodPlaybackIntent';
+import { resolveVodStartupTimeouts } from '@/features/play/lib/vodSourcePlaybackPolicy';
 import {
   deletePlayRecord,
   deleteSkipConfig,
@@ -333,6 +340,200 @@ function hangNextDetailFetch(): () => AbortSignal | undefined {
 }
 
 describe('useSourceSwitch 自动换源', () => {
+  it.each([false, true])(
+    '手动/自动换源 %s 等待详情时仅更新展示目标，提交才更新业务身份',
+    async (auto) => {
+      const { result, options } = setupHook({
+        availableSources: createWaitingSources(['a', 'b']),
+      });
+      const release = holdNextDetailFetch();
+      let task: Promise<void>;
+      act(() => {
+        task = result.current.handleSourceChange('b', 'b-id', '测试剧', {
+          auto,
+        });
+      });
+      expect(result.current.sourceSwitchTarget).toEqual({
+        source: 'b',
+        id: 'b-id',
+        status: 'loading',
+      });
+      expect(options.currentSourceRef.current).toBe('a');
+      expect(options.setCurrentSource).not.toHaveBeenCalled();
+      await act(async () => {
+        release();
+        await task!;
+      });
+      expect(options.currentSourceRef.current).toBe('b');
+      expect(result.current.sourceSwitchTarget).toBeNull();
+    },
+  );
+
+  it('详情请求失败的状态和共享失败结果归目标，旧源身份保持', async () => {
+    const { result, options } = setupHook({
+      availableSources: [
+        createSource('a', THREE_EPISODES),
+        createSource('b', []),
+      ],
+    });
+    jest
+      .mocked(global.fetch)
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await act(async () => {
+      await result.current.handleSourceChange('b', 'b-id', '测试剧');
+    });
+    expect(options.currentSourceRef.current).toBe('a');
+    expect(result.current.sourceSwitchTarget).toEqual({
+      source: 'b',
+      id: 'b-id',
+      status: 'failed',
+    });
+    expect(getSnapshot().get('b-b-id')?.info).toMatchObject({
+      hasError: true,
+      failureKind: 'network',
+    });
+    expect(getSnapshot().has('a-a-id')).toBe(false);
+  });
+
+  it.each([429, 503])(
+    '懒解析 HTTP %s 资源暂缓超过起播窗口仍不计失败',
+    async (status) => {
+      jest.useFakeTimers();
+      try {
+        for (const mode of ['disabled', 'enabled', 'empty'] as const) {
+          resetProbes();
+          jest.mocked(reportSourcePlayOutcome).mockClear();
+          localStorage.clear();
+          localStorage.setItem(
+            AUTO_SWITCH_SOURCE_STORAGE_KEY,
+            String(mode !== 'disabled'),
+          );
+          const sources =
+            mode === 'empty'
+              ? [createSource('a', THREE_EPISODES)]
+              : createWaitingSources(['a', 'b']);
+          const { result, options, unmount } = setupHook({
+            availableSources: sources,
+          });
+          const success = {
+            quality: '1080p',
+            loadSpeed: '1 MB/s',
+            pingTime: 20,
+          };
+          writePlayerInfo('a-a-id', success);
+          jest.mocked(global.fetch).mockResolvedValueOnce({
+            ok: false,
+            status,
+            headers: {
+              get: (key: string) =>
+                key === 'x-icetv-resource-limited' ? '1' : null,
+            },
+            json: async () => ({ error: '服务器繁忙' }),
+          } as unknown as Response);
+          const error = await resolveLazyEpisodeUrl(
+            'a',
+            `icetv-lazy://test/a/quota-${status}-${mode}`,
+          ).catch((error: unknown) => error);
+          expect(error).toMatchObject({ status, resourceLimited: true });
+          const intent = result.current.playbackIntentRef.current;
+          act(() =>
+            result.current.handleEpisodeUrlResolveFailed(intent, error),
+          );
+          expect(options.setIsVideoLoading).toHaveBeenLastCalledWith(false);
+          expect(options.setError).toHaveBeenLastCalledWith(
+            '服务器繁忙，请稍后重试',
+          );
+          expect(result.current.sourceSwitchTarget).toEqual({
+            source: 'a',
+            id: 'a-id',
+            status: 'deferred',
+          });
+          const windowMs =
+            resolveVodStartupTimeouts('a', undefined, undefined).totalMs + 1;
+          const lateTimeout = jest.fn(() =>
+            result.current.handleLoadingTimeout(intent),
+          );
+          setTimeout(lateTimeout, windowMs);
+          act(() => {
+            jest.advanceTimersByTime(windowMs);
+          });
+          expect(lateTimeout).toHaveReturnedWith(true);
+          act(() => {
+            expect(
+              result.current.handlePlaybackRecoveryExhausted(
+                'late-error',
+                intent,
+              ),
+            ).toBe(true);
+          });
+          expect(getSnapshot().get('a-a-id')?.info).toEqual(success);
+          expect(readSourceWorkFailures().size).toBe(0);
+          expect(reportSourcePlayOutcome).not.toHaveBeenCalled();
+          expect(options.onPlaybackStartFailed).not.toHaveBeenCalled();
+          expect(options.setCurrentSource).not.toHaveBeenCalled();
+          expect(global.fetch).toHaveBeenCalledTimes(1);
+          expect(intent.attempts).toBe(0);
+          unmount();
+        }
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
+
+  it('资源暂缓后的显式重试清除守卫，新意图的真实超时正常计失败', () => {
+    localStorage.setItem(AUTO_SWITCH_SOURCE_STORAGE_KEY, 'false');
+    const { result } = setupHook({
+      availableSources: [createSource('a', THREE_EPISODES)],
+    });
+    const oldIntent = result.current.playbackIntentRef.current;
+    act(() =>
+      result.current.handleEpisodeUrlResolveFailed(oldIntent, {
+        resourceLimited: true,
+      }),
+    );
+    act(() => {
+      result.current.resetAutoSourceSwitch();
+      result.current.restartCurrentPlayback();
+    });
+    expect(result.current.sourceSwitchTarget).toBeNull();
+    act(() => {
+      expect(result.current.handleLoadingTimeout(oldIntent)).toBe(false);
+    });
+    expect(getSnapshot().has('a-a-id')).toBe(false);
+    act(() => {
+      expect(result.current.handleLoadingTimeout()).toBe(false);
+    });
+    expect(getSnapshot().get('a-a-id')?.info).toMatchObject({
+      hasError: true,
+      failureKind: 'timeout',
+    });
+    expect(reportSourcePlayOutcome).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['disabled', 'empty', 'exhausted'])(
+    '未被接管的起播超时 %s 写入当前源 timeout',
+    (mode) => {
+      localStorage.setItem(
+        AUTO_SWITCH_SOURCE_STORAGE_KEY,
+        String(mode !== 'disabled'),
+      );
+      const { result } = setupHook({
+        availableSources: [createSource('a', THREE_EPISODES)],
+      });
+      if (mode === 'exhausted')
+        result.current.playbackIntentRef.current.attempts =
+          AUTO_SOURCE_SWITCH_MAX_ATTEMPTS;
+      act(() => {
+        expect(result.current.handleLoadingTimeout()).toBe(false);
+      });
+      expect(getSnapshot().get('a-a-id')?.info).toMatchObject({
+        hasError: true,
+        failureKind: 'timeout',
+      });
+    },
+  );
+
   it.each(['fatal', 'timeout', 'resolve'])(
     '候选搜索未结束时 %s 失败先等待，候选到达后按现有排序换源',
     async (failure) => {
@@ -394,7 +595,11 @@ describe('useSourceSwitch 自动换源', () => {
     });
     options.sourceSearchLoading = true;
     rerender();
-    expect(result.current.handlePlaybackRecoveryExhausted('fatal')).toBe(true);
+    act(() => {
+      expect(result.current.handlePlaybackRecoveryExhausted('fatal')).toBe(
+        true,
+      );
+    });
     options.sourceSearchLoading = false;
     rerender();
     expect(options.setIsVideoLoading).toHaveBeenLastCalledWith(false);
@@ -483,7 +688,10 @@ describe('useSourceSwitch 自动换源', () => {
     jest.mocked(deletePlayRecord).mockClear();
     jest.mocked(deleteSkipConfig).mockClear();
     const release = holdNextDetailFetch();
-    const switching = result.current.handleSourceChange('b', 'b-id', '测试剧');
+    let switching!: Promise<void>;
+    act(() => {
+      switching = result.current.handleSourceChange('b', 'b-id', '测试剧');
+    });
     expect(options.registerSkipConfigMigration).not.toHaveBeenCalled();
     release();
     await switching;
@@ -513,8 +721,13 @@ describe('useSourceSwitch 自动换源', () => {
       availableSources: createWaitingSources(['a', 'b']),
     });
     const release = holdNextDetailFetch();
-    const switching = result.current.handleSourceChange('b', 'b-id', '测试剧');
-    result.current.resetAutoSourceSwitch();
+    let switching!: Promise<void>;
+    act(() => {
+      switching = result.current.handleSourceChange('b', 'b-id', '测试剧');
+    });
+    act(() => {
+      result.current.resetAutoSourceSwitch();
+    });
     release();
     await switching;
     expect(options.registerSkipConfigMigration).not.toHaveBeenCalled();
@@ -528,7 +741,9 @@ describe('useSourceSwitch 自动换源', () => {
         createLazySource('b', ['第1集']),
       ],
     });
-    await result.current.handleSourceChange('b', 'b-id', '测试剧');
+    await act(async () => {
+      await result.current.handleSourceChange('b', 'b-id', '测试剧');
+    });
     expect(options.registerSkipConfigMigration).not.toHaveBeenCalled();
     expect(options.currentSourceRef.current).toBe('a');
     expect(options.pendingSourceSwitchCleanupRef.current).toBeNull();
@@ -536,6 +751,7 @@ describe('useSourceSwitch 自动换源', () => {
   const originalFetch = global.fetch;
 
   beforeEach(() => {
+    resetProbes();
     localStorage.clear();
     jest.mocked(reportSourcePlayOutcome).mockClear();
     mockSelectionContext = { proxyModes: {}, healthTiers: {} };
@@ -681,16 +897,24 @@ describe('useSourceSwitch 自动换源', () => {
       ],
     });
 
-    expect(result.current.handleLoadingTimeout()).toBe(false);
+    act(() => {
+      expect(result.current.handleLoadingTimeout()).toBe(false);
+    });
     expect(options.setRealtimeLoadSpeed).toHaveBeenLastCalledWith(
       '当前源加载超时',
     );
 
-    result.current.handleEpisodeUrlResolveFailed();
+    act(() => {
+      result.current.handleEpisodeUrlResolveFailed();
+    });
     expect(options.setRealtimeLoadSpeed).toHaveBeenLastCalledWith(
       '播放地址解析失败',
     );
-    expect(result.current.handlePlaybackRecoveryExhausted('fatal')).toBe(false);
+    act(() => {
+      expect(result.current.handlePlaybackRecoveryExhausted('fatal')).toBe(
+        false,
+      );
+    });
     expect(global.fetch).not.toHaveBeenCalled();
     // 未开启自动换源也要把三处触发点报给起播统计
     expect(options.onPlaybackStartFailed).toHaveBeenCalledTimes(3);
@@ -701,7 +925,9 @@ describe('useSourceSwitch 自动换源', () => {
     const { result, options } = setupHook({
       availableSources: [createSource('a', THREE_EPISODES)],
     });
-    expect(result.current.handleLoadingTimeout()).toBe(false);
+    act(() => {
+      expect(result.current.handleLoadingTimeout()).toBe(false);
+    });
     expect(options.onPlaybackStartFailed).not.toHaveBeenCalled();
     expect(result.current.playbackIntentRef.current.reportedSources.size).toBe(
       0,
@@ -717,7 +943,9 @@ describe('useSourceSwitch 自动换源', () => {
         createSource(key, THREE_EPISODES),
       ),
     });
-    result.current.handleEpisodeUrlResolveFailed();
+    act(() => {
+      result.current.handleEpisodeUrlResolveFailed();
+    });
     result.current.handlePlaybackRecoveryExhausted('fatal');
     expect(result.current.playbackIntentRef.current.attempts).toBe(0);
     expect(reportSourcePlayOutcome).not.toHaveBeenCalled();
@@ -751,7 +979,9 @@ describe('useSourceSwitch 自动换源', () => {
     expect(reportSourcePlayOutcome).toHaveBeenCalledTimes(1);
     expect(reportSourcePlayOutcome).toHaveBeenCalledWith('a', false);
     online.mockReturnValue(true);
-    result.current.resetAutoSourceSwitch();
+    act(() => {
+      result.current.resetAutoSourceSwitch();
+    });
     result.current.restartCurrentPlayback();
     expect(options.setError).toHaveBeenLastCalledWith(null);
     expect(options.setIsVideoLoading).toHaveBeenLastCalledWith(true);
@@ -780,12 +1010,16 @@ describe('useSourceSwitch 自动换源', () => {
     const oldIntent = result.current.playbackIntentRef.current;
     result.current.handlePlaybackRecoveryExhausted('fatal');
     await waitFor(() => expect(resolveBody).toBeDefined());
-    result.current.resetAutoSourceSwitch();
+    act(() => {
+      result.current.resetAutoSourceSwitch();
+    });
     expect(signal?.aborted).toBe(true);
     resolveBody(createLazySource('b', THREE_EPISODES));
     await Promise.resolve();
     await Promise.resolve();
-    result.current.handleEpisodeUrlResolveFailed(oldIntent);
+    act(() => {
+      result.current.handleEpisodeUrlResolveFailed(oldIntent);
+    });
     expect(options.setCurrentSource).not.toHaveBeenCalled();
     expect(options.setAvailableSources).not.toHaveBeenCalled();
     expect(readSourceWorkFailures()).toEqual(
@@ -818,6 +1052,12 @@ describe('useSourceSwitch 自动换源', () => {
       );
       expect(reportSourcePlayOutcome).not.toHaveBeenCalled();
       expect(readSourceWorkFailures().size).toBe(0);
+      expect(result.current.sourceSwitchTarget).toEqual({
+        source: 'b',
+        id: 'b-id',
+        status: 'deferred',
+      });
+      expect(getSnapshot().has('b-b-id')).toBe(false);
     },
   );
 
@@ -847,7 +1087,9 @@ describe('useSourceSwitch 自动换源', () => {
       ),
     });
     jest.spyOn(performance, 'now').mockReturnValue(59_750);
-    result.current.handleEpisodeUrlResolveFailed();
+    act(() => {
+      result.current.handleEpisodeUrlResolveFailed();
+    });
     await waitFor(() => expect(options.currentSourceRef.current).toBe('b'));
     const intent = result.current.playbackIntentRef.current;
     expect(intent.activeSource?.startedAt).toBe(59_750);
@@ -878,7 +1120,9 @@ describe('useSourceSwitch 自动换源', () => {
       videoUrl: 'https://a.example/2.m3u8',
     });
 
-    expect(result.current.handleLoadingTimeout()).toBe(true);
+    act(() => {
+      expect(result.current.handleLoadingTimeout()).toBe(true);
+    });
     expect(readSourceWorkFailures().size).toBe(0);
     expect(switchToServerProxy).toHaveBeenCalledWith('page-loading-timeout');
     expect(global.fetch).not.toHaveBeenCalled();
@@ -900,10 +1144,14 @@ describe('useSourceSwitch 自动换源', () => {
       ],
       video,
     });
-    expect(result.current.handleLoadingTimeout()).toBe(false);
+    act(() => {
+      expect(result.current.handleLoadingTimeout()).toBe(false);
+    });
 
     options.videoUrlRef.current = 'https://a.example/2.m3u8';
-    expect(result.current.handleLoadingTimeout()).toBe(false);
+    act(() => {
+      expect(result.current.handleLoadingTimeout()).toBe(false);
+    });
 
     expect(switchToServerProxy).not.toHaveBeenCalled();
     expect(options.onPlaybackStartFailed).toHaveBeenCalledTimes(2);
@@ -929,7 +1177,9 @@ describe('useSourceSwitch 自动换源', () => {
       ]),
     });
 
-    expect(result.current.handleLoadingTimeout()).toBe(true);
+    act(() => {
+      expect(result.current.handleLoadingTimeout()).toBe(true);
+    });
     await waitFor(() =>
       expect(options.setCurrentSource).toHaveBeenCalledWith('direct'),
     );
@@ -954,7 +1204,9 @@ describe('useSourceSwitch 自动换源', () => {
       ]),
     });
 
-    expect(result.current.handleLoadingTimeout()).toBe(true);
+    act(() => {
+      expect(result.current.handleLoadingTimeout()).toBe(true);
+    });
 
     await waitFor(() =>
       expect(options.setCurrentSource).toHaveBeenCalledWith('fast'),
@@ -982,16 +1234,22 @@ describe('useSourceSwitch 自动换源', () => {
       );
     }
 
-    expect(result.current.handleLoadingTimeout()).toBe(false);
+    act(() => {
+      expect(result.current.handleLoadingTimeout()).toBe(false);
+    });
     expect(options.setRealtimeLoadSpeed).toHaveBeenLastCalledWith(
       '当前源加载超时',
     );
 
-    await result.current.handleSourceChange('e', 'e-id', '测试剧');
+    await act(async () => {
+      await result.current.handleSourceChange('e', 'e-id', '测试剧');
+    });
     expect(options.currentSourceRef.current).toBe('e');
     expect(options.playbackRequestModeRef.current).toBe('manual-source');
 
-    expect(result.current.handleLoadingTimeout()).toBe(true);
+    act(() => {
+      expect(result.current.handleLoadingTimeout()).toBe(true);
+    });
     await waitFor(() => expect(options.currentSourceRef.current).toBe('a'));
   });
 
@@ -1006,7 +1264,11 @@ describe('useSourceSwitch 自动换源', () => {
       fullDetails: { 'b-b-id': createSource('b', ['第1集', '第2集']) },
     });
 
-    expect(result.current.handlePlaybackRecoveryExhausted('fatal')).toBe(true);
+    act(() => {
+      expect(result.current.handlePlaybackRecoveryExhausted('fatal')).toBe(
+        true,
+      );
+    });
 
     await waitFor(() => expect(options.currentSourceRef.current).toBe('c'));
     expect(fetchedDetailUrls()).toEqual([
@@ -1027,7 +1289,11 @@ describe('useSourceSwitch 自动换源', () => {
       fullDetails: { 'b-b-id': createSource('b', ['第1集', '第2集']) },
     });
 
-    expect(result.current.handlePlaybackRecoveryExhausted('fatal')).toBe(true);
+    act(() => {
+      expect(result.current.handlePlaybackRecoveryExhausted('fatal')).toBe(
+        true,
+      );
+    });
 
     await waitFor(() =>
       expect(options.setError).toHaveBeenCalledWith('当前源加载失败'),
@@ -1054,7 +1320,9 @@ describe('useSourceSwitch 自动换源', () => {
       ]),
     });
 
-    expect(result.current.handleLoadingTimeout()).toBe(true);
+    act(() => {
+      expect(result.current.handleLoadingTimeout()).toBe(true);
+    });
 
     await waitFor(() =>
       expect(options.setCurrentSource).toHaveBeenCalledWith('slow'),
@@ -1073,15 +1341,21 @@ describe('useSourceSwitch 自动换源', () => {
       ],
     });
 
-    expect(result.current.handleLoadingTimeout()).toBe(true);
+    act(() => {
+      expect(result.current.handleLoadingTimeout()).toBe(true);
+    });
     await waitFor(() => expect(options.currentSourceRef.current).toBe('b'));
     expect(readSourcePlaybackStats().has('b')).toBe(false);
 
-    await result.current.handleSourceChange('c', 'c-id', '测试剧');
+    await act(async () => {
+      await result.current.handleSourceChange('c', 'c-id', '测试剧');
+    });
     expect(options.currentSourceRef.current).toBe('c');
     expect(readSourcePlaybackStats().get('c')?.manualSelections).toBe(1);
 
-    await result.current.handleSourceChange('c', 'c-variant', '测试剧');
+    await act(async () => {
+      await result.current.handleSourceChange('c', 'c-variant', '测试剧');
+    });
     expect(options.currentIdRef.current).toBe('c-variant');
     expect(readSourcePlaybackStats().get('c')?.manualSelections).toBe(1);
     expect(readSourcePlaybackStats().has('b')).toBe(false);
@@ -1096,14 +1370,25 @@ describe('useSourceSwitch 自动换源', () => {
     });
     const releaseDetail = holdNextDetailFetch();
 
-    const switching = result.current.handleSourceChange('b', 'b-id', '测试剧');
+    let switching!: Promise<void>;
+    act(() => {
+      switching = result.current.handleSourceChange('b', 'b-id', '测试剧');
+    });
     expect(runtimeCleanup).toHaveBeenCalledTimes(1);
     expect(stopLoad).toHaveBeenCalledTimes(1);
     expect(pause).toHaveBeenCalled();
 
-    expect(result.current.handleLoadingTimeout()).toBe(true);
-    expect(result.current.handlePlaybackRecoveryExhausted('fatal')).toBe(true);
-    result.current.handleEpisodeUrlResolveFailed();
+    act(() => {
+      expect(result.current.handleLoadingTimeout()).toBe(true);
+    });
+    act(() => {
+      expect(result.current.handlePlaybackRecoveryExhausted('fatal')).toBe(
+        true,
+      );
+    });
+    act(() => {
+      result.current.handleEpisodeUrlResolveFailed();
+    });
     expect(fetchedDetailUrls()).toEqual(['/api/detail?source=b&id=b-id']);
     expect(options.onPlaybackStartFailed).not.toHaveBeenCalled();
     expect(options.setRealtimeLoadSpeed).not.toHaveBeenCalledWith(
@@ -1119,7 +1404,9 @@ describe('useSourceSwitch 自动换源', () => {
     expect(options.currentSourceRef.current).toBe('b');
     // 提交新源重新计时并解除进行中标记，之后的超时按新源处理
     expect(options.setVideoLoadingAttempt).toHaveBeenCalledTimes(2);
-    expect(result.current.handleLoadingTimeout()).toBe(true);
+    act(() => {
+      expect(result.current.handleLoadingTimeout()).toBe(true);
+    });
     expect(options.onPlaybackStartFailed).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(options.currentSourceRef.current).toBe('a'));
   });
@@ -1134,10 +1421,15 @@ describe('useSourceSwitch 自动换源', () => {
     });
     const detailSignal = hangNextDetailFetch();
 
-    const switching = result.current.handleSourceChange('b', 'b-id', '测试剧');
+    let switching!: Promise<void>;
+    act(() => {
+      switching = result.current.handleSourceChange('b', 'b-id', '测试剧');
+    });
     expect(detailSignal()?.aborted).toBe(false);
 
-    expect(result.current.handleLoadingTimeout()).toBe(true);
+    act(() => {
+      expect(result.current.handleLoadingTimeout()).toBe(true);
+    });
     expect(detailSignal()?.aborted).toBe(true);
     expect(options.onPlaybackStartFailed).not.toHaveBeenCalled();
 
@@ -1146,7 +1438,9 @@ describe('useSourceSwitch 自动换源', () => {
     expect(options.currentSourceRef.current).toBe('b');
     expect(options.setVideoLoadingAttempt).toHaveBeenCalledTimes(2);
     expect(options.setError).not.toHaveBeenCalledWith(expect.any(String));
-    expect(result.current.handleLoadingTimeout()).toBe(false);
+    act(() => {
+      expect(result.current.handleLoadingTimeout()).toBe(false);
+    });
     expect(options.onPlaybackStartFailed).toHaveBeenCalledTimes(1);
     expect(options.setRealtimeLoadSpeed).toHaveBeenLastCalledWith(
       '当前源加载超时',
@@ -1161,13 +1455,19 @@ describe('useSourceSwitch 自动换源', () => {
     });
     const detailSignal = hangNextDetailFetch();
 
-    expect(result.current.handleLoadingTimeout()).toBe(true);
+    act(() => {
+      expect(result.current.handleLoadingTimeout()).toBe(true);
+    });
     expect(fetchedDetailUrls()).toEqual(['/api/detail?source=b&id=b-id']);
-    expect(result.current.handleLoadingTimeout()).toBe(true);
+    act(() => {
+      expect(result.current.handleLoadingTimeout()).toBe(true);
+    });
     expect(detailSignal()?.aborted).toBe(true);
     await waitFor(() => expect(options.currentSourceRef.current).toBe('b'));
 
-    expect(result.current.handleLoadingTimeout()).toBe(true);
+    act(() => {
+      expect(result.current.handleLoadingTimeout()).toBe(true);
+    });
     await waitFor(() => expect(options.currentSourceRef.current).toBe('c'));
     expect(fetchedDetailUrls()).toEqual([
       '/api/detail?source=b&id=b-id',
@@ -1188,19 +1488,23 @@ describe('useSourceSwitch 自动换源', () => {
     });
     const firstDetailSignal = hangNextDetailFetch();
 
-    const firstSwitch = result.current.handleSourceChange(
-      'b',
-      'b-id',
-      '测试剧',
-    );
-    await result.current.handleSourceChange('c', 'c-id', '测试剧');
-    expect(firstDetailSignal()?.aborted).toBe(true);
-    await firstSwitch;
+    await act(async () => {
+      const firstSwitch = result.current.handleSourceChange(
+        'b',
+        'b-id',
+        '测试剧',
+      );
+      await result.current.handleSourceChange('c', 'c-id', '测试剧');
+      expect(firstDetailSignal()?.aborted).toBe(true);
+      await firstSwitch;
+    });
 
     expect(options.currentSourceRef.current).toBe('c');
     expect(options.setCurrentSource).not.toHaveBeenCalledWith('b');
     expect(consoleError).not.toHaveBeenCalled();
-    expect(result.current.handleLoadingTimeout()).toBe(false);
+    act(() => {
+      expect(result.current.handleLoadingTimeout()).toBe(false);
+    });
   });
 
   it('自动换源进行中再次失败不重复发起，已发起的目标不会再被选中', async () => {
@@ -1210,16 +1514,28 @@ describe('useSourceSwitch 自动换源', () => {
     });
     const releaseDetail = holdNextDetailFetch();
 
-    expect(result.current.handleLoadingTimeout()).toBe(true);
-    expect(result.current.handlePlaybackRecoveryExhausted('fatal')).toBe(true);
-    expect(result.current.handleLoadingTimeout()).toBe(true);
+    act(() => {
+      expect(result.current.handleLoadingTimeout()).toBe(true);
+    });
+    act(() => {
+      expect(result.current.handlePlaybackRecoveryExhausted('fatal')).toBe(
+        true,
+      );
+    });
+    act(() => {
+      expect(result.current.handleLoadingTimeout()).toBe(true);
+    });
     expect(fetchedDetailUrls()).toEqual(['/api/detail?source=b&id=b-id']);
     expect(options.onPlaybackStartFailed).toHaveBeenCalledTimes(1);
 
     releaseDetail();
     await waitFor(() => expect(options.currentSourceRef.current).toBe('b'));
 
-    expect(result.current.handlePlaybackRecoveryExhausted('fatal')).toBe(true);
+    act(() => {
+      expect(result.current.handlePlaybackRecoveryExhausted('fatal')).toBe(
+        true,
+      );
+    });
     await waitFor(() => expect(options.currentSourceRef.current).toBe('c'));
     expect(fetchedDetailUrls()).toEqual([
       '/api/detail?source=b&id=b-id',
@@ -1236,13 +1552,21 @@ describe('useSourceSwitch 自动换源', () => {
       throw new Error('提交新源失败');
     });
 
-    expect(result.current.handlePlaybackRecoveryExhausted('fatal')).toBe(true);
+    act(() => {
+      expect(result.current.handlePlaybackRecoveryExhausted('fatal')).toBe(
+        true,
+      );
+    });
     await waitFor(() =>
       expect(options.setError).toHaveBeenCalledWith('提交新源失败'),
     );
     expect(options.currentSourceRef.current).toBe('a');
 
-    expect(result.current.handlePlaybackRecoveryExhausted('fatal')).toBe(true);
+    act(() => {
+      expect(result.current.handlePlaybackRecoveryExhausted('fatal')).toBe(
+        true,
+      );
+    });
     await waitFor(() => expect(options.currentSourceRef.current).toBe('c'));
     expect(fetchedDetailUrls()).toEqual([
       '/api/detail?source=b&id=b-id',
@@ -1262,7 +1586,9 @@ describe('useSourceSwitch 自动换源', () => {
       playerCurrentTime: 200,
     });
 
-    await result.current.handleSourceChange('b', 'b-id', '测试剧');
+    await act(async () => {
+      await result.current.handleSourceChange('b', 'b-id', '测试剧');
+    });
 
     expect(options.setCurrentSource).not.toHaveBeenCalled();
     expect(options.resumeTimeRef.current).toBe(200);
@@ -1286,6 +1612,7 @@ describe('useSourceSwitch 重新拉起当前源', () => {
   const originalFetch = global.fetch;
 
   beforeEach(() => {
+    resetProbes();
     localStorage.clear();
   });
 
@@ -1357,6 +1684,7 @@ describe('useSourceSwitch 提交新源后的页面同步', () => {
   const originalFetch = global.fetch;
 
   beforeEach(() => {
+    resetProbes();
     localStorage.clear();
     mockGetVodRuntimeSourceUrl.mockReset();
     mockGetVodRuntimeSourceUrl.mockReturnValue(null);
@@ -1381,7 +1709,9 @@ describe('useSourceSwitch 提交新源后的页面同步', () => {
       ],
     });
 
-    await result.current.handleSourceChange('b', 'b-id', '测试剧 国语');
+    await act(async () => {
+      await result.current.handleSourceChange('b', 'b-id', '测试剧 国语');
+    });
 
     expect(window.location.pathname).toBe('/play/b/b-id');
     expect(window.location.search).toBe('?tab=reviews');
@@ -1401,11 +1731,15 @@ describe('useSourceSwitch 提交新源后的页面同步', () => {
       ],
     });
 
-    await result.current.handleSourceChange('short', 'short-id', '测试剧');
+    await act(async () => {
+      await result.current.handleSourceChange('short', 'short-id', '测试剧');
+    });
     expect(options.setCurrentSource).not.toHaveBeenCalled();
     expect(window.location.pathname).toBe('/play');
 
-    expect(result.current.handleLoadingTimeout()).toBe(true);
+    act(() => {
+      expect(result.current.handleLoadingTimeout()).toBe(true);
+    });
     await waitFor(() => expect(options.currentSourceRef.current).toBe('b'));
     expect(window.location.pathname).toBe('/play/b/b-id');
   });
@@ -1424,7 +1758,9 @@ describe('useSourceSwitch 提交新源后的页面同步', () => {
       player.notice.show = '暂停';
     });
 
-    await result.current.handleSourceChange('b', 'b-id', '测试剧');
+    await act(async () => {
+      await result.current.handleSourceChange('b', 'b-id', '测试剧');
+    });
 
     expect(player?.pause).toHaveBeenCalled();
     expect(player?.notice.show).toBe('');
@@ -1438,7 +1774,9 @@ describe('useSourceSwitch 提交新源后的页面同步', () => {
         { ...createSource('b', THREE_EPISODES), class: '短剧,古装仙侠' },
       ],
     });
-    await result.current.handleSourceChange('b', 'b-id', '测试剧');
+    await act(async () => {
+      await result.current.handleSourceChange('b', 'b-id', '测试剧');
+    });
     expect(readDanmakuEpisodeId('b:b-id:2')).toBeNull();
   });
 
@@ -1452,11 +1790,15 @@ describe('useSourceSwitch 提交新源后的页面同步', () => {
       ),
     });
 
-    await result.current.handleSourceChange('b', 'b-id', '测试剧');
+    await act(async () => {
+      await result.current.handleSourceChange('b', 'b-id', '测试剧');
+    });
     expect(readDanmakuEpisodeId('b:b-id:2')).toBe(4242);
     expect(readDanmakuEpisodeSearchTitle('b:b-id:2')).toBe('测试剧 第二季');
 
-    await result.current.handleSourceChange('c', 'c-id', '测试剧');
+    await act(async () => {
+      await result.current.handleSourceChange('c', 'c-id', '测试剧');
+    });
     expect(readDanmakuEpisodeId('c:c-id:2')).toBe(777);
   });
 
@@ -1474,7 +1816,9 @@ describe('useSourceSwitch 提交新源后的页面同步', () => {
     options.resumeTimeRef.current = 792;
     options.resumeModeRef.current = 'history';
 
-    await result.current.handleSourceChange('b', 'b-id', '测试剧');
+    await act(async () => {
+      await result.current.handleSourceChange('b', 'b-id', '测试剧');
+    });
 
     expect(options.setCurrentSource).toHaveBeenCalledWith('b');
     expect(options.resumeTimeRef.current).toBe(792);
@@ -1493,7 +1837,9 @@ describe('useSourceSwitch 提交新源后的页面同步', () => {
     options.clearTargetEpisodeProgressRef.current = true;
     options.resumeTimeRef.current = 0;
 
-    await result.current.handleSourceChange('b', 'b-id', '测试剧');
+    await act(async () => {
+      await result.current.handleSourceChange('b', 'b-id', '测试剧');
+    });
 
     expect(options.setCurrentSource).toHaveBeenCalledWith('b');
     expect(options.resumeTimeRef.current).toBe(0);
@@ -1510,7 +1856,9 @@ describe('useSourceSwitch 提交新源后的页面同步', () => {
     });
     options.clearTargetEpisodeProgressRef.current = true;
 
-    await result.current.handleSourceChange('b', 'b-id', '测试剧');
+    await act(async () => {
+      await result.current.handleSourceChange('b', 'b-id', '测试剧');
+    });
     expect(options.setCurrentSource).toHaveBeenCalledWith('b');
     expect(options.setCurrentEpisodeIndex).toHaveBeenCalledWith(2);
     expect(readDanmakuEpisodeId('b:b-id:2')).toBeNull();
@@ -1521,6 +1869,7 @@ describe('useSourceSwitch 候选可直接起播时详情改为后台刷新', () 
   const originalFetch = global.fetch;
 
   beforeEach(() => {
+    resetProbes();
     localStorage.clear();
   });
 
@@ -1547,7 +1896,9 @@ describe('useSourceSwitch 候选可直接起播时详情改为后台刷新', () 
     const releaseDetail = holdNextDetailFetch();
     jest.mocked(holdBackgroundSourceProbes).mockClear();
 
-    await result.current.handleSourceChange('b', 'b-id', '测试剧');
+    await act(async () => {
+      await result.current.handleSourceChange('b', 'b-id', '测试剧');
+    });
 
     expect(holdBackgroundSourceProbes).toHaveBeenCalledTimes(1);
     expect(options.currentSourceRef.current).toBe('b');
@@ -1572,7 +1923,9 @@ describe('useSourceSwitch 候选可直接起播时详情改为后台刷新', () 
       fullDetails: { 'b-b-id': refreshed },
     });
 
-    await result.current.handleSourceChange('b', 'b-id', '测试剧');
+    await act(async () => {
+      await result.current.handleSourceChange('b', 'b-id', '测试剧');
+    });
 
     await waitFor(() => expect(options.setDetail).toHaveBeenCalledTimes(2));
     expect(appliedDetail(options)?.episodes[2]).toBe(
@@ -1590,7 +1943,9 @@ describe('useSourceSwitch 候选可直接起播时详情改为后台刷新', () 
       fullDetails: { 'b-b-id': createSource('b', ['第1集', '第2集']) },
     });
 
-    await result.current.handleSourceChange('b', 'b-id', '测试剧');
+    await act(async () => {
+      await result.current.handleSourceChange('b', 'b-id', '测试剧');
+    });
     await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(1));
     await Promise.resolve();
     await Promise.resolve();
@@ -1608,10 +1963,14 @@ describe('useSourceSwitch 候选可直接起播时详情改为后台刷新', () 
     });
     const detailSignal = hangNextDetailFetch();
 
-    await result.current.handleSourceChange('b', 'b-id', '测试剧');
+    await act(async () => {
+      await result.current.handleSourceChange('b', 'b-id', '测试剧');
+    });
     expect(detailSignal()?.aborted).toBe(false);
 
-    result.current.resetAutoSourceSwitch();
+    act(() => {
+      result.current.resetAutoSourceSwitch();
+    });
     expect(detailSignal()?.aborted).toBe(true);
   });
 });

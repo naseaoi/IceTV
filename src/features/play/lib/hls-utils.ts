@@ -71,8 +71,8 @@ type SegmentProbeResult = {
 class ProbeError extends Error {
   partial?: PartialProbeResult;
 
-  constructor(message: string, partial?: PartialProbeResult) {
-    super(message);
+  constructor(message: string, partial?: PartialProbeResult, cause?: unknown) {
+    super(message, { cause });
     this.name = 'ProbeError';
     this.partial = partial;
   }
@@ -92,7 +92,9 @@ async function loadProbePlaylist(
     });
     if (!response.ok) {
       await response.body?.cancel();
-      throw new SourceProbeNetworkError('Failed to load playlist');
+      throw new SourceProbeNetworkError(
+        `Failed to load playlist: ${response.status}`,
+      );
     }
     const content = await readSourceProbeBody(() => response.text());
     if (!content.includes('#EXTM3U')) {
@@ -687,7 +689,9 @@ async function measureSegmentBandwidth(
     const responseAt = performance.now();
     if (!response.ok && response.status !== 206) {
       await response.body?.cancel().catch(() => {});
-      throw new SourceProbeNetworkError('Failed to load first segment');
+      throw new SourceProbeNetworkError(
+        `Failed to load first segment: ${response.status}`,
+      );
     }
     if (isInvalidMediaContentType(response.headers?.get('content-type'))) {
       await response.body?.cancel().catch(() => {});
@@ -817,7 +821,7 @@ function normalizeProbeError(
     return error;
   }
   const message = error instanceof Error ? error.message : String(error);
-  return new ProbeError(message, partial);
+  return new ProbeError(message, partial, error);
 }
 
 async function probeWithMode(
@@ -1038,7 +1042,7 @@ export async function getVideoResolutionFromM3u8(
             pingTime: partial.pingTime,
           };
         }
-        throw new Error(normalizedFallbackError.message);
+        throw normalizedFallbackError;
       }
     }
 
@@ -1050,10 +1054,8 @@ export async function getVideoResolutionFromM3u8(
       };
     }
 
-    throw new Error(
-      `Error getting video resolution: ${
-        firstError instanceof Error ? firstError.message : String(firstError)
-      }`,
-    );
+    throw new Error(`Error getting video resolution: ${firstError.message}`, {
+      cause: firstError,
+    });
   }
 }

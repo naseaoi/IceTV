@@ -3,8 +3,13 @@
 import { X } from 'lucide-react';
 import { useCallback, useId, useMemo } from 'react';
 
+import { ListLoadingState } from '@/components/ListState';
+import LoadErrorState from '@/components/LoadErrorState';
 import ModalShell from '@/components/modals/ModalShell';
-import type { SourceHealthSummary } from '@/features/play/lib/sourceHealthSummary';
+import type {
+  SourceHealthSummary,
+  SourceHealthSummaryStatus,
+} from '@/features/play/lib/sourceHealthSummary';
 import {
   type SourceHealthDailyStatus,
   type SourceHealthPublicItem,
@@ -47,10 +52,19 @@ const DAILY_LABEL: Record<SourceHealthDailyStatus, string> = {
   none: '无数据',
 };
 
-// 行内只显示一个徽标，优先提示失联、不稳与卡顿。
+function getDisplayTier(item: SourceHealthPublicItem): SourceHealthPublicTier {
+  return item.tier === 'good' &&
+    (item.smoothRate === null || isSmoothRateStuttering(item.smoothRate))
+    ? 'normal'
+    : item.tier;
+}
+
+// 本机作品失败优先于全站参考；行内只显示一个徽标。
 export function getSourceHealthChip(
   item: SourceHealthPublicItem | undefined,
+  recentFailure = false,
 ): { label: string; className: string } | null {
+  if (recentFailure) return { label: '近期失败', className: CHIP_CLASS.poor };
   if (!item) return null;
   if (item.tier === 'offline' || item.tier === 'poor') {
     return { label: TIER_LABEL[item.tier], className: CHIP_CLASS[item.tier] };
@@ -58,7 +72,7 @@ export function getSourceHealthChip(
   if (isSmoothRateStuttering(item.smoothRate)) {
     return { label: '卡顿多', className: CHIP_CLASS.poor };
   }
-  return item.tier === 'good'
+  return getDisplayTier(item) === 'good'
     ? { label: TIER_LABEL.good, className: CHIP_CLASS.good }
     : null;
 }
@@ -92,6 +106,8 @@ interface SourceHealthModalProps {
   sources: readonly { key: string; name: string }[];
   summary: SourceHealthSummary;
   focusSource: string | null;
+  status?: SourceHealthSummaryStatus;
+  onRetry: () => void;
 }
 
 export function SourceHealthModal({
@@ -100,6 +116,8 @@ export function SourceHealthModal({
   sources,
   summary,
   focusSource,
+  status = 'ready',
+  onRetry,
 }: SourceHealthModalProps) {
   const titleId = useId();
 
@@ -176,75 +194,88 @@ export function SourceHealthModal({
               </span>
             ))}
           </span>
-          {days.length > 0 && (
-            <span className='shrink-0 tabular-nums'>
-              {formatDay(days[0].date)} – 今天
-            </span>
-          )}
+          <span className='w-28 shrink-0 text-right tabular-nums'>
+            {days.length > 0 ? `${formatDay(days[0].date)} – 今天` : null}
+          </span>
         </div>
 
-        <ul className='min-h-0 flex-1 divide-y divide-gray-100 overflow-y-auto px-5 dark:divide-white/[0.06]'>
-          {rows.map(({ key, name, item }) => {
-            const stats = item
-              ? [
-                  item.playAvailability !== null
-                    ? `播放可用 ${formatPercent(item.playAvailability)}`
-                    : '',
-                  item.smoothRate !== null
-                    ? `流畅 ${formatPercent(item.smoothRate)}`
-                    : '',
-                  item.searchAvailability !== null
-                    ? `搜索可用 ${formatPercent(item.searchAvailability)}`
-                    : '',
-                ]
-                  .filter(Boolean)
-                  .join(' · ')
-              : '';
-            return (
-              <li
-                key={key}
-                ref={key === focusSource ? scrollToFocused : undefined}
-                className={`flex items-center gap-3 py-2.5 ${
-                  key === focusSource
-                    ? '-mx-2 rounded-lg bg-brand-500/[0.06] px-2 dark:bg-brand-400/[0.08]'
-                    : ''
-                }`}
-              >
-                <div className='min-w-0 flex-1'>
-                  <div className='flex min-w-0 items-baseline gap-2'>
-                    <span className='min-w-0 truncate text-sm font-medium text-gray-900 dark:text-gray-100'>
-                      {name}
-                    </span>
-                    <span
-                      className={`shrink-0 text-xs font-medium ${
-                        item
-                          ? TIER_TEXT_CLASS[item.tier]
-                          : 'text-gray-400 dark:text-gray-500'
-                      }`}
-                    >
-                      {item ? TIER_LABEL[item.tier] : '样本不足'}
-                      {item && isSmoothRateStuttering(item.smoothRate) && (
-                        <span className={TIER_TEXT_CLASS.poor}>
-                          {' · 卡顿多'}
+        <div className='flex h-[min(22rem,55dvh)] min-h-0 flex-col overflow-y-auto px-5'>
+          {status === 'loading' ? (
+            <ListLoadingState
+              label='正在加载源站近况'
+              className='h-full py-2.5'
+            />
+          ) : status === 'error' ? (
+            <LoadErrorState
+              message='源站近况加载失败'
+              onRetry={onRetry}
+              className='h-full py-2.5'
+            />
+          ) : (
+            <ul className='divide-y divide-gray-100 dark:divide-white/[0.06]'>
+              {rows.map(({ key, name, item }) => {
+                const stats = item
+                  ? [
+                      item.playAvailability !== null
+                        ? `播放可用 ${formatPercent(item.playAvailability)}`
+                        : '',
+                      item.smoothRate !== null
+                        ? `流畅 ${formatPercent(item.smoothRate)}`
+                        : '',
+                      item.searchAvailability !== null
+                        ? `搜索可用 ${formatPercent(item.searchAvailability)}`
+                        : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+                  : '';
+                return (
+                  <li
+                    key={key}
+                    ref={key === focusSource ? scrollToFocused : undefined}
+                    className={`flex items-center gap-3 py-2.5 ${
+                      key === focusSource
+                        ? '-mx-2 rounded-lg bg-brand-500/[0.06] px-2 dark:bg-brand-400/[0.08]'
+                        : ''
+                    }`}
+                  >
+                    <div className='min-w-0 flex-1'>
+                      <div className='flex min-w-0 items-baseline gap-2'>
+                        <span className='min-w-0 truncate text-sm font-medium text-gray-900 dark:text-gray-100'>
+                          {name}
                         </span>
+                        <span
+                          className={`shrink-0 text-xs font-medium ${
+                            item
+                              ? TIER_TEXT_CLASS[getDisplayTier(item)]
+                              : 'text-gray-400 dark:text-gray-500'
+                          }`}
+                        >
+                          {item ? TIER_LABEL[getDisplayTier(item)] : '样本不足'}
+                          {item && isSmoothRateStuttering(item.smoothRate) && (
+                            <span className={TIER_TEXT_CLASS.poor}>
+                              {' · 卡顿多'}
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                      {item && (
+                        <p className='mt-0.5 truncate text-[11px] tabular-nums text-gray-500 dark:text-gray-400'>
+                          {item.tier === 'offline'
+                            ? item.lastOkDate
+                              ? `最近可用 ${formatDay(item.lastOkDate)}`
+                              : '30 天内无可用记录'
+                            : stats}
+                        </p>
                       )}
-                    </span>
-                  </div>
-                  {item && (
-                    <p className='mt-0.5 truncate text-[11px] tabular-nums text-gray-500 dark:text-gray-400'>
-                      {item.tier === 'offline'
-                        ? item.lastOkDate
-                          ? `最近可用 ${formatDay(item.lastOkDate)}`
-                          : '30 天内无可用记录'
-                        : stats}
-                    </p>
-                  )}
-                </div>
-                {item && <DailyStrip daily={item.daily} />}
-              </li>
-            );
-          })}
-        </ul>
+                    </div>
+                    {item && <DailyStrip daily={item.daily} />}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
       </div>
     </ModalShell>
   );

@@ -2,6 +2,36 @@ import { readStorage, writeStorage } from '@/lib/browser-storage';
 
 export const SOURCE_WORK_FAILURES_STORAGE_KEY = 'sourceWorkFailures';
 
+const CHANGE_EVENT = 'source-work-failures-changed';
+
+export function subscribeSourceWorkFailures(listener: () => void): () => void {
+  let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+  // 按下一条记录的到期时间唤醒，面板常开时也清除过期徽标，不轮询。
+  const scheduleExpiry = () => {
+    clearTimeout(expiryTimer);
+    const now = Date.now();
+    const timestamps = [...readEntries(now).values()];
+    if (timestamps.length)
+      expiryTimer = setTimeout(notify, Math.min(...timestamps) + TTL_MS - now);
+  };
+  const notify = () => {
+    listener();
+    scheduleExpiry();
+  };
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === SOURCE_WORK_FAILURES_STORAGE_KEY || event.key === null)
+      notify();
+  };
+  window.addEventListener(CHANGE_EVENT, notify);
+  window.addEventListener('storage', onStorage);
+  scheduleExpiry();
+  return () => {
+    clearTimeout(expiryTimer);
+    window.removeEventListener(CHANGE_EVENT, notify);
+    window.removeEventListener('storage', onStorage);
+  };
+}
+
 const VERSION = 1;
 const TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_ENTRIES = 200;
@@ -59,13 +89,14 @@ function readEntries(now: number): Map<string, number> {
 
 function writeEntries(entries: Map<string, number>): void {
   // 存储不可用时放弃记忆，保持播放流程可用。
-  writeStorage(
+  const saved = writeStorage(
     SOURCE_WORK_FAILURES_STORAGE_KEY,
     JSON.stringify({
       v: VERSION,
       entries: [...entries].sort((a, b) => b[1] - a[1]).slice(0, MAX_ENTRIES),
     }),
   );
+  if (saved) window.dispatchEvent(new Event(CHANGE_EVENT));
 }
 
 export function readSourceWorkFailures(now = Date.now()): ReadonlySet<string> {

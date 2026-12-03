@@ -24,6 +24,79 @@ export class SourceProbeRelayCooldownError extends SourceProbeNetworkError {
   }
 }
 
+export type SourceProbeFailureKind =
+  | 'timeout'
+  | 'forbidden'
+  | 'notFound'
+  | 'network'
+  | 'invalid'
+  | 'unknown';
+
+const FAILURE_LABELS: Record<SourceProbeFailureKind, string> = {
+  timeout: '超时',
+  forbidden: '拒绝访问',
+  notFound: '资源不存在',
+  network: '无法连接',
+  invalid: '无法解析',
+  unknown: '检测失败',
+};
+
+export function getSourceProbeFailureLabel(
+  kind?: SourceProbeFailureKind,
+): string {
+  return FAILURE_LABELS[kind ?? 'unknown'];
+}
+
+// 仅使用本次请求已有的错误证据；取消与资源暂缓由调用方提前处理。
+export function classifySourceProbeFailure(
+  error: unknown,
+  seen = new Set<unknown>(),
+): SourceProbeFailureKind {
+  if (seen.has(error)) return 'unknown';
+  seen.add(error);
+  if (error instanceof SourceProbeDeferredError) return 'unknown';
+  const value = error as {
+    name?: string;
+    message?: string;
+    status?: number;
+    cause?: unknown;
+  } | null;
+  if (value?.cause !== undefined) {
+    const kind = classifySourceProbeFailure(value.cause, seen);
+    if (kind !== 'unknown') return kind;
+  }
+  const message = typeof error === 'string' ? error : (value?.message ?? '');
+  const status =
+    value?.status ??
+    Number(
+      message.match(
+        /(?:HTTP(?: status)?|status(?: code)?|returned|Failed to load[^:]*:)\s*(\d{3})\b/i,
+      )?.[1],
+    );
+  if (status === 408 || status === 504) return 'timeout';
+  if (status === 401 || status === 403) return 'forbidden';
+  if (status === 404 || status === 410) return 'notFound';
+  if (value?.name === 'TimeoutError' || /timeout|timed out|超时/i.test(message))
+    return 'timeout';
+  // HTTP 拒绝和服务端错误不等同连接失败，其余状态保留未知。
+  if (status >= 400) return 'unknown';
+  if (
+    value?.name === 'SyntaxError' ||
+    /Invalid (?:m3u8|segment|mp4|key)|Empty (?:segment|mp4|key) response|Missing media segment|Unsupported (?:codec|vod url)|播放地址解析失败/i.test(
+      message,
+    )
+  )
+    return 'invalid';
+  if (
+    error instanceof SourceProbeNetworkError ||
+    /Failed to fetch|fetch failed|NetworkError|Network request failed|Load failed|Failed to load (?:playlist|first segment|mp4 metadata)|ERR_(?:NETWORK|CONNECTION|NAME_NOT_RESOLVED)|ENOTFOUND|ECONN|DNS|CORS/i.test(
+      message,
+    )
+  )
+    return 'network';
+  return 'unknown';
+}
+
 export function isSourceProbeNetworkError(error: unknown): boolean {
   return (
     (typeof navigator === 'undefined' || navigator.onLine !== false) &&

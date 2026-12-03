@@ -54,6 +54,7 @@ import { cancelNextEpisodePreload } from '@/features/play/lib/nextEpisodePreload
 import { getVodStartupNow } from '@/features/play/lib/playerLoading';
 import { clearMatchingPlaybackCheckpoint } from '@/features/play/lib/playProgressRestore';
 import {
+  type VideoInfo,
   holdBackgroundSourceProbes,
   releaseBackgroundSourceProbes,
   writePlayerInfo,
@@ -551,9 +552,12 @@ function AuthenticatedPlayPageClient({
   }, []);
 
   const {
+    sourceSwitchTarget,
+    clearSourceSwitchTarget,
     handleSourceChange,
     handleLoadingTimeout,
     handlePlaybackRecoveryExhausted,
+    handlePlaybackResourceDeferred,
     handleEpisodeUrlResolveFailed,
     resetAutoSourceSwitch: resetSourceSwitchIntent,
     playbackIntentRef,
@@ -807,7 +811,7 @@ function AuthenticatedPlayPageClient({
           navigator.onLine === false
         )
           return;
-        handleEpisodeUrlResolveFailed(intent);
+        handleEpisodeUrlResolveFailed(intent, error);
       });
 
     return () => {
@@ -877,7 +881,15 @@ function AuthenticatedPlayPageClient({
             restartCurrentPlayback();
             return true;
           },
-          () => isStale(),
+          (error: unknown) => {
+            if (isStale()) return true;
+            if (
+              (error as { resourceLimited?: boolean } | undefined)
+                ?.resourceLimited
+            )
+              return 'deferred' as const;
+            return false;
+          },
         )
         .finally(() => {
           runtimeSignal.removeEventListener('abort', abort);
@@ -1025,6 +1037,7 @@ function AuthenticatedPlayPageClient({
       setVideoLoadingAttempt((prev) => prev + 1);
     }, [setVideoLoadingAttempt]),
     onPlaybackRecoveryExhausted: handlePlaybackRecoveryExhausted,
+    onPlaybackResourceDeferred: handlePlaybackResourceDeferred,
     onPlaybackUrlForbidden: handlePlaybackUrlForbidden,
     onLastEpisodeNearEnd: handleLastEpisodeNearEnd,
     onLastEpisodeEnded: handleLastEpisodeEnded,
@@ -1048,6 +1061,7 @@ function AuthenticatedPlayPageClient({
           source: activeSource,
           id: activeId,
         };
+        clearSourceSwitchTarget();
         releaseBackgroundSourceProbes();
         recordPlaybackStarted();
         clearMatchingPlaybackCheckpoint(currentSourceRef, currentIdRef);
@@ -1069,6 +1083,7 @@ function AuthenticatedPlayPageClient({
       }
     }, [
       ensureEpisodeProgressLoaded,
+      clearSourceSwitchTarget,
       recordPlaybackStarted,
       playbackIntentRef,
       showPendingPlaybackNotice,
@@ -1082,7 +1097,7 @@ function AuthenticatedPlayPageClient({
     ]),
     onCurrentSourceVideoInfo: useCallback(
       (
-        info: { quality: string; loadSpeed: string; pingTime: number },
+        info: VideoInfo,
         context?: { source: string; id: string; videoUrl: string },
       ) => {
         const src = context?.source || currentSourceRef.current;
@@ -1162,6 +1177,7 @@ function AuthenticatedPlayPageClient({
         onSourceChange={handleSourceChange}
         currentSource={currentSource}
         currentId={currentId}
+        sourceSwitchTarget={sourceSwitchTarget}
         searchTitle={searchTitle}
         availableSources={availableSources}
         sourceSearchLoading={sourceSearchLoading}

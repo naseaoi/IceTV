@@ -77,10 +77,12 @@ export interface UseArtPlayerParams {
   onSourceProxyFallbackStarted?: () => void;
   // 返回 true 表示已自动换源接手，播放器不再展示当前源失败
   onPlaybackRecoveryExhausted?: (reason: string) => boolean;
+  // 返回 true 表示页面已接管资源暂缓终态，运行时沿用该展示与重试入口。
+  onPlaybackResourceDeferred?: () => boolean;
   onPlaybackUrlForbidden?: (
     url: string,
     signal: AbortSignal,
-  ) => Promise<boolean> | undefined;
+  ) => Promise<boolean | 'deferred'> | undefined;
   onCurrentSourceVideoInfo?: (
     info: CurrentSourceVideoInfo,
     context: CurrentSourceVideoInfoContext,

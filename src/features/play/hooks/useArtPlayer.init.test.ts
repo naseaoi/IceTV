@@ -4,6 +4,11 @@ import type { UseArtPlayerParams } from '@/features/play/hooks/artPlayerTypes';
 import { useArtPlayer } from '@/features/play/hooks/useArtPlayer';
 import { initializeArtPlayer } from '@/features/play/hooks/useArtPlayer.init';
 import { reloadDanmaku } from '@/features/play/lib/danmaku/attach';
+import {
+  getSnapshot,
+  resetProbes,
+  writePlayerInfo,
+} from '@/features/play/lib/sourceProbeStore';
 import { createVodPlaybackIntent } from '@/features/play/lib/vodPlaybackIntent';
 import { getManagedVideo, runManagedVideoCleanup } from '@/lib/player-runtime';
 import { HLS_FATAL_MEDIA_RECOVERY_LIMIT } from '@/lib/player-utils';
@@ -336,7 +341,30 @@ async function flushMicrotasks() {
 }
 
 describe('initializeArtPlayer 拉流控制', () => {
+  it.each([2, 3, 4])(
+    '原生播放器最终错误 %s 从实际事件写回共享结果',
+    async (code) => {
+      const params = createParams();
+      params.videoUrl = 'https://cdn.example/movie.mp4';
+      const key = `${DETAIL.source}-${DETAIL.id}`;
+      const { player, video } = await setupPlayer(params);
+      writePlayerInfo(key, {
+        quality: '1080p',
+        loadSpeed: '1 MB/s',
+        pingTime: 10,
+      });
+      Object.defineProperty(video, 'error', { value: { code } });
+      player.emit('video:error', new Error('media failed'));
+      expect(getSnapshot().get(key)?.info).toMatchObject({
+        hasError: true,
+        failureKind:
+          code === 2 ? 'network' : code === 3 ? 'invalid' : 'unknown',
+      });
+    },
+  );
+
   beforeEach(() => {
+    resetProbes();
     jest.useFakeTimers();
     MockArtplayer.instances = [];
     jest.mocked(resolveSourcePlaybackRoute).mockReset().mockResolvedValue({
@@ -393,8 +421,16 @@ describe('initializeArtPlayer 拉流控制', () => {
           type: MockHls.ErrorTypes.MEDIA_ERROR,
           details: 'fragParsingError',
           fatal: true,
+          response: { code: 200 },
         });
+        if (i < HLS_FATAL_MEDIA_RECOVERY_LIMIT)
+          expect(
+            getSnapshot().get(`${DETAIL.source}-${DETAIL.id}`)?.info.hasError,
+          ).not.toBe(true);
       }
+      expect(
+        getSnapshot().get(`${DETAIL.source}-${DETAIL.id}`)?.info,
+      ).toMatchObject({ hasError: true, failureKind: 'invalid' });
       expect(params.setError).toHaveBeenCalledWith('当前源加载失败');
       // 已放弃的运行时随后收到就绪事件同样不能补报成功。
       emitPlaying(player);

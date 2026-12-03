@@ -5,6 +5,8 @@ import {
 } from '@/features/play/lib/sharedPlaybackTask';
 import { fetchSourceProbe } from '@/features/play/lib/sourceProbeRequest';
 import {
+  type SourceProbeFailureKind,
+  classifySourceProbeFailure,
   SOURCE_PROBE_CONCURRENCY,
   SOURCE_PROBE_STARTUP_HOLD_MS,
   SourceProbeDeferredError,
@@ -20,6 +22,7 @@ export interface VideoInfo {
   loadSpeed: string;
   pingTime: number;
   hasError?: boolean;
+  failureKind?: SourceProbeFailureKind;
   missingEpisode?: boolean;
 }
 
@@ -132,7 +135,30 @@ function deleteEntry(key: string) {
 }
 
 export function writePlayerInfo(key: string, info: VideoInfo) {
-  setEntry(key, { info, ts: Date.now(), source: 'player' });
+  setEntry(key, {
+    info: info.hasError
+      ? { ...info, failureKind: info.failureKind ?? 'unknown' }
+      : info,
+    ts: Date.now(),
+    source: 'player',
+  });
+}
+
+// 仅在源级恢复用尽后调用；调用方先排除取消、资源等待和可恢复的线路错误。
+export function writeSourcePlaybackFailure(
+  source: string,
+  id: string,
+  failureKind: SourceProbeFailureKind,
+): void {
+  if (!source || !id || (typeof navigator !== 'undefined' && !navigator.onLine))
+    return;
+  writePlayerInfo(`${source}-${id}`, {
+    quality: '错误',
+    loadSpeed: '未知',
+    pingTime: 0,
+    hasError: true,
+    failureKind,
+  });
 }
 
 export function clearMissingEpisodeEntry(key: string) {
@@ -492,12 +518,14 @@ async function runProbe(
           loadSpeed: '未知',
           pingTime: 0,
           hasError: true,
+          failureKind: classifySourceProbeFailure(error),
         };
         writeProbeEntry(info, { episodeIndex: options.episodeIndex });
         return info;
       }
     }
     let resolved = sourceInput;
+    let detailFailure: SourceProbeFailureKind = 'invalid';
     if (!resolved.episodes || resolved.episodes.length === 0) {
       try {
         const res = await fetchSourceProbe(
@@ -511,6 +539,9 @@ async function runProbe(
             resolved = full;
             options.onDetailFetched?.(full);
           }
+        } else {
+          detailFailure = classifySourceProbeFailure({ status: res.status });
+          await res.body?.cancel();
         }
       } catch (error) {
         if (
@@ -518,6 +549,7 @@ async function runProbe(
           (error as Error)?.name === 'AbortError'
         )
           throw error;
+        detailFailure = classifySourceProbeFailure(error);
       }
     }
 
@@ -532,6 +564,7 @@ async function runProbe(
           loadSpeed: '未知',
           pingTime: 0,
           hasError: true,
+          failureKind: detailFailure,
         },
         { episodeIndex: null },
       );
@@ -597,6 +630,7 @@ async function runProbe(
           loadSpeed: '未知',
           pingTime: 0,
           hasError: true,
+          failureKind: classifySourceProbeFailure(error),
         },
         { episodeIndex: probedEpisodeIndex, isLazySource },
       );

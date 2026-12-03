@@ -29,6 +29,7 @@ import {
   getVodStartupNow,
   getVodStartupProgress,
 } from '@/features/play/lib/playerLoading';
+import type { SourcePlaybackDisplay } from '@/features/play/lib/playTypes';
 import type { VodPlaybackIntent } from '@/features/play/lib/vodPlaybackIntent';
 import {
   resolveVodStartupTimeouts,
@@ -68,6 +69,7 @@ interface PlayMainContentProps {
   onSourceChange: (newSource: string, newId: string, newTitle: string) => void;
   currentSource: string;
   currentId: string;
+  sourceSwitchTarget?: SourcePlaybackDisplay | null;
   searchTitle: string;
   availableSources: SearchResult[];
   sourceSearchLoading: boolean;
@@ -279,6 +281,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
     onSourceChange,
     currentSource,
     currentId,
+    sourceSwitchTarget,
     searchTitle,
     availableSources,
     sourceSearchLoading,
@@ -301,7 +304,13 @@ export function PlayMainContent(props: PlayMainContentProps) {
     playbackIntentRef,
   } = props;
 
-  const [loadingTimedOut, setLoadingTimedOut] = useState(false);
+  const loadingAttemptKey = JSON.stringify([
+    currentSource,
+    currentId,
+    videoLoadingAttempt,
+  ]);
+  const [timedOutAttempt, setTimedOutAttempt] = useState<string | null>(null);
+  const loadingTimedOut = timedOutAttempt === loadingAttemptKey;
   const [totalLimitReached, setTotalLimitReached] = useState(false);
   const runtimeConfig = useRuntimeConfig();
   const { idleMs: loadingTimeoutMs, totalMs: totalLoadingTimeoutMs } =
@@ -335,10 +344,10 @@ export function PlayMainContent(props: PlayMainContentProps) {
       settledStartupProgressRef.current = video
         ? getVodStartupProgress(video)
         : null;
-      setLoadingTimedOut(false);
+      setTimedOutAttempt(null);
       return;
     }
-    setLoadingTimedOut(false);
+    setTimedOutAttempt(null);
     setTotalLimitReached(false);
     // 无运行时的准备阶段用一个无进展窗口兜底；已登记的源尝试同时受总预算约束。
     const effectStartedAt = getVodStartupNow();
@@ -392,12 +401,13 @@ export function PlayMainContent(props: PlayMainContentProps) {
         return;
       }
       setTotalLimitReached(totalLimit);
-      setLoadingTimedOut(true);
+      setTimedOutAttempt(loadingAttemptKey);
     }, VOD_STARTUP_PROGRESS_POLL_MS);
     return () => clearInterval(timer);
   }, [
     artRef,
     currentSource,
+    loadingAttemptKey,
     isVideoLoading,
     startupLocked,
     videoLoadingStage,
@@ -444,6 +454,18 @@ export function PlayMainContent(props: PlayMainContentProps) {
   const handleOpenDanmakuSettings = useCallback(() => {
     setOpenDanmakuRequest((value) => value + 1);
   }, []);
+
+  const sourcePlaybackDisplay: SourcePlaybackDisplay = sourceSwitchTarget ?? {
+    source: currentSource,
+    id: currentId,
+    status: playbackError
+      ? 'failed'
+      : loadingTimedOut
+        ? 'timeout'
+        : isVideoLoading || detailLoading
+          ? 'loading'
+          : 'playing',
+  };
 
   return (
     <PlayerPageLayout
@@ -579,6 +601,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
           onSourceChange={onSourceChange}
           currentSource={currentSource}
           currentId={currentId}
+          sourcePlaybackDisplay={sourcePlaybackDisplay}
           videoTitle={videoTitle}
           searchKeyword={searchTitle}
           availableSources={availableSources}

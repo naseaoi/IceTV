@@ -113,6 +113,8 @@ export function useArtPlayer(params: UseArtPlayerParams) {
           paramsRef.current.onSourceProxyFallbackStarted?.(),
         onPlaybackRecoveryExhausted: (reason) =>
           paramsRef.current.onPlaybackRecoveryExhausted?.(reason) ?? false,
+        onPlaybackResourceDeferred: () =>
+          paramsRef.current.onPlaybackResourceDeferred?.() ?? false,
         onPlaybackUrlForbidden: (url, signal) =>
           paramsRef.current.onPlaybackUrlForbidden?.(url, signal),
         onCurrentSourceVideoInfo: (info, context) =>

@@ -47,12 +47,14 @@ const mockSourceSwitch = {
   handleSourceChange: jest.fn(),
   handleLoadingTimeout: jest.fn(),
   handlePlaybackRecoveryExhausted: jest.fn(),
+  handlePlaybackResourceDeferred: jest.fn(),
   handleEpisodeUrlResolveFailed: jest.fn(),
   resetAutoSourceSwitch: jest.fn(),
   finalizePendingSourceSwitchCleanup: jest.fn(),
   stopActiveHlsLoading: jest.fn(),
   restartCurrentPlayback: jest.fn(),
   showPendingPlaybackNotice: jest.fn(),
+  clearSourceSwitchTarget: jest.fn(),
 };
 const mockUseSourceSwitch = jest.fn<
   typeof mockSourceSwitch,
@@ -463,6 +465,52 @@ describe('PlayPageClient', () => {
       expect(latestVideoUrl()).toBe(freshUrl);
       expect(mockSourceSwitch.restartCurrentPlayback).toHaveBeenCalledTimes(1);
       expect(forbidden(freshUrl, signal)).toBeUndefined();
+    },
+  );
+
+  it.each([429, 503])(
+    '403 强刷解析 HTTP %s 资源受限时向运行时返回明确暂缓类别',
+    async (status) => {
+      const rejectedUrl = 'https://cdn.example/quota.m3u8';
+      mockPeekResolvedLazyEpisodeUrl.mockReturnValueOnce(rejectedUrl);
+      renderLoadedPage();
+      const originalFetch = global.fetch;
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: false,
+        status,
+        headers: {
+          get: (name: string) =>
+            name === 'x-icetv-resource-limited' ? '1' : null,
+        },
+        json: async () => ({ error: '暂缓' }),
+      });
+      const realResolve = jest.requireActual<
+        typeof import('@/features/play/lib/lazyEpisode')
+      >('@/features/play/lib/lazyEpisode').resolveLazyEpisodeUrl;
+      mockResolveLazyEpisodeUrl.mockImplementationOnce(realResolve);
+      try {
+        const player = lastArg(mockUseArtPlayer);
+        await expect(
+          player.onPlaybackUrlForbidden!(
+            rejectedUrl,
+            new AbortController().signal,
+          ),
+        ).resolves.toBe('deferred');
+        expect(global.fetch).toHaveBeenCalledWith(
+          expect.stringContaining('&refresh=1'),
+          expect.anything(),
+        );
+        expect(player.onPlaybackResourceDeferred).toBe(
+          mockSourceSwitch.handlePlaybackResourceDeferred,
+        );
+        expect(
+          mockSourceSwitch.handleEpisodeUrlResolveFailed,
+        ).not.toHaveBeenCalled();
+        expect(mockSourceSwitch.restartCurrentPlayback).not.toHaveBeenCalled();
+        expect(latestVideoUrl()).toBe(rejectedUrl);
+      } finally {
+        global.fetch = originalFetch;
+      }
     },
   );
 

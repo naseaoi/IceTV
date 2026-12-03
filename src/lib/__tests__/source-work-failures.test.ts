@@ -9,6 +9,7 @@ import {
   recordSourceWorkSuccess,
   SOURCE_WORK_FAILURES_STORAGE_KEY,
   sourceWorkFailureKey,
+  subscribeSourceWorkFailures,
 } from '@/lib/source-work-failures';
 
 const NOW = Date.UTC(2026, 0, 1);
@@ -105,4 +106,36 @@ it('tolerates blocked reads and writes without affecting playback', () => {
   expect(readSourceWorkFailures().size).toBe(0);
   expect(() => recordSourceWorkFailure('a', '1')).not.toThrow();
   expect(() => recordSourceWorkSuccess('a', '1')).not.toThrow();
+});
+
+it('订阅写入、成功清除与跨标签变化，退订后停止通知', () => {
+  const listener = jest.fn();
+  const unsubscribe = subscribeSourceWorkFailures(listener);
+  recordSourceWorkFailure('a', '1');
+  expect(listener).toHaveBeenCalledTimes(1);
+  recordSourceWorkSuccess('a', '1');
+  expect(listener).toHaveBeenCalledTimes(2);
+  window.dispatchEvent(
+    new StorageEvent('storage', { key: SOURCE_WORK_FAILURES_STORAGE_KEY }),
+  );
+  expect(listener).toHaveBeenCalledTimes(3);
+  unsubscribe();
+  recordSourceWorkFailure('a', '1');
+  expect(listener).toHaveBeenCalledTimes(3);
+});
+
+it('面板常开时按到期时间通知清除，不定期轮询', () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(NOW);
+  const listener = jest.fn();
+  recordSourceWorkFailure('a', '1');
+  const unsubscribe = subscribeSourceWorkFailures(listener);
+  jest.advanceTimersByTime(DAY_MS - 1);
+  expect(listener).not.toHaveBeenCalled();
+  jest.advanceTimersByTime(1);
+  expect(listener).toHaveBeenCalledTimes(1);
+  expect(readSourceWorkFailures().size).toBe(0);
+  expect(jest.getTimerCount()).toBe(0);
+  unsubscribe();
+  jest.useRealTimers();
 });

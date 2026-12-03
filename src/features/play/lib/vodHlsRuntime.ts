@@ -11,6 +11,7 @@ import { resolveSourceSwitchCurrentPlayTime } from '@/features/play/lib/episodeR
 import { FragmentMemoryCacheLoader } from '@/features/play/lib/fragmentMemoryCache';
 import {
   getHlsErrorStatus,
+  getHlsPlaybackFailureKind,
   getHlsResourceRetryDelay,
 } from '@/features/play/lib/hlsSourceFailure';
 import { getForwardBufferSeconds } from '@/features/play/lib/nextEpisodePreload';
@@ -33,6 +34,7 @@ import {
   type ResumeMode,
   resolvePendingResumeTime,
 } from '@/features/play/lib/resumePlayback';
+import { writeSourcePlaybackFailure } from '@/features/play/lib/sourceProbeStore';
 import {
   BROWSER_ROUTE_FAILURE_THRESHOLD,
   buildVodFragLoadPolicy,
@@ -115,6 +117,7 @@ type CreateVodM3u8LoaderOptions = {
   onSourceProxyFallbackStarted?: () => void;
   // 返回 true 表示外层已接手（如自动换源），不再展示当前源失败
   onPlaybackRecoveryExhausted?: (reason: string) => boolean;
+  onPlaybackResourceDeferred?: UseArtPlayerParams['onPlaybackResourceDeferred'];
   onPlaybackUrlForbidden?: UseArtPlayerParams['onPlaybackUrlForbidden'];
   onCurrentSourceVideoInfo?: (
     info: CurrentSourceVideoInfo,
@@ -235,6 +238,7 @@ export function createVodM3u8Loader({
   setRealtimeLoadSpeed,
   onSourceProxyFallbackStarted,
   onPlaybackRecoveryExhausted,
+  onPlaybackResourceDeferred,
   onPlaybackUrlForbidden,
   onCurrentSourceVideoInfo,
 }: CreateVodM3u8LoaderOptions) {
@@ -507,7 +511,12 @@ export function createVodM3u8Loader({
       video,
       bufferFullErrorDetail: Hls.ErrorDetails?.BUFFER_FULL_ERROR,
     });
-    const failCurrentSource = (reason: string) => {
+    const failCurrentSource = (reason: string, error?: unknown) => {
+      writeSourcePlaybackFailure(
+        playbackInfoContext.source,
+        playbackInfoContext.id,
+        getHlsPlaybackFailureKind(error),
+      );
       if (onPlaybackRecoveryExhausted?.(reason)) {
         return;
       }
@@ -850,6 +859,15 @@ export function createVodM3u8Loader({
     video.addEventListener(VOD_ROUTE_STARTED_EVENT, onRouteStarted);
     video.addEventListener('timeupdate', onTimeUpdate);
 
+    const deferCurrentSource = () => {
+      if (onPlaybackResourceDeferred?.()) return;
+      runManagedVideoCleanup(video);
+      video.pause();
+      setIsVideoLoading(false);
+      setRealtimeLoadSpeed('');
+      setError('服务器繁忙，请稍后重试');
+    };
+
     const tryRefreshForbiddenUrl = (
       reason: string,
       rememberHostFailure: () => boolean,
@@ -868,7 +886,7 @@ export function createVodM3u8Loader({
       setRealtimeLoadSpeed('正在重新解析播放地址...');
       hls.stopLoad?.();
 
-      const finish = (handled: boolean) => {
+      const finish = (handled: boolean | 'deferred') => {
         if (!cancelForbiddenRefresh) return;
         cancelForbiddenRefresh();
         cancelForbiddenRefresh = null;
@@ -882,13 +900,15 @@ export function createVodM3u8Loader({
         accountResourceWait();
         resourceWaitAt = null;
         vodRuntimeResourceWaits.delete(video);
-        if (handled) {
+        if (handled === 'deferred') {
+          deferCurrentSource();
+        } else if (handled) {
           runManagedVideoCleanup(video);
         } else {
           if (rememberHostFailure()) reportRouteStat(false);
           if (!switchRoute(reason)) {
             reportRouteStat(false);
-            failCurrentSource(reason);
+            failCurrentSource(reason, { response: { code: 403 } });
           }
         }
       };
@@ -960,11 +980,7 @@ export function createVodM3u8Loader({
           resourceDelay ?? 1000,
         );
         if (result === 'exhausted') {
-          runManagedVideoCleanup(video);
-          video.pause();
-          setIsVideoLoading(false);
-          setRealtimeLoadSpeed('');
-          setError('服务器繁忙，请稍后重试');
+          deferCurrentSource();
         }
         return;
       }
@@ -993,7 +1009,7 @@ export function createVodM3u8Loader({
       if (rememberHostFailure()) {
         reportRouteStat(false);
         if (switchRoute(errorReason)) return;
-        failCurrentSource(errorReason);
+        failCurrentSource(errorReason, data);
         return;
       }
       const isFragNetworkError =
@@ -1019,7 +1035,7 @@ export function createVodM3u8Loader({
             allowAutoFallback &&
             !loadingSessionRef.current.playbackStartNotified
           ) {
-            failCurrentSource(errorReason);
+            failCurrentSource(errorReason, data);
             return;
           }
         }
@@ -1039,7 +1055,7 @@ export function createVodM3u8Loader({
           currentUseServerProxy &&
           !allowAutoFallback
         ) {
-          failCurrentSource(errorReason);
+          failCurrentSource(errorReason, data);
           return;
         }
 
@@ -1067,11 +1083,16 @@ export function createVodM3u8Loader({
         if (recovery === 'exhausted') {
           if (!(isRouteNetworkError && switchRoute(errorReason))) {
             if (isRouteNetworkError) reportRouteStat(false);
-            failCurrentSource(errorReason);
+            failCurrentSource(errorReason, data);
           }
           return;
         }
 
+        writeSourcePlaybackFailure(
+          playbackInfoContext.source,
+          playbackInfoContext.id,
+          getHlsPlaybackFailureKind(data),
+        );
         cleanupVideoRuntime();
         hls.destroy();
         if (managedVideo.hls === hls) {

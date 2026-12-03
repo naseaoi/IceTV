@@ -1157,3 +1157,59 @@ describe('HLS 测速准确性（D4-D7 / D9 / D23）', () => {
     ).rejects.toThrow('Empty segment response');
   });
 });
+
+describe('HLS 测速错误包装保留失败类别', () => {
+  const originalFetch = global.fetch;
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(Date.now() + 61_000);
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+    global.fetch = originalFetch;
+  });
+  it.each([408, 504])(
+    'HTTP %s 经过真实测速错误包装后显示超时',
+    async (status) => {
+      const { classifySourceProbeFailure, getSourceProbeFailureLabel } =
+        await import('@/features/play/lib/sourceProbeRequestPolicy');
+      global.fetch = jest.fn().mockResolvedValue({ ok: false, status });
+      const error = await getVideoResolutionFromM3u8(
+        'https://cause.example/timeout.m3u8',
+        {
+          useServerProxy: false,
+          directManifest: true,
+          allowAutoFallback: false,
+        },
+        'http-timeout',
+      ).catch((error: unknown) => error);
+      expect(error).toBeInstanceOf(Error);
+      const kind = classifySourceProbeFailure(error);
+      expect(kind).toBe('timeout');
+      expect(getSourceProbeFailureLabel(kind)).toBe('超时');
+      expect(fetch).toHaveBeenCalledTimes(1);
+    },
+  );
+  it.each([false, true])(
+    '自动回落 %s 时 socket 错误经过真实包装仍为 network',
+    async (allowAutoFallback) => {
+      const { classifySourceProbeFailure } =
+        await import('@/features/play/lib/sourceProbeRequestPolicy');
+      global.fetch = jest
+        .fn()
+        .mockRejectedValue(new TypeError('socket closed'));
+      const error = await getVideoResolutionFromM3u8(
+        'https://cause.example/test.m3u8',
+        {
+          useServerProxy: false,
+          directManifest: true,
+          allowAutoFallback,
+        },
+        'cause-chain',
+      ).catch((error: unknown) => error);
+      expect(error).toBeInstanceOf(Error);
+      expect(classifySourceProbeFailure(error)).toBe('network');
+      expect(fetch).toHaveBeenCalledTimes(allowAutoFallback ? 2 : 1);
+    },
+  );
+});

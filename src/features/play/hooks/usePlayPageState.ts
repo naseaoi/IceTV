@@ -12,6 +12,7 @@ import type { SourceSwitchEpisodeAnchor } from '@/features/play/lib/episodeResum
 import { parsePlayPagePath } from '@/features/play/lib/playPageUrl';
 import type { WakeLockSentinel } from '@/features/play/lib/playTypes';
 import type { ResumeMode } from '@/features/play/lib/resumePlayback';
+import type { VideoInfo } from '@/features/play/lib/sourceProbeStore';
 import type { SourceSwitchCleanupTask } from '@/features/play/lib/sourceSwitchCleanup';
 import { createVodPlaybackIntent } from '@/features/play/lib/vodPlaybackIntent';
 import {
@@ -38,12 +39,7 @@ export type PlaybackRequestMode =
   | 'episode'
   | 'manual-source'
   | 'auto-source';
-export type VideoQualityInfo = {
-  quality: string;
-  loadSpeed: string;
-  pingTime: number;
-  hasError?: boolean;
-};
+export type VideoQualityInfo = VideoInfo;
 export type SourceRecommendation = {
   source: string;
   id: string;

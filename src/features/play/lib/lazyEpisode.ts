@@ -1,3 +1,4 @@
+import { getHlsResourceRetryDelay } from '@/features/play/lib/hlsSourceFailure';
 import {
   createSharedPlaybackTask,
   playbackAbortError,
@@ -55,7 +56,11 @@ async function requestEpisodeUrl(
       .json()
       .then((data) => (data as { error?: string })?.error)
       .catch(() => null);
-    throw new Error(message || '播放地址解析失败');
+    throw Object.assign(new Error(message || '播放地址解析失败'), {
+      status: response.status,
+      resourceLimited:
+        getHlsResourceRetryDelay({ networkDetails: response }) !== null,
+    });
   }
   const data = (await response.json()) as { url?: unknown };
   if (typeof data.url !== 'string' || !data.url) {

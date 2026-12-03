@@ -9,6 +9,7 @@ import {
   useCallback,
   useEffect,
   useRef,
+  useState,
 } from 'react';
 
 import type {
@@ -37,8 +38,16 @@ import {
 import { getHlsResourceRetryDelay } from '@/features/play/lib/hlsSourceFailure';
 import { getVodStartupNow } from '@/features/play/lib/playerLoading';
 import { replacePlayPageUrl } from '@/features/play/lib/playPageUrl';
+import type { SourcePlaybackDisplay } from '@/features/play/lib/playTypes';
 import type { ResumeMode } from '@/features/play/lib/resumePlayback';
-import { holdBackgroundSourceProbes } from '@/features/play/lib/sourceProbeStore';
+import {
+  type SourceProbeFailureKind,
+  classifySourceProbeFailure,
+} from '@/features/play/lib/sourceProbeRequestPolicy';
+import {
+  holdBackgroundSourceProbes,
+  writeSourcePlaybackFailure,
+} from '@/features/play/lib/sourceProbeStore';
 import { peekSourceSelectionContext } from '@/features/play/lib/sourceSelectionContext';
 import {
   type SourceSwitchCleanupTask,
@@ -223,7 +232,16 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
   );
   // 从换源开始到提交新源为 true：旧源已停，期间的超时和失败回调属于被放弃的源，不能再触发换源或改动页面状态
   const sourceSwitchInFlightRef = useRef(false);
+  // 无媒体运行时的资源暂缓进入可重试终态，阻断同意图迟到的超时/恢复失败回调。
+  const resourceDeferredIntentRef = useRef<VodPlaybackIntent | null>(null);
+  // 展示身份独立于已提交的业务身份；只由既有换源准备/结束分支更新。
+  const [sourceSwitchTarget, setSourceSwitchTarget] =
+    useState<SourcePlaybackDisplay | null>(null);
   // 进行中换源的详情请求；被新的换源取代或等待超过页面超时都要中止，否则加载层会一直停在切换中
+  const clearSourceSwitchTarget = useCallback(() => {
+    resourceDeferredIntentRef.current = null;
+    setSourceSwitchTarget(null);
+  }, []);
   const sourceDetailAbortRef = useRef<AbortController | null>(null);
   const sourceSwitchCleanupGenerationRef = useRef(0);
   // 拒绝换源后当前源要重新加载，重载会清掉播放器提示，留到重新起播后再显示
@@ -237,9 +255,11 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
     sourceDetailAbortRef.current = null;
     sourceSwitchInFlightRef.current = false;
     pendingAutoSwitchRef.current = null;
+    resourceDeferredIntentRef.current = null;
     autoSwitchFailedKeysRef.current = new Set();
     playbackIntentRef.current = createVodPlaybackIntent();
     pendingPlaybackNoticeRef.current = null;
+    setSourceSwitchTarget(null);
   }, [sourceChangeRequestIdRef, cancelEpisodeResolve, playbackIntentRef]);
 
   useEffect(
@@ -285,6 +305,10 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
 
   // 按当前进度重新拉起同一地址；重试和拒绝换源共用
   const restartCurrentPlayback = useCallback(() => {
+    if (resourceDeferredIntentRef.current) {
+      resourceDeferredIntentRef.current = null;
+      setSourceSwitchTarget(null);
+    }
     const resumeTime = resolveCurrentPlayTime();
     if (resumeTime > 1) {
       resumeTimeRef.current = resumeTime;
@@ -354,6 +378,12 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
         currentRequestId === sourceChangeRequestIdRef.current &&
         intent === playbackIntentRef.current;
       sourceSwitchInFlightRef.current = true;
+      resourceDeferredIntentRef.current = null;
+      setSourceSwitchTarget({
+        source: newSource,
+        id: newId,
+        status: 'loading',
+      });
       sourceDetailAbortRef.current?.abort();
       const detailAbortController = new AbortController();
       sourceDetailAbortRef.current = detailAbortController;
@@ -434,6 +464,7 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
           candidateTarget.preserveProgress &&
           !isLazyEpisodeUrl(newDetail.episodes[candidateTarget.targetIndex]);
 
+        let detailFailure: SourceProbeFailureKind = 'invalid';
         if (!commitBeforeDetail) {
           const config = getRuntimeConfig();
           const { idleMs } = resolveVodStartupTimeouts(
@@ -463,6 +494,10 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
                 resourceLimited =
                   getHlsResourceRetryDelay({ networkDetails: response }) !==
                   null;
+                if (!response.ok)
+                  detailFailure = classifySourceProbeFailure({
+                    status: response.status,
+                  });
                 return response.ok
                   ? ((await response.json()) as SearchResult)
                   : null;
@@ -481,6 +516,12 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
             ]);
             if (!isCurrentRequest()) return;
             if (resourceLimited) {
+              resourceDeferredIntentRef.current = intent;
+              setSourceSwitchTarget({
+                source: newSource,
+                id: newId,
+                status: 'deferred',
+              });
               setIsVideoLoading(false);
               setRealtimeLoadSpeed('');
               playbackRequestModeRef.current = 'initial';
@@ -497,6 +538,10 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
               setAvailableSources((prev) => mergeSourceBundle(prev, newDetail));
             }
           } catch (err) {
+            detailFailure =
+              (err as Error)?.name === 'AbortError'
+                ? 'timeout'
+                : classifySourceProbeFailure(err);
             if (isCurrentRequest() && (err as Error)?.name !== 'AbortError') {
               console.error('换源刷新详情失败:', err);
             }
@@ -521,6 +566,11 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
           setIsVideoLoading(false);
           setRealtimeLoadSpeed('');
           playbackRequestModeRef.current = 'initial';
+          setSourceSwitchTarget({
+            source: newSource,
+            id: newId,
+            status: 'deferred',
+          });
           setError('网络已断开，请联网后重试');
           return;
         }
@@ -529,6 +579,13 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
           resolveSwitchTarget(newDetail);
 
         if (rejected) {
+          setSourceSwitchTarget({
+            source: newSource,
+            id: newId,
+            status: 'failed',
+          });
+          if (!newDetail.episodes?.length)
+            writeSourcePlaybackFailure(newSource, newId, detailFailure);
           // 候选按搜索结果预筛过，拉到完整详情后仍缺目标集时换下一个，不能自动跳到别的集
           if (isAutoSwitch) {
             autoSwitchFailedKeysRef.current.add(
@@ -640,6 +697,7 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
             keepPreviousPlayRecord: clearTargetEpisodeProgress,
           };
         }
+        setSourceSwitchTarget(null);
         setCurrentSource(newDetail.source);
         setCurrentId(newDetail.id);
         setDetail(newDetail);
@@ -716,7 +774,23 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
           (err as Error)?.name !== 'AbortError' &&
           canHandleVodPlaybackFailure(intent, playbackIntentRef.current)
         ) {
+          writeSourcePlaybackFailure(
+            newSource,
+            newId,
+            classifySourceProbeFailure(err),
+          );
           reportVodPlaybackOutcome(intent, newSource, false, newId);
+          setSourceSwitchTarget({
+            source: newSource,
+            id: newId,
+            status: 'failed',
+          });
+        } else {
+          setSourceSwitchTarget({
+            source: newSource,
+            id: newId,
+            status: 'deferred',
+          });
         }
         setIsVideoLoading(false);
         setRealtimeLoadSpeed('');
@@ -895,6 +969,7 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
         if (intent === playbackIntentRef.current) stopActiveHlsLoading();
         return false;
       }
+      if (resourceDeferredIntentRef.current === intent) return true;
       if (pendingAutoSwitchRef.current) return true;
       // 换源等待详情期间的页面超时即详情请求超时：中止请求，按详情获取失败继续换源，提交新源时重新计时
       if (sourceSwitchInFlightRef.current) {
@@ -917,6 +992,11 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
         return true;
       }
       onPlaybackStartFailed?.();
+      writeSourcePlaybackFailure(
+        currentSourceRef.current,
+        currentIdRef.current,
+        'timeout',
+      );
       reportVodPlaybackOutcome(
         intent,
         currentSourceRef.current,
@@ -947,6 +1027,7 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
     (reason: string, intent: VodPlaybackIntent = playbackIntentRef.current) => {
       if (!canHandleVodPlaybackFailure(intent, playbackIntentRef.current))
         return false;
+      if (resourceDeferredIntentRef.current === intent) return true;
       if (sourceSwitchInFlightRef.current || pendingAutoSwitchRef.current)
         return true;
       onPlaybackStartFailed?.();
@@ -962,13 +1043,57 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
     [onPlaybackStartFailed, currentSourceRef, currentIdRef, playbackIntentRef],
   );
 
+  const handlePlaybackResourceDeferred = useCallback(
+    (intent = playbackIntentRef.current): boolean => {
+      // 暂缓不是失败；当前意图即使离线也要完成清理，旧意图或其他流程已接管时才忽略。
+      if (
+        intent !== playbackIntentRef.current ||
+        sourceSwitchInFlightRef.current ||
+        pendingAutoSwitchRef.current
+      )
+        return true;
+      resourceDeferredIntentRef.current = intent;
+      stopActiveHlsLoading();
+      setSourceSwitchTarget({
+        source: currentSourceRef.current,
+        id: currentIdRef.current,
+        status: 'deferred',
+      });
+      setIsVideoLoading(false);
+      playbackRequestModeRef.current = 'initial';
+      setError('服务器繁忙，请稍后重试');
+      return true;
+    },
+    [
+      playbackIntentRef,
+      stopActiveHlsLoading,
+      currentSourceRef,
+      currentIdRef,
+      setIsVideoLoading,
+      playbackRequestModeRef,
+      setError,
+    ],
+  );
+
   const handleEpisodeUrlResolveFailed = useCallback(
-    (intent = playbackIntentRef.current) => {
+    (intent = playbackIntentRef.current, error?: unknown) => {
       if (!canHandleVodPlaybackFailure(intent, playbackIntentRef.current))
         return;
+      if (resourceDeferredIntentRef.current === intent) return;
       if (sourceSwitchInFlightRef.current || pendingAutoSwitchRef.current)
         return;
+      if (
+        (error as { resourceLimited?: boolean } | undefined)?.resourceLimited
+      ) {
+        handlePlaybackResourceDeferred(intent);
+        return;
+      }
       onPlaybackStartFailed?.();
+      writeSourcePlaybackFailure(
+        currentSourceRef.current,
+        currentIdRef.current,
+        error === undefined ? 'invalid' : classifySourceProbeFailure(error),
+      );
       reportVodPlaybackOutcome(
         intent,
         currentSourceRef.current,
@@ -984,6 +1109,7 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
     [
       stopActiveHlsLoading,
       setRealtimeLoadSpeed,
+      handlePlaybackResourceDeferred,
       onPlaybackStartFailed,
       currentSourceRef,
       currentIdRef,
@@ -1018,9 +1144,12 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
   );
 
   return {
+    sourceSwitchTarget,
+    clearSourceSwitchTarget,
     handleSourceChange,
     handleLoadingTimeout,
     handlePlaybackRecoveryExhausted,
+    handlePlaybackResourceDeferred,
     handleEpisodeUrlResolveFailed,
     resetAutoSourceSwitch,
     playbackIntentRef,

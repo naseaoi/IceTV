@@ -1,7 +1,18 @@
+import { act, render, renderHook, screen } from '@testing-library/react';
+import { createElement } from 'react';
+
+import { SourcesTab } from '@/features/play/components/EpisodeSelector/SourcesTab';
 import type { PlaybackRequestMode } from '@/features/play/hooks/usePlayPageState';
+import { useSourceSwitch } from '@/features/play/hooks/useSourceSwitch';
+import { resolveLazyEpisodeUrl } from '@/features/play/lib/lazyEpisode';
 import { PLAYBACK_STALL_CONFIRMATION_DELAY_MS } from '@/features/play/lib/playbackStallRecovery';
 import { getVodStartupProgress } from '@/features/play/lib/playerLoading';
 import { isSourceServerUnavailable } from '@/features/play/lib/relayFailureMemory';
+import {
+  getSnapshot,
+  resetProbes,
+  writePlayerInfo,
+} from '@/features/play/lib/sourceProbeStore';
 import {
   createVodM3u8Loader,
   getVodRuntimeSourceUrl,
@@ -17,12 +28,14 @@ import {
   HLS_FATAL_MEDIA_RECOVERY_LIMIT,
   HLS_FATAL_NETWORK_RECOVERY_DELAYS_MS,
 } from '@/lib/player-utils';
+import { readSourceWorkFailures } from '@/lib/source-work-failures';
 import type { SearchResult } from '@/lib/types';
 
 const mockIsServerProxy = jest.fn<boolean, [string, string | undefined]>();
 const mockShouldAutoFallbackToServer = jest.fn<boolean, [string]>();
 const mockClearSourceProxyOverride = jest.fn();
 const mockReportSourceRouteStat = jest.fn();
+const mockReportSourcePlayOutcome = jest.fn();
 
 jest.mock('@/lib/proxy-modes', () => ({
   clearSourceProxyOverride: (...args: unknown[]) =>
@@ -38,6 +51,8 @@ jest.mock('@/lib/proxy-modes', () => ({
 }));
 
 jest.mock('@/lib/source-route-stats.client', () => ({
+  reportSourcePlayOutcome: (...args: unknown[]) =>
+    mockReportSourcePlayOutcome(...args),
   reportSourceRouteStat: (...args: unknown[]) =>
     mockReportSourceRouteStat(...args),
 }));
@@ -228,7 +243,140 @@ function setupRuntime() {
   };
 }
 
+function connectSourceSwitch(runtime: ReturnType<typeof setupRuntime>) {
+  const options: Parameters<typeof useSourceSwitch>[0] = {
+    ...runtime.options,
+    availableSources: [DETAIL],
+    sourceSearchLoading: false,
+    precomputedVideoInfo: new Map(),
+    currentEpisodeIndex: 0,
+    currentSourceRef: { current: DETAIL.source },
+    currentIdRef: { current: DETAIL.id },
+    currentEpisodeIndexRef: { current: 0 },
+    skipConfigRef: { current: { enable: false, intro_time: 0, outro_time: 0 } },
+    clearTargetEpisodeProgressRef: { current: false },
+    sourceSwitchEpisodeAnchorRef: { current: null },
+    playbackIntentRef: { current: createVodPlaybackIntent() },
+    pendingSourceSwitchCleanupRef: { current: null },
+    sourceChangeRequestIdRef: { current: 0 },
+    videoUrlRef: { current: EPISODE_1 },
+    setVideoUrl: jest.fn(),
+    setVideoTitle: jest.fn(),
+    setVideoYear: jest.fn(),
+    setVideoCover: jest.fn(),
+    setVideoDoubanId: jest.fn(),
+    setCurrentSource: jest.fn(),
+    setCurrentId: jest.fn(),
+    setDetail: jest.fn(),
+    setCurrentEpisodeIndex: jest.fn(),
+    setAvailableSources: jest.fn(),
+    setVideoLoadingStage: jest.fn(),
+    setVideoLoadingAttempt: jest.fn(),
+    setPlaybackRetryNonce: jest.fn(),
+    setSourceSearchError: jest.fn(),
+    registerSkipConfigMigration: jest.fn().mockResolvedValue(true),
+    cleanupPlayer: jest.fn(),
+    onPlaybackStartFailed: jest.fn(),
+  };
+  const hook = renderHook(() => useSourceSwitch(options));
+  runtime.options.playbackIntentRef = options.playbackIntentRef;
+  runtime.options.onPlaybackResourceDeferred = () =>
+    hook.result.current.handlePlaybackResourceDeferred();
+  return { ...hook, options };
+}
+
 describe('vodHlsRuntime 运行时释放', () => {
+  it.each([401, 403, 404, 410, 408, 504])(
+    'HLS 源级最终 HTTP %s 失败在自动换源前写入旧源',
+    (status) => {
+      const runtime = setupRuntime();
+      runtime.options.playbackRouteRef = {
+        current: {
+          useServerProxy: true,
+          directManifest: false,
+          allowAutoFallback: false,
+        },
+      };
+      const key = `${DETAIL.source}-${DETAIL.id}`;
+      writePlayerInfo(key, {
+        quality: '1080p',
+        loadSpeed: '1 MB/s',
+        pingTime: 10,
+      });
+      runtime.onPlaybackRecoveryExhausted.mockImplementation(() => {
+        expect(getSnapshot().get(key)?.info).toMatchObject({
+          hasError: true,
+          failureKind:
+            status === 408 || status === 504
+              ? 'timeout'
+              : status < 404
+                ? 'forbidden'
+                : 'notFound',
+        });
+        runtime.options.playbackInfoContext = {
+          source: 'next',
+          id: 'next',
+          videoUrl: '',
+        };
+        return true;
+      });
+      const video = createVideo();
+      runtime.load(video, EPISODE_1);
+      getFakeHls(video).emit(FakeHls.Events.ERROR, {
+        type: 'networkError',
+        details: 'manifestLoadError',
+        fatal: true,
+        response: { code: status },
+      });
+      expect(runtime.onPlaybackRecoveryExhausted).toHaveBeenCalledTimes(1);
+      expect(getSnapshot().has('next-next')).toBe(false);
+    },
+  );
+
+  it('HLS 可恢复线路失败、离线、取消与本站资源暂缓保留旧成功结果', () => {
+    const runtime = setupRuntime();
+    runtime.options.playbackRouteRef = {
+      current: {
+        useServerProxy: false,
+        directManifest: true,
+        allowAutoFallback: true,
+      },
+    };
+    const key = `${DETAIL.source}-${DETAIL.id}`;
+    writePlayerInfo(key, {
+      quality: '1080p',
+      loadSpeed: '1 MB/s',
+      pingTime: 10,
+    });
+    const video = createVideo();
+    runtime.load(video, EPISODE_1);
+    const hls = getFakeHls(video);
+    const fail = {
+      type: 'networkError',
+      details: 'manifestLoadError',
+      fatal: true,
+      response: { code: 403 },
+    };
+    const online = jest
+      .spyOn(navigator, 'onLine', 'get')
+      .mockReturnValue(false);
+    hls.emit(FakeHls.Events.ERROR, fail);
+    online.mockReturnValue(true);
+    hls.emit(FakeHls.Events.ERROR, { ...fail, details: 'internalAbort' });
+    hls.emit(FakeHls.Events.ERROR, fail);
+    expect(getSnapshot().get(key)?.info.hasError).toBeUndefined();
+    hls.emit(FakeHls.Events.ERROR, {
+      ...fail,
+      response: { code: 503 },
+      networkDetails: {
+        getResponseHeader: (name: string) =>
+          name === 'x-icetv-resource-limited' ? '1' : null,
+      },
+    });
+    expect(getSnapshot().get(key)?.info.hasError).toBeUndefined();
+    expect(runtime.onPlaybackRecoveryExhausted).not.toHaveBeenCalled();
+  });
+
   it('relay uses its manifest snapshot, reports browser samples and never falls back', () => {
     const runtime = setupRuntime();
     runtime.options.playbackRouteRef = {
@@ -407,10 +555,108 @@ describe('vodHlsRuntime 运行时释放', () => {
     },
   );
 
+  it.each([
+    [429, false],
+    [503, false],
+    [429, true],
+    [503, true],
+  ] as const)(
+    '原地址 403 后强刷 HTTP %s 资源暂缓（读正文时离线=%s）保持等待重试',
+    async (status, offlineDuringBody) => {
+      jest.useFakeTimers();
+      localStorage.clear();
+      mockReportSourcePlayOutcome.mockClear();
+      mockIsServerProxy.mockReturnValue(true);
+      mockShouldAutoFallbackToServer.mockReturnValue(false);
+      const runtime = setupRuntime();
+      const hook = connectSourceSwitch(runtime);
+      const originalFetch = global.fetch;
+      const online = jest
+        .spyOn(navigator, 'onLine', 'get')
+        .mockReturnValue(true);
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: false,
+        status,
+        headers: {
+          get: (name: string) =>
+            name === 'x-icetv-resource-limited' ? '1' : null,
+        },
+        json: async () => {
+          expect(runtime.setRealtimeLoadSpeed).toHaveBeenLastCalledWith(
+            '正在重新解析播放地址...',
+          );
+          if (offlineDuringBody) {
+            online.mockReturnValue(false);
+            window.dispatchEvent(new Event('offline'));
+          }
+          return { error: '资源暂缓' };
+        },
+      });
+      let refresh: Promise<boolean | 'deferred'> | undefined;
+      runtime.options.onPlaybackUrlForbidden = (_url, signal) =>
+        (refresh = resolveLazyEpisodeUrl(
+          DETAIL.source,
+          `icetv-lazy://test/refresh-${status}`,
+          { forceRefresh: true, signal },
+        ).then(
+          () => true,
+          (error: { resourceLimited?: boolean }) =>
+            error.resourceLimited ? ('deferred' as const) : false,
+        ));
+      try {
+        const video = createVideo();
+        await runtime.load(video, EPISODE_1);
+        const hls = getFakeHls(video);
+        await act(async () => {
+          hls.emit(FakeHls.Events.ERROR, {
+            ...FATAL_MANIFEST_ERROR,
+            response: { code: 403 },
+          });
+          await refresh;
+        });
+        expect(global.fetch).toHaveBeenCalledWith(
+          expect.stringContaining('&refresh=1'),
+          expect.anything(),
+        );
+        expect(hook.result.current.sourceSwitchTarget).toEqual({
+          source: DETAIL.source,
+          id: DETAIL.id,
+          status: 'deferred',
+        });
+        expect(runtime.setIsVideoLoading).toHaveBeenLastCalledWith(false);
+        expect(runtime.setError).toHaveBeenLastCalledWith(
+          '服务器繁忙，请稍后重试',
+        );
+        expect(runtime.setRealtimeLoadSpeed).toHaveBeenLastCalledWith('');
+        expect(getVodRuntimeSourceUrl(video)).toBeNull();
+        expect(getVodStartupProgress(video)).toBeNull();
+        expect(video.pause).toHaveBeenCalled();
+        online.mockReturnValue(true);
+        act(() => {
+          window.dispatchEvent(new Event('online'));
+          jest.advanceTimersByTime(120_000);
+          expect(hook.result.current.handleLoadingTimeout()).toBe(true);
+        });
+        expect(getSnapshot().has(`${DETAIL.source}-${DETAIL.id}`)).toBe(false);
+        expect(readSourceWorkFailures().size).toBe(0);
+        expect(mockReportSourcePlayOutcome).not.toHaveBeenCalled();
+        expect(mockReportSourceRouteStat).not.toHaveBeenCalled();
+        expect(runtime.onPlaybackRecoveryExhausted).not.toHaveBeenCalled();
+        expect(hook.options.onPlaybackStartFailed).not.toHaveBeenCalled();
+        expect(hook.options.setCurrentSource).not.toHaveBeenCalled();
+        expect(hls.loadSource).toHaveBeenCalledTimes(1);
+      } finally {
+        hook.unmount();
+        global.fetch = originalFetch;
+      }
+    },
+  );
+
   it('backs off resource limits without route failure, freezes budgets and stops after three retries', async () => {
     jest.useFakeTimers();
     mockIsServerProxy.mockReturnValue(true);
     const runtime = setupRuntime();
+    const hook = connectSourceSwitch(runtime);
     const video = createVideo();
     await runtime.load(video, EPISODE_1);
     const hls = getFakeHls(video);
@@ -435,10 +681,29 @@ describe('vodHlsRuntime 运行时释放', () => {
       jest.advanceTimersByTime(1);
       expect(hls.loadSource).toHaveBeenCalledTimes(loads + 1);
     }
-    hls.emit(FakeHls.Events.ERROR, busy);
+    act(() => hls.emit(FakeHls.Events.ERROR, busy));
+    expect(hook.result.current.sourceSwitchTarget).toEqual({
+      source: DETAIL.source,
+      id: DETAIL.id,
+      status: 'deferred',
+    });
+    render(
+      createElement(SourcesTab, {
+        availableSources: [DETAIL],
+        sourceSearchLoading: false,
+        sourceSearchError: null,
+        currentSource: DETAIL.source,
+        currentId: DETAIL.id,
+        sourcePlaybackDisplay: hook.result.current.sourceSwitchTarget!,
+      }),
+    );
+    expect(screen.getByText('等待重试')).toBeInTheDocument();
+    expect(screen.queryByText('播放失败')).not.toBeInTheDocument();
+    expect(runtime.setIsVideoLoading).toHaveBeenLastCalledWith(false);
     expect(runtime.setError).toHaveBeenCalledWith('服务器繁忙，请稍后重试');
     expect(runtime.onPlaybackRecoveryExhausted).not.toHaveBeenCalled();
     expect(mockReportSourceRouteStat).not.toHaveBeenCalled();
+    hook.unmount();
   });
 
   it('cancels pending resource retries when runtime is released', async () => {
@@ -492,6 +757,7 @@ describe('vodHlsRuntime 运行时释放', () => {
   });
 
   beforeEach(() => {
+    resetProbes();
     FakeHls.created = 0;
     mockIsServerProxy.mockReset().mockReturnValue(false);
     mockShouldAutoFallbackToServer.mockReset().mockReturnValue(true);
@@ -801,6 +1067,7 @@ describe('vodHlsRuntime 运行时释放', () => {
 
   describe('服务端路线的加载失败', () => {
     beforeEach(() => {
+      resetProbes();
       mockIsServerProxy.mockReturnValue(true);
       mockShouldAutoFallbackToServer.mockReturnValue(false);
     });
@@ -927,6 +1194,7 @@ describe('vodHlsRuntime 致命网络错误恢复', () => {
   const originalFetch = global.fetch;
 
   beforeEach(() => {
+    resetProbes();
     jest.useFakeTimers();
     mockIsServerProxy.mockReset().mockReturnValue(false);
     mockShouldAutoFallbackToServer.mockReset().mockReturnValue(false);
@@ -1308,6 +1576,7 @@ describe('vodHlsRuntime 卡顿恢复', () => {
   let bufferedRanges: Array<[number, number]> = [];
 
   beforeEach(() => {
+    resetProbes();
     jest.useFakeTimers();
     mockIsServerProxy.mockReset().mockReturnValue(false);
     mockShouldAutoFallbackToServer.mockReset().mockReturnValue(true);
@@ -1409,6 +1678,7 @@ describe('vodHlsRuntime 卡顿恢复', () => {
 
 describe('vodHlsRuntime 缓冲配额', () => {
   beforeEach(() => {
+    resetProbes();
     mockIsServerProxy.mockReset().mockReturnValue(false);
     mockShouldAutoFallbackToServer.mockReset().mockReturnValue(true);
     jest.requireMock('@/lib/proxy-modes').rememberSourceServerProxy.mockClear();
@@ -1610,6 +1880,7 @@ describe('点播迟到 loader 与离线恢复', () => {
 
 describe('已起播会话的线路回落', () => {
   beforeEach(() => {
+    resetProbes();
     jest.useFakeTimers();
     mockIsServerProxy.mockReset().mockReturnValue(false);
     mockShouldAutoFallbackToServer.mockReset().mockReturnValue(true);

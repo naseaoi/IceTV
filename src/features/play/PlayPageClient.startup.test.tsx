@@ -28,12 +28,14 @@ const mockSourceSwitch = {
   handleSourceChange: jest.fn(),
   handleLoadingTimeout: jest.fn(),
   handlePlaybackRecoveryExhausted: jest.fn(),
+  handlePlaybackResourceDeferred: jest.fn(),
   handleEpisodeUrlResolveFailed: jest.fn(),
   resetAutoSourceSwitch: jest.fn(),
   finalizePendingSourceSwitchCleanup: jest.fn(),
   stopActiveHlsLoading: jest.fn(),
   restartCurrentPlayback: jest.fn(),
   showPendingPlaybackNotice: jest.fn(),
+  clearSourceSwitchTarget: jest.fn(),
 };
 
 jest.mock('next/navigation', () => ({

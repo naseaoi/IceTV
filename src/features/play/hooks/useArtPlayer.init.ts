@@ -62,7 +62,10 @@ import {
   resolveResumeTimeTarget,
   shouldForcePlaybackStartFromHead,
 } from '@/features/play/lib/resumePlayback';
-import { getFreshProbeInfo } from '@/features/play/lib/sourceProbeStore';
+import {
+  getFreshProbeInfo,
+  writeSourcePlaybackFailure,
+} from '@/features/play/lib/sourceProbeStore';
 import {
   createVodM3u8Loader,
   getVodRuntimeSourceUrl,
@@ -180,6 +183,7 @@ export async function initializeArtPlayer(
     onSourceProxyFallbackStarted,
     playbackIntentRef,
     onPlaybackRecoveryExhausted,
+    onPlaybackResourceDeferred,
     onPlaybackUrlForbidden,
     onCurrentSourceVideoInfo,
     onLastEpisodeNearEnd,
@@ -412,6 +416,7 @@ export async function initializeArtPlayer(
       onSourceProxyFallbackStarted,
       playbackIntentRef,
       onPlaybackRecoveryExhausted,
+      onPlaybackResourceDeferred,
       onPlaybackUrlForbidden,
       onCurrentSourceVideoInfo,
     });
@@ -1614,6 +1619,12 @@ export async function initializeArtPlayer(
       );
     });
     const failNativePlayback = (reason: string) => {
+      const code = player.video?.error?.code;
+      writeSourcePlaybackFailure(
+        playbackInfoContext.source,
+        playbackInfoContext.id,
+        code === 2 ? 'network' : code === 3 ? 'invalid' : 'unknown',
+      );
       if (onPlaybackRecoveryExhausted?.(reason)) return;
       runManagedVideoCleanup(player.video as HTMLVideoElement);
       player.pause();

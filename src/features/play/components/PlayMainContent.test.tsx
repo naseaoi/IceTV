@@ -10,6 +10,7 @@ import {
   clearVodStartupProgress,
   getVodStartupProgress,
 } from '@/features/play/lib/playerLoading';
+import type { SourcePlaybackDisplay } from '@/features/play/lib/playTypes';
 import {
   createVodPlaybackIntent,
   getVodSourceAttempt,
@@ -57,8 +58,20 @@ jest.mock('@/hooks/useBackNavigation', () => ({
 
 jest.mock('@/features/play/components/EpisodeSelector', () => ({
   __esModule: true,
-  default: ({ detailLoading }: { detailLoading: boolean }) => (
-    <div data-detail-loading={detailLoading}>EpisodeSelector</div>
+  default: ({
+    detailLoading,
+    sourcePlaybackDisplay,
+  }: {
+    detailLoading: boolean;
+    sourcePlaybackDisplay: SourcePlaybackDisplay;
+  }) => (
+    <div
+      data-detail-loading={detailLoading}
+      data-source={sourcePlaybackDisplay.source}
+      data-status={sourcePlaybackDisplay.status}
+    >
+      EpisodeSelector
+    </div>
   ),
 }));
 
@@ -176,6 +189,86 @@ describe('PlayMainContent', () => {
   it('uses the configured timeout seconds in loading timeout copy', () => {
     expect(buildLoadingTimeoutMessage(20)).toBe(
       '媒体加载已连续 20 秒无进展，源站响应超时',
+    );
+  });
+
+  it.each([false, true])('起播超时的接管结果 %s 决定列表展示', (handled) => {
+    render(
+      <PlayMainContent
+        {...createBaseProps()}
+        isVideoLoading
+        onLoadingTimeout={() => handled}
+      />,
+    );
+    startMedia();
+    act(() => jest.advanceTimersByTime(PLAYER_LOADING_TIMEOUT_MS + 250));
+    expect(screen.getByText('EpisodeSelector')).toHaveAttribute(
+      'data-status',
+      handled ? 'loading' : 'timeout',
+    );
+  });
+
+  it('新源或新加载代次不继承旧源超时状态', () => {
+    const props = {
+      ...createBaseProps(),
+      isVideoLoading: true,
+      onLoadingTimeout: () => false,
+    };
+    const { rerender } = render(<PlayMainContent {...props} />);
+    startMedia();
+    act(() => jest.advanceTimersByTime(PLAYER_LOADING_TIMEOUT_MS + 250));
+    expect(screen.getByText('EpisodeSelector')).toHaveAttribute(
+      'data-status',
+      'timeout',
+    );
+    rerender(
+      <PlayMainContent
+        {...props}
+        currentSource='next'
+        currentId='next-id'
+        videoLoadingAttempt={1}
+      />,
+    );
+    expect(screen.getByText('EpisodeSelector')).toHaveAttribute(
+      'data-source',
+      'next',
+    );
+    expect(screen.getByText('EpisodeSelector')).toHaveAttribute(
+      'data-status',
+      'loading',
+    );
+  });
+
+  it('候选准备和暂缓状态覆盖旧源错误，保持目标身份', () => {
+    const { rerender } = render(
+      <PlayMainContent
+        {...createBaseProps()}
+        isVideoLoading
+        sourceSwitchTarget={{ source: 'candidate', id: '2', status: 'loading' }}
+      />,
+    );
+    expect(screen.getByText('EpisodeSelector')).toHaveAttribute(
+      'data-source',
+      'candidate',
+    );
+    expect(screen.getByText('EpisodeSelector')).toHaveAttribute(
+      'data-status',
+      'loading',
+    );
+    rerender(
+      <PlayMainContent
+        {...createBaseProps()}
+        playbackError='本站资源暂时受限'
+        sourceSwitchTarget={{
+          source: 'candidate',
+          id: '2',
+          status: 'deferred',
+        }}
+      />,
+    );
+    expect(screen.getByText('EpisodeSelector')).toHaveAttribute(
+      'data-status',
+      'deferred',
     );
   });
 
