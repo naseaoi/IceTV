@@ -185,6 +185,30 @@ describe('source category management', () => {
       expect(saveConfig).not.toHaveBeenCalled();
     },
   );
+  it.each(['add', 'edit'])(
+    'accepts declared category capability for %s',
+    async (action) => {
+      jest.mocked(getSpecialSourceAdapter).mockReturnValue({
+        categories: { listClasses: jest.fn(), listPage: jest.fn() },
+      } as never);
+      const response = await getHandler()(
+        createRequest({
+          action,
+          name: '短剧',
+          type: 'source',
+          query: 'cms:5',
+          originalQuery: '热门',
+          originalType: 'movie',
+          channel: true,
+        }),
+      );
+      expect(response.status).toBe(200);
+      expect(saveConfig).toHaveBeenCalled();
+      expect(
+        jest.mocked(invalidateConfigCache).mock.invocationCallOrder[0],
+      ).toBeLessThan(jest.mocked(getConfig).mock.invocationCallOrder[0]);
+    },
+  );
   it.each(['add', 'edit'])('rejects special source for %s', async (action) => {
     jest.mocked(getSpecialSourceAdapter).mockReturnValue({} as never);
     const response = await getHandler()(

@@ -24,37 +24,15 @@ import { requestSourceJson } from '@/lib/downstream-sources/request.server';
 import { createTimedAbortController } from '@/lib/downstream-sources/shared';
 import { createSharedServerCache } from '@/lib/shared-server-cache';
 import { getSourceCacheKey } from '@/lib/source-cache-key';
-import { parseSourceCategoryQuery } from '@/lib/source-category';
+import {
+  type SourceCategoryPage,
+  type SourceClass,
+  parseSourceCategoryQuery,
+  SourceCategoryError,
+} from '@/lib/source-category';
 import { normalizeInlineText } from '@/lib/utils';
 
-export interface SourceClass {
-  id: number;
-  pid: number;
-  name: string;
-}
-
-interface SourceCategoryPage {
-  items: {
-    id: string;
-    title: string;
-    poster: string;
-    year: string;
-    episodes: number;
-    remarks: string;
-  }[];
-  page: number;
-  pageCount: number;
-}
-
-export class SourceCategoryError extends Error {
-  constructor(
-    readonly status: 400 | 403 | 404,
-    message: string,
-  ) {
-    super(message);
-    this.name = 'SourceCategoryError';
-  }
-}
+export { type SourceClass, SourceCategoryError } from '@/lib/source-category';
 
 const classesCache = createSharedServerCache<SourceClass[]>({
   name: 'source-classes-v1',
@@ -77,7 +55,8 @@ const pagesCache = createSharedServerCache<SourceCategoryPage>({
 });
 
 export function assertCategorySourceSupported(site: ApiSite): void {
-  if (getSpecialSourceAdapter(site)) {
+  const adapter = getSpecialSourceAdapter(site);
+  if (adapter && !adapter.categories) {
     throw new SourceCategoryError(400, '该源不支持按分类浏览');
   }
 }
@@ -119,6 +98,8 @@ async function fetchSourceClasses(
   site: ApiSite,
   signal?: AbortSignal,
 ): Promise<SourceClass[]> {
+  const categories = getSpecialSourceAdapter(site)?.categories;
+  if (categories) return categories.listClasses(site, signal);
   const url = new URL(site.api);
   url.searchParams.set('ac', 'list');
   return parseSourceClasses(
@@ -159,6 +140,8 @@ async function fetchSourceCategoryPage(
   page: number,
   signal?: AbortSignal,
 ): Promise<SourceCategoryPage> {
+  const categories = getSpecialSourceAdapter(site)?.categories;
+  if (categories) return categories.listPage(site, typeId, page, signal);
   const url = new URL(site.api);
   url.searchParams.set('ac', 'videolist');
   url.searchParams.set('t', String(typeId));

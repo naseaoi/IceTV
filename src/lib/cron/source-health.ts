@@ -51,6 +51,7 @@ export async function probeConfiguredSources(now = new Date()): Promise<void> {
         const source = config.SourceConfig.find(
           (entry) => entry.key === binding?.sourceKey,
         );
+        const adapter = source ? getSpecialSourceAdapter(source) : undefined;
         return (
           source &&
           !source.disabled &&
@@ -58,7 +59,7 @@ export async function probeConfiguredSources(now = new Date()): Promise<void> {
             source,
             config.SiteConfig.DisableYellowFilter,
           ) &&
-          !getSpecialSourceAdapter(source)
+          (!adapter || !!adapter.categories)
         );
       }).map((category) => category.query),
     );

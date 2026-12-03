@@ -10,6 +10,7 @@ import { db } from '@/lib/db';
 import { getSpecialSourceAdapter } from '@/lib/downstream-sources/registry.server';
 import { requestSourceJson } from '@/lib/downstream-sources/request.server';
 import { ResourceLimitError } from '@/lib/server-resource-errors';
+import { SourceCategoryError } from '@/lib/source-category';
 
 import {
   checkSourceCategory,
@@ -95,6 +96,78 @@ beforeEach(() => {
     );
 });
 afterEach(() => jest.restoreAllMocks());
+
+it('declared category capability serves admin, user, cache and health paths', async () => {
+  const categories = {
+    listClasses: jest.fn(async () => [{ id: 5, pid: 0, name: '目录' }]),
+    listPage: jest.fn(async () => ({
+      page: 1,
+      pageCount: 2,
+      items: [
+        {
+          id: '546',
+          title: '作品',
+          poster: '',
+          year: '',
+          episodes: 2,
+          remarks: '',
+        },
+      ],
+    })),
+  };
+  jest.mocked(getSpecialSourceAdapter).mockReturnValue({ categories } as never);
+  expect(await getAdminSourceClasses(site.key)).toEqual({
+    classes: [{ id: 5, pid: 0, name: '目录' }],
+  });
+  expect(await getSourceCategory(params(), user)).toMatchObject({
+    items: [{ id: '546' }],
+    pageCount: 2,
+  });
+  await getSourceCategory(params(), user);
+  expect(categories.listClasses).toHaveBeenCalledTimes(1);
+  expect(categories.listPage).toHaveBeenCalledTimes(1);
+  expect(await checkSourceCategory(`${site.key}:5`)).toMatchObject({
+    outcome: 'ok',
+    itemCount: 1,
+  });
+  expect(categories.listClasses).toHaveBeenCalledTimes(2);
+  expect(categories.listPage).toHaveBeenLastCalledWith(
+    site,
+    5,
+    1,
+    expect.any(AbortSignal),
+  );
+  expect(requestSourceJson).not.toHaveBeenCalled();
+  expect(db.recordCategoryHealth).toHaveBeenCalledTimes(2);
+});
+
+it.each([400, 502] as const)(
+  'special category business error %s preserves health semantics',
+  async (status) => {
+    const error = new SourceCategoryError(status, '目录错误');
+    jest.mocked(getSpecialSourceAdapter).mockReturnValue({
+      categories: {
+        listClasses: async () => [{ id: 5, pid: 0, name: '目录' }],
+        listPage: async () => {
+          throw error;
+        },
+      },
+    } as never);
+    await expect(getSourceCategory(params(), user)).rejects.toBe(error);
+    if (status === 400) {
+      expect(db.recordCategoryHealth).not.toHaveBeenCalled();
+      await expect(checkSourceCategory(`${site.key}:5`)).rejects.toBe(error);
+      expect(db.recordCategoryHealth).not.toHaveBeenCalled();
+    } else {
+      expect(db.recordCategoryHealth).toHaveBeenCalledWith(
+        expect.objectContaining({ errorCount: 1 }),
+      );
+      expect(await checkSourceCategory(`${site.key}:5`)).toMatchObject({
+        outcome: 'error',
+      });
+    }
+  },
+);
 
 it('normalizes numeric/string class ids and preserves order', () => {
   expect(parseSourceClasses(classPayload)).toEqual([

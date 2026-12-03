@@ -1,3 +1,33 @@
+export interface SourceClass {
+  id: number;
+  pid: number;
+  name: string;
+}
+
+export interface SourceCategoryPage {
+  items: {
+    id: string;
+    title: string;
+    poster: string;
+    year: string;
+    episodes: number;
+    remarks: string;
+  }[];
+  page: number;
+  // 未知总页数的目录只承诺下一页存在，不代表总页数。
+  pageCount: number;
+}
+
+export class SourceCategoryError extends Error {
+  constructor(
+    readonly status: 400 | 403 | 404 | 502,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'SourceCategoryError';
+  }
+}
+
 export interface SourceCategoryQuery {
   sourceKey: string;
   typeId: number;

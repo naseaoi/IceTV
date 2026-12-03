@@ -150,6 +150,7 @@ it('probes eligible source categories with concurrency two and continues after r
     site('disabled', true),
     { ...site('adult'), nsfw: true },
     site('special'),
+    site('directory'),
   ];
   const config = {
     SiteConfig: { DisableYellowFilter: false },
@@ -167,11 +168,15 @@ it('probes eligible source categories with concurrency two and continues after r
     ],
   };
   configMock.mockResolvedValue(config);
-  jest
-    .mocked(getSpecialSourceAdapter)
-    .mockImplementation((source) =>
-      source.key === 'special' ? ({} as never) : undefined,
-    );
+  jest.mocked(getSpecialSourceAdapter).mockImplementation((source) =>
+    source.key === 'special'
+      ? ({} as never)
+      : source.key === 'directory'
+        ? ({
+            categories: { listClasses: jest.fn(), listPage: jest.fn() },
+          } as never)
+        : undefined,
+  );
   let active = 0;
   let peak = 0;
   jest.mocked(checkSourceCategory).mockImplementation(async (query) => {
@@ -186,6 +191,6 @@ it('probes eligible source categories with concurrency two and continues after r
   expect(peak).toBe(2);
   expect(
     jest.mocked(checkSourceCategory).mock.calls.map(([query]) => query),
-  ).toEqual(['a:5', 'b:5', 'c:5']);
+  ).toEqual(['a:5', 'b:5', 'c:5', 'directory:5']);
   expect(checkSourceCategory).toHaveBeenCalledWith('b:5', undefined, config);
 });

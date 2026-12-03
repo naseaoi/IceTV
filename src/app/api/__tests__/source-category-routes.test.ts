@@ -82,7 +82,7 @@ describe.each(cases)(
         expect(loader).not.toHaveBeenCalled();
       },
     );
-    it.each([400, 403, 404] as const)(
+    it.each([400, 403, 404, 502] as const)(
       'preserves business status %s',
       async (status) => {
         jest

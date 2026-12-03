@@ -27,6 +27,7 @@ import * as xingya from '@/lib/downstream-sources/xingya';
 import { buildLazyEpisodeUrl, parseLazyEpisodeUrl } from '@/lib/lazy-episodes';
 import { resolvePlayableSourceForUser } from '@/lib/quick-search.server';
 import { clearSearchCachesForTests } from '@/lib/search-cache';
+import { assertCategorySourceSupported } from '@/lib/source-category.server';
 import type { SearchResult } from '@/lib/types';
 
 jest.mock('@/lib/config', () => ({
@@ -38,6 +39,7 @@ jest.mock('@/lib/config', () => ({
     SiteConfig: { DisableYellowFilter: true },
     SourceConfig: [],
   })),
+  getConfigFresh: jest.fn(),
   getAvailableApiSites: jest.fn(),
 }));
 jest.mock('@/lib/source-health.server', () => ({
@@ -207,6 +209,19 @@ describe.each(entries)(
       api: fixture.api,
     };
 
+    it('only permits declared category browsing', () => {
+      if (name === 'xingya') {
+        expect(adapter.categories).toEqual({
+          listClasses: xingya.listXingyaClasses,
+          listPage: xingya.listXingyaCategoryPage,
+        });
+        expect(() => assertCategorySourceSupported(site)).not.toThrow();
+      } else {
+        expect(() => assertCategorySourceSupported(site)).toThrow(
+          '该源不支持按分类浏览',
+        );
+      }
+    });
     it('uniquely identifies its configured site', () => {
       expect(
         entries.filter(({ adapter: other }) => other.matches(site)),

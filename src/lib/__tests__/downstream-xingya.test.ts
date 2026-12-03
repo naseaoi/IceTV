@@ -499,6 +499,137 @@ it.each([
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
+describe('星芽目录', () => {
+  it('只暴露稳定的虚拟分类，拒绝其他分类且不回源', async () => {
+    expect(await adapter.listXingyaClasses()).toEqual([
+      { id: adapter.XINGYA_DIRECTORY_CLASS_ID, pid: 0, name: '星芽目录' },
+    ]);
+    await expect(
+      adapter.listXingyaCategoryPage(site, 5, 1),
+    ).rejects.toMatchObject({
+      status: 400,
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('共用搜索身份和登录，规范字段、跳过残缺条目并按 ID 去重', async () => {
+    fetchMock
+      .mockResolvedValueOnce(loginResponse())
+      .mockResolvedValueOnce(searchResponse());
+    const [search] = await adapter.searchFromXingya(site, '总裁');
+    fetchMock.mockResolvedValueOnce(
+      response({
+        code: 'ok',
+        data: {
+          is_end: false,
+          total: 0,
+          list: [
+            null,
+            {},
+            { theater: { id: 1 } },
+            { theater: { title: '缺编号' } },
+            {
+              theater: {
+                ...drama,
+                title: ' 回到古代当总裁&nbsp; ',
+                total: '2',
+              },
+            },
+            { theater: { ...drama, id: '546', title: '重复项' } },
+            {
+              theater: {
+                id: 547,
+                title: ' 其他\n作品 ',
+                cover_url: 'javascript:alert(1)',
+                total: -1,
+              },
+            },
+          ],
+        },
+      }),
+    );
+    const page = await adapter.listXingyaCategoryPage(
+      site,
+      adapter.XINGYA_DIRECTORY_CLASS_ID,
+      2,
+    );
+    expect(page).toEqual({
+      page: 2,
+      pageCount: 3,
+      items: [
+        {
+          id: search.id,
+          title: search.title,
+          poster: drama.cover_url,
+          year: '',
+          episodes: 2,
+          remarks: '',
+        },
+        {
+          id: '547',
+          title: '其他 作品',
+          poster: '',
+          year: '',
+          episodes: 0,
+          remarks: '',
+        },
+      ],
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls[2][0]).toBe(
+      'https://app.whjzjx.cn/cloud/v2/theater/home_page?theater_class_id=1&type=1&class2_ids=0&page_num=2&page_size=24',
+    );
+    expect(fetchMock.mock.calls[2][1].headers.authorization).toBe(
+      fetchMock.mock.calls[1][1].headers.authorization,
+    );
+  });
+
+  it.each([
+    { list: [{ theater: drama }], is_end: false, pageCount: 3 },
+    { list: [{ theater: drama }], is_end: true, pageCount: 2 },
+    { list: [], is_end: false, pageCount: 2 },
+    { list: [], is_end: true, pageCount: 2 },
+  ])(
+    '按结束标记与空页决定终点 $is_end / $pageCount',
+    async ({ list, is_end, pageCount }) => {
+      fetchMock
+        .mockResolvedValueOnce(loginResponse())
+        .mockResolvedValueOnce(
+          response({ code: 'ok', data: { list, is_end, total: 999999 } }),
+        );
+      expect(
+        await adapter.listXingyaCategoryPage(
+          site,
+          adapter.XINGYA_DIRECTORY_CLASS_ID,
+          2,
+        ),
+      ).toMatchObject({ page: 2, pageCount });
+    },
+  );
+
+  it.each([
+    {},
+    { list: null, is_end: true },
+    { list: [], is_end: 'false' },
+    { list: [{ theater: { id: 0, title: '坏编号' } }], is_end: false },
+    { list: [{ theater: { id: 1, title: ' ' } }], is_end: true },
+  ])('异常载荷返回明确业务错误 %p', async (data) => {
+    fetchMock
+      .mockResolvedValueOnce(loginResponse())
+      .mockResolvedValueOnce(response({ code: 'ok', data }));
+    await expect(
+      adapter.listXingyaCategoryPage(
+        site,
+        adapter.XINGYA_DIRECTORY_CLASS_ID,
+        1,
+      ),
+    ).rejects.toMatchObject({
+      status: 502,
+      message: expect.stringContaining('星芽目录响应'),
+    });
+  });
+});
+
 it('超过安全整数的 ID 在回源前拒绝', async () => {
   await expect(
     adapter.resolveXingyaEpisodeUrlByPath(

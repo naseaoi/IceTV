@@ -66,7 +66,8 @@ function validateSourceBinding(
     (site) => site.key === binding.sourceKey,
   );
   if (!source) return '源不存在';
-  return getSpecialSourceAdapter(source) ? '该源不支持按分类浏览' : null;
+  const adapter = getSpecialSourceAdapter(source);
+  return adapter && !adapter.categories ? '该源不支持按分类浏览' : null;
 }
 
 export async function POST(request: NextRequest) {

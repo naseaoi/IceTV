@@ -12,6 +12,7 @@ import type {
 import { getConfigFresh } from '@/lib/config';
 import { db } from '@/lib/db';
 import { ResourceLimitError } from '@/lib/server-resource-errors';
+import { SourceCategoryError } from '@/lib/source-category';
 import { UrlValidationError } from '@/lib/url-guard';
 
 export interface CategoryHealthSampleContext {
@@ -23,7 +24,12 @@ export function shouldRecordCategoryError(
   error: unknown,
   signal?: AbortSignal,
 ): boolean {
-  if (signal?.aborted || error instanceof ResourceLimitError) return false;
+  if (
+    signal?.aborted ||
+    error instanceof ResourceLimitError ||
+    (error instanceof SourceCategoryError && error.status < 500)
+  )
+    return false;
   const seen = new Set<Error>();
   // requestSourceJson 保留非解析异常的 cause；只排除确定的本地安全拒绝，DNS 失败仍是网络样本。
   while (error instanceof Error && !seen.has(error)) {

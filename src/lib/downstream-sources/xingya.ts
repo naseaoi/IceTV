@@ -1,6 +1,11 @@
 import { waitForSharedLoad } from '@/lib/concurrency';
 import type { ApiSite } from '@/lib/config';
 import { buildLazyEpisodeUrl } from '@/lib/lazy-episodes';
+import {
+  type SourceCategoryPage,
+  type SourceClass,
+  SourceCategoryError,
+} from '@/lib/source-category';
 import type { SearchResult } from '@/lib/types';
 import { validateProxyUrlForRequest } from '@/lib/url-guard';
 import { cleanHtmlTags, normalizeInlineText } from '@/lib/utils';
@@ -188,6 +193,69 @@ function toSearchResult(site: ApiSite, value: unknown): SearchResult | null {
     episodes_titles: [],
     douban_id: 0,
   };
+}
+
+// 虚拟目录身份保持稳定；上游剧场及题材筛选参数当前不生效。
+export const XINGYA_DIRECTORY_CLASS_ID = 1;
+const DIRECTORY_PAGE_SIZE = 24;
+
+export async function listXingyaClasses(): Promise<SourceClass[]> {
+  return [{ id: XINGYA_DIRECTORY_CLASS_ID, pid: 0, name: '星芽目录' }];
+}
+
+export async function listXingyaCategoryPage(
+  site: ApiSite,
+  typeId: number,
+  page: number,
+  signal?: AbortSignal,
+): Promise<SourceCategoryPage> {
+  if (typeId !== XINGYA_DIRECTORY_CLASS_ID) {
+    throw new SourceCategoryError(400, '星芽目录分类不存在');
+  }
+  return withBudget(async (signal) => {
+    const data = await requestXingya(
+      `/cloud/v2/theater/home_page?theater_class_id=1&type=1&class2_ids=0&page_num=${page}&page_size=${DIRECTORY_PAGE_SIZE}`,
+      signal,
+    );
+    if (!Array.isArray(data.list) || typeof data.is_end !== 'boolean') {
+      throw new SourceCategoryError(502, '星芽目录响应无效');
+    }
+    const items: SourceCategoryPage['items'] = [];
+    const seen = new Set<string>();
+    for (const entry of data.list) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+      // 与搜索、详情共用身份与文本解析，分类入口不另造作品 ID。
+      const result = toSearchResult(site, entry.theater);
+      if (!result || seen.has(result.id)) continue;
+      seen.add(result.id);
+      let poster = '';
+      try {
+        const url = new URL(result.poster);
+        if (/^https?:$/.test(url.protocol) && !url.username && !url.password) {
+          poster = url.href;
+        }
+      } catch {
+        // 缺失或无效的封面沿用卡片占位，不影响作品进入目录。
+      }
+      items.push({
+        id: result.id,
+        title: result.title,
+        poster,
+        year: '',
+        episodes: Number(parseId(entry.theater.total) ?? 0),
+        remarks: '',
+      });
+    }
+    if (data.list.length > 0 && items.length === 0) {
+      throw new SourceCategoryError(502, '星芽目录响应无有效作品');
+    }
+    return {
+      items,
+      page,
+      // total 与实际末页条数不一致；只向无限滚动承诺是否还有下一页。
+      pageCount: data.is_end || data.list.length === 0 ? page : page + 1,
+    };
+  }, signal);
 }
 
 export async function searchFromXingya(

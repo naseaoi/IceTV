@@ -2,6 +2,7 @@ import 'server-only';
 
 import type { ApiSite } from '@/lib/config';
 import type { LazyEpisodeKind } from '@/lib/lazy-episodes';
+import type { SourceCategoryPage, SourceClass } from '@/lib/source-category';
 import type { SearchResult } from '@/lib/types';
 
 import {
@@ -32,6 +33,8 @@ import {
 import {
   getDetailFromXingya,
   isXingyaSource,
+  listXingyaCategoryPage,
+  listXingyaClasses,
   resolveXingyaEpisodeUrlByPath,
   searchFromXingya,
 } from './xingya';
@@ -44,6 +47,18 @@ export interface SpecialSourceAdapter {
     signal?: AbortSignal,
   ) => Promise<SearchResult[]>;
   detail?: (site: ApiSite, id: string) => Promise<SearchResult>;
+  categories?: {
+    listClasses: (
+      site: ApiSite,
+      signal?: AbortSignal,
+    ) => Promise<SourceClass[]>;
+    listPage: (
+      site: ApiSite,
+      typeId: number,
+      page: number,
+      signal?: AbortSignal,
+    ) => Promise<SourceCategoryPage>;
+  };
   episode?: {
     kind: LazyEpisodeKind;
     resolve: (
@@ -89,6 +104,10 @@ export const specialSourceAdapters = {
     matches: isXingyaSource,
     search: searchFromXingya,
     detail: getDetailFromXingya,
+    categories: {
+      listClasses: listXingyaClasses,
+      listPage: listXingyaCategoryPage,
+    },
     episode: { kind: 'xingya', resolve: resolveXingyaEpisodeUrlByPath },
     canStartFromSearch: false,
   },
