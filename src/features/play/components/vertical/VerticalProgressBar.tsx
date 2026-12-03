@@ -48,15 +48,28 @@ export function VerticalProgressBar({
   artPlayerRef,
 }: VerticalProgressBarProps) {
   const trackRef = useRef<HTMLDivElement>(null);
-  const draggingRef = useRef(false);
-  const dragTimeRef = useRef(0);
+  const activePointerRef = useRef<{
+    id: number;
+    target: HTMLDivElement;
+    ratio: number;
+  } | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [bufferedEnd, setBufferedEnd] = useState(0);
-  const [dragging, setDragging] = useState(false);
-  const [dragTime, setDragTime] = useState(0);
+  const [dragRatio, setDragRatio] = useState<number | null>(null);
+  const dragging = dragRatio !== null;
 
   const video = usePlayerVideoElement(artRef);
+  const cancelDrag = useCallback(() => {
+    const activePointer = activePointerRef.current;
+    // 先撤销手势，再释放捕获，避免 lostpointercapture 重入或旧事件提交到新集。
+    activePointerRef.current = null;
+    setDragRatio(null);
+    setCurrentTime(video?.currentTime || 0);
+    if (activePointer?.target.hasPointerCapture?.(activePointer.id)) {
+      activePointer.target.releasePointerCapture(activePointer.id);
+    }
+  }, [video]);
   useEffect(() => {
     if (!video) return;
     const syncTime = () => {
@@ -66,34 +79,41 @@ export function VerticalProgressBar({
           : 0,
       );
       setBufferedEnd(readBufferedEnd(video));
-      if (!draggingRef.current) {
+      if (!activePointerRef.current) {
         setCurrentTime(video.currentTime || 0);
       }
     };
     const events = [
       'timeupdate',
-      'loadedmetadata',
       'durationchange',
       'progress',
       'seeked',
     ] as const;
+    // switchUrl 复用 video 时也会重新加载媒体，loadedmetadata 同时兜住重载边界。
+    const resetEvents = ['emptied', 'loadstart', 'loadedmetadata'] as const;
+    const resetMedia = () => {
+      cancelDrag();
+      syncTime();
+    };
     syncTime();
     events.forEach((name) => video.addEventListener(name, syncTime));
-    return () =>
+    resetEvents.forEach((name) => video.addEventListener(name, resetMedia));
+    return () => {
+      cancelDrag();
       events.forEach((name) => video.removeEventListener(name, syncTime));
-  }, [video]);
+      resetEvents.forEach((name) =>
+        video.removeEventListener(name, resetMedia),
+      );
+    };
+  }, [video, cancelDrag]);
 
-  const resolveTimeFromClientX = useCallback(
-    (clientX: number): number => {
-      const track = trackRef.current;
-      if (!track || duration <= 0) return 0;
-      const rect = track.getBoundingClientRect();
-      if (rect.width <= 0) return 0;
-      const ratio = clampRatio((clientX - rect.left) / rect.width);
-      return ratio * duration;
-    },
-    [duration],
-  );
+  const resolveRatioFromClientX = (clientX: number): number => {
+    const track = trackRef.current;
+    if (!track) return 0;
+    const rect = track.getBoundingClientRect();
+    if (rect.width <= 0) return 0;
+    return clampRatio((clientX - rect.left) / rect.width);
+  };
 
   const commitSeek = useCallback(
     (targetTime: number) => {
@@ -107,6 +127,8 @@ export function VerticalProgressBar({
   );
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+      return;
     const step =
       event.key === 'ArrowRight'
         ? KEY_SEEK_STEP
@@ -115,46 +137,62 @@ export function VerticalProgressBar({
           : 0;
     if (!step) return;
     event.preventDefault();
+    event.stopPropagation();
     commitSeek(currentTime + step);
   };
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     event.stopPropagation();
-    if (duration <= 0) return;
-    draggingRef.current = true;
-    setDragging(true);
-    const nextTime = resolveTimeFromClientX(event.clientX);
-    dragTimeRef.current = nextTime;
-    setDragTime(nextTime);
+    if (
+      duration <= 0 ||
+      activePointerRef.current ||
+      event.button !== 0 ||
+      !event.isPrimary
+    )
+      return;
+    const ratio = resolveRatioFromClientX(event.clientX);
+    activePointerRef.current = {
+      id: event.pointerId,
+      target: event.currentTarget,
+      ratio,
+    };
+    setDragRatio(ratio);
     event.currentTarget.setPointerCapture?.(event.pointerId);
   };
 
   const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!draggingRef.current) return;
+    const activePointer = activePointerRef.current;
+    if (!activePointer || activePointer.id !== event.pointerId) return;
     event.stopPropagation();
-    const nextTime = resolveTimeFromClientX(event.clientX);
-    dragTimeRef.current = nextTime;
-    setDragTime(nextTime);
+    activePointer.ratio = resolveRatioFromClientX(event.clientX);
+    setDragRatio(activePointer.ratio);
   };
 
   const finishDrag = (
     event: ReactPointerEvent<HTMLDivElement>,
     commit: boolean,
   ) => {
-    if (!draggingRef.current) return;
+    const activePointer = activePointerRef.current;
+    if (!activePointer || activePointer.id !== event.pointerId) return;
     event.stopPropagation();
-    const finalTime = resolveTimeFromClientX(event.clientX);
-    draggingRef.current = false;
-    setDragging(false);
-    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
+    const finalTime = activePointer.ratio * duration;
+    cancelDrag();
     if (commit) {
       commitSeek(finalTime);
     }
   };
 
-  const displayTime = dragging ? dragTime : currentTime;
+  const rawDisplayTime =
+    dragRatio !== null ? dragRatio * duration : currentTime;
+  const displayTime = Number.isFinite(rawDisplayTime)
+    ? Math.max(0, Math.min(duration, rawDisplayTime))
+    : 0;
+  const currentLabel =
+    duration > 0 ? formatTime(Math.floor(displayTime)) : '--:--';
+  const durationLabel =
+    duration > 0 ? formatTime(Math.floor(duration)) : '--:--';
+  // 按总时长预留位数，跨分钟或小时后进度条仍保持原宽。
+  const timeWidth = `${durationLabel.length}ch`;
   const playedPercent =
     duration > 0 ? clampRatio(displayTime / duration) * 100 : 0;
   const bufferedPercent =
@@ -163,22 +201,31 @@ export function VerticalProgressBar({
   return (
     <div
       data-vertical-ignore-gesture
-      className='pointer-events-auto relative w-full px-3.5'
+      className='pointer-events-auto flex w-full items-center gap-2 px-3.5 text-[11px] tabular-nums text-white/75'
     >
       {dragging && duration > 0 && (
         <div
           role='status'
           aria-live='off'
-          className='pointer-events-none absolute inset-x-0 bottom-full mb-3 flex items-baseline justify-center gap-1.5 text-lg font-semibold tabular-nums text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]'
+          className='pointer-events-none fixed inset-x-0 top-[60%] z-20 flex -translate-y-1/2 justify-center phone-landscape:top-1/2'
         >
-          <span>{formatTime(dragTime)}</span>
-          <span className='text-sm font-normal text-white/60'>/</span>
-          <span className='text-sm font-normal text-white/75'>
-            {formatTime(duration)}
-          </span>
+          <div className='flex items-baseline gap-2 rounded-xl bg-black/70 px-5 py-3 text-3xl font-semibold tabular-nums text-white'>
+            <span>{currentLabel}</span>
+            <span className='text-xl font-normal text-white/60'>/</span>
+            <span className='text-xl font-normal text-white/75'>
+              {durationLabel}
+            </span>
+          </div>
         </div>
       )}
 
+      <span
+        aria-hidden='true'
+        className='shrink-0 text-right'
+        style={{ width: timeWidth }}
+      >
+        {currentLabel}
+      </span>
       <div
         ref={trackRef}
         role='slider'
@@ -186,14 +233,16 @@ export function VerticalProgressBar({
         aria-valuemin={0}
         aria-valuemax={Math.round(duration)}
         aria-valuenow={Math.round(displayTime)}
-        aria-valuetext={`${formatTime(displayTime)} / ${formatTime(duration)}`}
-        tabIndex={0}
+        aria-valuetext={`${currentLabel} / ${durationLabel}`}
+        aria-disabled={duration <= 0}
+        tabIndex={duration > 0 ? 0 : -1}
         data-vertical-progress
-        className='flex h-7 w-full touch-none select-none items-center'
+        className='flex h-9 min-w-0 flex-1 touch-none select-none items-center'
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={(event) => finishDrag(event, true)}
         onPointerCancel={(event) => finishDrag(event, false)}
+        onLostPointerCapture={(event) => finishDrag(event, false)}
         onKeyDown={handleKeyDown}
         onClick={(event) => event.stopPropagation()}
       >
@@ -220,6 +269,13 @@ export function VerticalProgressBar({
           />
         </div>
       </div>
+      <span
+        aria-hidden='true'
+        className='shrink-0'
+        style={{ width: timeWidth }}
+      >
+        {durationLabel}
+      </span>
     </div>
   );
 }
