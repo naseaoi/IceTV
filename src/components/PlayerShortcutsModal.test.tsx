@@ -45,6 +45,45 @@ describe('PlayerShortcutsModal', () => {
     expect(screen.queryByText('下一集')).not.toBeInTheDocument();
   });
 
+  it('ignores Meta combinations while recording and accepts the next supported key', () => {
+    render(<PlayerShortcutsModal />);
+    act(() => {
+      window.dispatchEvent(new CustomEvent(OPEN_PLAYER_SHORTCUTS_EVENT));
+    });
+    fireEvent.click(screen.getByRole('button', { name: '←' }));
+
+    for (const key of ['ArrowLeft', 'k']) {
+      const event = new KeyboardEvent('keydown', {
+        key,
+        metaKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      fireEvent(window, event);
+      expect(event.defaultPrevented).toBe(false);
+      expect(
+        screen.getByRole('button', { name: '请按键…' }),
+      ).toBeInTheDocument();
+    }
+
+    fireEvent.keyDown(window, { key: 'k', shiftKey: true });
+    expect(
+      screen.getByRole('button', { name: 'Shift + K' }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    expect(writeStorage).toHaveBeenLastCalledWith(
+      'playerShortcuts',
+      expect.any(String),
+    );
+    const saved = JSON.parse(jest.mocked(writeStorage).mock.calls.at(-1)![1]);
+    expect(saved.seekBackward).toEqual({
+      key: 'k',
+      shiftKey: true,
+      altKey: false,
+      ctrlKey: false,
+    });
+  });
+
   it('places close in the header and reset beside save', () => {
     render(<PlayerShortcutsModal />);
 

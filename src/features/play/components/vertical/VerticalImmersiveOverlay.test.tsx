@@ -501,14 +501,14 @@ describe('VerticalImmersiveOverlay', () => {
       expect(seek.mock.calls).toEqual([[55], [60]]);
       expect(documentKeyDown).not.toHaveBeenCalled();
       seek.mockClear();
-      for (const modifier of ['altKey', 'ctrlKey']) {
+      for (const modifier of ['altKey', 'ctrlKey', 'metaKey']) {
         fireEvent.keyDown(slider, { key: 'ArrowLeft', [modifier]: true });
         fireEvent.keyUp(slider, { key: 'ArrowLeft', [modifier]: true });
         expect(seek).not.toHaveBeenCalled();
       }
       fireEvent.keyDown(slider, { key: 'ArrowLeft', shiftKey: true });
       fireEvent.keyUp(slider, { key: 'ArrowLeft', shiftKey: true });
-      expect(documentKeyDown).toHaveBeenCalledTimes(3);
+      expect(documentKeyDown).toHaveBeenCalledTimes(4);
       expect(seek.mock.calls).toEqual([[30]]);
     } finally {
       document.removeEventListener('keydown', documentKeyDown);

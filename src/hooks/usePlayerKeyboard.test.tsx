@@ -8,7 +8,12 @@ import {
   PLAYER_LONG_PRESS_FAST_FORWARD_MS,
   restorePlayerPlaybackRate,
 } from '@/lib/player-runtime';
-import { setPlayerShortcutsSuspended } from '@/lib/player-shortcuts';
+import {
+  DEFAULT_PLAYER_SHORTCUTS,
+  matchesBinding,
+  resolveShortcutAction,
+  setPlayerShortcutsSuspended,
+} from '@/lib/player-shortcuts';
 
 function createPlayerHarness(
   options: {
@@ -116,7 +121,7 @@ function dispatchShortcut(
   key: string,
   modifiers: Pick<
     KeyboardEventInit,
-    'altKey' | 'ctrlKey' | 'shiftKey' | 'repeat' | 'code'
+    'altKey' | 'ctrlKey' | 'shiftKey' | 'metaKey' | 'repeat' | 'code'
   > = {},
 ) {
   const event = new KeyboardEvent('keydown', {
@@ -151,6 +156,46 @@ describe('usePlayerKeyboard', () => {
     window.localStorage.clear();
     setPlayerShortcutsSuspended(false);
   });
+
+  it.each([
+    { modifiers: {}, action: 'seekBackward', time: 45 },
+    { modifiers: { shiftKey: true }, action: 'seekBackwardLong', time: 20 },
+    { modifiers: { altKey: true }, action: 'prevEpisode', time: 50 },
+    { modifiers: { metaKey: true }, action: null, time: 50 },
+    { modifiers: { metaKey: true, shiftKey: true }, action: null, time: 50 },
+    { modifiers: { metaKey: true, altKey: true }, action: null, time: 50 },
+  ])(
+    'resolves ArrowLeft with $modifiers to $action',
+    ({ modifiers, action, time }) => {
+      const { artPlayerRef, player } = createPlayerHarness();
+      const handlePreviousEpisode = jest.fn();
+      renderHook(() =>
+        usePlayerKeyboard({
+          artPlayerRef,
+          episodeHandlers: {
+            detailRef: { current: { episodes: ['first', 'second'] } },
+            currentEpisodeIndexRef: { current: 1 },
+            handlePreviousEpisode,
+            handleNextEpisode: jest.fn(),
+          },
+        }),
+      );
+
+      const event = dispatchShortcut('ArrowLeft', modifiers);
+
+      expect(resolveShortcutAction(event, DEFAULT_PLAYER_SHORTCUTS)).toBe(
+        action,
+      );
+      expect(matchesBinding(event, DEFAULT_PLAYER_SHORTCUTS.seekBackward)).toBe(
+        action === 'seekBackward',
+      );
+      expect(player.currentTime).toBe(time);
+      expect(handlePreviousEpisode).toHaveBeenCalledTimes(
+        action === 'prevEpisode' ? 1 : 0,
+      );
+      expect(event.defaultPrevented).toBe(action !== null);
+    },
+  );
 
   it('ignores timeline and playback-rate shortcuts in live mode', () => {
     const { artPlayerRef, player } = createPlayerHarness();
