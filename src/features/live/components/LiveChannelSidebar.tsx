@@ -22,10 +22,6 @@ import Spinner from '@/components/Spinner';
 import { LiveLineHealthBadge } from '@/features/live/components/LiveLineHealthBadge';
 import { useLiveProgram } from '@/features/live/hooks/useLiveProgram';
 import {
-  scrollToVerticalCenter,
-  useVerticalScrollEdgeFade,
-} from '@/features/live/hooks/useVerticalScrollEdgeFade';
-import {
   type LiveChannelGroup,
   liveChannelGroupKey,
   sortLiveLines,
@@ -37,6 +33,10 @@ import type {
   LivePanelTab,
   LiveSource,
 } from '@/features/live/types';
+import {
+  scrollToVerticalCenter,
+  useVerticalScrollEdgeFade,
+} from '@/hooks/useVerticalScrollEdgeFade';
 import { readLiveLineResults } from '@/lib/live-line-results';
 
 interface LiveChannelSidebarProps {

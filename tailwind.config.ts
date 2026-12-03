@@ -1,6 +1,5 @@
 import type { Config } from 'tailwindcss';
 import defaultTheme from 'tailwindcss/defaultTheme';
-import plugin from 'tailwindcss/plugin';
 
 // 全站唯一强调色（冰蓝），只用于选中态、进度和主操作
 const brand = {
@@ -146,13 +145,7 @@ const config: Config = {
       },
     },
   },
-  plugins: [
-    require('@tailwindcss/forms'),
-    // 点播详情头部按自身高度切换版式，容器名与阈值见 EpisodeSelector/layout.ts
-    plugin(({ addVariant }) => {
-      addVariant('detail-tall', '@container play-detail (min-height: 22rem)');
-    }),
-  ],
+  plugins: [require('@tailwindcss/forms')],
 } satisfies Config;
 
 export default config;
