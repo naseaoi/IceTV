@@ -8,10 +8,14 @@ import {
 } from '@/lib/proxy-response-limits';
 import { ResourceLimitError } from '@/lib/server-resource-errors';
 import { fetchUpstream } from '@/lib/upstream-fetch.server';
+import type { GuardedFetchInit } from '@/lib/url-guard';
 
 import { createTimedAbortController } from './shared';
 
-export interface SourceRequestOptions extends Omit<RequestInit, 'signal'> {
+export interface SourceRequestOptions
+  extends
+    Omit<RequestInit, 'signal'>,
+    Pick<GuardedFetchInit, 'retrySafeReadOnlyBody'> {
   signal?: AbortSignal;
   timeoutMs?: number;
 }

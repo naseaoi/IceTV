@@ -30,7 +30,9 @@ const DNS_CACHE_MAX_ENTRIES = 1024;
 
 type DnsLookup = typeof lookup;
 
-type GuardedFetchInit = RequestInit & {
+export type GuardedFetchInit = RequestInit & {
+  // 仅幂等只读请求可开启；网络失败后只重放 string / URLSearchParams 正文，沿用原预算。
+  retrySafeReadOnlyBody?: boolean;
   skipInitialValidation?: boolean;
   timeoutMs?: number;
   resourceContext?: UpstreamResourceContext;
@@ -114,6 +116,7 @@ export async function fetchWithUrlGuard(
     resourceContext,
     useProxyPool = true,
     proxyPoolStickyKey,
+    retrySafeReadOnlyBody = false,
     ...fetchInit
   } = init;
   let currentUrl = raw;
@@ -151,6 +154,7 @@ export async function fetchWithUrlGuard(
         resourceContext,
         signal,
         useProxyPool,
+        retrySafeReadOnlyBody,
         proxyPoolStickyKey,
       );
 
@@ -182,6 +186,7 @@ async function loadUpstream(
   resourceContext: UpstreamResourceContext | undefined,
   signal: AbortSignal,
   useProxyPool: boolean,
+  retrySafeReadOnlyBody: boolean,
   proxyPoolStickyKey?: string,
 ): Promise<Response> {
   const hostname = new URL(url).hostname;
@@ -220,7 +225,7 @@ async function loadUpstream(
       if (useProxyPool && networkFailed)
         reportUpstreamRouteFailure(route, hostname);
       const retryable = networkFailed || error instanceof UpstreamCooldownError;
-      // 发送前冷却可安全顺延；收到响应后保留单次发送，网络失败仅重放尚未发出的可复用正文。
+      // 发送前冷却可安全顺延；收到响应后保留单次发送，网络失败只重放未发出或显式只读的可复用正文。
       const bodyBlocksRetry =
         fetchInit.body != null &&
         ((error instanceof UpstreamCooldownError && error.responseReceived) ||
@@ -228,7 +233,7 @@ async function loadUpstream(
             !(
               (typeof fetchInit.body === 'string' ||
                 fetchInit.body instanceof URLSearchParams) &&
-              isUpstreamConnectFailure(error)
+              (retrySafeReadOnlyBody || isUpstreamConnectFailure(error))
             )));
       if (!retryable || bodyBlocksRetry || index + 1 >= routes.length)
         throw error;

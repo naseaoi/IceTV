@@ -1,11 +1,11 @@
 import 'server-only';
 
 import { withUpstreamResponse } from '@/lib/upstream-resource-guard.server';
-import { fetchWithUrlGuard } from '@/lib/url-guard';
+import { type GuardedFetchInit, fetchWithUrlGuard } from '@/lib/url-guard';
 
 export async function fetchUpstream(
   url: string,
-  init: RequestInit = {},
+  init: GuardedFetchInit = {},
 ): Promise<Response> {
   const response = await fetchWithUrlGuard(url, init);
   if (!response.ok) await response.body?.cancel();
