@@ -9,7 +9,10 @@ import {
 import { setDanmakuLoadNoticeVisibility } from '@/features/play/lib/danmaku/load-notice';
 import { createDanmakuPlugin } from '@/features/play/lib/danmaku/plugin';
 import { loadDanmakuForEpisode } from '@/features/play/lib/danmaku/resolve';
-import type { DanmakuItem } from '@/features/play/lib/danmaku/types';
+import {
+  type DanmakuItem,
+  DanmakuRateLimitError,
+} from '@/features/play/lib/danmaku/types';
 import { showTimedArtNotice } from '@/lib/player-utils';
 
 jest.mock('@/features/play/lib/danmaku/plugin', () => ({
@@ -166,6 +169,84 @@ describe('attached danmaku result notices', () => {
       4000,
     );
   });
+
+  it.each([
+    {
+      label: '外部失败且站内有数据',
+      errors: [new Error('external')],
+      data: items,
+      status: 'loaded',
+      message: '已装载1条弹幕',
+    },
+    {
+      label: '短剧站内失败',
+      errors: [new Error('site')],
+      data: [],
+      status: 'error',
+      message: '弹幕加载失败，请尝试重新加载',
+    },
+    {
+      label: '全空无失败',
+      errors: [],
+      data: [],
+      status: 'empty',
+      message: '暂未获取到弹幕，可稍后重新加载',
+    },
+    {
+      label: '全部失败',
+      errors: [new Error('external'), new Error('site')],
+      data: [],
+      status: 'error',
+      message: '弹幕加载失败，请尝试重新加载',
+    },
+    {
+      label: '外部限流且站内有数据',
+      errors: [new DanmakuRateLimitError(12)],
+      data: items,
+      status: 'loaded',
+      message: '已装载1条弹幕',
+    },
+    {
+      label: '外部限流且站内失败',
+      errors: [new DanmakuRateLimitError(12), new Error('site')],
+      data: [],
+      status: 'rate-limited',
+      message: '弹幕服务请求频繁，请 12 秒后重试',
+    },
+  ])(
+    '$label 按最终队列决定首载与主动重载的结果',
+    async ({ errors, data, status, message }) => {
+      mockLoad.mockImplementation(async (_context, _enabled, options) => {
+        errors.forEach((error) => options?.onError?.(error));
+        return data;
+      });
+      const { player, initialTask, enabledRef, api } = await createPlayer();
+      await initialTask;
+      setDanmakuLoadNoticeVisibility(player, true);
+      expect(showTimedArtNotice).toHaveBeenLastCalledWith(
+        player,
+        message,
+        4000,
+      );
+      if (status === 'loaded' || status === 'empty') {
+        await ensureDanmakuLoaded(player, context, enabledRef);
+        expect(api.load).toHaveBeenCalledTimes(1);
+      }
+      const result = await reloadDanmaku(player, context, enabledRef, {
+        forcePluginReload: true,
+        refreshData: true,
+      });
+      expect(result.status).toBe(status);
+      if (status === 'loaded') {
+        expect(result).toEqual({ status: 'loaded', count: data.length });
+        expect(showTimedArtNotice).toHaveBeenLastCalledWith(
+          player,
+          '弹幕重载成功，已装载 1 条弹幕',
+          4000,
+        );
+      }
+    },
+  );
 
   it('returns resolver errors instead of reporting an empty successful reload', async () => {
     const { player, initialTask, enabledRef } = await createPlayer();

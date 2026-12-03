@@ -10,6 +10,7 @@ import type { AdminConfig } from '@/types/admin';
 
 import CategoryConfig from './CategoryConfigTab';
 import LiveSourceConfig from './LiveSourceConfigTab';
+import { SOURCE_ROW_COLUMNS } from './video-source/sourceRowColumns';
 import VideoSourceConfig from './VideoSourceConfigTab';
 
 let mockOnDragEnd: (event: DragEndEvent) => void;
@@ -140,7 +141,31 @@ const cases = [
 
 beforeEach(() => {
   jest.clearAllMocks();
-  (adminGet as jest.Mock).mockResolvedValue({ stats: [] });
+  (adminGet as jest.Mock).mockResolvedValue({ stats: [], days: 7, items: [] });
+});
+
+it('视频源表头与每个源行共用固定列和断点', async () => {
+  let container: HTMLElement;
+  await act(async () => {
+    ({ container } = render(
+      <VideoSourceConfig config={config} refreshConfig={jest.fn()} />,
+    ));
+  });
+  const list = container!.querySelector('[data-list="source-list"]')!;
+  for (const key of [
+    'quality',
+    'usage',
+    'routes',
+    'mode',
+    'enabled',
+    'more',
+  ] as const) {
+    const columns = list.querySelectorAll(`[data-source-column="${key}"]`);
+    expect(columns).toHaveLength(config.SourceConfig.length + 1);
+    columns.forEach((column) =>
+      expect(column).toHaveClass(...SOURCE_ROW_COLUMNS[key].split(' ')),
+    );
+  }
 });
 
 it('视频源检测完成后重新读取质量并刷新告警', async () => {
@@ -179,6 +204,125 @@ it('视频源检测完成后重新读取质量并刷新告警', async () => {
   } finally {
     global.EventSource = originalEventSource;
   }
+});
+
+it('分类报告失败可重试，待处理筛选包含停用源站分类且不影响管理入口', async () => {
+  const categoryConfig: AdminConfig = {
+    ...config,
+    CustomCategories: [
+      ...config.CustomCategories,
+      {
+        name: '异常短剧',
+        type: 'source',
+        query: 'a:1',
+        from: 'custom',
+        disabled: true,
+      },
+      { name: '正常短剧', type: 'source', query: 'a:2', from: 'custom' },
+    ],
+  };
+  (adminGet as jest.Mock).mockRejectedValueOnce(
+    new Error('backend unavailable'),
+  );
+  await act(async () => {
+    render(
+      <CategoryConfig config={categoryConfig} refreshConfig={jest.fn()} />,
+    );
+  });
+  expect(screen.getByRole('alert')).toHaveTextContent('读取分类运行状态失败');
+  expect(screen.getByRole('button', { name: '添加分类' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: '异常短剧 的操作' })).toBeEnabled();
+  (adminGet as jest.Mock).mockResolvedValueOnce({
+    days: 7,
+    items: [
+      {
+        query: 'a:1',
+        level: 'empty',
+        score: 20,
+        total: 3,
+        okCount: 0,
+        emptyCount: 3,
+        errorCount: 0,
+        availability: 1,
+        avgLatencyMs: 20,
+        lastContentDate: null,
+        daily: [],
+      },
+      {
+        query: 'a:2',
+        level: 'normal',
+        score: 70,
+        total: 3,
+        okCount: 3,
+        emptyCount: 0,
+        errorCount: 0,
+        availability: 1,
+        avgLatencyMs: 20,
+        lastContentDate: null,
+        daily: [],
+      },
+    ],
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+  });
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '筛选分类状态' }));
+  fireEvent.click(screen.getByRole('option', { name: '待处理' }));
+  const list = within(screen.getByRole('list', { name: '分类列表' }));
+  expect(list.getByText('异常短剧')).toBeInTheDocument();
+  expect(list.getAllByRole('listitem')).toHaveLength(1);
+  expect(list.getByRole('switch')).not.toBeChecked();
+  fireEvent.click(screen.getByRole('checkbox', { name: '全选当前分类' }));
+  expect(list.getByRole('checkbox', { name: '选择 异常短剧' })).toBeChecked();
+  expect(screen.getByText('已选 1 个分类')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '批量操作' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '启用' }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '确认' }));
+  });
+  expect(adminPost).toHaveBeenCalledWith(
+    '/api/admin/category',
+    {
+      action: 'batch_enable',
+      categories: [{ type: 'source', query: 'a:1' }],
+    },
+    '操作失败',
+  );
+});
+
+it('待处理首次失败在列表内重试，加载与空结果使用相同槽位', async () => {
+  (adminGet as jest.Mock).mockRejectedValueOnce(new Error('unavailable'));
+  await act(async () => {
+    render(<CategoryConfig config={config} refreshConfig={jest.fn()} />);
+  });
+  fireEvent.click(screen.getByRole('button', { name: '筛选分类状态' }));
+  fireEvent.click(screen.getByRole('option', { name: '待处理' }));
+  const list = within(screen.getByRole('list', { name: '分类列表' }));
+  const failure = list.getByRole('alert');
+  expect(failure).toHaveTextContent('读取分类运行状态失败');
+  expect(screen.getAllByRole('button', { name: '重试' })).toHaveLength(1);
+  let resolve!: (report: unknown) => void;
+  (adminGet as jest.Mock).mockReturnValueOnce(
+    new Promise((done) => {
+      resolve = done;
+    }),
+  );
+  fireEvent.click(list.getByRole('button', { name: '重试' }));
+  const loading = list.getByRole('status', { name: '加载中' });
+  expect(
+    screen.queryByRole('button', { name: '重试' }),
+  ).not.toBeInTheDocument();
+  await act(async () => {
+    resolve({ days: 7, items: [] });
+  });
+  const empty = list.getByText('没有匹配的分类').parentElement!;
+  for (const token of ['min-h-64', 'px-4', 'py-8']) {
+    expect(failure).toHaveClass(token);
+    expect(loading).toHaveClass(token);
+    expect(empty).toHaveClass(token);
+  }
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
 describe.each(cases)('$label列表搜索', (testCase) => {
@@ -281,8 +425,11 @@ describe.each(cases.filter(({ label }) => label !== '视频源'))(
     const visible = () =>
       within(screen.getByRole('list', { name: `${label}列表` }));
 
-    it('三档状态与关键词取交集，清除搜索保留状态', () => {
-      render(<Component config={filteredConfig} refreshConfig={jest.fn()} />);
+    it('启停状态与关键词取交集，清除搜索保留状态', async () => {
+      await act(async () => {
+        render(<Component config={filteredConfig} refreshConfig={jest.fn()} />);
+      });
+      const initialReadCount = (adminGet as jest.Mock).mock.calls.length;
       expect(visible().getAllByRole('listitem')).toHaveLength(2);
       choose('已启用');
       expect(visible().getByText(first)).toBeInTheDocument();
@@ -303,20 +450,24 @@ describe.each(cases.filter(({ label }) => label !== '视频源'))(
       expect(visible().queryByText(first)).not.toBeInTheDocument();
       choose('全部状态');
       expect(visible().getAllByRole('listitem')).toHaveLength(2);
-      expect(adminGet).not.toHaveBeenCalled();
+      expect(adminGet).toHaveBeenCalledTimes(initialReadCount);
       expect(adminPost).not.toHaveBeenCalled();
     });
 
-    it('缺省状态视为启用，仅状态筛选无结果时显示查找空状态', () => {
-      render(<Component config={config} refreshConfig={jest.fn()} />);
+    it('缺省状态视为启用，仅状态筛选无结果时显示查找空状态', async () => {
+      await act(async () => {
+        render(<Component config={config} refreshConfig={jest.fn()} />);
+      });
       choose('已启用');
       expect(visible().getAllByRole('listitem')).toHaveLength(2);
       choose('已禁用');
       expect(visible().getByText(`没有匹配的${label}`)).toBeInTheDocument();
     });
 
-    it('状态筛选禁用拖拽并忽略排序事件，全部状态恢复排序', () => {
-      render(<Component config={config} refreshConfig={jest.fn()} />);
+    it('状态筛选禁用拖拽并忽略排序事件，全部状态恢复排序', async () => {
+      await act(async () => {
+        render(<Component config={config} refreshConfig={jest.fn()} />);
+      });
       choose('已启用');
       for (const handle of visible().getAllByRole('button', {
         name: /拖动排序/,
@@ -864,3 +1015,215 @@ describe('视频源告警定位', () => {
     );
   });
 });
+
+it('分类全选只影响可见行，隐藏选择保留并支持取消', async () => {
+  await act(async () => {
+    render(<CategoryConfig config={config} refreshConfig={jest.fn()} />);
+  });
+  const search = screen.getByRole('searchbox', { name: '搜索分类' });
+  const selectAll = screen.getByRole('checkbox', { name: '全选当前分类' });
+  fireEvent.click(screen.getByRole('checkbox', { name: '选择 Alpha 分类' }));
+  fireEvent.change(search, { target: { value: 'Classic' } });
+  expect(selectAll).not.toBeChecked();
+  fireEvent.click(selectAll);
+  expect(screen.getByText('已选 2 个分类')).toBeVisible();
+  fireEvent.click(selectAll);
+  fireEvent.click(screen.getByRole('button', { name: '清除搜索' }));
+  expect(
+    screen.getByRole('checkbox', { name: '选择 Alpha 分类' }),
+  ).toBeChecked();
+  expect(
+    screen.getByRole('checkbox', { name: '选择 Classic' }),
+  ).not.toBeChecked();
+  fireEvent.click(screen.getByRole('button', { name: '取消选择' }));
+  expect(
+    screen.queryByRole('region', { name: '批量操作' }),
+  ).not.toBeInTheDocument();
+});
+
+it.each([
+  ['启用', 'batch_enable'],
+  ['禁用', 'batch_disable'],
+  ['删除', 'batch_delete'],
+])('分类批量%s确认后提交完整身份、刷新并清空选择', async (label, action) => {
+  const refreshConfig = jest.fn().mockResolvedValue(undefined);
+  const batchConfig = {
+    ...config,
+    CustomCategories: [
+      {
+        name: '临时分类',
+        type: 'source' as const,
+        query: 'cms:part:2',
+        from: 'custom' as const,
+      },
+      ...config.CustomCategories,
+    ],
+  };
+  jest.mocked(adminPost).mockResolvedValueOnce({});
+  await act(async () => {
+    render(
+      <CategoryConfig config={batchConfig} refreshConfig={refreshConfig} />,
+    );
+  });
+  fireEvent.click(screen.getByRole('checkbox', { name: '选择 临时分类' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: '选择 Classic' }));
+  fireEvent.click(screen.getByRole('button', { name: '批量操作' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: label }));
+  expect(
+    screen.getByText(new RegExp(`确定要${label}选中的 2 个分类`)),
+  ).toBeInTheDocument();
+  expect(adminPost).not.toHaveBeenCalled();
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '确认' }));
+  });
+  expect(adminPost).toHaveBeenCalledWith(
+    '/api/admin/category',
+    {
+      action,
+      categories: [
+        { type: 'source', query: 'cms:part:2' },
+        { type: 'tv', query: 'Classic' },
+      ],
+    },
+    '操作失败',
+  );
+  expect(refreshConfig).toHaveBeenCalledTimes(1);
+  expect(
+    screen.queryByRole('region', { name: '批量操作' }),
+  ).not.toBeInTheDocument();
+  expect(showToast).toHaveBeenCalledWith(`已批量${label}分类`, 'success');
+});
+
+it('分类批量失败保留选择和确认框，重试成功后清空', async () => {
+  jest
+    .mocked(adminPost)
+    .mockRejectedValueOnce(new Error('network'))
+    .mockResolvedValueOnce({});
+  await act(async () => {
+    render(<CategoryConfig config={config} refreshConfig={jest.fn()} />);
+  });
+  fireEvent.click(screen.getByRole('checkbox', { name: '全选当前分类' }));
+  fireEvent.click(screen.getByRole('button', { name: '批量操作' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '禁用' }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '确认' }));
+  });
+  expect(screen.getByRole('button', { name: '确认' })).toBeEnabled();
+  expect(screen.getByText('已选 2 个分类')).toBeInTheDocument();
+  expect(showToast).toHaveBeenCalledWith('批量操作失败', 'error');
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '确认' }));
+  });
+  expect(adminPost).toHaveBeenCalledTimes(2);
+  expect(
+    screen.queryByRole('region', { name: '批量操作' }),
+  ).not.toBeInTheDocument();
+});
+
+it('分类多选拖拽保持相对顺序并与保存栏共存', async () => {
+  const batchConfig = {
+    ...config,
+    CustomCategories: ['a', 'b', 'c', 'd'].map((query) => ({
+      name: query,
+      query,
+      type: 'movie' as const,
+      from: 'custom' as const,
+    })),
+  };
+  await act(async () => {
+    render(<CategoryConfig config={batchConfig} refreshConfig={jest.fn()} />);
+  });
+  fireEvent.click(screen.getByRole('checkbox', { name: '选择 a' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: '选择 c' }));
+  act(() =>
+    mockOnDragEnd({
+      active: { id: 'a:movie' },
+      over: { id: 'd:movie' },
+    } as DragEndEvent),
+  );
+  const rows = within(
+    screen.getByRole('list', { name: '分类列表' }),
+  ).getAllByRole('listitem');
+  expect(
+    rows.map((row) =>
+      within(row).getByRole('checkbox').getAttribute('aria-label'),
+    ),
+  ).toEqual(['选择 b', '选择 d', '选择 a', '选择 c']);
+  expect(screen.getByRole('button', { name: '保存排序' })).toBeInTheDocument();
+  expect(screen.getByRole('region', { name: '批量操作' })).toBeInTheDocument();
+});
+
+it.each([500, 501])(
+  '分类批量选择 %i 项时遵守提交上限',
+  async (count) => {
+    const batchConfig = {
+      ...config,
+      CustomCategories: Array.from({ length: count }, (_, index) => ({
+        name: index < 500 ? `组内分类${index}` : '额外分类',
+        query: `batch:${index}`,
+        type: 'movie' as const,
+        from: 'custom' as const,
+      })),
+    };
+    jest.mocked(adminPost).mockResolvedValue({});
+    const refreshConfig = jest.fn();
+    await act(async () => {
+      render(
+        <CategoryConfig config={batchConfig} refreshConfig={refreshConfig} />,
+      );
+    });
+    const search = screen.getByRole('searchbox', { name: '搜索分类' });
+    const selectAll = screen.getByRole('checkbox', { name: '全选当前分类' });
+    fireEvent.change(search, { target: { value: '组内分类' } });
+    fireEvent.click(selectAll);
+    const selectionBar = screen.getByRole('region', { name: '批量操作' });
+    const batchMenuButton = within(selectionBar).getByRole('button', {
+      name: '批量操作',
+    });
+    const selectBatchAction = (label: string) => {
+      fireEvent.click(batchMenuButton);
+      const menu = screen.getByRole('menu', { name: '批量操作' });
+      fireEvent.click(within(menu).getByRole('menuitem', { name: label }));
+    };
+    if (count === 501) {
+      fireEvent.change(search, { target: { value: '额外分类' } });
+      fireEvent.click(selectAll);
+      for (const label of ['启用', '禁用', '删除']) {
+        selectBatchAction(label);
+        expect(
+          screen.queryByText('确认', { selector: 'button' }),
+        ).not.toBeInTheDocument();
+        expect(showToast).toHaveBeenLastCalledWith(
+          '一次最多操作 500 个分类，当前已选 501 个',
+          'error',
+        );
+      }
+      expect(
+        within(selectionBar).getByText('已选 501 个分类'),
+      ).toBeInTheDocument();
+      expect(adminPost).not.toHaveBeenCalled();
+      expect(refreshConfig).not.toHaveBeenCalled();
+      return;
+    }
+    selectBatchAction('禁用');
+    const confirmButton = screen.getByText('确认', { selector: 'button' });
+    await act(async () => {
+      fireEvent.click(confirmButton);
+    });
+    expect(adminPost).toHaveBeenCalledTimes(1);
+    expect(adminPost).toHaveBeenCalledWith(
+      '/api/admin/category',
+      {
+        action: 'batch_disable',
+        categories: batchConfig.CustomCategories.map(({ type, query }) => ({
+          type,
+          query,
+        })),
+      },
+      '操作失败',
+    );
+    expect(refreshConfig).toHaveBeenCalledTimes(1);
+  },
+  // 保留 500 行的真实提交重渲染，为开发模式渲染与 CI 调度留出余量。
+  10_000,
+);

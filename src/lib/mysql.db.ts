@@ -192,6 +192,7 @@ import {
 } from './tracking-sql';
 import {
   AdminVideoReviewPage,
+  CategoryHealthRow,
   Favorite,
   IStorage,
   MetadataRecordPage,
@@ -675,6 +676,18 @@ export class MySqlStorage implements IStorage {
         updated_at BIGINT NOT NULL,
         PRIMARY KEY (source, bucket_date, reason),
         KEY idx_source_proxy_failures_bucket (bucket_date)
+      ) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin`,
+      `CREATE TABLE IF NOT EXISTS category_health (
+        category_query VARCHAR(191) NOT NULL,
+        bucket_date CHAR(10) NOT NULL,
+        ok_count BIGINT NOT NULL DEFAULT 0,
+        empty_count BIGINT NOT NULL DEFAULT 0,
+        error_count BIGINT NOT NULL DEFAULT 0,
+        latency_ms_sum DOUBLE NOT NULL DEFAULT 0,
+        latency_samples BIGINT NOT NULL DEFAULT 0,
+        updated_at BIGINT NOT NULL,
+        PRIMARY KEY (category_query, bucket_date),
+        KEY idx_category_health_bucket (bucket_date)
       ) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin`,
       `CREATE TABLE IF NOT EXISTS source_health_search (
         source VARCHAR(191) NOT NULL,
@@ -4044,6 +4057,62 @@ export class MySqlStorage implements IStorage {
       })),
       earliestStartedAt,
     };
+  }
+
+  async recordCategoryHealth(row: CategoryHealthRow): Promise<void> {
+    await this.ensureInitialized();
+    await this.pool.execute(
+      `INSERT INTO category_health (
+        category_query, bucket_date, ok_count, empty_count, error_count, latency_ms_sum, latency_samples, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON DUPLICATE KEY UPDATE
+        ok_count = ok_count + VALUES(ok_count),
+        empty_count = empty_count + VALUES(empty_count),
+        error_count = error_count + VALUES(error_count),
+        latency_ms_sum = latency_ms_sum + VALUES(latency_ms_sum),
+        latency_samples = latency_samples + VALUES(latency_samples),
+        updated_at = VALUES(updated_at)`,
+      [
+        row.query,
+        row.bucketDate,
+        row.okCount,
+        row.emptyCount,
+        row.errorCount,
+        row.latencyMsSum,
+        row.latencySamples,
+        Date.now(),
+      ],
+    );
+  }
+
+  async getCategoryHealthDaily(
+    sinceDate: string,
+  ): Promise<CategoryHealthRow[]> {
+    await this.ensureInitialized();
+    const [rows] = await this.pool.query<(RowDataPacket & CategoryHealthRow)[]>(
+      `SELECT category_query AS query, bucket_date AS bucketDate,
+        ok_count AS okCount, empty_count AS emptyCount, error_count AS errorCount,
+        latency_ms_sum AS latencyMsSum, latency_samples AS latencySamples
+      FROM category_health WHERE bucket_date >= ?
+      ORDER BY bucket_date ASC, category_query ASC`,
+      [sinceDate],
+    );
+    return rows.map((row) => ({
+      ...row,
+      okCount: Number(row.okCount),
+      emptyCount: Number(row.emptyCount),
+      errorCount: Number(row.errorCount),
+      latencyMsSum: Number(row.latencyMsSum),
+      latencySamples: Number(row.latencySamples),
+    }));
+  }
+
+  async purgeCategoryHealthBefore(beforeDate: string): Promise<void> {
+    await this.ensureInitialized();
+    await this.pool.execute(
+      'DELETE FROM category_health WHERE bucket_date < ?',
+      [beforeDate],
+    );
   }
 
   async recordSourceHealthSearchBatch(

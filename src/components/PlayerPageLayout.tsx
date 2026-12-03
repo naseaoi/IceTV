@@ -5,6 +5,7 @@ import { ReactNode, RefObject } from 'react';
 
 import PageLayout from '@/components/PageLayout';
 import PlayerShortcutsModal from '@/components/PlayerShortcutsModal';
+import { useBodyScrollLock } from '@/components/user-menu/useBodyScrollLock';
 import { useBackNavigation } from '@/hooks/useBackNavigation';
 import type { PlayerShortcutMode } from '@/lib/player-shortcuts';
 
@@ -22,6 +23,8 @@ interface PlayerPageLayoutProps {
   titleDescription?: ReactNode;
   tags?: ReactNode[];
   playerOverlay?: ReactNode;
+  immersive?: boolean;
+  immersiveOverlay?: ReactNode;
   rightPanel: ReactNode;
   mobilePanelAlwaysVisible?: boolean;
   shortcutMode?: PlayerShortcutMode;
@@ -88,10 +91,14 @@ export function PlayerPageLayout({
   titleDescription,
   tags = [],
   playerOverlay,
+  immersive = false,
+  immersiveOverlay,
   rightPanel,
   mobilePanelAlwaysVisible = false,
   shortcutMode = 'vod',
 }: PlayerPageLayoutProps) {
+  useBodyScrollLock(immersive);
+
   return (
     <PageLayout
       activePath={activePath}
@@ -105,7 +112,11 @@ export function PlayerPageLayout({
       >
         <div
           data-player-heading
-          className='hidden h-16 flex-shrink-0 items-center gap-3 md:flex'
+          className={
+            immersive
+              ? 'hidden'
+              : 'hidden h-16 flex-shrink-0 items-center gap-3 md:flex'
+          }
         >
           <DesktopBackButton />
           <h1 className='-ml-1 min-w-0 truncate text-lg font-semibold text-gray-900 dark:text-gray-100'>
@@ -123,7 +134,11 @@ export function PlayerPageLayout({
         {titleDescription && (
           <div
             data-player-heading
-            className='hidden truncate pb-3 text-xs text-gray-500 dark:text-gray-400 md:block'
+            className={
+              immersive
+                ? 'hidden'
+                : 'hidden truncate pb-3 text-xs text-gray-500 dark:text-gray-400 md:block'
+            }
           >
             {titleDescription}
           </div>
@@ -133,13 +148,23 @@ export function PlayerPageLayout({
         <div className='relative flex min-h-0 flex-1 flex-col split:flex-row'>
           <div
             data-player-video
-            className='relative aspect-video max-h-[38dvh] w-full flex-shrink-0 split:aspect-auto split:h-full split:max-h-none split:min-w-0 split:flex-1 phone-landscape:aspect-auto phone-landscape:max-h-none phone-landscape:min-h-0 phone-landscape:flex-1'
+            data-immersive={immersive ? 'true' : undefined}
+            className={
+              immersive
+                ? 'fixed inset-0 z-[1050] h-dvh w-full bg-black'
+                : 'relative aspect-video max-h-[38dvh] w-full flex-shrink-0 split:aspect-auto split:h-full split:max-h-none split:min-w-0 split:flex-1 phone-landscape:aspect-auto phone-landscape:max-h-none phone-landscape:min-h-0 phone-landscape:flex-1'
+            }
           >
             <div data-theme-transition='live' className='absolute inset-0'>
               <div
                 ref={artRef}
-                className='h-full w-full overflow-hidden bg-black md:rounded-xl'
+                className={
+                  immersive
+                    ? 'h-full w-full overflow-hidden bg-black'
+                    : 'h-full w-full overflow-hidden bg-black md:rounded-xl'
+                }
               />
+              {immersive && immersiveOverlay}
               {/* 遮罩的 z-[500+] 只在播放器内比较，否则会盖过骑在播放器右边线上的展开按钮；
                   不定位的包裹层不影响遮罩的 inset 定位与点击，网页全屏的播放器仍在其上 */}
               <div className='isolate'>{playerOverlay}</div>
@@ -149,7 +174,11 @@ export function PlayerPageLayout({
           {/* 移动端播放信息：标题 + 标签 */}
           <div
             data-player-heading
-            className='flex-shrink-0 px-4 pt-3 phone-landscape:hidden md:hidden'
+            className={
+              immersive
+                ? 'hidden'
+                : 'flex-shrink-0 px-4 pt-3 phone-landscape:hidden md:hidden'
+            }
           >
             <div className='flex min-w-0 items-baseline gap-2'>
               <h1 className='min-w-0 truncate text-base font-semibold text-gray-900 dark:text-gray-100'>
@@ -178,21 +207,27 @@ export function PlayerPageLayout({
 
           <div
             data-player-sidebar
-            className={`min-h-0 overflow-hidden px-4 transition-[max-width,margin,opacity] ${PANEL_TRANSITION_CLASS} split:mt-0 split:h-full split:w-[21rem] split:flex-none phone-landscape:hidden md:px-0 xl:w-[24rem] ${
-              isPanelCollapsed
-                ? `${
-                    mobilePanelAlwaysVisible ? 'mt-3 flex-1' : 'hidden'
-                  } split:pointer-events-none split:ml-0 split:mt-0 split:block split:max-w-0 split:flex-none split:opacity-0`
-                : 'mt-3 flex-1 split:ml-6 split:max-w-[21rem] split:opacity-100 xl:max-w-[24rem]'
-            }`}
+            className={
+              immersive
+                ? 'hidden'
+                : `min-h-0 overflow-hidden px-4 transition-[max-width,margin,opacity] ${PANEL_TRANSITION_CLASS} split:mt-0 split:h-full split:w-[21rem] split:flex-none phone-landscape:hidden md:px-0 xl:w-[24rem] ${
+                    isPanelCollapsed
+                      ? `${
+                          mobilePanelAlwaysVisible ? 'mt-3 flex-1' : 'hidden'
+                        } split:pointer-events-none split:ml-0 split:mt-0 split:block split:max-w-0 split:flex-none split:opacity-0`
+                      : 'mt-3 flex-1 split:ml-6 split:max-w-[21rem] split:opacity-100 xl:max-w-[24rem]'
+                  }`
+            }
           >
             {rightPanel}
           </div>
 
-          <TogglePanelButton
-            collapsed={isPanelCollapsed}
-            onClick={onTogglePanel}
-          />
+          {!immersive && (
+            <TogglePanelButton
+              collapsed={isPanelCollapsed}
+              onClick={onTogglePanel}
+            />
+          )}
         </div>
       </div>
       <PlayerShortcutsModal mode={shortcutMode} />

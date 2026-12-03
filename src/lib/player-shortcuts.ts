@@ -165,6 +165,7 @@ export function matchesBinding(
   event: KeyboardEvent,
   binding: ShortcutBinding,
 ): boolean {
+  if (event.metaKey) return false;
   if (normalizeShortcutKey(event.key) !== normalizeShortcutKey(binding.key))
     return false;
   if (event.shiftKey !== !!binding.shiftKey) return false;

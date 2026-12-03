@@ -3,6 +3,7 @@
 import type { NextRequest } from 'next/server';
 
 import { installWebPolyfills } from '@/app/api/test-utils/web-polyfills';
+import { recordServerProxyFailure } from '@/lib/server-proxy-guard';
 import { ResourceLimitError } from '@/lib/server-resource-errors';
 import { UrlValidationError } from '@/lib/url-guard';
 
@@ -72,6 +73,31 @@ describe('image proxy route auth order', () => {
     mockGetConfigForRead.mockResolvedValue({ SiteConfig: {} });
   });
 
+  it.each([false, true])(
+    '图片取消返回 499 且只记录真实超时（取消=%s）',
+    async (cancelled) => {
+      mockResolveProxyAuthorization.mockResolvedValue({
+        authorized: true,
+        via: 'signature',
+      });
+      mockValidateProxyUrlForRequest.mockResolvedValue({
+        ok: true,
+        url: 'https://example.com/cancel.jpg',
+      });
+      const controller = new AbortController();
+      mockFetchWithUrlGuard.mockImplementationOnce(async () => {
+        if (cancelled) controller.abort(new Error('client cancelled'));
+        throw new Error(cancelled ? 'client cancelled' : 'timeout');
+      });
+      const response = await GET({
+        signal: controller.signal,
+        url: 'http://localhost/api/image-proxy?url=https://example.com/cancel.jpg',
+      } as NextRequest);
+      expect(response.status).toBe(cancelled ? 499 : 504);
+      expect(recordServerProxyFailure).toHaveBeenCalledTimes(cancelled ? 0 : 1);
+    },
+  );
+
   it('authorizes before validating the target URL', async () => {
     const authFailure = Response.json(
       { error: 'Unauthorized' },
@@ -83,6 +109,7 @@ describe('image proxy route auth order', () => {
     });
 
     const request = {
+      signal: new AbortController().signal,
       url: 'http://localhost/api/image-proxy?url=http://metadata.local/a.jpg',
     } as NextRequest;
     const response = await GET(request);
@@ -103,6 +130,7 @@ describe('image proxy route auth order', () => {
     });
 
     const request = {
+      signal: new AbortController().signal,
       url: 'http://localhost/api/image-proxy?url=https%3A%2F%2Fexample.com%2Fa.jpg&width=123',
     } as NextRequest;
     const response = await GET(request);
@@ -124,6 +152,7 @@ describe('image proxy route auth order', () => {
       Response.json({ error: 'Too Many Requests' }, { status: 429 }),
     );
     const request = {
+      signal: new AbortController().signal,
       url: 'http://localhost/api/image-proxy?url=https%3A%2F%2Fexample.com%2Fa.jpg',
     } as NextRequest;
 
@@ -151,6 +180,7 @@ describe('image proxy route auth order', () => {
       Response.json({ error: 'Too Many Requests' }, { status: 429 }),
     );
     const request = {
+      signal: new AbortController().signal,
       url: 'http://localhost/api/image-proxy?url=https%3A%2F%2Fexample.com%2Fa.jpg',
     } as NextRequest;
 
@@ -195,7 +225,10 @@ describe('image proxy resize cache', () => {
   });
 
   it('第二次相同缩放请求命中缓存且不再回源', async () => {
-    const request = { url: RESIZE_URL } as NextRequest;
+    const request = {
+      signal: new AbortController().signal,
+      url: RESIZE_URL,
+    } as NextRequest;
 
     const first = await GET(request);
     const second = await GET(request);
@@ -215,8 +248,44 @@ describe('image proxy resize cache', () => {
     expect(mockResizeCoverImage).toHaveBeenCalledTimes(1);
   });
 
+  it('共享缩放正文超过头部预算仍完成且不绑定单个消费者信号', async () => {
+    jest.useFakeTimers();
+    let finish!: (value: ArrayBuffer) => void;
+    let started!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    mockReadArrayBufferLimited.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+          started();
+        }),
+    );
+    try {
+      const pending = GET({
+        signal: new AbortController().signal,
+        url: RESIZE_URL,
+      } as NextRequest);
+      await ready;
+      jest.advanceTimersByTime(60_000);
+      finish(new ArrayBuffer(64));
+      expect((await pending).status).toBe(200);
+      expect(mockFetchWithUrlGuard).toHaveBeenCalledWith(
+        'https://example.com/a.jpg',
+        expect.objectContaining({ signal: undefined }),
+      );
+      expect(recordServerProxyFailure).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('缓存命中仍先鉴权、校验 URL 并计入限流', async () => {
-    const request = { url: RESIZE_URL } as NextRequest;
+    const request = {
+      signal: new AbortController().signal,
+      url: RESIZE_URL,
+    } as NextRequest;
     await GET(request);
     jest.clearAllMocks();
     mockRequireServerProxyQuota.mockReturnValue(
@@ -231,8 +300,12 @@ describe('image proxy resize cache', () => {
   });
 
   it('不同宽度不共用缓存条目', async () => {
-    await GET({ url: RESIZE_URL } as NextRequest);
     await GET({
+      signal: new AbortController().signal,
+      url: RESIZE_URL,
+    } as NextRequest);
+    await GET({
+      signal: new AbortController().signal,
       url: 'http://localhost/api/image-proxy?url=https%3A%2F%2Fexample.com%2Fa.jpg&width=320&quality=72',
     } as NextRequest);
 
@@ -241,7 +314,10 @@ describe('image proxy resize cache', () => {
   });
 
   it('回源带上配置的图片代理超时', async () => {
-    await GET({ url: RESIZE_URL } as NextRequest);
+    await GET({
+      signal: new AbortController().signal,
+      url: RESIZE_URL,
+    } as NextRequest);
 
     expect(mockFetchWithUrlGuard).toHaveBeenCalledWith(
       'https://example.com/a.jpg',
@@ -256,7 +332,10 @@ describe('image proxy resize cache', () => {
       statusText: 'Not Found',
       headers: new Headers(),
     });
-    const request = { url: RESIZE_URL } as NextRequest;
+    const request = {
+      signal: new AbortController().signal,
+      url: RESIZE_URL,
+    } as NextRequest;
 
     const failure = await GET(request);
     expect(failure.status).toBe(502);
@@ -285,6 +364,7 @@ it('does not return an upstream statusText to the client', async () => {
     body: null,
   });
   const response = await GET({
+    signal: new AbortController().signal,
     url: 'http://localhost/api/image-proxy?url=https://example.com/private.jpg',
   } as NextRequest);
   expect(response.status).toBe(502);
@@ -293,6 +373,7 @@ it('does not return an upstream statusText to the client', async () => {
 
 describe('图片代理上游错误与 Referer', () => {
   const request = {
+    signal: new AbortController().signal,
     url: 'http://localhost/api/image-proxy?url=https://example.com/a.jpg',
   } as NextRequest;
 

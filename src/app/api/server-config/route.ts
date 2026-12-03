@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { getOptionalActiveUser } from '@/lib/api-auth';
 import {
+  getAvailableApiSites,
   getConfigForRead,
   getConfigFresh,
   getPublicConfig,
@@ -12,6 +13,7 @@ import {
 } from '@/lib/douban-options';
 import { canUserWatchLive } from '@/lib/live-access.server';
 import { DEFAULT_RUNTIME_CONFIG } from '@/lib/runtime-config';
+import { parseSourceCategoryQuery } from '@/lib/source-category';
 import { getStorageType } from '@/lib/storage-type';
 import { CURRENT_UPDATE_BRANCH, CURRENT_VERSION } from '@/lib/version';
 
@@ -32,6 +34,25 @@ export async function GET(request: NextRequest) {
   const doubanImageProxyType = canReadSensitiveConfig
     ? normalizeSiteDoubanImageProxyType(config.SiteConfig.DoubanImageProxyType)
     : publicConfig.DoubanImageProxyType;
+  const accessibleSources = activeUser
+    ? new Set(
+        (
+          await getAvailableApiSites(
+            activeUser.username,
+            config,
+            activeUser.userAccess,
+          )
+        ).map((site) => site.key),
+      )
+    : null;
+  const customCategories = publicConfig.CustomCategories.filter(
+    (category) =>
+      category.type !== 'source' ||
+      accessibleSources === null ||
+      accessibleSources.has(
+        parseSourceCategoryQuery(category.query)?.sourceKey || '',
+      ),
+  );
   const result = {
     SiteName: publicConfig.SiteName,
     SiteIcon: publicConfig.SiteIcon,
@@ -54,7 +75,7 @@ export async function GET(request: NextRequest) {
     AutoSwitchSource: publicConfig.AutoSwitchSource,
     EnableDanmaku: publicConfig.EnableDanmaku,
     EnableUserDanmaku: publicConfig.EnableUserDanmaku,
-    CustomCategories: publicConfig.CustomCategories,
+    CustomCategories: customCategories,
     FluidSearch: publicConfig.FluidSearch,
     VodPageTimeoutSeconds: publicConfig.VodPageTimeoutSeconds,
     VodFragmentTimeoutSeconds: publicConfig.VodFragmentTimeoutSeconds,

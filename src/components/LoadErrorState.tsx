@@ -5,12 +5,17 @@ import LoadingStatePanel from '@/components/LoadingStatePanel';
 export default function LoadErrorState({
   message = '加载失败',
   onRetry,
+  className = 'py-8',
 }: {
   message?: string;
   onRetry: () => void;
+  className?: string;
 }) {
   return (
-    <div role='alert' className='flex justify-center py-8'>
+    <div
+      role='alert'
+      className={`flex items-center justify-center ${className}`}
+    >
       <LoadingStatePanel icon={<AlertCircle />} tone='red' message={message}>
         <button
           type='button'

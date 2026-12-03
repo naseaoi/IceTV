@@ -1,16 +1,19 @@
 ﻿'use client';
 
-import { useCallback, useEffect, useReducer, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
 
 import { useRuntimeConfig } from '@/components/RuntimeConfigProvider';
 import type { BangumiCalendarData } from '@/features/bangumi/lib/bangumi.client';
+import {
+  findSourceCategory,
+  scopeCustomCategories,
+} from '@/features/douban/lib/custom-categories';
 import {
   type CustomCategory,
   type FeedQuery,
   appendUniqueItems,
   fetchFeedPage,
   getBangumiWeekdayItems,
-  getDefaultFeedQuery,
   getFeedQueryKey,
   isCalendarQuery,
   uniqueItems,
@@ -18,8 +21,8 @@ import {
 } from '@/features/douban/lib/feed-query';
 import {
   type FeedEntry,
+  getInitialFeedQuery,
   readFeedEntry,
-  readLastFeedQuery,
   rememberFeedQuery,
   writeFeedEntry,
 } from '@/features/douban/lib/feed-store';
@@ -43,6 +46,7 @@ type FeedAction =
   | {
       type: 'pageLoaded';
       key: string;
+      query?: FeedQuery;
       page: number;
       items: DoubanItem[];
       hasMore: boolean;
@@ -84,8 +88,7 @@ function createInitialFeedState(
   type: string,
   customCategories: CustomCategory[],
 ): FeedState {
-  const query =
-    readLastFeedQuery(type) ?? getDefaultFeedQuery(type, customCategories);
+  const query = getInitialFeedQuery(type, customCategories);
   return createFeedState(query, customCategories, readFeedEntry(query));
 }
 
@@ -99,8 +102,11 @@ function feedReducer(state: FeedState, action: FeedAction): FeedState {
         return state;
       }
       const firstPage = action.page === 0;
+      const query = action.query ?? state.query;
       return {
         ...state,
+        query,
+        key: getFeedQueryKey(query),
         items: firstPage
           ? uniqueItems(action.items)
           : appendUniqueItems(state.items, action.items),
@@ -143,8 +149,21 @@ function isSameFilters(a: Record<string, string>, b: Record<string, string>) {
   );
 }
 
-export function useDoubanFeed(type: string) {
-  const customCategories = useRuntimeConfig().CUSTOM_CATEGORIES;
+// categoryId 指定独立显示的单个分类；canLoadSourceCategories 为 false 时（游客）源站分类不发请求
+export function useDoubanFeed(
+  type: string,
+  categoryId: string | null = null,
+  canLoadSourceCategories = true,
+) {
+  const allCategories = useRuntimeConfig().CUSTOM_CATEGORIES;
+  // 运行时配置刷新会换新数组；内容不变时沿用原引用，避免列表被重置重拉
+  const scopedKey = JSON.stringify(
+    scopeCustomCategories(allCategories, categoryId),
+  );
+  const customCategories = useMemo<CustomCategory[]>(
+    () => JSON.parse(scopedKey),
+    [scopedKey],
+  );
   const [state, dispatch] = useReducer(feedReducer, undefined, () =>
     createInitialFeedState(type, customCategories),
   );
@@ -166,9 +185,13 @@ export function useDoubanFeed(type: string) {
 
   const { key, query, preview } = state;
   const requestedPage = getRequestedPage(state);
+  const sourceCategoryLocked =
+    !canLoadSourceCategories &&
+    query.type === 'custom' &&
+    !!findSourceCategory(customCategories, query.primary);
 
   useEffect(() => {
-    if (requestedPage === null) return;
+    if (requestedPage === null || sourceCategoryLocked) return;
 
     let cancelled = false;
     const load = async () => {
@@ -187,6 +210,7 @@ export function useDoubanFeed(type: string) {
         dispatch({
           type: 'pageLoaded',
           key,
+          query: page.query,
           page: requestedPage,
           items: leading ? [...leading.items, ...page.items] : page.items,
           hasMore: page.hasMore,
@@ -204,7 +228,14 @@ export function useDoubanFeed(type: string) {
     return () => {
       cancelled = true;
     };
-  }, [customCategories, key, preview, query, requestedPage]);
+  }, [
+    customCategories,
+    key,
+    preview,
+    query,
+    requestedPage,
+    sourceCategoryLocked,
+  ]);
 
   const { items, pageCount, hasMore, calendarStale, loadedAt, status } = state;
 
@@ -315,6 +346,7 @@ export function useDoubanFeed(type: string) {
     multiLevelValues: query.filters,
     selectedWeekday: query.weekday,
     customCategories,
+    sourceCategoryLocked,
     handlePrimaryChange,
     handleSecondaryChange,
     handleMultiLevelChange,

@@ -191,6 +191,7 @@ import {
 } from './tracking-sql';
 import {
   AdminVideoReviewPage,
+  CategoryHealthRow,
   Favorite,
   IStorage,
   MetadataRecordPage,
@@ -918,6 +919,20 @@ export class LocalSqliteStorage implements IStorage {
       );
       CREATE INDEX IF NOT EXISTS idx_source_proxy_failures_bucket
         ON source_proxy_failures (bucket_date);
+
+      CREATE TABLE IF NOT EXISTS category_health (
+        category_query TEXT NOT NULL,
+        bucket_date TEXT NOT NULL,
+        ok_count INTEGER NOT NULL DEFAULT 0,
+        empty_count INTEGER NOT NULL DEFAULT 0,
+        error_count INTEGER NOT NULL DEFAULT 0,
+        latency_ms_sum REAL NOT NULL DEFAULT 0,
+        latency_samples INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (category_query, bucket_date)
+      );
+      CREATE INDEX IF NOT EXISTS idx_category_health_bucket
+        ON category_health (bucket_date);
 
       CREATE TABLE IF NOT EXISTS source_health_search (
         source TEXT NOT NULL,
@@ -3895,6 +3910,52 @@ export class LocalSqliteStorage implements IStorage {
       .prepare(ANNUAL_BUCKETS_SQL)
       .all(username, start, end) as PlaybackAnnualData['buckets'];
     return { sessions, buckets, earliestStartedAt };
+  }
+
+  async recordCategoryHealth(row: CategoryHealthRow): Promise<void> {
+    this.db
+      .prepare(
+        `INSERT INTO category_health (
+        category_query, bucket_date, ok_count, empty_count, error_count, latency_ms_sum, latency_samples, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(category_query, bucket_date) DO UPDATE SET
+        ok_count = ok_count + excluded.ok_count,
+        empty_count = empty_count + excluded.empty_count,
+        error_count = error_count + excluded.error_count,
+        latency_ms_sum = latency_ms_sum + excluded.latency_ms_sum,
+        latency_samples = latency_samples + excluded.latency_samples,
+        updated_at = excluded.updated_at`,
+      )
+      .run(
+        row.query,
+        row.bucketDate,
+        row.okCount,
+        row.emptyCount,
+        row.errorCount,
+        row.latencyMsSum,
+        row.latencySamples,
+        Date.now(),
+      );
+  }
+
+  async getCategoryHealthDaily(
+    sinceDate: string,
+  ): Promise<CategoryHealthRow[]> {
+    return this.db
+      .prepare(
+        `SELECT category_query AS query, bucket_date AS bucketDate,
+        ok_count AS okCount, empty_count AS emptyCount, error_count AS errorCount,
+        latency_ms_sum AS latencyMsSum, latency_samples AS latencySamples
+      FROM category_health WHERE bucket_date >= ?
+      ORDER BY bucket_date ASC, category_query ASC`,
+      )
+      .all(sinceDate) as CategoryHealthRow[];
+  }
+
+  async purgeCategoryHealthBefore(beforeDate: string): Promise<void> {
+    this.db
+      .prepare('DELETE FROM category_health WHERE bucket_date < ?')
+      .run(beforeDate);
   }
 
   async recordSourceHealthSearchBatch(

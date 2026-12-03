@@ -1430,6 +1430,18 @@ describe('useSourceSwitch 提交新源后的页面同步', () => {
     expect(player?.notice.show).toBe('');
   });
 
+  it('换到短剧源时不继承外部弹幕映射', async () => {
+    writeDanmakuEpisodeId('a:a-id:2', 4242);
+    const { result } = setupHook({
+      availableSources: [
+        createSource('a', THREE_EPISODES),
+        { ...createSource('b', THREE_EPISODES), class: '短剧,古装仙侠' },
+      ],
+    });
+    await result.current.handleSourceChange('b', 'b-id', '测试剧');
+    expect(readDanmakuEpisodeId('b:b-id:2')).toBeNull();
+  });
+
   it('换到同一集的其他源时沿用已匹配的弹幕剧集，目标源已有映射时不覆盖', async () => {
     writeDanmakuEpisodeId('a:a-id:2', 4242);
     writeDanmakuEpisodeSearchTitle('a:a-id:2', '测试剧 第二季');

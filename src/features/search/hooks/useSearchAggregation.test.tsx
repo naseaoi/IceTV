@@ -9,6 +9,7 @@ import type { SearchResult } from '@/lib/types';
 
 const emptyFilter: FilterState = {
   source: 'all',
+  contentType: 'all',
   title: 'all',
   year: 'all',
   yearOrder: 'none',
@@ -29,6 +30,244 @@ function createResult(partial: Partial<SearchResult>): SearchResult {
 }
 
 describe('useSearchAggregation', () => {
+  it.each<FilterState['contentType']>(['all', 'film', 'short-drama', 'manju'])(
+    '非聚合按每条标签筛选：%s',
+    async (contentType) => {
+      const shortDramas = [
+        { type_name: '爽文短剧' },
+        { type_name: '短剧大全' },
+        { type_name: '微短剧' },
+        { type_name: '短劇' },
+        { class: '都市,爱情,短剧' },
+      ].map((tags, index) =>
+        createResult({ id: `short-${index}`, title: `短剧${index}`, ...tags }),
+      );
+      const manjus = [
+        { type_name: 'AI漫剧' },
+        { class: '漫剧' },
+        { type_name: 'AI漫剧', class: '短剧' },
+      ].map((tags, index) =>
+        createResult({ id: `manju-${index}`, title: `漫剧${index}`, ...tags }),
+      );
+      const films = [
+        createResult({ id: 'missing', title: 'Missing' }),
+        createResult({
+          id: 'film',
+          title: 'Film',
+          type_name: '电影',
+          class: '剧情,短片',
+        }),
+      ];
+      const searchResults = [...films, ...shortDramas, ...manjus];
+      const { result } = renderHook(() =>
+        useSearchAggregation({
+          searchResults,
+          filterAll: { ...emptyFilter, contentType },
+          filterAgg: emptyFilter,
+          searchQuery: 'Title',
+        }),
+      );
+      await waitFor(() => expect(result.current.isMatchingLoading).toBe(false));
+      expect(result.current.filteredAllResults).toEqual(
+        contentType === 'all'
+          ? searchResults
+          : contentType === 'film'
+            ? films
+            : contentType === 'short-drama'
+              ? shortDramas
+              : manjus,
+      );
+    },
+  );
+
+  it('同名作品任一源标短剧时整组归为短剧，来源筛选仍收缩播放候选', async () => {
+    const film = createResult({
+      id: 'film',
+      source: 'a',
+      source_name: '影视源',
+    });
+    const short = createResult({
+      id: 'short',
+      source: 'b',
+      source_name: '短剧源',
+      class: '爱情,短劇',
+      episodes: ['1.m3u8', '2.m3u8'],
+      douban_id: 123,
+    });
+    const searchResults = [film, short];
+    const { result, rerender } = renderHook(
+      ({ filter }: { filter: FilterState }) =>
+        useSearchAggregation({
+          searchResults,
+          filterAll: filter,
+          filterAgg: filter,
+          searchQuery: 'Title',
+        }),
+      { initialProps: { filter: emptyFilter } },
+    );
+    await waitFor(() => expect(result.current.isMatchingLoading).toBe(false));
+    const mapKey = result.current.filteredAggResults[0].mapKey;
+    const cardHandle = {
+      setDoubanId: jest.fn(),
+      setEpisodes: jest.fn(),
+      setSourceNames: jest.fn(),
+    };
+    result.current.getGroupRef(mapKey).current = cardHandle;
+    rerender({ filter: { ...emptyFilter, contentType: 'short-drama' } });
+    expect(result.current.filteredAggResults).toEqual([
+      expect.objectContaining({ mapKey, group: [film, short] }),
+    ]);
+    rerender({
+      filter: { ...emptyFilter, source: 'b', contentType: 'short-drama' },
+    });
+    expect(result.current.filteredAggResults[0]).toMatchObject({
+      group: [short],
+      stats: { episodes: 2, source_names: ['短剧源'], douban_id: 123 },
+    });
+    expect(cardHandle.setEpisodes).toHaveBeenLastCalledWith(2);
+    expect(cardHandle.setSourceNames).toHaveBeenLastCalledWith(['短剧源']);
+    rerender({ filter: { ...emptyFilter, contentType: 'film' } });
+    expect(result.current.filteredAggResults).toEqual([]);
+    expect(result.current.filteredAllResults).toEqual([]);
+
+    for (const [source, contentType, expected] of [
+      ['a', 'short-drama', [film]],
+      ['b', 'film', []],
+      ['a', 'film', []],
+      ['b', 'short-drama', [short]],
+    ] as const) {
+      const filter = { ...emptyFilter, source, contentType };
+      rerender({ filter });
+      expect(result.current.filteredAllResults).toEqual(expected);
+      expect(
+        result.current.filteredAggResults.flatMap((item) => item.group),
+      ).toEqual(expected);
+      expect(
+        reconcileSearchFilter(
+          filter,
+          result.current.filterOptions.categoriesAgg,
+        ),
+      ).toEqual(filter);
+    }
+  });
+
+  it('混合组内未标注成员优先跟随短剧，类型筛选收缩组成员并同步卡片统计', async () => {
+    const short = createResult({
+      id: 'short',
+      source: 'a',
+      source_name: '短剧源',
+      type_name: '短剧',
+      episodes: ['1.m3u8', '2.m3u8'],
+      douban_id: 111,
+    });
+    const manju = createResult({
+      id: 'manju',
+      source: 'b',
+      source_name: '漫剧源',
+      type_name: 'AI漫剧',
+      episodes: ['1.m3u8', '2.m3u8', '3.m3u8'],
+      douban_id: 222,
+    });
+    const untagged = createResult({
+      id: 'untagged',
+      source: 'c',
+      source_name: '普通源',
+      episodes: ['1.m3u8', '2.m3u8', '3.m3u8'],
+    });
+    const searchResults = [short, manju, untagged];
+    const { result, rerender } = renderHook(
+      ({ filter }: { filter: FilterState }) =>
+        useSearchAggregation({
+          searchResults,
+          filterAll: filter,
+          filterAgg: filter,
+          searchQuery: 'Title',
+        }),
+      { initialProps: { filter: emptyFilter } },
+    );
+    await waitFor(() => expect(result.current.isMatchingLoading).toBe(false));
+    const mapKey = result.current.filteredAggResults[0].mapKey;
+    const cardHandle = {
+      setDoubanId: jest.fn(),
+      setEpisodes: jest.fn(),
+      setSourceNames: jest.fn(),
+    };
+    result.current.getGroupRef(mapKey).current = cardHandle;
+
+    rerender({ filter: { ...emptyFilter, contentType: 'short-drama' } });
+    expect(result.current.filteredAllResults).toEqual([short, untagged]);
+    expect(result.current.filteredAggResults).toEqual([
+      expect.objectContaining({
+        mapKey,
+        group: [short, untagged],
+        stats: {
+          episodes: 2,
+          source_names: ['短剧源', '普通源'],
+          douban_id: 111,
+        },
+      }),
+    ]);
+    expect(cardHandle.setEpisodes).toHaveBeenLastCalledWith(2);
+    expect(cardHandle.setSourceNames).toHaveBeenLastCalledWith([
+      '短剧源',
+      '普通源',
+    ]);
+
+    rerender({ filter: { ...emptyFilter, contentType: 'manju' } });
+    expect(result.current.filteredAllResults).toEqual([manju]);
+    expect(result.current.filteredAggResults).toEqual([
+      expect.objectContaining({
+        mapKey,
+        group: [manju],
+        stats: {
+          episodes: 3,
+          source_names: ['漫剧源'],
+          douban_id: 222,
+        },
+      }),
+    ]);
+    expect(cardHandle.setEpisodes).toHaveBeenLastCalledWith(3);
+    expect(cardHandle.setSourceNames).toHaveBeenLastCalledWith(['漫剧源']);
+    expect(cardHandle.setDoubanId).toHaveBeenLastCalledWith(222);
+
+    rerender({ filter: { ...emptyFilter, contentType: 'film' } });
+    expect(result.current.filteredAggResults).toEqual([]);
+    expect(result.current.filteredAllResults).toEqual([]);
+  });
+
+  it('组内只有漫剧和未标注成员时，未标注成员跟随归为漫剧', async () => {
+    const untagged = createResult({
+      id: 'untagged',
+      source: 'a',
+      source_name: '普通源',
+    });
+    const manju = createResult({
+      id: 'manju',
+      source: 'b',
+      source_name: '漫剧源',
+      type_name: 'AI漫剧',
+    });
+    const { result, rerender } = renderHook(
+      ({ filter }: { filter: FilterState }) =>
+        useSearchAggregation({
+          searchResults: [untagged, manju],
+          filterAll: filter,
+          filterAgg: filter,
+          searchQuery: 'Title',
+        }),
+      { initialProps: { filter: { ...emptyFilter, contentType: 'manju' } } },
+    );
+    await waitFor(() => expect(result.current.isMatchingLoading).toBe(false));
+    expect(result.current.filteredAllResults).toEqual([untagged, manju]);
+    expect(result.current.filteredAggResults).toEqual([
+      expect.objectContaining({ group: [untagged, manju] }),
+    ]);
+
+    rerender({ filter: { ...emptyFilter, contentType: 'film' } });
+    expect(result.current.filteredAllResults).toEqual([]);
+    expect(result.current.filteredAggResults).toEqual([]);
+  });
+
   it.each([
     ['  Title  ', false],
     ['   ', true],

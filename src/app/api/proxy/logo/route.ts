@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getConfigForRead } from '@/lib/config';
+import { createTimedAbortController } from '@/lib/downstream-sources/shared';
 import { authorizeProxyRequest } from '@/lib/proxy-auth';
 import {
   readArrayBufferLimited,
@@ -53,27 +54,31 @@ export async function GET(request: NextRequest) {
     return authFailure;
   }
 
-  const validation = await validateProxyUrlForRequest(imageUrl);
-  if (!validation.ok) {
-    return NextResponse.json({ error: 'Invalid URL' }, { status: 403 });
-  }
-
-  if (failedLogos.peek(validation.url)) {
-    return NextResponse.json(
-      { error: '台标暂时无法加载' },
-      {
-        status: 502,
-        headers: { 'Cache-Control': 'private, max-age=120' },
-      },
-    );
-  }
   const config = await getConfigForRead();
   const runtimeParams = normalizeRuntimeParams(config.SiteConfig);
   const timeoutMs = runtimeParams.ProxyRequestTimeoutSeconds * 1000;
-  const liveSource = config.LiveConfig?.find((s: any) => s.key === source);
-  const ua = liveSource?.ua || 'AptvPlayer/1.4.10';
-
+  const abortState = createTimedAbortController(request.signal, timeoutMs);
+  const signal = AbortSignal.any([request.signal, abortState.signal]);
   try {
+    const validation = await validateProxyUrlForRequest(imageUrl, {
+      signal,
+      timeoutMs,
+    });
+    if (!validation.ok) {
+      return NextResponse.json({ error: 'Invalid URL' }, { status: 403 });
+    }
+
+    if (failedLogos.peek(validation.url)) {
+      return NextResponse.json(
+        { error: '台标暂时无法加载' },
+        {
+          status: 502,
+          headers: { 'Cache-Control': 'private, max-age=120' },
+        },
+      );
+    }
+    const liveSource = config.LiveConfig?.find((s: any) => s.key === source);
+    const ua = liveSource?.ua || 'AptvPlayer/1.4.10';
     const imageResponse = await fetchWithUrlGuard(validation.url, {
       useProxyPool: true,
       cache: 'no-cache',
@@ -83,8 +88,10 @@ export async function GET(request: NextRequest) {
         'User-Agent': ua,
       },
       skipInitialValidation: true,
+      signal,
       timeoutMs,
     });
+    abortState.cleanup();
 
     const response = await buildLogoResponse(imageResponse);
     if (response.status !== 200) return logoFailure(validation.url);
@@ -100,8 +107,13 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: '台标文件过大' }, { status: 413 });
     }
 
+    if (request.signal.aborted) {
+      return NextResponse.json({ error: '请求已取消' }, { status: 499 });
+    }
     console.warn('台标代理回源失败', error);
-    return logoFailure(validation.url);
+    return logoFailure(imageUrl);
+  } finally {
+    abortState.cleanup();
   }
 }
 

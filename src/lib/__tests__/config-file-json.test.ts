@@ -178,6 +178,7 @@ describe('buildConfigFileFromAdminConfig', () => {
         type: 'tv',
         query: '新关键词',
         disabled: true,
+        channel: false,
       },
     ]);
 

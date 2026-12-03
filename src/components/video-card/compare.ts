@@ -41,6 +41,8 @@ function isSameAggregateGroup(
       item.year === nextItem.year &&
       item.source_name === nextItem.source_name &&
       item.douban_id === nextItem.douban_id &&
+      item.type_name === nextItem.type_name &&
+      item.class === nextItem.class &&
       item.episodes.length === nextItem.episodes.length &&
       item.episodes_titles.length === nextItem.episodes_titles.length
     );
@@ -83,6 +85,7 @@ export function areVideoCardPropsEqual(
     prev.resumeTime === next.resumeTime &&
     prev.year === next.year &&
     prev.from === next.from &&
+    // animateEntrance 仅在卡片挂载时决定是否播放入场动画，挂载后变化无需重渲染
     prev.currentEpisode === next.currentEpisode &&
     prev.hasUpdate === next.hasUpdate &&
     prev.trackingEnabled === next.trackingEnabled &&
@@ -97,6 +100,8 @@ export function areVideoCardPropsEqual(
     prev.isBangumi === next.isBangumi &&
     prev.isAggregate === next.isAggregate &&
     prev.origin === next.origin &&
+    prev.portraitHint === next.portraitHint &&
+    prev.categoryLabels === next.categoryLabels &&
     isSameAggregateGroup(prev.aggregateGroup, next.aggregateGroup)
   );
 }

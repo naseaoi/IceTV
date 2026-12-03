@@ -1,7 +1,6 @@
 import {
   buildSourceRouteViews,
   formatRouteDetails,
-  formatRouteSummary,
   getSourceRouteAdvice,
 } from './sourceRouteView';
 
@@ -35,7 +34,6 @@ describe('buildSourceRouteViews', () => {
       'timeout',
     ]);
     expect(views.other.proxyFailures?.[0]).toMatchObject({ share: 1 });
-    expect(formatRouteSummary(views.s)).toBe('直连 60% · 代理 100% · 挽回 25%');
     expect(formatRouteDetails(views.s, 7)).toContain(
       '代理失败原因：上游拒绝 403 75%、超时 25%',
     );

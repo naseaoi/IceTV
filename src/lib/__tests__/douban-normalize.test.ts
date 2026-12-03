@@ -1,4 +1,5 @@
 import {
+  type DoubanCategoryApiResponse,
   normalizeDoubanCategoryItems,
   normalizeDoubanListSubjects,
   normalizeDoubanRecommendItems,
@@ -24,6 +25,27 @@ describe('douban normalizers', () => {
         rate: '8.6',
         year: '2026',
       },
+    ]);
+  });
+
+  it('skips category entries without a subject identity and keeps the first occurrence of each id', () => {
+    const items = [
+      { id: '1', title: '同名作品', card_subtitle: '2026' },
+      {},
+      null,
+      { id: '', title: '空 ID' },
+      { id: ' ', title: '空白 ID' },
+      { id: 2, title: '非法 ID' },
+      { id: '3' },
+      { id: '4', title: ' ' },
+      { id: '5', title: 5 },
+      { id: '1', title: '重复作品' },
+      { id: '6', title: '同名作品', card_subtitle: '2025' },
+    ] as DoubanCategoryApiResponse['items'];
+
+    expect(normalizeDoubanCategoryItems(items)).toEqual([
+      { id: '1', title: '同名作品', poster: '', rate: '', year: '2026' },
+      { id: '6', title: '同名作品', poster: '', rate: '', year: '2025' },
     ]);
   });
 

@@ -1,4 +1,6 @@
+import { readFileSync } from 'fs';
 import { Converter } from 'opencc-js/cn2t';
+import { resolve } from 'path';
 
 import {
   beginDanmakuLoadNotice,
@@ -14,11 +16,17 @@ jest.mock('@/lib/player-utils', () => ({
 }));
 
 function createPlayer() {
+  const $player = document.createElement('div');
+  $player.className = 'art-video-player';
+  document.body.append($player);
   return {
     notice: { show: '' },
-    template: { $noticeInner: document.createElement('div') },
+    template: { $noticeInner: document.createElement('div'), $player },
   };
 }
+
+const loadingNotice = (player: ReturnType<typeof createPlayer>) =>
+  player.template.$player.querySelector('.ice-danmaku-loading-notice');
 
 describe('danmaku load notices', () => {
   beforeEach(() => {
@@ -27,7 +35,118 @@ describe('danmaku load notices', () => {
   });
 
   afterEach(() => {
+    document.body.replaceChildren();
+    jest.clearAllTimers();
     jest.useRealTimers();
+  });
+
+  it('延迟 300ms 显示加载胶囊，完成时先撤销胶囊再显示结果', () => {
+    const player = createPlayer();
+    setDanmakuLoadNoticeVisibility(player, true);
+    const finish = beginDanmakuLoadNotice(player);
+    jest.advanceTimersByTime(299);
+    expect(loadingNotice(player)).toBeNull();
+    jest.advanceTimersByTime(1);
+    expect(loadingNotice(player)?.textContent).toBe('弹幕加载中…');
+    expect(loadingNotice(player)?.querySelector('.ice-spinner')).not.toBeNull();
+    jest.mocked(showTimedArtNotice).mockImplementationOnce(() => {
+      expect(loadingNotice(player)).toBeNull();
+    });
+    finish({ status: 'loaded', count: 5 });
+    expect(showTimedArtNotice).toHaveBeenCalledWith(
+      player,
+      '已装载5条弹幕',
+      4000,
+    );
+    jest.advanceTimersByTime(1000);
+    expect(loadingNotice(player)).toBeNull();
+  });
+
+  it('快速完成的任务不闪现加载胶囊', () => {
+    const player = createPlayer();
+    setDanmakuLoadNoticeVisibility(player, true);
+    const finish = beginDanmakuLoadNotice(player);
+    jest.advanceTimersByTime(200);
+    finish({ status: 'empty' });
+    jest.advanceTimersByTime(1000);
+    expect(loadingNotice(player)).toBeNull();
+    expect(showTimedArtNotice).toHaveBeenCalledTimes(1);
+  });
+
+  it('视频可见前不显示胶囊，遮罩再次出现时收起', () => {
+    const player = createPlayer();
+    beginDanmakuLoadNotice(player);
+    jest.advanceTimersByTime(1000);
+    expect(loadingNotice(player)).toBeNull();
+    setDanmakuLoadNoticeVisibility(player, true);
+    expect(loadingNotice(player)).not.toBeNull();
+    setDanmakuLoadNoticeVisibility(player, false);
+    expect(loadingNotice(player)).toBeNull();
+    clearDanmakuLoadNotice(player);
+  });
+
+  it('被替代任务与关闭后的迟到结果均不能复活状态', () => {
+    const player = createPlayer();
+    setDanmakuLoadNoticeVisibility(player, true);
+    const oldFinish = beginDanmakuLoadNotice(player);
+    jest.advanceTimersByTime(300);
+    expect(loadingNotice(player)).not.toBeNull();
+    const finish = beginDanmakuLoadNotice(player);
+    expect(loadingNotice(player)).toBeNull();
+    oldFinish({ status: 'error' });
+    jest.advanceTimersByTime(300);
+    expect(loadingNotice(player)).not.toBeNull();
+    clearDanmakuLoadNotice(player);
+    expect(loadingNotice(player)).toBeNull();
+    finish({ status: 'loaded', count: 10 });
+    setDanmakuLoadNoticeVisibility(player, true);
+    jest.advanceTimersByTime(1000);
+    expect(loadingNotice(player)).toBeNull();
+    expect(showTimedArtNotice).not.toHaveBeenCalled();
+  });
+
+  it('关闭期间不创建胶囊，关闭早于延迟计时也会撤销', () => {
+    const player = createPlayer();
+    setDanmakuLoadNoticeVisibility(player, true);
+    beginDanmakuLoadNotice(player, () => false);
+    jest.advanceTimersByTime(300);
+    expect(loadingNotice(player)).toBeNull();
+    beginDanmakuLoadNotice(player);
+    clearDanmakuLoadNotice(player);
+    jest.advanceTimersByTime(300);
+    expect(loadingNotice(player)).toBeNull();
+  });
+
+  it('加载胶囊向普通 notice 与长按倍速让位，结束后自动恢复', () => {
+    // 直接运行生产样式，验证让位行为而非复制样式或断言布局快照。
+    const css = readFileSync(
+      resolve(process.cwd(), 'src/app/globals.css'),
+      'utf8',
+    );
+    const style = document.createElement('style');
+    style.textContent = css.slice(
+      css.indexOf('/* --- 持续状态提示'),
+      css.indexOf('/* --- 播放器内操作提示'),
+    );
+    document.body.append(style);
+    const player = createPlayer();
+    setDanmakuLoadNoticeVisibility(player, true);
+    beginDanmakuLoadNotice(player);
+    jest.advanceTimersByTime(300);
+    const element = loadingNotice(player)!;
+    expect(getComputedStyle(element).display).toBe('flex');
+    player.template.$player.classList.add('art-notice-show');
+    expect(getComputedStyle(element).display).toBe('none');
+    player.template.$player.classList.remove('art-notice-show');
+    expect(getComputedStyle(element).display).toBe('flex');
+    const speed = document.createElement('div');
+    speed.className = 'ice-fast-forward-notice';
+    player.template.$player.append(speed);
+    expect(getComputedStyle(element).display).toBe('none');
+    speed.remove();
+    expect(getComputedStyle(element).display).toBe('flex');
+    expect(showTimedArtNotice).not.toHaveBeenCalled();
+    clearDanmakuLoadNotice(player);
   });
 
   it('waits for the overlay to disappear before starting the full notice duration', () => {

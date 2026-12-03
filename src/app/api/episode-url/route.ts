@@ -59,7 +59,11 @@ async function handleGet(request: NextRequest, guardResult: ActiveUserInfo) {
 
     const cacheKey = getEpisodeUrlCacheKey(apiSite, lazyUrl);
     const loader = async () => {
-      const resolved = await adapter.episode.resolve(apiSite, target.path);
+      const resolved = await adapter.episode.resolve(
+        apiSite,
+        target.path,
+        IS_DEVELOPMENT && !forceRefresh ? request.signal : undefined,
+      );
       if (!resolved) throw new Error('播放地址解析失败');
       return resolved;
     };

@@ -3,27 +3,40 @@
 import React, { useCallback, useEffect, useRef } from 'react';
 
 import {
+  type CustomCategory,
+  findSourceCategory,
+  getCustomPrimaryOptions,
+} from '@/features/douban/lib/custom-categories';
+import {
+  type SourceCategoryClass,
+  getSourceSecondaryOptions,
+  isSourceParentEmpty,
+} from '@/features/douban/lib/source-category-feed';
+
+import {
   CapsuleSelector,
   useCapsuleIndicator,
   useSyncIndicator,
 } from './CapsuleSelector';
 
-interface CustomCategory {
-  name: string;
-  type: 'movie' | 'tv';
-  query: string;
-}
-
 interface DoubanCustomSelectorProps {
   customCategories: CustomCategory[];
+  // 源站分类的子分类，随列表加载得到
+  sourceClasses?: SourceCategoryClass[];
+  // 独立分类页；只有一个分类时不显示一级筛选
+  standalone?: boolean;
   primarySelection?: string;
   secondarySelection?: string;
   onPrimaryChange: (value: string) => void;
   onSecondaryChange: (value: string) => void;
 }
 
+const NO_CLASSES: SourceCategoryClass[] = [];
+
 const DoubanCustomSelector: React.FC<DoubanCustomSelectorProps> = ({
   customCategories,
+  sourceClasses = NO_CLASSES,
+  standalone = false,
   primarySelection,
   secondarySelection,
   onPrimaryChange,
@@ -35,30 +48,42 @@ const DoubanCustomSelector: React.FC<DoubanCustomSelectorProps> = ({
   // 二级选择器滚动容器的ref
   const secondaryScrollContainerRef = useRef<HTMLDivElement>(null);
 
-  // 根据 customCategories 生成一级选择器选项（按 type 分组，电影优先）
-  const primaryOptions = React.useMemo(() => {
-    const types = Array.from(new Set(customCategories.map((cat) => cat.type)));
-    const sortedTypes = types.sort((a, b) => {
-      if (a === 'movie' && b !== 'movie') return -1;
-      if (a !== 'movie' && b === 'movie') return 1;
-      return 0;
-    });
-    return sortedTypes.map((type) => ({
-      label: type === 'movie' ? '电影' : '剧集',
-      value: type,
-    }));
-  }, [customCategories]);
+  const primaryOptions = React.useMemo(
+    () => getCustomPrimaryOptions(customCategories),
+    [customCategories],
+  );
+  const hidePrimary = standalone && primaryOptions.length <= 1;
 
-  // 根据选中的一级选项生成二级选择器选项
+  const sourceCategory = findSourceCategory(
+    customCategories,
+    primarySelection ?? '',
+  );
+  const emptyParent = sourceCategory
+    ? isSourceParentEmpty(sourceCategory.query)
+    : false;
+
+  // 子分类随列表到达，「全部」先占住这一行；空父分类改选子分类后保留行高
   const secondaryOptions = React.useMemo(() => {
     if (!primarySelection) return [];
-    return customCategories
-      .filter((cat) => cat.type === primarySelection)
-      .map((cat) => ({
-        label: cat.name || cat.query,
-        value: cat.query,
-      }));
-  }, [customCategories, primarySelection]);
+    if (sourceCategory) {
+      return getSourceSecondaryOptions(sourceClasses, emptyParent);
+    }
+    const group = customCategories.filter(
+      (cat) => cat.type === primarySelection,
+    );
+    if (hidePrimary && group.length <= 1) return [];
+    return group.map((cat) => ({
+      label: cat.name || cat.query,
+      value: cat.query,
+    }));
+  }, [
+    customCategories,
+    hidePrimary,
+    primarySelection,
+    sourceClasses,
+    sourceCategory,
+    emptyParent,
+  ]);
 
   // 同步指示器位置
   useSyncIndicator(
@@ -112,22 +137,25 @@ const DoubanCustomSelector: React.FC<DoubanCustomSelectorProps> = ({
     <div>
       <div className='flex flex-col items-start gap-3 md:flex-row md:flex-wrap md:items-center md:gap-2'>
         {/* 一级选择器 */}
-        <div className='max-w-full overflow-x-auto'>
-          <CapsuleSelector
-            options={primaryOptions}
-            activeValue={primarySelection || primaryOptions[0]?.value}
-            onChange={onPrimaryChange}
-            containerRef={primary.containerRef}
-            buttonRefs={primary.buttonRefs}
-            indicatorStyle={primary.indicatorStyle}
-          />
-        </div>
+        {!hidePrimary && (
+          <div className='max-w-full overflow-x-auto'>
+            <CapsuleSelector
+              options={primaryOptions}
+              activeValue={primarySelection || primaryOptions[0]?.value}
+              onChange={onPrimaryChange}
+              containerRef={primary.containerRef}
+              buttonRefs={primary.buttonRefs}
+              indicatorStyle={primary.indicatorStyle}
+            />
+          </div>
+        )}
 
         {/* 二级选择器 */}
         {secondaryOptions.length > 0 && (
+          // 桌面端按固定基准宽度决定是否换行，子分类多少只影响横向滚动，不让整行在加载后折到第二行
           <div
             ref={secondaryScrollContainerRef}
-            className='max-w-full overflow-x-auto'
+            className='max-w-full overflow-x-auto md:min-w-0 md:grow md:basis-80'
           >
             <CapsuleSelector
               options={secondaryOptions}

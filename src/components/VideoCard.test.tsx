@@ -5,6 +5,10 @@ import { CardInteractionProvider } from '@/components/CardInteractionProvider';
 import VideoCard from '@/components/VideoCard';
 import { WatchRecordContext } from '@/components/watch-record-context';
 import {
+  warmupDanmakuForNavigation,
+  warmupDanmakuSearchForNavigation,
+} from '@/features/play/lib/danmaku/navigation-warmup';
+import {
   deleteFavorite,
   getFavoriteForWork,
   saveFavorite,
@@ -13,6 +17,14 @@ import {
 } from '@/lib/db.client';
 import { showToast } from '@/lib/toast';
 import type { SearchResult } from '@/lib/types';
+import { findLocalPlaybackTargetByTitle } from '@/lib/video-prefetch';
+
+const mockPush = jest.fn();
+
+jest.mock('@/lib/video-prefetch', () => ({
+  ...jest.requireActual('@/lib/video-prefetch'),
+  findLocalPlaybackTargetByTitle: jest.fn(() => null),
+}));
 
 jest.mock('@/lib/toast', () => ({
   showToast: jest.fn(),
@@ -63,7 +75,7 @@ jest.mock('@/hooks/useLongPress', () => ({
   useLongPress: () => ({}),
 }));
 jest.mock('next/navigation', () => ({
-  useRouter: () => ({ prefetch: jest.fn(), push: jest.fn() }),
+  useRouter: () => ({ prefetch: jest.fn(), push: mockPush }),
 }));
 jest.mock('@/lib/db.client', () => ({
   ...jest.requireActual('@/lib/db.client'),
@@ -306,6 +318,216 @@ it('目录或直播收藏不提供追更', async () => {
   expect(screen.queryByRole('menuitem', { name: /追更/ })).toBeNull();
 });
 
+describe('点击播放交接竖版提示', () => {
+  beforeEach(() => {
+    window.matchMedia = jest.fn().mockReturnValue({ matches: true });
+    mockPush.mockClear();
+    jest.mocked(findLocalPlaybackTargetByTitle).mockReturnValue(null);
+  });
+
+  it.each([true, false])('聚合卡片通过 URL 传递提示 %s', (portraitHint) => {
+    render(
+      <CardInteractionProvider>
+        <VideoCard
+          from='search'
+          isAggregate
+          title='三体'
+          aggregateGroup={[result('short', '1'), result('manju', '2')]}
+          portraitHint={portraitHint}
+        />
+      </CardInteractionProvider>,
+    );
+    fireEvent.mouseEnter(screen.getByText('三体'));
+    fireEvent.focus(screen.getByText('三体'));
+    expect(mockPush).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText('三体'));
+    const url = new URL(mockPush.mock.calls[0][0], 'http://localhost');
+    expect(url.searchParams.get('portrait')).toBe(portraitHint ? '1' : null);
+  });
+
+  it.each([true, false])('固定源卡片通过 URL 传递提示 %s', (portraitHint) => {
+    render(
+      <CardInteractionProvider>
+        <VideoCard
+          from='search'
+          source='src'
+          id='1'
+          title='三体'
+          portraitHint={portraitHint}
+        />
+      </CardInteractionProvider>,
+    );
+    fireEvent.click(screen.getByText('三体'));
+    const url = new URL(mockPush.mock.calls[0][0], 'http://localhost');
+    expect(url.searchParams.get('source')).toBe('src');
+    expect(url.searchParams.get('portrait')).toBe(portraitHint ? '1' : null);
+  });
+
+  it.each([true, false])(
+    '标题入口命中本地播放目标=%s 时传递提示',
+    (localTarget) => {
+      if (localTarget) {
+        jest
+          .mocked(findLocalPlaybackTargetByTitle)
+          .mockReturnValue({ source: 'local', id: '9' });
+      }
+      render(
+        <CardInteractionProvider>
+          <VideoCard from='douban' title='三体' portraitHint />
+        </CardInteractionProvider>,
+      );
+      fireEvent.click(screen.getByText('三体'));
+      const url = new URL(mockPush.mock.calls[0][0], 'http://localhost');
+      expect(url.searchParams.get('portrait')).toBe('1');
+      expect(url.searchParams.get('source')).toBe(localTarget ? 'local' : null);
+    },
+  );
+
+  it('直播入口保持直播 URL', () => {
+    render(
+      <CardInteractionProvider>
+        <VideoCard
+          from='favorite'
+          origin='live'
+          source='live_src'
+          id='live_1'
+          title='三体'
+          portraitHint
+        />
+      </CardInteractionProvider>,
+    );
+    fireEvent.click(screen.getByText('三体'));
+    const url = new URL(mockPush.mock.calls[0][0], 'http://localhost');
+    expect(url.pathname).toBe('/live');
+    expect(url.searchParams.has('portrait')).toBe(false);
+  });
+
+  it('分类信息晚到后更新 URL，菜单播放同样传递提示', async () => {
+    const card = (hint: boolean) => (
+      <CardInteractionProvider>
+        <VideoCard
+          from='search'
+          source='short'
+          id='1'
+          title='三体'
+          portraitHint={hint}
+        />
+      </CardInteractionProvider>
+    );
+    const { rerender } = render(card(false));
+    rerender(card(true));
+    await openMenu();
+    expect(mockPush).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('menuitem', { name: '立即播放' }));
+    const url = new URL(mockPush.mock.calls[0][0], 'http://localhost');
+    expect(url.searchParams.get('portrait')).toBe('1');
+  });
+});
+
+describe('已知分类的弹幕入口预热', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    window.matchMedia = jest.fn().mockReturnValue({ matches: true });
+    document.cookie =
+      'auth_meta=' + encodeURIComponent(JSON.stringify({ username: 'tester' }));
+    jest.mocked(warmupDanmakuForNavigation).mockClear();
+    jest.mocked(warmupDanmakuSearchForNavigation).mockClear();
+  });
+
+  afterEach(() => {
+    jest.clearAllTimers();
+    jest.useRealTimers();
+    document.cookie = 'auth_meta=; Max-Age=0';
+  });
+
+  it.each([
+    { aggregate: false, labels: ['短剧'], expected: false },
+    { aggregate: false, labels: ['AI漫剧'], expected: false },
+    { aggregate: false, labels: ['国产剧'], expected: true },
+    { aggregate: false, labels: [''], expected: true },
+    { aggregate: true, labels: ['短剧', '漫剧'], expected: false },
+    { aggregate: true, labels: ['短剧', '国产剧'], expected: true },
+    { aggregate: true, labels: ['短剧', ''], expected: true },
+  ])(
+    '聚合=$aggregate 分类=$labels 时预热=$expected',
+    ({ aggregate, labels, expected }) => {
+      const group = labels.map((type_name, i) => ({
+        ...result('src', String(i + 1)),
+        type_name,
+        episodes: [],
+      }));
+      render(
+        <CardInteractionProvider>
+          <VideoCard
+            from='search'
+            source={aggregate ? undefined : 'src'}
+            id={aggregate ? undefined : '1'}
+            title='三体'
+            isAggregate={aggregate}
+            aggregateGroup={group}
+            portraitHint
+          />
+        </CardInteractionProvider>,
+      );
+      const title = screen.getByText('三体');
+      fireEvent.mouseEnter(title);
+      act(() => jest.advanceTimersByTime(200));
+      fireEvent.click(title);
+      expect(warmupDanmakuSearchForNavigation).toHaveBeenCalledTimes(
+        expected ? 1 : 0,
+      );
+      expect(warmupDanmakuForNavigation).toHaveBeenCalledTimes(
+        expected ? 1 : 0,
+      );
+    },
+  );
+
+  it('分类频道标签晚到后重新判断预热，竖版提示保持独立', () => {
+    const card = (categoryLabels: string) => (
+      <CardInteractionProvider>
+        <VideoCard
+          from='search'
+          source='src'
+          id='1'
+          title='三体'
+          categoryLabels={categoryLabels}
+        />
+      </CardInteractionProvider>
+    );
+    const { rerender } = render(card(''));
+    rerender(card('电视剧,短剧'));
+    const title = screen.getByText('三体');
+    fireEvent.mouseEnter(title);
+    act(() => jest.advanceTimersByTime(200));
+    fireEvent.click(title);
+    expect(warmupDanmakuSearchForNavigation).not.toHaveBeenCalled();
+    expect(warmupDanmakuForNavigation).not.toHaveBeenCalled();
+  });
+
+  it('同一候选的分类晚到后重新判断预热', () => {
+    const card = (type_name: string) => (
+      <CardInteractionProvider>
+        <VideoCard
+          from='search'
+          source='src'
+          id='1'
+          title='三体'
+          aggregateGroup={[{ ...result('src', '1'), type_name, episodes: [] }]}
+        />
+      </CardInteractionProvider>
+    );
+    const { rerender } = render(card(''));
+    rerender(card('短剧'));
+    const title = screen.getByText('三体');
+    fireEvent.mouseEnter(title);
+    act(() => jest.advanceTimersByTime(200));
+    fireEvent.click(title);
+    expect(warmupDanmakuSearchForNavigation).not.toHaveBeenCalled();
+    expect(warmupDanmakuForNavigation).not.toHaveBeenCalled();
+  });
+});
+
 describe('单搜索结果交接详情', () => {
   it.each([false, true])('懒解析=%s 时仅普通源写起播快照', async (lazy) => {
     const { readDetailSnapshot } =
@@ -330,4 +552,47 @@ describe('单搜索结果交接详情', () => {
       lazy ? null : detail,
     );
   });
+});
+
+it('搜索卡片默认带入场动画，关闭入场动画时不加 animate-fade-in', () => {
+  const { container: withAnim, rerender } = render(
+    <CardInteractionProvider>
+      <VideoCard
+        from='search'
+        source='src'
+        id='1'
+        title='默认搜索卡片'
+        episodes={1}
+      />
+    </CardInteractionProvider>,
+  );
+  expect(withAnim.firstElementChild).toHaveClass('animate-fade-in');
+
+  // 挂载后重渲染并关闭 animateEntrance，不移除已有动画类名，避免打断播到一半的入场动画
+  rerender(
+    <CardInteractionProvider>
+      <VideoCard
+        from='search'
+        animateEntrance={false}
+        source='src'
+        id='1'
+        title='默认搜索卡片'
+        episodes={2}
+      />
+    </CardInteractionProvider>,
+  );
+  expect(withAnim.firstElementChild).toHaveClass('animate-fade-in');
+
+  const { container: withoutAnim } = render(
+    <CardInteractionProvider>
+      <VideoCard
+        from='search'
+        animateEntrance={false}
+        source='src'
+        id='2'
+        title='分类源站卡片'
+      />
+    </CardInteractionProvider>,
+  );
+  expect(withoutAnim.firstElementChild).not.toHaveClass('animate-fade-in');
 });

@@ -15,7 +15,14 @@ import { LocalSqliteStorage } from '@/lib/sqlite.db';
 import { SqliteResourceStore } from '@/lib/sqlite-resource-store';
 import { withUpstreamResponse } from '@/lib/upstream-resource-guard.server';
 import { UPSTREAM_COOLDOWN_POLICY } from '@/lib/upstream-resource-policy';
-import { fetchWithUrlGuard } from '@/lib/url-guard';
+import {
+  clearUrlGuardDnsCacheForTests,
+  fetchWithUrlGuard,
+  resetUrlGuardDnsLookupForTests,
+  setUrlGuardDnsLookupForTests,
+} from '@/lib/url-guard';
+
+jest.mock('@/lib/dev-proxy', () => ({ isDevProxyActive: () => false }));
 
 jest.mock('@/lib/upstream-proxy-pool.server', () => ({
   ...jest.requireActual('@/lib/upstream-proxy-pool.server'),
@@ -31,6 +38,16 @@ jest.mock('@/lib/api-auth', () => ({
 }));
 installStreamPolyfills();
 
+async function advanceTime(ms: number) {
+  jest.advanceTimersByTime(ms);
+  for (let i = 0; i < 4; i++) {
+    jest.runAllTicks();
+    await new Promise<void>((resolve) =>
+      jest.requireActual('timers').setImmediate(resolve),
+    );
+  }
+}
+
 describe('upstream resources', () => {
   let storage: LocalSqliteStorage;
   let store: SharedResourceStore;
@@ -42,6 +59,8 @@ describe('upstream resources', () => {
   });
 
   afterEach(() => {
+    clearUrlGuardDnsCacheForTests();
+    resetUrlGuardDnsLookupForTests();
     jest.restoreAllMocks();
     jest.useRealTimers();
     for (const key of Object.keys(process.env))
@@ -60,6 +79,49 @@ describe('upstream resources', () => {
         .prepare('SELECT COUNT(*) AS total FROM shared_resource_leases')
         .get() as { total: number }
     ).total;
+
+  it.each(['timeout', 'abort'] as const)(
+    'releases outer leases while DNS hangs on %s and ignores late resolution',
+    async (mode) => {
+      jest.useFakeTimers();
+      clearUrlGuardDnsCacheForTests();
+      let resolveDns!: (addresses: { address: string }[]) => void;
+      const dns = jest.fn(
+        () =>
+          new Promise((resolve) => {
+            resolveDns = resolve;
+          }),
+      );
+      setUrlGuardDnsLookupForTests(dns as never);
+      const fetchRoute = jest.spyOn(upstreamPool, 'fetchViaUpstreamRoute');
+      const controller = new AbortController();
+      const reason = new Error('caller stopped');
+      const pending = withUpstreamResponse(
+        'https://dns-hanging.example/a',
+        (signal) =>
+          fetchWithUrlGuard('https://dns-hanging.example/a', {
+            signal,
+            timeoutMs: 100,
+          }),
+        { signal: controller.signal, store },
+      );
+      const rejected =
+        mode === 'timeout'
+          ? expect(pending).rejects.toThrow('timeout')
+          : expect(pending).rejects.toBe(reason);
+      await advanceTime(0);
+      expect(dns).toHaveBeenCalledTimes(1);
+      expect(leaseCount()).toBeGreaterThan(0);
+      if (mode === 'timeout') await advanceTime(100);
+      else controller.abort(reason);
+      await rejected;
+      expect(leaseCount()).toBe(0);
+      resolveDns([{ address: '93.184.216.34' }]);
+      await advanceTime(0);
+      expect(fetchRoute).not.toHaveBeenCalled();
+      expect(leaseCount()).toBe(0);
+    },
+  );
 
   describe('host cooldown', () => {
     const now = Date.parse('2026-11-07T12:00:00Z');

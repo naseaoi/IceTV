@@ -1,5 +1,7 @@
 /** @jest-environment node */
 
+import { inspect } from 'node:util';
+
 import { installStreamPolyfills } from '@/app/api/test-utils/stream-polyfills';
 import type { ApiSite } from '@/lib/config';
 import {
@@ -70,15 +72,33 @@ it('非 2xx 取消正文并保留状态码', async () => {
   expect(cancel).toHaveBeenCalled();
 });
 
+it.each(['SECRET_TOKEN_123', '{"token":"SECRET_TOKEN_123"'])(
+  'JSON 解析失败的完整错误日志隐藏正文：%s',
+  async (body) => {
+    (global.fetch as jest.Mock).mockResolvedValue(new Response(body));
+    const error = await requestSourceJson(
+      '示例',
+      'https://example.com/a',
+    ).catch((error: unknown) => error);
+
+    expect(error).toBeInstanceOf(Error);
+    expect(error).toHaveProperty('message', '示例请求失败 (SyntaxError)');
+    expect(error).not.toHaveProperty('cause');
+    expect(inspect(error, { depth: null })).not.toContain('SECRET_TOKEN_123');
+  },
+);
+
 it('底层错误只暴露错误类型，ResourceLimitError 原样抛出', async () => {
-  (global.fetch as jest.Mock).mockRejectedValue(
-    Object.assign(new TypeError('fetch failed'), {
-      cause: { code: 'ECONNRESET' },
-    }),
-  );
+  const networkError = Object.assign(new TypeError('fetch failed'), {
+    cause: { code: 'ECONNRESET' },
+  });
+  (global.fetch as jest.Mock).mockRejectedValue(networkError);
   await expect(
     requestSourceText('示例', 'https://example.com/a?wd=secret'),
-  ).rejects.toThrow('示例请求失败 (TypeError:ECONNRESET)');
+  ).rejects.toMatchObject({
+    message: '示例请求失败 (TypeError:ECONNRESET)',
+    cause: networkError,
+  });
 
   const limit = new ResourceLimitError();
   (global.fetch as jest.Mock).mockRejectedValue(limit);

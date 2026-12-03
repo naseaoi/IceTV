@@ -7,6 +7,7 @@ import {
 import { getOptionalActiveUser } from '@/lib/api-auth';
 import { getClientIp } from '@/lib/client-ip';
 import { getConfigForRead } from '@/lib/config';
+import { createTimedAbortController } from '@/lib/downstream-sources/shared';
 import {
   fetchResponseThroughProxy,
   getProxyUrlForTarget,
@@ -65,18 +66,22 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  const validation = await validateProxyUrlForRequest(url);
-  if (!validation.ok) {
-    return NextResponse.json({ error: 'Invalid URL' }, { status: 403 });
-  }
-
-  const ua = await resolveProxyUserAgent(source);
   const runtimeParams = normalizeRuntimeParams(
     (await getConfigForRead()).SiteConfig,
   );
   const timeoutMs = runtimeParams.ProxyRequestTimeoutSeconds * 1000;
-
+  const abortState = createTimedAbortController(request.signal, timeoutMs);
+  const signal = AbortSignal.any([request.signal, abortState.signal]);
   try {
+    const validation = await validateProxyUrlForRequest(url, {
+      signal,
+      timeoutMs,
+    });
+    if (!validation.ok) {
+      return NextResponse.json({ error: 'Invalid URL' }, { status: 403 });
+    }
+    const ua = await resolveProxyUserAgent(source);
+    abortState.signal.throwIfAborted();
     if (isLiveStream) {
       const proxyUrl = getProxyUrlForTarget(new URL(validation.url));
       if (proxyUrl) {
@@ -86,11 +91,12 @@ export async function GET(request: NextRequest) {
             proxyUrl,
             {
               timeoutMs,
+              onResponseHeaders: abortState.cleanup,
               userAgent: ua,
               maxBytes: MAX_KEY_BYTES,
               accept: '*/*',
               headers: { 'Accept-Encoding': 'identity' },
-              signal: request.signal,
+              signal,
             },
           );
           const encoding = response.headers
@@ -119,7 +125,7 @@ export async function GET(request: NextRequest) {
         } catch (proxyError) {
           const busy = resourceLimitResponse(proxyError);
           if (busy) return busy;
-          if (request.signal?.aborted) throw proxyError;
+          signal.throwIfAborted();
           console.warn('代理 key 环境代理回源失败:', proxyError);
         }
       }
@@ -141,8 +147,9 @@ export async function GET(request: NextRequest) {
       useProxyPool: !isLiveStream,
       skipInitialValidation: true,
       timeoutMs,
-      signal: request.signal,
+      signal,
     });
+    abortState.cleanup();
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});
       const diagnostic = createProxyFailureDiagnostic({
@@ -177,13 +184,16 @@ export async function GET(request: NextRequest) {
       },
     });
   } catch (error) {
+    if (request.signal.aborted) {
+      return NextResponse.json({ error: '请求已取消' }, { status: 499 });
+    }
     const busy = resourceLimitResponse(error);
     if (busy) return busy;
     const diagnostic = classifyProxyFailure(error, {
       route: 'key',
       source,
       isLive: isLiveStream,
-      targetUrl: validation.url,
+      targetUrl: url,
       stage: 'upstream',
       reason: 'upstream-fetch',
     });
@@ -196,7 +206,12 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: error.message }, { status: 413 });
     }
 
-    return NextResponse.json({ error: 'Failed to fetch key' }, { status: 500 });
+    return NextResponse.json(
+      { error: 'Failed to fetch key' },
+      { status: diagnostic.status === 504 ? 504 : 500 },
+    );
+  } finally {
+    abortState.cleanup();
   }
 }
 

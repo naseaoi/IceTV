@@ -416,6 +416,16 @@ export interface PlaybackAnnualData {
   earliestStartedAt: number | null;
 }
 
+export interface CategoryHealthRow {
+  query: string;
+  bucketDate: string;
+  okCount: number;
+  emptyCount: number;
+  errorCount: number;
+  latencyMsSum: number;
+  latencySamples: number;
+}
+
 export interface SourceHealthSearchDelta {
   source: string;
   bucketDate: string;
@@ -1186,6 +1196,10 @@ export interface IStorage extends ListStore, ViewingHappinessStore {
     start: number,
     end: number,
   ): Promise<PlaybackAnnualData>;
+  recordCategoryHealth(row: CategoryHealthRow): Promise<void>;
+  getCategoryHealthDaily(sinceDate: string): Promise<CategoryHealthRow[]>;
+  purgeCategoryHealthBefore(beforeDate: string): Promise<void>;
+
   recordSourceHealthSearchBatch(rows: SourceHealthSearchDelta[]): Promise<void>;
   recordSourcePlayReport(input: SourcePlayReportInput): Promise<void>;
   recordSourceSmoothReport(input: SourceSmoothReportInput): Promise<void>;

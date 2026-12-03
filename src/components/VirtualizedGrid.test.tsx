@@ -129,4 +129,61 @@ describe('VirtualizedGrid', () => {
     );
     expect(timeoutSpy).not.toHaveBeenCalled();
   });
+
+  it('从回退网格切换到虚拟定位时原地复用已挂载卡片，不触发卸载重挂载', () => {
+    let rectWidth = 0;
+    jest
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(() => ({
+        bottom: 500,
+        height: 300,
+        left: 0,
+        right: rectWidth,
+        top: 200,
+        width: rectWidth,
+        x: 0,
+        y: 200,
+        toJSON: () => ({}),
+      }));
+
+    const onMount = jest.fn();
+    const onUnmount = jest.fn();
+    function TrackedCard({ id }: { id: string }) {
+      const React = jest.requireActual('react') as typeof import('react');
+      React.useEffect(() => {
+        onMount(id);
+        return () => onUnmount(id);
+      }, [id]);
+      return <span data-card-id={id}>{id}</span>;
+    }
+
+    const items = Array.from({ length: 12 }, (_, index) => ({
+      id: String(index),
+    }));
+    const { container } = render(
+      <VirtualizedGrid
+        items={items}
+        getKey={(item) => item.id}
+        renderItem={(item) => <TrackedCard id={item.id} />}
+        fallbackClassName='grid'
+      />,
+    );
+
+    const firstCardBefore = container.querySelector('[data-card-id="0"]');
+    expect(firstCardBefore).not.toBeNull();
+    expect(onMount).toHaveBeenCalledTimes(12);
+    expect(onUnmount).not.toHaveBeenCalled();
+
+    rectWidth = 900;
+    act(() => {
+      resizeObservers[0]?.callback([], {} as ResizeObserver);
+    });
+    flushAnimationFrames();
+
+    const firstCardAfter = container.querySelector('[data-card-id="0"]');
+    expect(firstCardAfter).toBe(firstCardBefore);
+    expect(firstCardAfter?.parentElement).toHaveClass('absolute');
+    expect(onMount).toHaveBeenCalledTimes(12);
+    expect(onUnmount).not.toHaveBeenCalled();
+  });
 });

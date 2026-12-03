@@ -1,0 +1,559 @@
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import type Artplayer from 'artplayer';
+
+import { VerticalImmersiveOverlay } from '@/features/play/components/vertical/VerticalImmersiveOverlay';
+import { usePlayerKeyboard } from '@/hooks/usePlayerKeyboard';
+import { DEFAULT_RUNTIME_CONFIG } from '@/lib/runtime-config';
+
+let mockRuntimeConfig = {
+  ...DEFAULT_RUNTIME_CONFIG,
+  ENABLE_DANMAKU: true,
+  ENABLE_USER_DANMAKU: true,
+};
+
+jest.mock('@/components/RuntimeConfigProvider', () => ({
+  useRuntimeConfig: () => mockRuntimeConfig,
+}));
+
+function KeyboardBindings({
+  artPlayerRef,
+}: {
+  artPlayerRef: { current: Artplayer | null };
+}) {
+  usePlayerKeyboard({ artPlayerRef });
+  return null;
+}
+
+function firePointer(
+  slider: HTMLElement,
+  type: string,
+  clientX: number,
+  pointerId = 1,
+  options: { isPrimary?: boolean; button?: number } = {},
+) {
+  const event = new MouseEvent(type, {
+    bubbles: true,
+    clientX,
+    button: options.button ?? 0,
+  });
+  Object.defineProperties(event, {
+    pointerId: { value: pointerId },
+    isPrimary: { value: options.isPrimary ?? true },
+  });
+  fireEvent(slider, event);
+}
+
+function prepareProgress(video: HTMLVideoElement) {
+  Object.defineProperty(video, 'duration', { configurable: true, value: 120 });
+  video.currentTime = 10;
+  fireEvent.loadedMetadata(video);
+  const slider = screen.getByRole('slider', { name: '播放进度' });
+  jest.spyOn(slider, 'getBoundingClientRect').mockReturnValue({
+    left: 50,
+    width: 200,
+  } as DOMRect);
+  const captured = new Set<number>();
+  slider.setPointerCapture = jest.fn((id: number) => {
+    captured.add(id);
+  });
+  slider.hasPointerCapture = jest.fn((id: number) => captured.has(id));
+  slider.releasePointerCapture = jest.fn((id: number) => {
+    captured.delete(id);
+  });
+  return slider;
+}
+
+function renderOverlay(
+  overrides: Partial<Parameters<typeof VerticalImmersiveOverlay>[0]> = {},
+) {
+  const host = document.createElement('div');
+  const artEl = document.createElement('div');
+  const video = document.createElement('video');
+  artEl.appendChild(video);
+  host.appendChild(artEl);
+  const overlayMount = document.createElement('div');
+  host.appendChild(overlayMount);
+  document.body.appendChild(host);
+
+  const playerEl = document.createElement('div');
+  playerEl.className = 'art-mobile';
+  const toggle = jest.fn();
+  const setting = { show: false };
+  const artPlayerRef = {
+    current: {
+      toggle,
+      setting,
+      isDestroy: false,
+      template: { $player: playerEl },
+    } as unknown as Artplayer,
+  };
+
+  const props: Parameters<typeof VerticalImmersiveOverlay>[0] = {
+    artRef: { current: artEl },
+    artPlayerRef,
+    videoTitle: '测试短剧',
+    totalEpisodes: 10,
+    episodesTitles: ['第1集', '第2集'],
+    currentEpisodeIndex: 0,
+    favorited: false,
+    onToggleFavorite: jest.fn(),
+    danmakuEnabled: true,
+    onToggleDanmaku: jest.fn(),
+    onSendDanmaku: jest.fn().mockResolvedValue(true),
+    isVideoLoading: false,
+    hasBlockingOverlay: false,
+    onEpisodeChange: jest.fn(),
+    onOpenEpisodes: jest.fn(),
+    onOpenSources: jest.fn(),
+    onOpenReviews: jest.fn(),
+    onOpenDanmakuSettings: jest.fn(),
+    onBack: jest.fn(),
+    onSwitchToNormal: jest.fn(),
+    ...overrides,
+  };
+
+  const result = render(<VerticalImmersiveOverlay {...props} />, {
+    container: overlayMount,
+  });
+
+  return {
+    ...result,
+    props,
+    host,
+    artEl,
+    video,
+    toggle,
+    setting,
+    cleanupHost: () => host.remove(),
+  };
+}
+
+describe('VerticalImmersiveOverlay', () => {
+  beforeEach(() => {
+    mockRuntimeConfig = {
+      ...DEFAULT_RUNTIME_CONFIG,
+      ENABLE_DANMAKU: true,
+      ENABLE_USER_DANMAKU: true,
+    };
+  });
+
+  it('triggers favorite, reviews, and source actions from the right rail', () => {
+    const { props, cleanupHost } = renderOverlay();
+    try {
+      fireEvent.click(screen.getByRole('button', { name: '收藏' }));
+      fireEvent.click(screen.getByRole('button', { name: '评价' }));
+      fireEvent.click(screen.getByRole('button', { name: '换源' }));
+
+      expect(props.onToggleFavorite).toHaveBeenCalledTimes(1);
+      expect(props.onOpenReviews).toHaveBeenCalledTimes(1);
+      expect(props.onOpenSources).toHaveBeenCalledTimes(1);
+    } finally {
+      cleanupHost();
+    }
+  });
+
+  it('returns to the previous page from the top-left and switches to the normal page from the top-right', () => {
+    const { props, cleanupHost } = renderOverlay();
+    try {
+      fireEvent.click(screen.getByRole('button', { name: '返回' }));
+      expect(props.onBack).toHaveBeenCalledTimes(1);
+      expect(props.onSwitchToNormal).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole('button', { name: '切换普通播放' }));
+      expect(props.onSwitchToNormal).toHaveBeenCalledTimes(1);
+    } finally {
+      cleanupHost();
+    }
+  });
+
+  it('uses FavoriteHeartButton red heart and particle burst when favorited after click', () => {
+    const { props, rerender, cleanupHost } = renderOverlay({
+      favorited: false,
+    });
+    try {
+      const button = screen.getByRole('button', { name: '收藏' });
+      expect(button.querySelector('svg')).toHaveClass(
+        'fill-white',
+        'stroke-white',
+      );
+      expect(button.querySelector('.heart-particle')).toBeNull();
+
+      fireEvent.click(button);
+      rerender(<VerticalImmersiveOverlay {...props} favorited={true} />);
+
+      const activeButton = screen.getByRole('button', { name: '取消收藏' });
+      expect(activeButton.querySelector('svg')).toHaveClass(
+        'fill-red-600',
+        'stroke-red-600',
+        'heart-like',
+      );
+      expect(activeButton.querySelector('.heart-ring')).not.toBeNull();
+      expect(
+        activeButton.querySelectorAll('.heart-particle').length,
+      ).toBeGreaterThan(0);
+    } finally {
+      cleanupHost();
+    }
+  });
+
+  it('hides the bottom danmaku bar when ENABLE_DANMAKU is false', () => {
+    mockRuntimeConfig = {
+      ...DEFAULT_RUNTIME_CONFIG,
+      ENABLE_DANMAKU: false,
+      ENABLE_USER_DANMAKU: false,
+    };
+    const { cleanupHost } = renderOverlay();
+    try {
+      expect(document.querySelector('[data-vertical-danmaku-bar]')).toBeNull();
+    } finally {
+      cleanupHost();
+    }
+  });
+
+  it('toggles danmaku and opens danmaku settings from the bottom bar', () => {
+    const { props, cleanupHost } = renderOverlay({ danmakuEnabled: true });
+    try {
+      fireEvent.click(screen.getByRole('button', { name: '关闭弹幕' }));
+      fireEvent.click(screen.getByRole('button', { name: '弹幕设置' }));
+
+      expect(props.onToggleDanmaku).toHaveBeenCalledTimes(1);
+      expect(props.onOpenDanmakuSettings).toHaveBeenCalledTimes(1);
+    } finally {
+      cleanupHost();
+    }
+  });
+
+  it('disables danmaku input with closed placeholder when danmaku is off', () => {
+    const { cleanupHost } = renderOverlay({ danmakuEnabled: false });
+    try {
+      const input = screen.getByRole('textbox', { name: '弹幕内容' });
+      const sendButton = screen.getByRole('button', { name: '发送' });
+      expect(input).toBeDisabled();
+      expect(input).toHaveAttribute('placeholder', '弹幕已关闭');
+      expect(sendButton).toBeDisabled();
+    } finally {
+      cleanupHost();
+    }
+  });
+
+  it('sends danmaku on Enter or click, clears and blurs on success, and keeps draft on failure', async () => {
+    const onSendDanmaku = jest
+      .fn<Promise<boolean>, [string]>()
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false);
+    const { cleanupHost } = renderOverlay({ onSendDanmaku });
+    try {
+      const input = screen.getByRole('textbox', {
+        name: '弹幕内容',
+      }) as HTMLInputElement;
+      const sendButton = screen.getByRole('button', { name: '发送' });
+      expect(sendButton).toBeDisabled();
+
+      input.focus();
+      fireEvent.change(input, { target: { value: '  测试  ' } });
+      expect(sendButton).toBeEnabled();
+
+      await act(async () => {
+        fireEvent.keyDown(input, { key: 'Enter' });
+      });
+
+      expect(onSendDanmaku).toHaveBeenNthCalledWith(1, '测试');
+      expect(input.value).toBe('');
+      expect(document.activeElement).not.toBe(input);
+
+      fireEvent.change(input, { target: { value: '失败保留' } });
+      await act(async () => {
+        fireEvent.click(sendButton);
+      });
+
+      expect(onSendDanmaku).toHaveBeenNthCalledWith(2, '失败保留');
+      expect(input.value).toBe('失败保留');
+    } finally {
+      cleanupHost();
+    }
+  });
+
+  it('opens the player settings panel after the click finishes and treats it as modal', () => {
+    jest.useFakeTimers();
+    const { video, toggle, setting, cleanupHost } = renderOverlay();
+    try {
+      fireEvent.click(screen.getByRole('button', { name: '设置' }));
+      // 同步打开会被 ArtPlayer 的文档点击失焦判定立即关闭
+      expect(setting.show).toBe(false);
+      act(() => {
+        jest.runOnlyPendingTimers();
+      });
+      expect(setting.show).toBe(true);
+
+      fireEvent.click(video);
+      expect(toggle).not.toHaveBeenCalled();
+
+      setting.show = false;
+      fireEvent.click(video);
+      expect(toggle).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+      cleanupHost();
+    }
+  });
+
+  it('shows elapsed and total time with stable widths, including hour-long videos', () => {
+    const { video, cleanupHost } = renderOverlay();
+    try {
+      Object.defineProperty(video, 'duration', {
+        configurable: true,
+        value: 3661,
+      });
+      video.currentTime = 59.9;
+      fireEvent.loadedMetadata(video);
+      const slider = screen.getByRole('slider', { name: '播放进度' });
+      expect(slider).toHaveAttribute('aria-valuetext', '00:59 / 01:01:01');
+      expect(slider.previousElementSibling).toHaveTextContent('00:59');
+      expect(slider.nextElementSibling).toHaveTextContent('01:01:01');
+      expect(slider.previousElementSibling).toHaveStyle({ width: '8ch' });
+
+      video.currentTime = 3600;
+      fireEvent.timeUpdate(video);
+      expect(slider.previousElementSibling).toHaveTextContent('01:00:00');
+      expect(slider.previousElementSibling).toHaveStyle({ width: '8ch' });
+    } finally {
+      cleanupHost();
+    }
+  });
+
+  it('previews the drag target in both labels and seeks only on release', () => {
+    const { video, props, cleanupHost } = renderOverlay();
+    try {
+      const slider = prepareProgress(video);
+      const pointer = (type: string, clientX: number) =>
+        firePointer(slider, type, clientX);
+
+      pointer('pointerdown', 100);
+      expect(screen.getByRole('status')).toHaveTextContent('00:30/02:00');
+      expect(slider.previousElementSibling).toHaveTextContent('00:30');
+      pointer('pointermove', 150);
+      expect(screen.getByRole('status')).toHaveTextContent('01:00/02:00');
+      expect(slider.previousElementSibling).toHaveTextContent('01:00');
+      expect(props.artPlayerRef?.current?.currentTime).toBeUndefined();
+
+      pointer('pointermove', 200);
+      pointer('pointerup', 200);
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+      expect(props.artPlayerRef?.current?.currentTime).toBe(90);
+      expect(slider.previousElementSibling).toHaveTextContent('01:30');
+
+      for (const cancelEvent of ['pointercancel', 'lostpointercapture']) {
+        pointer('pointerdown', 100);
+        video.currentTime = 92;
+        pointer(cancelEvent, 100);
+        expect(screen.queryByRole('status')).not.toBeInTheDocument();
+        expect(props.artPlayerRef?.current?.currentTime).toBe(90);
+        expect(slider.previousElementSibling).toHaveTextContent('01:32');
+      }
+      fireEvent.keyDown(slider, { key: 'ArrowRight' });
+      expect(props.artPlayerRef?.current?.currentTime).toBe(97);
+    } finally {
+      cleanupHost();
+    }
+  });
+
+  it('keeps one active pointer and ignores other pointers and non-primary presses', () => {
+    const { video, props, cleanupHost } = renderOverlay();
+    try {
+      const slider = prepareProgress(video);
+      firePointer(slider, 'pointerdown', 100, 1, { button: 2 });
+      firePointer(slider, 'pointerdown', 100, 2, { isPrimary: false });
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+      firePointer(slider, 'pointerdown', 100, 11);
+      expect(slider.setPointerCapture).toHaveBeenCalledWith(11);
+      firePointer(slider, 'pointerdown', 200, 22, { isPrimary: false });
+      firePointer(slider, 'pointerdown', 200, 22);
+      for (const type of [
+        'pointermove',
+        'pointerup',
+        'pointercancel',
+        'lostpointercapture',
+      ]) {
+        firePointer(slider, type, 200, 22, { isPrimary: false });
+        expect(screen.getByRole('status')).toHaveTextContent('00:30/02:00');
+      }
+      expect(props.artPlayerRef?.current?.currentTime).toBeUndefined();
+      expect(slider.releasePointerCapture).not.toHaveBeenCalled();
+      firePointer(slider, 'pointermove', 150, 11);
+      firePointer(slider, 'pointerup', 150, 11);
+      expect(props.artPlayerRef?.current?.currentTime).toBe(60);
+      expect(slider.releasePointerCapture).toHaveBeenCalledWith(11);
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    } finally {
+      cleanupHost();
+    }
+  });
+
+  it.each(['emptied', 'loadstart', 'loadedmetadata'])(
+    'cancels the old gesture when the same video emits %s for a new episode',
+    (resetEvent) => {
+      const { video, props, cleanupHost } = renderOverlay();
+      try {
+        const slider = prepareProgress(video);
+        firePointer(slider, 'pointerdown', 200, 11);
+        video.currentTime = 0;
+        fireEvent(video, new Event(resetEvent));
+        expect(slider.releasePointerCapture).toHaveBeenCalledWith(11);
+        expect(screen.queryByRole('status')).not.toBeInTheDocument();
+        Object.defineProperty(video, 'duration', {
+          configurable: true,
+          value: 240,
+        });
+        fireEvent.loadedMetadata(video);
+        firePointer(slider, 'pointermove', 200, 11);
+        firePointer(slider, 'pointerup', 200, 11);
+        expect(props.artPlayerRef?.current?.currentTime).toBeUndefined();
+        expect(slider.previousElementSibling).toHaveTextContent('00:00');
+        firePointer(slider, 'pointerdown', 100, 12);
+        firePointer(slider, 'pointerup', 100, 12);
+        expect(props.artPlayerRef?.current?.currentTime).toBe(60);
+      } finally {
+        cleanupHost();
+      }
+    },
+  );
+
+  it('releases the active pointer on video replacement and unmount', async () => {
+    const { video, props, unmount, cleanupHost } = renderOverlay();
+    try {
+      const slider = prepareProgress(video);
+      firePointer(slider, 'pointerdown', 200, 11);
+      const replacement = document.createElement('video');
+      Object.defineProperty(replacement, 'duration', {
+        configurable: true,
+        value: 240,
+      });
+      replacement.currentTime = 7;
+      await act(async () => {
+        video.replaceWith(replacement);
+      });
+      expect(slider.releasePointerCapture).toHaveBeenCalledWith(11);
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+      firePointer(slider, 'pointermove', 200, 11);
+      firePointer(slider, 'pointerup', 200, 11);
+      expect(props.artPlayerRef?.current?.currentTime).toBeUndefined();
+      expect(slider.previousElementSibling).toHaveTextContent('00:07');
+      firePointer(slider, 'pointerdown', 100, 12);
+      unmount();
+      expect(slider.releasePointerCapture).toHaveBeenCalledWith(12);
+    } finally {
+      cleanupHost();
+    }
+  });
+
+  it('derives preview and release from the same ratio after duration changes', () => {
+    const { video, props, cleanupHost } = renderOverlay();
+    try {
+      const slider = prepareProgress(video);
+      firePointer(slider, 'pointerdown', 100, 11);
+      expect(screen.getByRole('status')).toHaveTextContent('00:30/02:00');
+      Object.defineProperty(video, 'duration', {
+        configurable: true,
+        value: 240,
+      });
+      fireEvent.durationChange(video);
+      expect(screen.getByRole('status')).toHaveTextContent('01:00/04:00');
+      expect(slider.previousElementSibling).toHaveTextContent('01:00');
+      // 时长变化可能使时间标签变宽；松手沿用预览比例，而非按新几何重算。
+      jest
+        .spyOn(slider, 'getBoundingClientRect')
+        .mockReturnValue({ left: 0, width: 500 } as DOMRect);
+      firePointer(slider, 'pointerup', 100, 11);
+      expect(props.artPlayerRef?.current?.currentTime).toBe(60);
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    } finally {
+      cleanupHost();
+    }
+  });
+
+  it('seeks once per arrow key with global shortcuts mounted and delegates modifiers', () => {
+    const { video, props, cleanupHost } = renderOverlay();
+    const documentKeyDown = jest.fn();
+    document.addEventListener('keydown', documentKeyDown);
+    try {
+      const slider = prepareProgress(video);
+      video.currentTime = 60;
+      fireEvent.timeUpdate(video);
+      const artPlayerRef = props.artPlayerRef!;
+      const seek = jest.fn((time: number) => {
+        video.currentTime = time;
+      });
+      Object.defineProperty(artPlayerRef.current, 'currentTime', {
+        configurable: true,
+        get: () => video.currentTime,
+        set: seek,
+      });
+      Object.assign(artPlayerRef.current!, {
+        duration: 120,
+        notice: { show: '' },
+      });
+      render(<KeyboardBindings artPlayerRef={artPlayerRef} />);
+      fireEvent.keyDown(slider, { key: 'ArrowLeft' });
+      fireEvent.keyUp(slider, { key: 'ArrowLeft' });
+      expect(seek.mock.calls).toEqual([[55]]);
+      fireEvent.keyDown(slider, { key: 'ArrowRight' });
+      fireEvent.keyUp(slider, { key: 'ArrowRight' });
+      expect(seek.mock.calls).toEqual([[55], [60]]);
+      expect(documentKeyDown).not.toHaveBeenCalled();
+      seek.mockClear();
+      for (const modifier of ['altKey', 'ctrlKey', 'metaKey']) {
+        fireEvent.keyDown(slider, { key: 'ArrowLeft', [modifier]: true });
+        fireEvent.keyUp(slider, { key: 'ArrowLeft', [modifier]: true });
+        expect(seek).not.toHaveBeenCalled();
+      }
+      fireEvent.keyDown(slider, { key: 'ArrowLeft', shiftKey: true });
+      fireEvent.keyUp(slider, { key: 'ArrowLeft', shiftKey: true });
+      expect(documentKeyDown).toHaveBeenCalledTimes(4);
+      expect(seek.mock.calls).toEqual([[30]]);
+    } finally {
+      document.removeEventListener('keydown', documentKeyDown);
+      cleanupHost();
+    }
+  });
+
+  it.each([NaN, Infinity, 0])(
+    'uses placeholders and disables seeking for duration %s',
+    (duration) => {
+      const { video, props, cleanupHost } = renderOverlay();
+      try {
+        Object.defineProperty(video, 'duration', {
+          configurable: true,
+          value: duration,
+        });
+        fireEvent.durationChange(video);
+        const slider = screen.getByRole('slider', { name: '播放进度' });
+        expect(slider).toHaveAttribute('aria-valuetext', '--:-- / --:--');
+        expect(slider).toHaveAttribute('aria-disabled', 'true');
+        expect(slider.previousElementSibling).toHaveTextContent('--:--');
+        expect(slider.nextElementSibling).toHaveTextContent('--:--');
+        firePointer(slider, 'pointerdown', 100);
+        expect(screen.queryByRole('status')).not.toBeInTheDocument();
+        fireEvent.keyDown(slider, { key: 'ArrowRight' });
+        expect(props.artPlayerRef?.current?.currentTime).toBeUndefined();
+      } finally {
+        cleanupHost();
+      }
+    },
+  );
+
+  it('does not toggle playback on click while the danmaku input is focused', () => {
+    const { video, toggle, cleanupHost } = renderOverlay();
+    try {
+      const input = screen.getByRole('textbox', { name: '弹幕内容' });
+      input.focus();
+      fireEvent.click(video);
+      expect(toggle).not.toHaveBeenCalled();
+
+      input.blur();
+      fireEvent.click(video);
+      expect(toggle).toHaveBeenCalledTimes(1);
+    } finally {
+      cleanupHost();
+    }
+  });
+});

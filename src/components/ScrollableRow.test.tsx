@@ -1,6 +1,10 @@
 import { act, fireEvent, render } from '@testing-library/react';
 
 import ScrollableRow from '@/components/ScrollableRow';
+import {
+  type DoubanCategoryApiResponse,
+  normalizeDoubanCategoryItems,
+} from '@/lib/douban-normalize';
 
 describe('ScrollableRow', () => {
   const originalResizeObserver = global.ResizeObserver;
@@ -85,6 +89,33 @@ describe('ScrollableRow', () => {
     }
 
     jest.restoreAllMocks();
+  });
+
+  it('推荐数据过滤无效和重复作品后按作品 ID 渲染，无 key 警告', () => {
+    const consoleError = jest.spyOn(console, 'error').mockImplementation();
+    const items = normalizeDoubanCategoryItems([
+      { id: '1', title: '同名作品' },
+      {},
+      { id: '1', title: '重复作品' },
+      { id: '2', title: '同名作品' },
+    ] as DoubanCategoryApiResponse['items']);
+
+    const { container } = render(
+      <ScrollableRow>
+        {items.map((item) => (
+          <div key={item.id}>{item.title}</div>
+        ))}
+      </ScrollableRow>,
+    );
+
+    expect(container.querySelector('.overflow-x-auto')?.children).toHaveLength(
+      2,
+    );
+    expect(
+      consoleError.mock.calls.filter((args) =>
+        args.some((arg) => /unique.*key|same key/i.test(String(arg))),
+      ),
+    ).toEqual([]);
   });
 
   it('只挂载首批卡片，并在横向滚动接近末端时追加', () => {

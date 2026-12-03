@@ -58,6 +58,10 @@ jest.mock('@/lib/downstream-sources/xifan', () => ({
   ...jest.requireActual('@/lib/downstream-sources/xifan'),
   searchFromXifan: jest.fn(),
 }));
+jest.mock('@/lib/downstream-sources/xingya', () => ({
+  ...jest.requireActual('@/lib/downstream-sources/xingya'),
+  searchFromXingya: jest.fn(),
+}));
 jest.mock('@/lib/search-cache', () => ({
   acquireUpstreamSearchSlot: jest.fn(async () => () => {}),
   loadSpecialSourceSearch: jest.fn(
@@ -90,6 +94,7 @@ const specialSourceApis: Record<keyof typeof specialSourceAdapters, string> = {
   giri: 'https://www.girigirilove.com',
   xgcartoon: 'https://www.xgcartoon.com',
   xifan: 'https://next.xifanacg.com',
+  xingya: 'https://app.whjzjx.cn',
   tyyszy: 'https://tyyszy.com/api.php/provide/vod',
   olevod: 'https://www.olevod.com',
   ppnix: 'https://www.ppnix.com',

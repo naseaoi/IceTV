@@ -60,4 +60,13 @@ describe('areVideoCardPropsEqual', () => {
       }),
     ).toBe(false);
   });
+
+  it('ignores animateEntrance changes after mount', () => {
+    expect(
+      areVideoCardPropsEqual(
+        { ...baseProps, animateEntrance: true },
+        { ...baseProps, animateEntrance: false },
+      ),
+    ).toBe(true);
+  });
 });

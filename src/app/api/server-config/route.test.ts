@@ -5,6 +5,7 @@ import type { NextRequest } from 'next/server';
 import { installWebPolyfills } from '@/app/api/test-utils/web-polyfills';
 import { getOptionalActiveUser } from '@/lib/api-auth';
 import {
+  getAvailableApiSites,
   getConfigForRead,
   getConfigFresh,
   getPublicConfig,
@@ -19,6 +20,7 @@ jest.mock('@/lib/api-auth', () => ({
 }));
 
 jest.mock('@/lib/config', () => ({
+  getAvailableApiSites: jest.fn(),
   getConfigForRead: jest.fn(),
   getConfigFresh: jest.fn(),
   getPublicConfig: jest.fn(),
@@ -74,6 +76,7 @@ function createConfig() {
 describe('server config route', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.mocked(getAvailableApiSites).mockResolvedValue([]);
     (getOptionalActiveUser as jest.Mock).mockResolvedValue({
       username: 'user-1',
     });
@@ -172,6 +175,49 @@ describe('server config route', () => {
       const response = await GET(createRequest());
 
       expect(await response.json()).not.toHaveProperty('DisableYellowFilter');
+    },
+  );
+
+  it.each([false, true])(
+    'filters source categories for authenticated=%s',
+    async (authenticated) => {
+      const categories = [
+        {
+          name: '短剧',
+          type: 'source',
+          query: 'visible:5',
+          channel: true,
+          sourceName: '可见源站',
+        },
+        {
+          name: '短剧',
+          type: 'source',
+          query: 'private:5',
+          channel: true,
+          sourceName: '受限源站',
+        },
+        { name: '热门', type: 'movie', query: '热门', channel: false },
+      ];
+      jest.mocked(getPublicConfig).mockResolvedValue({
+        ...createPublicConfig(),
+        CustomCategories: categories,
+      } as never);
+      jest
+        .mocked(getOptionalActiveUser)
+        .mockResolvedValue(
+          authenticated ? ({ username: 'user-1' } as never) : null,
+        );
+      jest
+        .mocked(getAvailableApiSites)
+        .mockResolvedValue([
+          { key: 'visible', name: '可见', api: 'https://example.com' },
+        ]);
+      const { GET } = require('./route');
+      const body = await (await GET(createRequest())).json();
+      expect(body.CustomCategories).toEqual(
+        authenticated ? [categories[0], categories[2]] : categories,
+      );
+      expect(getAvailableApiSites).toHaveBeenCalledTimes(authenticated ? 1 : 0);
     },
   );
 

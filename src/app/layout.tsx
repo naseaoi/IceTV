@@ -4,6 +4,7 @@ import type { Metadata, Viewport } from 'next';
 import localFont from 'next/font/local';
 import { cookies } from 'next/headers';
 import Script from 'next/script';
+import { cache } from 'react';
 
 import { AuthProvider } from '@/components/AuthProvider';
 import { CardInteractionProvider } from '@/components/CardInteractionProvider';
@@ -13,6 +14,7 @@ import { MessageCenterProvider } from '@/components/messages/MessageCenterProvid
 import { PageScrollRestorer } from '@/components/PageScrollRestorer';
 import ReleaseNotifier from '@/components/ReleaseNotifier';
 import { RuntimeConfigProvider } from '@/components/RuntimeConfigProvider';
+import { SiteChromeHostProvider } from '@/components/SiteChrome';
 import { SiteProvider } from '@/components/SiteProvider';
 import { SWRegister } from '@/components/SWRegister';
 import { ThemeProvider } from '@/components/ThemeProvider';
@@ -21,7 +23,11 @@ import { AdminAlertsProvider } from '@/features/admin/components/AdminAlertsProv
 import { ListPickerProvider } from '@/features/lists/components/ListPickerProvider';
 import { WatchRecordProvider } from '@/features/watch-record/WatchRecordProvider';
 import { getServerAuthSession } from '@/lib/auth-session.server';
-import { getConfigForRead, getPublicConfig } from '@/lib/config';
+import {
+  getAvailableApiSites,
+  getConfigForRead,
+  getPublicConfig,
+} from '@/lib/config';
 import { toDisplayText } from '@/lib/display-text';
 import { DISPLAY_CONVERTER_SRC } from '@/lib/display-text/asset.generated';
 import { getRequestDisplayLanguage } from '@/lib/display-text/server';
@@ -29,6 +35,8 @@ import { canUserWatchLive } from '@/lib/live-access.server';
 import { serializeForInlineScript } from '@/lib/script-serialization';
 import { DEFAULT_SITE_FOOTER_TEXT } from '@/lib/site-footer';
 import { DEFAULT_APPLE_TOUCH_ICON, DEFAULT_FAVICON } from '@/lib/site-icon';
+import { resolveSiteName } from '@/lib/site-name';
+import { parseSourceCategoryQuery } from '@/lib/source-category';
 import { getStorageType } from '@/lib/storage-type';
 import { buildThemeInitScript, DEFAULT_THEME } from '@/lib/theme-preference';
 import { CURRENT_UPDATE_BRANCH } from '@/lib/version';
@@ -50,16 +58,19 @@ const inter = localFont({
 });
 
 const storageType = getStorageType();
-const siteName = process.env.NEXT_PUBLIC_SITE_NAME || 'IceTV';
 const siteIcon = process.env.NEXT_PUBLIC_SITE_ICON || '';
 const announcement =
   process.env.ANNOUNCEMENT ||
   '本网站仅提供影视信息搜索服务，所有内容均来自第三方网站。本站不存储任何视频资源，不对任何内容的准确性、合法性、完整性负责。';
 const footerText = DEFAULT_SITE_FOOTER_TEXT;
 
-export function generateMetadata(): Metadata {
+const getLayoutConfig = cache(getConfigForRead);
+
+export async function generateMetadata(): Promise<Metadata> {
+  const config = await getLayoutConfig();
+  const name = toDisplayText(resolveSiteName(config.SiteConfig.SiteName));
   return {
-    title: toDisplayText(siteName),
+    title: { default: name, template: `%s - ${name}` },
     description: toDisplayText('影视聚合'),
     manifest: '/manifest.json',
   };
@@ -77,19 +88,40 @@ export default async function RootLayout({
   const cookieStore = await cookies();
   const displayLanguage = getRequestDisplayLanguage();
   const sessionPromise = getServerAuthSession(cookieStore.get('auth')?.value);
-  const liveAccessPromise = Promise.all([
-    sessionPromise,
-    getConfigForRead(),
-  ]).then(([session, config]) =>
-    canUserWatchLive(
-      session.status === 'authenticated' ? session.username : undefined,
-      config,
-    ),
+  const configPromise = getLayoutConfig();
+  const liveAccessPromise = Promise.all([sessionPromise, configPromise]).then(
+    ([session, config]) =>
+      canUserWatchLive(
+        session.status === 'authenticated' ? session.username : undefined,
+        config,
+      ),
   );
-  const [initialAuthSession, publicConfig, enableLiveEntry] = await Promise.all(
-    [sessionPromise, getPublicConfig(), liveAccessPromise],
+  const sourceAccessPromise = Promise.all([sessionPromise, configPromise]).then(
+    async ([session, config]) =>
+      session.status === 'authenticated'
+        ? new Set(
+            (await getAvailableApiSites(session.username, config)).map(
+              (site) => site.key,
+            ),
+          )
+        : null,
   );
-  const initialSiteName = publicConfig.SiteName || siteName;
+  const [initialAuthSession, publicConfig, enableLiveEntry, accessibleSources] =
+    await Promise.all([
+      sessionPromise,
+      configPromise.then(getPublicConfig),
+      liveAccessPromise,
+      sourceAccessPromise,
+    ]);
+  const customCategories = publicConfig.CustomCategories.filter(
+    (category) =>
+      category.type !== 'source' ||
+      accessibleSources === null ||
+      accessibleSources.has(
+        parseSourceCategoryQuery(category.query)?.sourceKey || '',
+      ),
+  );
+  const initialSiteName = resolveSiteName(publicConfig.SiteName);
   const initialSiteIcon = publicConfig.SiteIcon || siteIcon;
   const initialAnnouncement = publicConfig.Announcement || announcement;
   const initialFooterText = publicConfig.FooterText || footerText;
@@ -110,7 +142,7 @@ export default async function RootLayout({
     AUTO_SWITCH_SOURCE: publicConfig.AutoSwitchSource,
     ENABLE_DANMAKU: publicConfig.EnableDanmaku,
     ENABLE_USER_DANMAKU: publicConfig.EnableUserDanmaku,
-    CUSTOM_CATEGORIES: publicConfig.CustomCategories,
+    CUSTOM_CATEGORIES: customCategories,
     FLUID_SEARCH: publicConfig.FluidSearch,
     VOD_PAGE_TIMEOUT_SECONDS: publicConfig.VodPageTimeoutSeconds,
     VOD_FRAGMENT_TIMEOUT_SECONDS: publicConfig.VodFragmentTimeoutSeconds,
@@ -157,6 +189,7 @@ export default async function RootLayout({
             <AuthProvider initialSession={initialAuthSession}>
               <SiteProvider
                 siteName={initialSiteName}
+                serverSiteName={initialSiteName}
                 siteIcon={initialSiteIcon}
                 announcement={initialAnnouncement}
                 footerText={initialFooterText}
@@ -165,7 +198,11 @@ export default async function RootLayout({
                   <MessageCenterProvider>
                     <CardInteractionProvider>
                       <WatchRecordProvider>
-                        <ListPickerProvider>{children}</ListPickerProvider>
+                        <ListPickerProvider>
+                          <SiteChromeHostProvider>
+                            {children}
+                          </SiteChromeHostProvider>
+                        </ListPickerProvider>
                       </WatchRecordProvider>
                       <PageScrollRestorer />
                       <ClientErrorReporter />

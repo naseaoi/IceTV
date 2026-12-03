@@ -1,10 +1,11 @@
+import type Artplayer from 'artplayer';
 import {
   AlertTriangle,
   ArrowLeftRight,
   LockKeyhole,
   RefreshCw,
 } from 'lucide-react';
-import { RefObject, useEffect, useRef, useState } from 'react';
+import { RefObject, useCallback, useEffect, useRef, useState } from 'react';
 
 import { PlayerPageLayout } from '@/components/PlayerPageLayout';
 import PlayerStateOverlay, {
@@ -13,10 +14,13 @@ import PlayerStateOverlay, {
 } from '@/components/PlayerStateOverlay';
 import { useRuntimeConfig } from '@/components/RuntimeConfigProvider';
 import EpisodeSelector from '@/features/play/components/EpisodeSelector';
+import { EnterVerticalButton } from '@/features/play/components/vertical/EnterVerticalButton';
+import { VerticalImmersiveOverlay } from '@/features/play/components/vertical/VerticalImmersiveOverlay';
 import type {
   SourceRecommendation,
   VideoLoadingStage,
 } from '@/features/play/hooks/usePlayPageState';
+import { useVerticalImmersive } from '@/features/play/hooks/useVerticalImmersive';
 import type { DanmakuReloadHandler } from '@/features/play/lib/danmaku/types';
 import type { EpisodeProgressView } from '@/features/play/lib/episodeProgress';
 import {
@@ -30,18 +34,25 @@ import {
   resolveVodStartupTimeouts,
   VOD_STARTUP_PROGRESS_POLL_MS,
 } from '@/features/play/lib/vodSourcePlaybackPolicy';
+import { useBackNavigation } from '@/hooks/useBackNavigation';
+import { useIsMobileViewport } from '@/hooks/useIsMobileViewport';
 import { SearchResult } from '@/lib/types';
 
 interface PlayMainContentProps {
   videoTitle: string;
   totalEpisodes: number;
   detail: SearchResult | null;
+  portraitHint: boolean;
   detailLoading: boolean;
   currentEpisodeIndex: number;
   episodeProgress?: (EpisodeProgressView | null)[];
   isEpisodeSelectorCollapsed: boolean;
   setIsEpisodeSelectorCollapsed: (collapsed: boolean) => void;
   artRef: RefObject<HTMLDivElement | null>;
+  artPlayerRef?: RefObject<Artplayer | null>;
+  danmakuEnabled?: boolean;
+  onToggleDanmaku?: () => void;
+  onSendDanmaku?: (text: string) => Promise<boolean>;
   isVideoLoading: boolean;
   videoLoadingStage: VideoLoadingStage;
   videoLoadingAttempt: number;
@@ -243,12 +254,17 @@ export function PlayMainContent(props: PlayMainContentProps) {
     videoTitle,
     totalEpisodes,
     detail,
+    portraitHint,
     detailLoading,
     currentEpisodeIndex,
     episodeProgress,
     isEpisodeSelectorCollapsed,
     setIsEpisodeSelectorCollapsed,
     artRef,
+    artPlayerRef,
+    danmakuEnabled = false,
+    onToggleDanmaku,
+    onSendDanmaku,
     isVideoLoading,
     videoLoadingStage,
     videoLoadingAttempt,
@@ -403,6 +419,32 @@ export function PlayMainContent(props: PlayMainContentProps) {
     return () => window.clearTimeout(timer);
   }, [sourceRecommendation, playbackError]);
 
+  const { immersive, canReenter, exitManually, reenter } = useVerticalImmersive(
+    {
+      artRef,
+      source: currentSource,
+      id: currentId,
+      title: videoTitle,
+      detail,
+      portraitHint,
+    },
+  );
+  const goBack = useBackNavigation('/');
+  const isMobileViewport = useIsMobileViewport();
+
+  const [openEpisodesRequest, setOpenEpisodesRequest] = useState(0);
+  const handleOpenEpisodes = useCallback(() => {
+    setOpenEpisodesRequest((value) => value + 1);
+  }, []);
+  const [openReviewsRequest, setOpenReviewsRequest] = useState(0);
+  const handleOpenReviews = useCallback(() => {
+    setOpenReviewsRequest((value) => value + 1);
+  }, []);
+  const [openDanmakuRequest, setOpenDanmakuRequest] = useState(0);
+  const handleOpenDanmakuSettings = useCallback(() => {
+    setOpenDanmakuRequest((value) => value + 1);
+  }, []);
+
   return (
     <PlayerPageLayout
       activePath='/play'
@@ -418,6 +460,39 @@ export function PlayMainContent(props: PlayMainContentProps) {
           ? detail?.episodes_titles?.[currentEpisodeIndex] ||
             `第 ${currentEpisodeIndex + 1} 集`
           : null
+      }
+      titleActions={
+        // 窄屏的入口在侧栏操作行，这里只服务平板竖持的宽屏标题栏
+        canReenter && isMobileViewport === false ? (
+          <EnterVerticalButton onClick={reenter} />
+        ) : undefined
+      }
+      immersive={immersive}
+      immersiveOverlay={
+        <VerticalImmersiveOverlay
+          artRef={artRef}
+          artPlayerRef={artPlayerRef}
+          videoTitle={videoTitle}
+          totalEpisodes={totalEpisodes}
+          episodesTitles={detail?.episodes_titles || []}
+          currentEpisodeIndex={currentEpisodeIndex}
+          favorited={favorited}
+          onToggleFavorite={onToggleFavorite}
+          danmakuEnabled={danmakuEnabled}
+          onToggleDanmaku={onToggleDanmaku}
+          onSendDanmaku={onSendDanmaku}
+          isVideoLoading={isVideoLoading}
+          hasBlockingOverlay={Boolean(
+            playbackError || authRecoveryVisible || loadingTimedOut,
+          )}
+          onEpisodeChange={onEpisodeChange}
+          onOpenEpisodes={handleOpenEpisodes}
+          onOpenSources={onOpenSources}
+          onOpenReviews={handleOpenReviews}
+          onOpenDanmakuSettings={handleOpenDanmakuSettings}
+          onBack={goBack}
+          onSwitchToNormal={exitManually}
+        />
       }
       mobilePanelAlwaysVisible
       playerOverlay={
@@ -451,7 +526,17 @@ export function PlayMainContent(props: PlayMainContentProps) {
           )}
           {/* 起播慢时最需要换源，提示须浮在加载遮罩（z-500）之上才能点击 */}
           {sourceRecommendation && !playbackError && (
-            <div className='absolute right-3 top-3 z-[505] max-w-[min(22rem,calc(100%-1.5rem))] animate-menu-in-down rounded-xl bg-black/80 px-3 py-2 text-xs text-white shadow-lg ring-1 ring-white/10 sm:right-4 sm:top-4'>
+            <div
+              className='absolute right-3 top-3 z-[505] max-w-[min(22rem,calc(100%-1.5rem))] animate-menu-in-down rounded-xl bg-black/80 px-3 py-2 text-xs text-white shadow-lg ring-1 ring-white/10 sm:right-4 sm:top-4'
+              // 竖屏时顶栏两侧有按钮且需避开刘海，提示放到顶栏下方
+              style={
+                immersive
+                  ? {
+                      top: 'calc(max(0.75rem, env(safe-area-inset-top)) + 3rem)',
+                    }
+                  : undefined
+              }
+            >
               <div className='font-medium'>
                 发现更优源：{sourceRecommendation.sourceName}
               </div>
@@ -512,6 +597,11 @@ export function PlayMainContent(props: PlayMainContentProps) {
           onDanmakuReload={onDanmakuReload}
           onDanmakuHeatmapChange={onDanmakuHeatmapChange}
           openSourcesRequest={openSourcesRequest}
+          openEpisodesRequest={openEpisodesRequest}
+          openReviewsRequest={openReviewsRequest}
+          openDanmakuRequest={openDanmakuRequest}
+          immersive={immersive}
+          onEnterVertical={canReenter ? reenter : undefined}
         />
       }
     />

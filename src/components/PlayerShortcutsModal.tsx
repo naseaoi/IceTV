@@ -95,6 +95,7 @@ export default function PlayerShortcutsModal({
     if (!recording) return;
 
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey) return;
       event.preventDefault();
       event.stopPropagation();
 

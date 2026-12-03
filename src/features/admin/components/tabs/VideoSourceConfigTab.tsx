@@ -15,7 +15,6 @@ import {
   restrictToVerticalAxis,
 } from '@dnd-kit/modifiers';
 import {
-  arrayMove,
   SortableContext,
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
@@ -23,7 +22,7 @@ import { AlertTriangle, SearchX, Video } from 'lucide-react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { ListEmptyState } from '@/components/ListState';
+import { ListEmptyState, ListLoadingState } from '@/components/ListState';
 import ConfirmModal from '@/components/modals/ConfirmModal';
 import Select from '@/components/Select';
 import {
@@ -45,6 +44,10 @@ import {
   sortByHealth,
 } from '@/features/admin/components/tabs/video-source/sourceHealthView';
 import { buildSourceRouteViews } from '@/features/admin/components/tabs/video-source/sourceRouteView';
+import {
+  SOURCE_ROW_HEADER_CLASS,
+  SourceColumnHeaders,
+} from '@/features/admin/components/tabs/video-source/sourceRowColumns';
 import { SourceValidationModal } from '@/features/admin/components/tabs/video-source/SourceValidationModal';
 import { VideoSourceAddForm } from '@/features/admin/components/tabs/video-source/VideoSourceAddForm';
 import { VideoSourceEditForm } from '@/features/admin/components/tabs/video-source/VideoSourceEditForm';
@@ -67,6 +70,7 @@ import {
   checkboxStyles,
 } from '@/features/admin/lib/buttonStyles';
 import { ADMIN_LIST_EMPTY_CLASS } from '@/features/admin/lib/list-layout';
+import { moveSelectedKeys } from '@/features/admin/lib/move-selected-keys';
 import { DataSource } from '@/features/admin/types/internal';
 import { useModalState } from '@/hooks/useModalState';
 import {
@@ -90,25 +94,6 @@ const SOURCE_FOCUS_HIGHLIGHT_MS = 4000;
 type SourceSortMode = 'manual' | 'quality';
 const NO_SOURCES: DataSource[] = [];
 const getSourceKey = (source: DataSource) => source.key;
-
-// 拖动已勾选的行时，其余勾选行按原相对顺序聚拢到被拖行的落点
-function moveSourceKeys(
-  keys: string[],
-  activeKey: string,
-  overKey: string,
-  selected: Set<string>,
-): string[] {
-  const from = keys.indexOf(activeKey);
-  const to = keys.indexOf(overKey);
-  // 拖动途中该行被删除等情况下 key 已不在列表里，保持原顺序
-  if (from < 0 || to < 0) return keys;
-  const moved = arrayMove(keys, from, to);
-  if (!selected.has(activeKey) || selected.size < 2) return moved;
-  const group = keys.filter((key) => selected.has(key));
-  return moved
-    .filter((key) => key === activeKey || !selected.has(key))
-    .flatMap((key) => (key === activeKey ? group : [key]));
-}
 
 const VideoSourceConfig = ({
   config,
@@ -406,7 +391,7 @@ const VideoSourceConfig = ({
     const { active, over } = event;
     if (isSortingLocked || !over || active.id === over.id) return;
     setOrder(
-      moveSourceKeys(
+      moveSelectedKeys(
         sources.map(getSourceKey),
         String(active.id),
         String(over.id),
@@ -508,11 +493,7 @@ const VideoSourceConfig = ({
   });
 
   if (!config) {
-    return (
-      <div className='text-center text-gray-500 dark:text-gray-400'>
-        加载中...
-      </div>
-    );
+    return <ListLoadingState className={ADMIN_LIST_EMPTY_CLASS} />;
   }
 
   const isAnyBatchLoading =
@@ -636,32 +617,35 @@ const VideoSourceConfig = ({
         className='overflow-hidden rounded-xl ring-1 ring-gray-200 dark:ring-white/[0.06] [&:has([role=listbox])]:overflow-visible'
         data-list='source-list'
       >
-        <div className='flex h-10 items-center gap-3 rounded-t-xl bg-gray-50 px-3 text-xs text-gray-500 dark:bg-white/[0.03] dark:text-gray-400'>
-          <input
-            type='checkbox'
-            aria-label='全选当前视频源'
-            disabled={visibleRows.length === 0}
-            checked={selectAll}
-            onChange={(e) => handleSelectAll(e.target.checked)}
-            className={checkboxStyles}
-          />
-          <span className='shrink-0 tabular-nums'>
-            共 {visibleRows.length} 个
-          </span>
-          {/* 放进定高表头，健康数据晚到时不推动列表 */}
-          {proxyStutterNotice && (
-            <p
-              role='status'
-              title={proxyStutterNotice}
-              className='flex min-w-0 items-center gap-1.5 text-amber-700 dark:text-amber-300'
-            >
-              <AlertTriangle
-                aria-hidden='true'
-                className='h-3.5 w-3.5 shrink-0'
-              />
-              <span className='truncate'>{proxyStutterNotice}</span>
-            </p>
-          )}
+        <div className={SOURCE_ROW_HEADER_CLASS}>
+          <div className='flex h-6 min-w-0 flex-1 items-center gap-3'>
+            <input
+              type='checkbox'
+              aria-label='全选当前视频源'
+              disabled={visibleRows.length === 0}
+              checked={selectAll}
+              onChange={(e) => handleSelectAll(e.target.checked)}
+              className={`shrink-0 ${checkboxStyles}`}
+            />
+            <span className='shrink-0 tabular-nums'>
+              共 {visibleRows.length} 个
+            </span>
+            {/* 放进定高表头，健康数据晚到时不推动列表 */}
+            {proxyStutterNotice && (
+              <p
+                role='status'
+                title={proxyStutterNotice}
+                className='flex min-w-0 items-center gap-1.5 text-amber-700 dark:text-amber-300'
+              >
+                <AlertTriangle
+                  aria-hidden='true'
+                  className='h-3.5 w-3.5 shrink-0'
+                />
+                <span className='truncate'>{proxyStutterNotice}</span>
+              </p>
+            )}
+          </div>
+          <SourceColumnHeaders />
         </div>
         <DndContext
           sensors={sensors}

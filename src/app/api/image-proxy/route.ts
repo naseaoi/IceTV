@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+import { waitForSharedLoad } from '@/lib/concurrency';
 import { getConfigForRead } from '@/lib/config';
 import {
   type CoverImageResizeOptions,
@@ -9,6 +10,7 @@ import {
   parseCoverImageResizeOptions,
 } from '@/lib/cover-image-resize';
 import { loadResizedCoverImage } from '@/lib/cover-image-resize-cache.server';
+import { createTimedAbortController } from '@/lib/downstream-sources/shared';
 import {
   isHostLevelImageStatus,
   isImageHostCoolingDown,
@@ -76,6 +78,8 @@ async function fetchImageOrigin(
   url: string,
   method: 'GET' | 'HEAD',
   timeoutMs: number,
+  signal?: AbortSignal,
+  onResponseHeaders?: () => void,
 ): Promise<{ response: Response; contentType: string }> {
   const target = new URL(url);
   const hostname = getImageHostname(url);
@@ -95,11 +99,14 @@ async function fetchImageOrigin(
           : `${target.origin}/`,
       },
       skipInitialValidation: true,
+      signal,
       timeoutMs,
     });
+    onResponseHeaders?.();
   } catch (error) {
     // 本站资源额度与地址校验失败与源站可用性无关
     if (
+      (!signal?.aborted || getUpstreamFailureStatus(error) === 504) &&
       !(error instanceof ResourceLimitError) &&
       !(error instanceof UrlValidationError)
     ) {
@@ -158,40 +165,53 @@ async function proxyImage(request: NextRequest, method: 'GET' | 'HEAD') {
     throw error;
   }
 
-  const validation = await validateProxyUrlForRequest(imageUrl);
-  if (!validation.ok) {
-    return NextResponse.json({ error: 'Invalid URL' }, { status: 403 });
-  }
-
-  const proxyKind: ServerProxyKind = isDoubanImageHost(
-    getImageHostname(validation.url),
-  )
-    ? 'douban-image'
-    : 'source-cover';
-  const quotaFailure = await requireServerProxyQuota(
-    proxyKind,
-    request,
-    authorization.via === 'session' ? authorization.username : undefined,
-  );
-  if (quotaFailure) return quotaFailure;
-
   const config = await getConfigForRead();
   const originTimeoutMs =
     normalizeRuntimeParams(config.SiteConfig).ImageProxyTimeoutSeconds * 1000;
-
+  const abortState = createTimedAbortController(
+    request.signal,
+    originTimeoutMs,
+  );
+  const signal = AbortSignal.any([request.signal, abortState.signal]);
+  let proxyKind: ServerProxyKind = 'source-cover';
   try {
+    const validation = await validateProxyUrlForRequest(imageUrl, {
+      signal,
+      timeoutMs: originTimeoutMs,
+    });
+    if (!validation.ok) {
+      return NextResponse.json({ error: 'Invalid URL' }, { status: 403 });
+    }
+
+    proxyKind = isDoubanImageHost(getImageHostname(validation.url))
+      ? 'douban-image'
+      : 'source-cover';
+    const quotaFailure = await requireServerProxyQuota(
+      proxyKind,
+      request,
+      authorization.via === 'session' ? authorization.username : undefined,
+    );
+    if (quotaFailure) return quotaFailure;
+
+    signal.throwIfAborted();
     if (method === 'GET' && resizeOptions) {
+      // 共享下载自带响应头预算；消费者只关联客户端取消，正文和转码沿用原有资源边界。
+      abortState.cleanup();
       const resizeTarget = resizeOptions;
       const originUrl = validation.url;
-      const resized = await loadResizedCoverImage(originUrl, resizeTarget, () =>
-        downloadAndResizeCoverImage(async () => {
-          const { response } = await fetchImageOrigin(
-            originUrl,
-            method,
-            originTimeoutMs,
-          );
-          return readArrayBufferLimited(response, MAX_IMAGE_BYTES);
-        }, resizeTarget),
+      const resized = await waitForSharedLoad(
+        () =>
+          loadResizedCoverImage(originUrl, resizeTarget, () =>
+            downloadAndResizeCoverImage(async () => {
+              const { response } = await fetchImageOrigin(
+                originUrl,
+                method,
+                originTimeoutMs,
+              );
+              return readArrayBufferLimited(response, MAX_IMAGE_BYTES);
+            }, resizeTarget),
+          ),
+        request.signal,
       );
 
       const headers = createImageProxyCacheHeaders();
@@ -208,6 +228,8 @@ async function proxyImage(request: NextRequest, method: 'GET' | 'HEAD') {
       validation.url,
       method,
       originTimeoutMs,
+      signal,
+      abortState.cleanup,
     );
 
     // 创建响应头
@@ -251,6 +273,9 @@ async function proxyImage(request: NextRequest, method: 'GET' | 'HEAD') {
       },
     );
   } catch (error) {
+    if (request.signal.aborted) {
+      return NextResponse.json({ error: '请求已取消' }, { status: 499 });
+    }
     const busy = resourceLimitResponse(error);
     if (busy) return busy;
     if (error instanceof ImageOriginError) {
@@ -272,6 +297,8 @@ async function proxyImage(request: NextRequest, method: 'GET' | 'HEAD') {
       { error: 'Error fetching image' },
       { status: getUpstreamFailureStatus(error) },
     );
+  } finally {
+    abortState.cleanup();
   }
 }
 

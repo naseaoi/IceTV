@@ -2,6 +2,7 @@
 
 import {
   type DragEndEvent,
+  type DragStartEvent,
   closestCenter,
   DndContext,
   PointerSensor,
@@ -14,32 +15,66 @@ import {
   restrictToVerticalAxis,
 } from '@dnd-kit/modifiers';
 import {
-  arrayMove,
   SortableContext,
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
 import { FolderOpen, SearchX } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
-import { ListEmptyState } from '@/components/ListState';
+import { ListEmptyState, ListLoadingState } from '@/components/ListState';
+import LoadErrorState from '@/components/LoadErrorState';
 import ConfirmModal from '@/components/modals/ConfirmModal';
 import Select from '@/components/Select';
+import AdminBatchMenu from '@/features/admin/components/AdminBatchMenu';
 import AdminListToolbar from '@/features/admin/components/AdminListToolbar';
-import AdminSaveBar from '@/features/admin/components/AdminSaveBar';
+import {
+  AdminFloatingDock,
+  AdminSaveBarPanel,
+} from '@/features/admin/components/AdminSaveBar';
 import AdminSearchField from '@/features/admin/components/AdminSearchField';
-import { CategoryAddForm } from '@/features/admin/components/tabs/category/CategoryAddForm';
-import { CategoryEditForm } from '@/features/admin/components/tabs/category/CategoryEditForm';
+import AdminSelectionBar from '@/features/admin/components/AdminSelectionBar';
+import { CategoryFormModal } from '@/features/admin/components/tabs/category/CategoryFormModal';
+import {
+  type CategoryStatusFilter,
+  describeCategoryCheck,
+  matchesCategoryStatus,
+} from '@/features/admin/components/tabs/category/categoryHealthView';
 import { SortableCategoryRow } from '@/features/admin/components/tabs/category/SortableCategoryRow';
 import { useAdminSourceActions } from '@/features/admin/hooks/useAdminSourceActions';
+import { useCategoryHealth } from '@/features/admin/hooks/useCategoryHealth';
 import { useLoadingState } from '@/features/admin/hooks/useLoadingState';
 import { useSortDraft } from '@/features/admin/hooks/useSortDraft';
-import { buttonStyles } from '@/features/admin/lib/buttonStyles';
+import {
+  buttonStyles,
+  checkboxStyles,
+} from '@/features/admin/lib/buttonStyles';
+import { MAX_BATCH_CATEGORIES } from '@/features/admin/lib/category-limits';
 import { ADMIN_LIST_EMPTY_CLASS } from '@/features/admin/lib/list-layout';
+import { moveSelectedKeys } from '@/features/admin/lib/move-selected-keys';
+import { showError, showSuccess } from '@/features/admin/lib/notifications';
 import { CustomCategory } from '@/features/admin/types/internal';
+import { parseSourceCategoryQuery } from '@/lib/source-category';
+import { showToast } from '@/lib/toast';
 import { getErrorMessage } from '@/lib/user-facing-error';
 import { AdminConfig } from '@/types/admin';
 
+type BatchAction = 'batch_enable' | 'batch_disable' | 'batch_delete';
+const BATCH_LABELS: Record<BatchAction, string> = {
+  batch_enable: '启用',
+  batch_disable: '禁用',
+  batch_delete: '删除',
+};
+
 const NO_CATEGORIES: CustomCategory[] = [];
+const CATEGORY_LIST_STATE_CLASS = 'min-h-64 px-4 py-8';
+const EMPTY_CATEGORY: CustomCategory = {
+  name: '',
+  type: 'movie',
+  query: '',
+  channel: false,
+  disabled: false,
+  from: 'custom',
+};
 const getCategoryKey = (category: CustomCategory) =>
   `${category.query}:${category.type}`;
 
@@ -70,44 +105,95 @@ const CategoryConfig = ({
     onOrderDirtyChange,
   );
   const [filterQuery, setFilterQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<
-    'all' | 'enabled' | 'disabled'
-  >('all');
+  const [statusFilter, setStatusFilter] = useState<CategoryStatusFilter>('all');
+  const categoryHealth = useCategoryHealth(config, !!config);
   const normalizedQuery = filterQuery.trim().toLowerCase();
   const isFiltering = normalizedQuery.length > 0 || statusFilter !== 'all';
   const visibleRows = useMemo(
     () =>
       categories.filter(
         (item) =>
-          (statusFilter === 'all' ||
-            (statusFilter === 'disabled' ? item.disabled : !item.disabled)) &&
+          matchesCategoryStatus(
+            item,
+            statusFilter,
+            categoryHealth.health.get(item.query),
+          ) &&
           [item.name, item.query].some((value) =>
             value?.toLowerCase().includes(normalizedQuery),
           ),
       ),
-    [categories, normalizedQuery, statusFilter],
+    [categories, normalizedQuery, statusFilter, categoryHealth.health],
   );
-  const [showAddForm, setShowAddForm] = useState(false);
-  const [editingCategory, setEditingCategory] = useState<CustomCategory | null>(
-    null,
+  const sourceNames = useMemo(
+    () =>
+      new Map(
+        (config?.SourceConfig ?? []).map((source) => [source.key, source.name]),
+      ),
+    [config?.SourceConfig],
   );
-  const [editingIdentity, setEditingIdentity] = useState<{
-    query: string;
-    type: 'movie' | 'tv';
+  const [form, setForm] = useState<{
+    mode: 'add' | 'edit';
+    category: CustomCategory;
+    original?: Pick<CustomCategory, 'query' | 'type'>;
   } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<CustomCategory | null>(null);
-  const [newCategory, setNewCategory] = useState<CustomCategory>({
-    name: '',
-    type: 'movie',
-    query: '',
-    disabled: false,
-    from: 'config',
-  });
 
-  const categoryTypeOptions = [
-    { value: 'movie', label: '电影' },
-    { value: 'tv', label: '电视剧' },
-  ];
+  const [selectedCategories, setSelectedCategories] = useState<Set<string>>(
+    new Set(),
+  );
+  const [groupDragKey, setGroupDragKey] = useState<string | null>(null);
+  const [batchTarget, setBatchTarget] = useState<{
+    action: BatchAction;
+    categories: Pick<CustomCategory, 'type' | 'query'>[];
+  } | null>(null);
+  const batchPending = isLoading('batchCategory');
+  const selectAll =
+    visibleRows.length > 0 &&
+    visibleRows.every((category) =>
+      selectedCategories.has(getCategoryKey(category)),
+    );
+  useEffect(() => {
+    setSelectedCategories(new Set());
+  }, [config]);
+
+  const handleSelect = (keys: string[], checked: boolean) => {
+    setSelectedCategories((previous) => {
+      const next = new Set(previous);
+      keys.forEach((key) => {
+        if (checked) next.add(key);
+        else next.delete(key);
+      });
+      return next;
+    });
+  };
+  const requestBatchOperation = (action: BatchAction) => {
+    const targets = categories.filter((category) =>
+      selectedCategories.has(getCategoryKey(category)),
+    );
+    if (!targets.length || batchPending) return;
+    if (targets.length > MAX_BATCH_CATEGORIES) {
+      showToast(
+        `一次最多操作 ${MAX_BATCH_CATEGORIES} 个分类，当前已选 ${targets.length} 个`,
+        'error',
+      );
+      return;
+    }
+    setBatchTarget({
+      action,
+      categories: targets.map(({ type, query }) => ({ type, query })),
+    });
+  };
+  const handleConfirmBatch = async () => {
+    if (!batchTarget || batchPending) return;
+    try {
+      await withLoading('batchCategory', () => callCategoryApi(batchTarget));
+      setSelectedCategories(new Set());
+      showSuccess(`已批量${BATCH_LABELS[batchTarget.action]}分类`);
+    } catch (error) {
+      showError(error, '批量操作失败');
+      throw error;
+    }
+  };
 
   // dnd-kit 传感器
   const sensors = useSensors(
@@ -128,6 +214,18 @@ const CategoryConfig = ({
   const callCategoryApi = async (body: Record<string, unknown>) => {
     setActionError('');
     await runAction({ ...body });
+  };
+
+  const handleCheck = async (category: CustomCategory) => {
+    try {
+      const result = await categoryHealth.check(category.query);
+      if (!result) return;
+      const message = `${category.name || category.query}：${describeCategoryCheck(result)}`;
+      if (result.outcome === 'ok') showSuccess(message);
+      else showToast(message, result.outcome === 'error' ? 'error' : 'notice');
+    } catch (error) {
+      showError(error, '检测分类失败');
+    }
   };
 
   const handleToggleEnable = (category: CustomCategory) => {
@@ -154,70 +252,62 @@ const CategoryConfig = ({
     ).catch((error) => setActionError(getErrorMessage(error, '操作失败')));
   };
 
-  const handleOpenEdit = (category: CustomCategory) => {
-    setEditingIdentity({ query: category.query, type: category.type });
-    setEditingCategory({ ...category });
-    setShowAddForm(false);
-  };
-
-  const handleCancelEdit = () => {
-    setEditingCategory(null);
-    setEditingIdentity(null);
-  };
-
-  const handleEditCategory = () => {
-    if (!editingCategory?.name || !editingCategory.query || !editingIdentity) {
-      return;
-    }
+  const openForm = (next: NonNullable<typeof form>) => {
     setFormError('');
-    withLoading('editCategory', async () => {
-      await callCategoryApi({
-        action: 'edit',
-        originalQuery: editingIdentity.query,
-        originalType: editingIdentity.type,
-        name: editingCategory.name,
-        type: editingCategory.type,
-        query: editingCategory.query,
-      });
-      handleCancelEdit();
+    setForm(next);
+  };
+
+  const handleSubmitForm = () => {
+    if (!form) return;
+    const { mode, category, original } = form;
+    const fields = {
+      name: category.name,
+      type: category.type,
+      query: category.query,
+      channel: !!category.channel,
+    };
+    setFormError('');
+    withLoading('submitCategory', async () => {
+      await callCategoryApi(
+        mode === 'add'
+          ? { action: 'add', ...fields }
+          : {
+              action: 'edit',
+              originalQuery: original?.query,
+              originalType: original?.type,
+              ...fields,
+            },
+      );
+      setForm(null);
     }).catch((error) => setFormError(getErrorMessage(error, '操作失败')));
   };
 
-  const handleAddCategory = () => {
-    if (!newCategory.name || !newCategory.query) return;
-    setFormError('');
-    withLoading('addCategory', async () => {
-      await callCategoryApi({
-        action: 'add',
-        name: newCategory.name,
-        type: newCategory.type,
-        query: newCategory.query,
-      });
-      setNewCategory({
-        name: '',
-        type: 'movie',
-        query: '',
-        disabled: false,
-        from: 'custom',
-      });
-      setShowAddForm(false);
-    }).catch((error) => setFormError(getErrorMessage(error, '操作失败')));
+  const handleDragStart = ({ active }: DragStartEvent) => {
+    const key = String(active.id);
+    setGroupDragKey(
+      selectedCategories.has(key) && selectedCategories.size > 1 ? key : null,
+    );
   };
-
   const handleDragEnd = (event: DragEndEvent) => {
+    setGroupDragKey(null);
     const { active, over } = event;
     if (
       isLoading('saveCategoryOrder') ||
+      batchPending ||
       isFiltering ||
       !over ||
       active.id === over.id
     )
       return;
     const keys = categories.map(getCategoryKey);
-    const oldIndex = keys.indexOf(String(active.id));
-    const newIndex = keys.indexOf(String(over.id));
-    if (oldIndex < 0 || newIndex < 0) return;
-    setOrder(arrayMove(keys, oldIndex, newIndex));
+    setOrder(
+      moveSelectedKeys(
+        keys,
+        String(active.id),
+        String(over.id),
+        selectedCategories,
+      ),
+    );
   };
 
   const handleSaveOrder = () => {
@@ -230,11 +320,7 @@ const CategoryConfig = ({
   };
 
   if (!config) {
-    return (
-      <div className='text-center text-gray-500 dark:text-gray-400'>
-        加载中...
-      </div>
-    );
+    return <ListLoadingState className={ADMIN_LIST_EMPTY_CLASS} />;
   }
 
   return (
@@ -259,12 +345,13 @@ const CategoryConfig = ({
               align='end'
               value={statusFilter}
               onChange={(value) =>
-                setStatusFilter(value as 'all' | 'enabled' | 'disabled')
+                setStatusFilter(value as CategoryStatusFilter)
               }
               options={[
                 { value: 'all', label: '全部状态' },
                 { value: 'enabled', label: '已启用' },
                 { value: 'disabled', label: '已禁用' },
+                { value: 'attention', label: '待处理' },
               ]}
               showSelectedIcon={false}
               ariaLabel='筛选分类状态'
@@ -273,11 +360,9 @@ const CategoryConfig = ({
         }
         actions={
           <button
-            onClick={() => {
-              setFormError('');
-              setShowAddForm(true);
-              handleCancelEdit();
-            }}
+            onClick={() =>
+              openForm({ mode: 'add', category: { ...EMPTY_CATEGORY } })
+            }
             className={buttonStyles.primary}
           >
             添加分类
@@ -285,38 +370,68 @@ const CategoryConfig = ({
         }
       />
 
-      <CategoryAddForm
+      <CategoryFormModal
+        mode={form?.mode ?? 'add'}
+        category={form?.category ?? null}
+        sources={config.SourceConfig}
         error={formError}
-        newCategory={newCategory}
-        isOpen={showAddForm}
-        typeOptions={categoryTypeOptions}
-        onChange={setNewCategory}
-        onSubmit={handleAddCategory}
-        onCancel={() => setShowAddForm(false)}
-        isSubmitting={isLoading('addCategory')}
+        onChange={(category) =>
+          setForm((current) => (current ? { ...current, category } : current))
+        }
+        onSubmit={handleSubmitForm}
+        onCancel={() => setForm(null)}
+        isSubmitting={isLoading('submitCategory')}
       />
 
-      <CategoryEditForm
-        error={formError}
-        category={editingCategory}
-        isOpen={!!editingCategory}
-        typeOptions={categoryTypeOptions}
-        onChange={setEditingCategory}
-        onSubmit={handleEditCategory}
-        onCancel={handleCancelEdit}
-        isSubmitting={isLoading('editCategory')}
-      />
+      {categoryHealth.error &&
+        !(statusFilter === 'attention' && visibleRows.length === 0) && (
+          <div
+            role='alert'
+            className='flex flex-wrap items-center gap-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-300'
+          >
+            <span>{categoryHealth.error}</span>
+            <button
+              type='button'
+              className={buttonStyles.secondary}
+              onClick={categoryHealth.refresh}
+            >
+              重试
+            </button>
+          </div>
+        )}
 
       <div
         className='overflow-hidden rounded-xl ring-1 ring-gray-200 dark:ring-white/[0.06] [&:has([role=listbox])]:overflow-visible [&:has([role=menu])]:overflow-visible'
         data-list='category-list'
       >
         <div className='flex h-10 items-center gap-3 rounded-t-xl bg-gray-50 px-3 text-xs text-gray-500 dark:bg-white/[0.03] dark:text-gray-400'>
-          <span className='tabular-nums'>{`共 ${visibleRows.length} 个`}</span>
+          <input
+            type='checkbox'
+            aria-label='全选当前分类'
+            disabled={visibleRows.length === 0 || batchPending}
+            checked={selectAll}
+            onChange={(event) =>
+              handleSelect(
+                visibleRows.map(getCategoryKey),
+                event.target.checked,
+              )
+            }
+            className={checkboxStyles}
+          />
+          <span className='tabular-nums'>
+            {statusFilter === 'attention' &&
+            (categoryHealth.loading || categoryHealth.error)
+              ? categoryHealth.loading
+                ? '读取运行状态中'
+                : '运行状态读取失败'
+              : `共 ${visibleRows.length} 个`}
+          </span>
         </div>
         <DndContext
           sensors={sensors}
           collisionDetection={closestCenter}
+          onDragStart={handleDragStart}
+          onDragCancel={() => setGroupDragKey(null)}
           onDragEnd={handleDragEnd}
           autoScroll={true}
           modifiers={[restrictToVerticalAxis, restrictToParentElement]}
@@ -331,20 +446,59 @@ const CategoryConfig = ({
             >
               {visibleRows.length === 0 && (
                 <li>
-                  <ListEmptyState
-                    className={ADMIN_LIST_EMPTY_CLASS}
-                    icon={isFiltering ? <SearchX /> : <FolderOpen />}
-                    label={isFiltering ? '没有匹配的分类' : '暂无分类'}
-                  />
+                  {statusFilter === 'attention' && categoryHealth.loading ? (
+                    <ListLoadingState className={CATEGORY_LIST_STATE_CLASS} />
+                  ) : statusFilter === 'attention' && categoryHealth.error ? (
+                    <LoadErrorState
+                      className={CATEGORY_LIST_STATE_CLASS}
+                      message={categoryHealth.error}
+                      onRetry={categoryHealth.refresh}
+                    />
+                  ) : (
+                    <ListEmptyState
+                      className={
+                        statusFilter === 'attention'
+                          ? CATEGORY_LIST_STATE_CLASS
+                          : ADMIN_LIST_EMPTY_CLASS
+                      }
+                      icon={isFiltering ? <SearchX /> : <FolderOpen />}
+                      label={isFiltering ? '没有匹配的分类' : '暂无分类'}
+                    />
+                  )}
                 </li>
               )}
               {visibleRows.map((category) => (
                 <SortableCategoryRow
                   isSortingDisabled={
-                    isFiltering || isLoading('saveCategoryOrder')
+                    isFiltering ||
+                    isLoading('saveCategoryOrder') ||
+                    batchPending
                   }
                   key={getCategoryKey(category)}
                   category={category}
+                  isSelected={selectedCategories.has(getCategoryKey(category))}
+                  isSelectionDisabled={batchPending}
+                  isFollowingGroupDrag={
+                    groupDragKey !== null &&
+                    groupDragKey !== getCategoryKey(category) &&
+                    selectedCategories.has(getCategoryKey(category))
+                  }
+                  onSelect={(checked) =>
+                    handleSelect([getCategoryKey(category)], checked)
+                  }
+                  health={categoryHealth.health.get(category.query)}
+                  healthLoading={categoryHealth.loading}
+                  healthError={!!categoryHealth.error}
+                  isChecking={categoryHealth.checking.has(category.query)}
+                  onCheck={handleCheck}
+                  sourceName={
+                    category.type === 'source'
+                      ? sourceNames.get(
+                          parseSourceCategoryQuery(category.query)?.sourceKey ??
+                            '',
+                        )
+                      : undefined
+                  }
                   isToggleLoading={isLoading(
                     `toggleCategory_${category.query}_${category.type}`,
                   )}
@@ -352,7 +506,13 @@ const CategoryConfig = ({
                     `deleteCategory_${category.query}_${category.type}`,
                   )}
                   onToggleEnable={handleToggleEnable}
-                  onEdit={handleOpenEdit}
+                  onEdit={(target) =>
+                    openForm({
+                      mode: 'edit',
+                      category: { ...target },
+                      original: { query: target.query, type: target.type },
+                    })
+                  }
                   onDelete={setDeleteTarget}
                 />
               ))}
@@ -361,15 +521,62 @@ const CategoryConfig = ({
         </DndContext>
       </div>
 
-      {orderChanged && (
-        <AdminSaveBar
-          message='排序已更改'
-          saveLabel='保存排序'
-          saving={isLoading('saveCategoryOrder')}
-          onSave={handleSaveOrder}
-          onDiscard={resetOrder}
-        />
+      {(selectedCategories.size > 0 || orderChanged) && (
+        <AdminFloatingDock>
+          {selectedCategories.size > 0 && (
+            <AdminSelectionBar
+              message={`已选 ${selectedCategories.size} 个分类`}
+              onClear={() => {
+                if (!batchPending) setSelectedCategories(new Set());
+              }}
+            >
+              <AdminBatchMenu
+                disabled={batchPending}
+                groups={[
+                  {
+                    items: (['batch_enable', 'batch_disable'] as const).map(
+                      (action) => ({
+                        label: BATCH_LABELS[action],
+                        onSelect: () => requestBatchOperation(action),
+                      }),
+                    ),
+                  },
+                  {
+                    items: [
+                      {
+                        label: '删除',
+                        danger: true,
+                        onSelect: () => requestBatchOperation('batch_delete'),
+                      },
+                    ],
+                  },
+                ]}
+              />
+            </AdminSelectionBar>
+          )}
+          {orderChanged && (
+            <AdminSaveBarPanel
+              message='排序已更改'
+              saveLabel='保存排序'
+              saving={isLoading('saveCategoryOrder')}
+              onSave={handleSaveOrder}
+              onDiscard={resetOrder}
+            />
+          )}
+        </AdminFloatingDock>
       )}
+      <ConfirmModal
+        isOpen={!!batchTarget}
+        title='确认操作'
+        message={
+          batchTarget
+            ? `确定要${BATCH_LABELS[batchTarget.action]}选中的 ${batchTarget.categories.length} 个分类吗？${batchTarget.action === 'batch_delete' ? '此操作不可恢复！' : ''}`
+            : undefined
+        }
+        onClose={() => setBatchTarget(null)}
+        onConfirm={handleConfirmBatch}
+        danger={batchTarget?.action === 'batch_delete'}
+      />
 
       {/* 通用弹窗组件 */}
 

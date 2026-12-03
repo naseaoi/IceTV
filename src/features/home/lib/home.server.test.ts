@@ -249,6 +249,33 @@ describe('home server bangumi calendar', () => {
 });
 
 describe('home server recommendations', () => {
+  it('filters entries without subject identity and deduplicates ids before rendering or seeding the feed', async () => {
+    jest.resetModules();
+    const { getHomeInitialData } = require('./home.server');
+    const { fetchDoubanData } = require('@/lib/douban');
+    fetchDoubanData.mockImplementation((url: string) =>
+      Promise.resolve(
+        url.includes('/recent_hot/')
+          ? { items: [hotItem('1'), {}, null, hotItem('1'), hotItem('2')] }
+          : { intro: 'Intro' },
+      ),
+    );
+
+    const page = await getHomeInitialData();
+
+    const expected = ['1', '2'].map((id) => ({
+      id,
+      title: `Title ${id}`,
+      poster: `https://img.example/${id}.jpg`,
+      rate: '8.0',
+      year: '2026',
+    }));
+    expect(page.hotMovies).toEqual(expected);
+    expect(page.hotTvShows).toEqual(expected);
+    expect(page.hotVarietyShows).toEqual(expected);
+    expect(page.heroItems.every((item: { id: string }) => item.id)).toBe(true);
+  });
+
   it('requests one full feed page so the category feed continues without gaps', async () => {
     jest.resetModules();
     const { getHomeInitialData } = require('./home.server');

@@ -15,6 +15,8 @@ export interface VideoCardProps {
   resumeTime?: number;
   year?: string;
   from: 'playrecord' | 'favorite' | 'search' | 'douban';
+  /** 挂载时是否播放入场动画；搜索结果默认开启，已有骨架占位的分类页关闭 */
+  animateEntrance?: boolean;
   currentEpisode?: number;
   hasUpdate?: boolean;
   trackingEnabled?: boolean;
@@ -35,6 +37,10 @@ export interface VideoCardProps {
   isAggregate?: boolean;
   origin?: 'vod' | 'live';
   aggregateGroup?: SearchResult[];
+  /** 经播放页 URL 传递的竖版弱提示 */
+  portraitHint?: boolean;
+  /** 分类配置提供的父分类与选中子分类标签，不使用竖版提示推断弹幕策略 */
+  categoryLabels?: string;
 }
 
 export interface VideoCardDisplayConfig {

@@ -218,11 +218,27 @@ describe('runtime config', () => {
     ).toBe(false);
   });
 
+  it('preserves source display names when applying public categories', () => {
+    const categories = [
+      {
+        name: '短剧',
+        type: 'source' as const,
+        query: 'cms:5',
+        channel: true,
+        sourceName: '源站甲',
+      },
+      { name: '热门', type: 'movie' as const, query: '热门', channel: false },
+    ];
+    const config = applyClientServerConfig({ CustomCategories: categories });
+    expect(config.CUSTOM_CATEGORIES).toEqual(categories);
+    expect(window.RUNTIME_CONFIG?.CUSTOM_CATEGORIES).toEqual(categories);
+  });
+
   it('uses the first configured category name as the custom entry label', () => {
     const config = applyClientServerConfig({
       CustomCategories: [
-        { name: ' test ', type: 'movie', query: 'test' },
-        { name: '剧集', type: 'tv', query: '剧集' },
+        { name: ' test ', type: 'movie', query: 'test', channel: false },
+        { name: '剧集', type: 'tv', query: '剧集', channel: false },
       ],
     });
 

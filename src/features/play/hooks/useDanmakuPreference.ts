@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { updateDanmakuWarmupPreference } from '@/features/play/lib/danmaku/navigation-warmup';
 import { showToast } from '@/lib/toast';
@@ -24,6 +24,7 @@ async function saveAccountDanmakuPreference(
 }
 
 export interface UseDanmakuPreferenceResult {
+  enabled: boolean;
   enabledRef: { current: boolean };
   onEnabledChange: (enabled: boolean) => void;
 }
@@ -31,16 +32,19 @@ export interface UseDanmakuPreferenceResult {
 export function useDanmakuPreference(
   initialEnabled: InitialDanmakuEnabled,
 ): UseDanmakuPreferenceResult {
-  const enabledRef = useRef(initialEnabled ?? false);
+  const initialValue = initialEnabled ?? false;
+  const [enabled, setEnabled] = useState(initialValue);
+  const enabledRef = useRef(initialValue);
   const saveQueueRef = useRef(Promise.resolve());
 
-  const onEnabledChange = useCallback((enabled: boolean) => {
-    enabledRef.current = enabled;
-    updateDanmakuWarmupPreference(enabled);
+  const onEnabledChange = useCallback((nextEnabled: boolean) => {
+    enabledRef.current = nextEnabled;
+    setEnabled(nextEnabled);
+    updateDanmakuWarmupPreference(nextEnabled);
     saveQueueRef.current = saveQueueRef.current
       .catch(() => {})
       .then(async () => {
-        const saved = await saveAccountDanmakuPreference(enabled);
+        const saved = await saveAccountDanmakuPreference(nextEnabled);
         if (!saved) {
           showToast('弹幕开关未能同步到账号', 'error', {
             key: 'danmaku-preference-sync',
@@ -53,5 +57,5 @@ export function useDanmakuPreference(
     updateDanmakuWarmupPreference(enabledRef.current);
   }, []);
 
-  return { enabledRef, onEnabledChange };
+  return { enabled, enabledRef, onEnabledChange };
 }

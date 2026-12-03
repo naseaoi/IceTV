@@ -22,6 +22,7 @@ const ENTRY_PARAMS = [
   'prefer',
   'singleSource',
   'directStart',
+  'portrait',
   RETURN_TO_PARAM,
 ];
 

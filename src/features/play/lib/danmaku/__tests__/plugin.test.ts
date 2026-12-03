@@ -139,17 +139,23 @@ describe('已安装插件的热力图补丁', () => {
     `${source.slice(source.indexOf('const lib = {'), source.indexOf('const $check_off ='))}; return heatmap;`,
   )();
 
+  afterEach(() => {
+    document.body.replaceChildren();
+  });
+
   function render(
     width: number,
     option: boolean | { sampling: number } = true,
   ) {
     const container = document.createElement('div');
+    document.body.appendChild(container);
     Object.defineProperties(container, {
-      offsetWidth: { value: width },
-      offsetHeight: { value: 28 },
+      offsetWidth: { value: width, configurable: true },
+      offsetHeight: { value: 28, configurable: true },
     });
     const handlers = new Map<string, () => void>();
     const art = {
+      isDestroy: false,
       constructor: {
         utils: {
           query: (selector: string, root: HTMLElement) =>
@@ -165,23 +171,21 @@ describe('已安装插件的热力图补丁', () => {
       option: {},
       on: (event: string, handler: () => void) => handlers.set(event, handler),
     };
-    heatmap(
-      art,
-      {
-        queue: Array.from({ length: 144 }, (_, index) => ({
-          time: index * 10 + 5,
-        })),
-      },
-      option,
-    );
+    const danmuku = {
+      isDestroyed: false,
+      queue: Array.from({ length: 144 }, (_, index) => ({
+        time: index * 10 + 5,
+      })),
+    };
+    heatmap(art, danmuku, option);
     handlers.get('ready')?.();
-    return container.querySelector('svg')!;
+    return { container, art, danmuku, handlers };
   }
 
   it.each([360, 732, 1132, 1920])(
     '宽度 %s 保持 144 桶、相同高度并铺满两端',
     (width) => {
-      const svg = render(width);
+      const svg = render(width).container.querySelector('svg')!;
       const d = svg.querySelector('path')!.getAttribute('d')!;
       expect(svg.getAttribute('preserveAspectRatio')).toBe('none');
       expect(d.match(/C /g)).toHaveLength(144);
@@ -198,16 +202,117 @@ describe('已安装插件的热力图补丁', () => {
   it('显式 sampling 仍覆盖默认值，零步长被限制且窄容器可以完成绘制', () => {
     expect(
       render(720, { sampling: 10 })
-        .querySelector('path')!
+        .container.querySelector('path')!
         .getAttribute('d')!
         .match(/C /g),
     ).toHaveLength(72);
     expect(
       render(20, { sampling: 0 })
-        .querySelector('path')!
+        .container.querySelector('path')!
         .getAttribute('d')!
         .match(/C /g),
     ).toHaveLength(20);
-    expect(render(0).querySelector('path')).not.toBeNull();
+    expect(render(0).container.querySelector('path')).toBeNull();
+  });
+
+  it.each(['player', 'plugin', 'detached', 'zero-width', 'zero-height'])(
+    '%s 状态下迟到 loaded 跳过绘制，恢复有效尺寸后可以重绘',
+    (state) => {
+      const { container, art, danmuku, handlers } = render(720);
+      container.replaceChildren();
+      if (state === 'player') art.isDestroy = true;
+      if (state === 'plugin') danmuku.isDestroyed = true;
+      if (state === 'detached') container.remove();
+      if (state === 'zero-width')
+        Object.defineProperty(container, 'offsetWidth', { value: 0 });
+      if (state === 'zero-height')
+        Object.defineProperty(container, 'offsetHeight', { value: 0 });
+      handlers.get('artplayerPluginDanmuku:loaded')?.();
+      expect(container.querySelector('svg')).toBeNull();
+      if (state === 'zero-width' || state === 'zero-height') {
+        Object.defineProperty(container, 'offsetWidth', { value: 720 });
+        Object.defineProperty(container, 'offsetHeight', { value: 28 });
+        handlers.get('resize')?.();
+        const path = container.querySelector('path')!.getAttribute('d');
+        expect(path).not.toMatch(/NaN|Infinity/);
+      }
+    },
+  );
+
+  const Danmuku = new Function(
+    `${source.slice(source.indexOf('class Danmuku {'), source.indexOf('const lib = {'))}; return Danmuku;`,
+  )();
+
+  function createLoader() {
+    const loader = Object.create(Danmuku.prototype);
+    Object.assign(loader, {
+      art: { isDestroy: false, emit: jest.fn(), off: jest.fn() },
+      utils: { errorHandle: jest.fn() },
+      option: {},
+      reset: jest.fn(),
+      stop: jest.fn(),
+      worker: { terminate: jest.fn() },
+      queue: [],
+      timeline: [],
+      $danmuku: document.createElement('div'),
+      emit: jest.fn(),
+    });
+    return loader;
+  }
+
+  it.each(['player', 'plugin'])(
+    '%s 销毁后迟到加载结果不再入队或发出 loaded',
+    async (state) => {
+      const loader = createLoader();
+      let resolve!: (items: unknown[]) => void;
+      const task = loader.load(
+        () =>
+          new Promise((done) => {
+            resolve = done;
+          }),
+      );
+      if (state === 'player') loader.art.isDestroy = true;
+      else loader.destroy();
+      loader.art.emit.mockClear();
+      resolve([{ text: '迟到弹幕' }]);
+      await task;
+      expect(loader.reset).not.toHaveBeenCalled();
+      expect(loader.emit).not.toHaveBeenCalled();
+      expect(loader.art.emit).not.toHaveBeenCalled();
+    },
+  );
+
+  it('分批入队期间销毁会停止后续入队与 loaded', async () => {
+    const loader = createLoader();
+    loader.emit.mockImplementationOnce(() => loader.destroy());
+    await loader.load([{ text: '第一条' }, { text: '第二条' }]);
+    expect(loader.emit).toHaveBeenCalledTimes(1);
+    expect(loader.art.emit).not.toHaveBeenCalledWith(
+      'artplayerPluginDanmuku:loaded',
+      expect.anything(),
+    );
+  });
+
+  it('销毁后的迟到失败静默完成，活跃实例仍正常报告加载结果', async () => {
+    const loader = createLoader();
+    let reject!: (error: Error) => void;
+    const task = loader.load(
+      () =>
+        new Promise((_resolve, fail) => {
+          reject = fail;
+        }),
+    );
+    loader.destroy();
+    loader.art.emit.mockClear();
+    reject(new Error('迟到失败'));
+    await expect(task).resolves.toBe(loader);
+    expect(loader.art.emit).not.toHaveBeenCalled();
+
+    const active = createLoader();
+    await active.load([]);
+    expect(active.art.emit).toHaveBeenCalledWith(
+      'artplayerPluginDanmuku:loaded',
+      [],
+    );
   });
 });

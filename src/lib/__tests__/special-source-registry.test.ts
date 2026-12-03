@@ -23,9 +23,11 @@ import {
 import * as tyyszy from '@/lib/downstream-sources/tyyszy';
 import * as xgcartoon from '@/lib/downstream-sources/xgcartoon';
 import * as xifan from '@/lib/downstream-sources/xifan';
+import * as xingya from '@/lib/downstream-sources/xingya';
 import { buildLazyEpisodeUrl, parseLazyEpisodeUrl } from '@/lib/lazy-episodes';
 import { resolvePlayableSourceForUser } from '@/lib/quick-search.server';
 import { clearSearchCachesForTests } from '@/lib/search-cache';
+import { assertCategorySourceSupported } from '@/lib/source-category.server';
 import type { SearchResult } from '@/lib/types';
 
 jest.mock('@/lib/config', () => ({
@@ -37,6 +39,7 @@ jest.mock('@/lib/config', () => ({
     SiteConfig: { DisableYellowFilter: true },
     SourceConfig: [],
   })),
+  getConfigFresh: jest.fn(),
   getAvailableApiSites: jest.fn(),
 }));
 jest.mock('@/lib/source-health.server', () => ({
@@ -61,6 +64,12 @@ jest.mock('@/lib/downstream-sources/xifan', () => ({
   searchFromXifan: jest.fn(),
   getDetailFromXifan: jest.fn(),
   resolveXifanEpisodeUrlByPath: jest.fn(),
+}));
+jest.mock('@/lib/downstream-sources/xingya', () => ({
+  ...jest.requireActual('@/lib/downstream-sources/xingya'),
+  searchFromXingya: jest.fn(),
+  getDetailFromXingya: jest.fn(),
+  resolveXingyaEpisodeUrlByPath: jest.fn(),
 }));
 jest.mock('@/lib/downstream-sources/olevod', () => ({
   ...jest.requireActual('@/lib/downstream-sources/olevod'),
@@ -126,6 +135,13 @@ const fixtures: Record<keyof typeof specialSourceAdapters, Fixture> = {
     detail: xifan.getDetailFromXifan,
     resolve: xifan.resolveXifanEpisodeUrlByPath,
     path: '/anime/1/episode/1/source/2',
+  },
+  xingya: {
+    api: 'https://app.whjzjx.cn',
+    search: xingya.searchFromXingya,
+    detail: xingya.getDetailFromXingya,
+    resolve: xingya.resolveXingyaEpisodeUrlByPath,
+    path: '/drama/546/episode/103740',
   },
   tyyszy: {
     api: 'https://tyyszy.com/api.php/provide/vod',
@@ -193,6 +209,19 @@ describe.each(entries)(
       api: fixture.api,
     };
 
+    it('only permits declared category browsing', () => {
+      if (name === 'xingya') {
+        expect(adapter.categories).toEqual({
+          listClasses: xingya.listXingyaClasses,
+          listPage: xingya.listXingyaCategoryPage,
+        });
+        expect(() => assertCategorySourceSupported(site)).not.toThrow();
+      } else {
+        expect(() => assertCategorySourceSupported(site)).toThrow(
+          '该源不支持按分类浏览',
+        );
+      }
+    });
     it('uniquely identifies its configured site', () => {
       expect(
         entries.filter(({ adapter: other }) => other.matches(site)),
@@ -333,7 +362,11 @@ describe.each(entries)(
         expect(await response.json()).toEqual({
           url: 'https://media.example/resolved.m3u8',
         });
-        expect(fixture.resolve).toHaveBeenCalledWith(site, fixture.path);
+        expect(fixture.resolve).toHaveBeenCalledWith(
+          site,
+          fixture.path,
+          expect.any(AbortSignal),
+        );
         expect(fixture.resolve).toHaveBeenCalledTimes(1);
       });
 
@@ -381,6 +414,10 @@ it('rejects an unknown lazy kind without falling through to a resolver', async (
 });
 
 it.each([
+  ['https://app.whjzjx.cn', 'xingya'],
+  ['https://sub.app.whjzjx.cn/api', 'xingya'],
+  ['https://app.whjzjx.cn.cms.example/api', undefined],
+  ['https://cms.example/api?ref=app.whjzjx.cn', undefined],
   ['https://anime.girigirilove.icu', 'giri'],
   ['https://girigirilove.com/api', 'giri'],
   ['https://cn1.xgcartoon.com', 'xgcartoon'],

@@ -136,6 +136,37 @@ describe('episode URL sharing', () => {
     expect(sharedLoads).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['qiniu.jxkfxz.com', 'qcapp.xingya.com.cn'])(
+    '星芽 %s 签名地址只在本实例缓存五分钟，不进共享缓存',
+    async (host) => {
+      const { cache, shouldCache } = loadCacheWithSharedSpy();
+      const now = 1794960000000;
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
+      try {
+        const t = (Math.floor(now / 1000) + 48 * 3600).toString(16);
+        const url = `https://${host}/1.mp4?sign=0123456789abcdef0123456789abcdef&t=${t}`;
+        expect(shouldCache(url)).toBe(false);
+        const key = cache.getEpisodeUrlCacheKey(source, lazyUrl);
+        const loader = jest.fn(async () => url);
+        await expect(
+          cache.episodeUrlCache.getOrLoad(key, loader),
+        ).resolves.toBe(url);
+        clock.mockReturnValue(now + 300_000 - 1);
+        await expect(
+          cache.episodeUrlCache.getOrLoad(key, loader),
+        ).resolves.toBe(url);
+        expect(loader).toHaveBeenCalledTimes(1);
+        clock.mockReturnValue(now + 300_000);
+        await expect(
+          cache.episodeUrlCache.getOrLoad(key, loader),
+        ).resolves.toBe(url);
+        expect(loader).toHaveBeenCalledTimes(2);
+      } finally {
+        clock.mockRestore();
+      }
+    },
+  );
+
   it.each([
     ['?sign=abc&expires=1794960060', 30_000],
     ['?token=abc', 5 * 60_000],

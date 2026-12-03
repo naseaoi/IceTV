@@ -13,6 +13,8 @@ interface MobileSheetProps {
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
+  /** 允许在 ≥768px 宽屏下显示（不隐藏、不自动关闭） */
+  allowWide?: boolean;
 }
 
 const SHEET_EXIT_MS = 340;
@@ -23,6 +25,7 @@ export default function MobileSheet({
   onClose,
   children,
   footer,
+  allowWide = false,
 }: MobileSheetProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
@@ -48,7 +51,6 @@ export default function MobileSheet({
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
-    const desktopQuery = window.matchMedia('(min-width: 768px)');
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -81,33 +83,43 @@ export default function MobileSheet({
         first.focus();
       }
     };
-    const handleDesktopChange = () => {
-      if (desktopQuery.matches) {
-        onCloseRef.current();
-      }
-    };
 
     const frameId = window.requestAnimationFrame(() => {
       closeButtonRef.current?.focus();
     });
 
     document.addEventListener('keydown', handleKeyDown);
-    desktopQuery.addEventListener('change', handleDesktopChange);
-    handleDesktopChange();
 
     return () => {
       window.cancelAnimationFrame(frameId);
       document.removeEventListener('keydown', handleKeyDown);
-      desktopQuery.removeEventListener('change', handleDesktopChange);
       previousFocus?.focus();
     };
   }, [open]);
+
+  useEffect(() => {
+    if (!open || allowWide) return;
+
+    const desktopQuery = window.matchMedia('(min-width: 768px)');
+    const handleDesktopChange = () => {
+      if (desktopQuery.matches) {
+        onCloseRef.current();
+      }
+    };
+
+    desktopQuery.addEventListener('change', handleDesktopChange);
+    handleDesktopChange();
+
+    return () => {
+      desktopQuery.removeEventListener('change', handleDesktopChange);
+    };
+  }, [open, allowWide]);
 
   if (!mounted || typeof document === 'undefined') return null;
 
   return createPortal(
     <div
-      className={`fixed inset-0 z-[1200] md:hidden ${open ? '' : 'pointer-events-none'}`}
+      className={`fixed inset-0 z-[1200]${allowWide ? '' : ' md:hidden'}${open ? '' : ' pointer-events-none'}`}
     >
       <div
         className={`absolute inset-0 bg-black/50 transition-opacity duration-300 motion-reduce:transition-none ${
@@ -122,7 +134,7 @@ export default function MobileSheet({
         aria-modal='true'
         aria-labelledby={titleId}
         tabIndex={-1}
-        className={`absolute inset-x-0 bottom-0 flex max-h-[75dvh] flex-col rounded-t-2xl bg-white outline-none transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none dark:bg-gray-900 ${
+        className={`absolute inset-x-0 bottom-0 flex max-h-[75dvh] flex-col rounded-t-2xl bg-white outline-none transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none dark:bg-gray-900 md:mx-auto md:max-w-xl ${
           visible ? 'translate-y-0' : 'translate-y-full'
         }`}
         style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}

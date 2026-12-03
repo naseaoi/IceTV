@@ -31,6 +31,7 @@ interface SelectProps {
   renderOptionLabel?: (option: SelectOption) => ReactNode;
   placeholder?: string;
   className?: string;
+  triggerClassName?: string;
   disabled?: boolean;
   showSelectedIcon?: boolean;
   // field：表单内整宽输入框；pill：工具栏里的紧凑胶囊
@@ -70,6 +71,7 @@ export default function Select({
   renderOptionLabel,
   placeholder = '请选择',
   className = '',
+  triggerClassName = '',
   disabled = false,
   showSelectedIcon = true,
   variant = 'field',
@@ -248,7 +250,7 @@ export default function Select({
             setIsOpen(true);
           }
         }}
-        className={`${TRIGGER_CLASS[variant]} ${stateClass}`}
+        className={`${TRIGGER_CLASS[variant]} ${stateClass} ${triggerClassName}`}
       >
         <span
           className={selectedOption ? '' : 'text-gray-400 dark:text-gray-500'}

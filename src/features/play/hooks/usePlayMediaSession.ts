@@ -1,6 +1,7 @@
 import type Artplayer from 'artplayer';
 import { MutableRefObject, useEffect, useRef } from 'react';
 
+import { useDocumentTitle } from '@/components/DocumentTitle';
 import { useSite } from '@/components/SiteProvider';
 import { toDisplayText } from '@/lib/display-text';
 import { processImageUrl } from '@/lib/utils';
@@ -26,17 +27,15 @@ type MediaSessionAction =
   | 'nexttrack';
 
 export function buildPlayDocumentTitle({
-  siteName,
   videoTitle,
   episodeLabel,
 }: {
-  siteName: string;
   videoTitle: string;
   episodeLabel: string | null;
 }) {
   const title = videoTitle.trim();
-  if (!title) return siteName;
-  return [title, episodeLabel, siteName].filter(Boolean).join(' - ');
+  if (!title) return null;
+  return [title, episodeLabel].filter(Boolean).join(' - ');
 }
 
 function setActionHandler(
@@ -75,25 +74,12 @@ export function usePlayMediaSession({
 }) {
   const episodeHandlersRef = useRef({ onPreviousEpisode, onNextEpisode });
   episodeHandlersRef.current = { onPreviousEpisode, onNextEpisode };
-  // SiteProvider 拿到运行时配置后会直接改写 document.title，依赖整个对象才能在其后重新设置
-  const site = useSite();
-  const { siteName } = site;
-
-  useEffect(() => {
-    document.title = toDisplayText(
-      buildPlayDocumentTitle({
-        siteName,
-        videoTitle,
-        episodeLabel,
-      }),
-    );
-  }, [site, siteName, videoTitle, episodeLabel]);
-
-  useEffect(() => {
-    return () => {
-      document.title = toDisplayText(siteName);
-    };
-  }, [siteName]);
+  const { siteName } = useSite();
+  const documentTitle = buildPlayDocumentTitle({
+    videoTitle,
+    episodeLabel,
+  });
+  useDocumentTitle(documentTitle);
 
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) {
@@ -209,4 +195,6 @@ export function usePlayMediaSession({
       setActionHandler('nexttrack', null);
     };
   }, [hasPreviousEpisode, hasNextEpisode]);
+
+  return documentTitle;
 }

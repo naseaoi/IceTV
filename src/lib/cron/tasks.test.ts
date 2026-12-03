@@ -1,3 +1,9 @@
+const mockCleanupCategoryHealth = jest.fn();
+jest.mock('@/lib/category-health.server', () => ({
+  cleanupCategoryHealth: (...args: unknown[]) =>
+    mockCleanupCategoryHealth(...args),
+}));
+
 const mockPurgeUserNotices = jest.fn();
 const mockPurgeSourceRouteStatsBefore = jest.fn();
 const mockPurgeSourceProxyFailuresBefore = jest.fn();
@@ -73,6 +79,7 @@ describe('cron task dispatcher', () => {
     expect(mockRefreshRecordAndFavorites).not.toHaveBeenCalled();
     expect(mockCleanupPlaybackSessions).not.toHaveBeenCalled();
     expect(mockCleanupSourceHealth).not.toHaveBeenCalled();
+    expect(mockCleanupCategoryHealth).not.toHaveBeenCalled();
     expect(mockPurgeSourceRouteStatsBefore).not.toHaveBeenCalled();
     expect(mockProbeConfiguredSources).not.toHaveBeenCalled();
 
@@ -84,6 +91,7 @@ describe('cron task dispatcher', () => {
     expect(mockRefreshRecordAndFavorites).not.toHaveBeenCalled();
     expect(mockCleanupPlaybackSessions).not.toHaveBeenCalled();
     expect(mockCleanupSourceHealth).not.toHaveBeenCalled();
+    expect(mockCleanupCategoryHealth).not.toHaveBeenCalled();
     expect(mockPurgeSourceRouteStatsBefore).not.toHaveBeenCalled();
     expect(mockProbeConfiguredSources).not.toHaveBeenCalled();
 
@@ -95,6 +103,7 @@ describe('cron task dispatcher', () => {
     expect(mockCleanupPlaybackSessions).toHaveBeenCalledTimes(1);
     expect(mockCleanupInviteCodes).toHaveBeenCalledTimes(1);
     expect(mockCleanupSourceHealth).toHaveBeenCalledTimes(1);
+    expect(mockCleanupCategoryHealth).toHaveBeenCalledTimes(1);
     expect(mockPurgeUserNotices).toHaveBeenCalledWith(
       Date.now() - 30 * 86400000,
     );
@@ -120,6 +129,7 @@ describe('cron task dispatcher', () => {
     expect(mockRefreshRecordAndFavorites).not.toHaveBeenCalled();
     expect(mockCleanupPlaybackSessions).not.toHaveBeenCalled();
     expect(mockCleanupSourceHealth).not.toHaveBeenCalled();
+    expect(mockCleanupCategoryHealth).not.toHaveBeenCalled();
     expect(mockPurgeSourceRouteStatsBefore).not.toHaveBeenCalled();
   });
 
@@ -157,6 +167,7 @@ describe('cron task dispatcher', () => {
     });
 
     await executeCronTask('all');
+    expect(mockCleanupCategoryHealth).toHaveBeenCalledTimes(1);
 
     expect(calls).toEqual([
       'config',

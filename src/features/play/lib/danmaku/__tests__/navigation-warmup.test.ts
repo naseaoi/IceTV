@@ -13,6 +13,8 @@ import {
 } from '@/features/play/lib/danmaku/navigation-warmup';
 import type { DanmakuLoadContext } from '@/features/play/lib/danmaku/resolve';
 import { DanmakuEpisodeNotFoundError } from '@/features/play/lib/danmaku/types';
+import { readDetailSnapshot } from '@/features/play/lib/detailSnapshot';
+import { findLocalPlaybackTargetByTitle } from '@/lib/video-prefetch';
 
 jest.mock('@/features/play/lib/danmaku/client', () => ({
   fetchDanmakuComments: jest.fn(),
@@ -23,6 +25,17 @@ jest.mock('@/features/play/lib/danmaku/client', () => ({
 jest.mock('@/features/play/lib/danmaku/episode-storage', () => ({
   getDanmakuMappingRevision: jest.fn(() => 0),
   getPersistedEpisodeId: jest.fn(),
+}));
+
+jest.mock('@/features/play/lib/detailSnapshot', () => ({
+  readDetailSnapshot: jest.fn(() => ({ type_name: '国产剧' })),
+}));
+
+jest.mock('@/lib/video-prefetch', () => ({
+  findLocalPlaybackTargetByTitle: jest.fn(() => ({
+    source: 'source',
+    id: 'video',
+  })),
 }));
 
 jest.mock('@/lib/auth.client', () => ({
@@ -64,6 +77,45 @@ describe('danmaku navigation warmup', () => {
     mockRankCandidates.mockReturnValue([]);
     mockFetchComments.mockResolvedValue([]);
     updateDanmakuWarmupPreference(true);
+  });
+
+  it('短剧的开关意图预热跳过所有外部请求', async () => {
+    await warmupDanmakuData({
+      ...buildContext('short'),
+      externalDanmakuEnabled: false,
+    });
+    expect(mockGetPersistedEpisodeId).not.toHaveBeenCalled();
+    expect(mockSearchCandidates).not.toHaveBeenCalled();
+    expect(mockFetchComments).not.toHaveBeenCalled();
+  });
+
+  it('固定源导航跳过已确认的短剧', async () => {
+    (readDetailSnapshot as jest.Mock).mockReturnValueOnce({
+      class: '短剧,古装仙侠',
+    });
+    await warmupDanmakuForNavigation(buildContext('short-navigation'));
+    expect(mockGetPersistedEpisodeId).not.toHaveBeenCalled();
+    expect(mockSearchCandidates).not.toHaveBeenCalled();
+  });
+
+  it('固定源导航在详情未知时照常预热', async () => {
+    (readDetailSnapshot as jest.Mock).mockReturnValueOnce(null);
+    await warmupDanmakuForNavigation(buildContext('unknown-navigation'));
+    expect(mockSearchCandidates).toHaveBeenCalled();
+  });
+
+  it('按标题预热跳过已确认的短剧', async () => {
+    (readDetailSnapshot as jest.Mock).mockReturnValueOnce({
+      class: '短剧,古装仙侠',
+    });
+    await warmupDanmakuSearchForNavigation('短剧标题');
+    expect(mockSearchCandidates).not.toHaveBeenCalled();
+  });
+
+  it('按标题预热在没有本地播放目标时照常搜索', async () => {
+    (findLocalPlaybackTargetByTitle as jest.Mock).mockReturnValueOnce(null);
+    await warmupDanmakuSearchForNavigation('未知作品');
+    expect(mockSearchCandidates).toHaveBeenCalled();
   });
 
   it('已有映射时直接预取评论', async () => {

@@ -9,13 +9,16 @@ import { getRuntimeConfig } from '@/lib/runtime-config';
 interface UseDanmakuWarmupOptions {
   enabledRef: { current: boolean };
   title: string;
+  externalDanmakuEnabled: boolean;
 }
 
 export function useDanmakuWarmup({
   enabledRef,
   title,
+  externalDanmakuEnabled,
 }: UseDanmakuWarmupOptions): void {
   useEffect(() => {
+    if (!externalDanmakuEnabled) return;
     if (getRuntimeConfig()?.ENABLE_DANMAKU !== true) return;
     if (!enabledRef.current) return;
 
@@ -23,5 +26,5 @@ export function useDanmakuWarmup({
     if (!keyword) return;
     if (hasDanmakuNavigationWarmup(keyword)) return;
     warmupDanmakuSearch(keyword);
-  }, [enabledRef, title]);
+  }, [enabledRef, title, externalDanmakuEnabled]);
 }

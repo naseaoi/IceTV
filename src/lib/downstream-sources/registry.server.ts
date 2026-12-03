@@ -2,6 +2,7 @@ import 'server-only';
 
 import type { ApiSite } from '@/lib/config';
 import type { LazyEpisodeKind } from '@/lib/lazy-episodes';
+import type { SourceCategoryPage, SourceClass } from '@/lib/source-category';
 import type { SearchResult } from '@/lib/types';
 
 import {
@@ -29,6 +30,14 @@ import {
   resolveXifanEpisodeUrlByPath,
   searchFromXifan,
 } from './xifan';
+import {
+  getDetailFromXingya,
+  isXingyaSource,
+  listXingyaCategoryPage,
+  listXingyaClasses,
+  resolveXingyaEpisodeUrlByPath,
+  searchFromXingya,
+} from './xingya';
 
 export interface SpecialSourceAdapter {
   matches: (site: ApiSite) => boolean;
@@ -38,9 +47,25 @@ export interface SpecialSourceAdapter {
     signal?: AbortSignal,
   ) => Promise<SearchResult[]>;
   detail?: (site: ApiSite, id: string) => Promise<SearchResult>;
+  categories?: {
+    listClasses: (
+      site: ApiSite,
+      signal?: AbortSignal,
+    ) => Promise<SourceClass[]>;
+    listPage: (
+      site: ApiSite,
+      typeId: number,
+      page: number,
+      signal?: AbortSignal,
+    ) => Promise<SourceCategoryPage>;
+  };
   episode?: {
     kind: LazyEpisodeKind;
-    resolve: (site: ApiSite, path: string) => Promise<string | null>;
+    resolve: (
+      site: ApiSite,
+      path: string,
+      signal?: AbortSignal,
+    ) => Promise<string | null>;
   };
   // 允许 quick 跳过详情等待；候选仍须通过字段完整性与媒体地址检查。
   canStartFromSearch: boolean;
@@ -73,6 +98,17 @@ export const specialSourceAdapters = {
     search: searchFromXifan,
     detail: getDetailFromXifan,
     episode: { kind: 'xifan', resolve: resolveXifanEpisodeUrlByPath },
+    canStartFromSearch: false,
+  },
+  xingya: {
+    matches: isXingyaSource,
+    search: searchFromXingya,
+    detail: getDetailFromXingya,
+    categories: {
+      listClasses: listXingyaClasses,
+      listPage: listXingyaCategoryPage,
+    },
+    episode: { kind: 'xingya', resolve: resolveXingyaEpisodeUrlByPath },
     canStartFromSearch: false,
   },
   tyyszy: {

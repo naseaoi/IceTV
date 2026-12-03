@@ -1,3 +1,4 @@
+import { usesSiteDanmakuOnly } from '@/features/play/lib/danmaku/external-policy';
 import type { SearchResult } from '@/lib/types';
 
 function getEpisodeGroupsSignature(detail: SearchResult): string {
@@ -13,6 +14,7 @@ export function hasDetailContentChange(
   return (
     next.episodes.length !== prev.episodes.length ||
     getEpisodeGroupsSignature(next) !== getEpisodeGroupsSignature(prev) ||
-    (!!next.title && next.title !== prev.title)
+    (!!next.title && next.title !== prev.title) ||
+    usesSiteDanmakuOnly(next) !== usesSiteDanmakuOnly(prev)
   );
 }

@@ -24,7 +24,13 @@ export interface RuntimeConfig {
   AUTO_SWITCH_SOURCE: boolean;
   ENABLE_DANMAKU: boolean;
   ENABLE_USER_DANMAKU: boolean;
-  CUSTOM_CATEGORIES: { name: string; type: 'movie' | 'tv'; query: string }[];
+  CUSTOM_CATEGORIES: {
+    name: string;
+    type: 'movie' | 'tv' | 'source';
+    query: string;
+    channel: boolean;
+    sourceName?: string;
+  }[];
   FLUID_SEARCH: boolean;
   VOD_PAGE_TIMEOUT_SECONDS: number;
   VOD_FRAGMENT_TIMEOUT_SECONDS: number;
@@ -60,8 +66,8 @@ export const DEFAULT_RUNTIME_CONFIG: RuntimeConfig = {
 
 export function getCustomCategoryLabel(runtimeConfig?: RuntimeConfig): string {
   return (
-    runtimeConfig?.CUSTOM_CATEGORIES.find((category) =>
-      category.name.trim(),
+    runtimeConfig?.CUSTOM_CATEGORIES.find(
+      (category) => !category.channel && category.name.trim(),
     )?.name.trim() || '自定义'
   );
 }

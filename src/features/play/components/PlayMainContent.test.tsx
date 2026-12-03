@@ -51,6 +51,10 @@ jest.mock('@/components/BackButton', () => ({
   BackButton: () => <button type='button'>返回</button>,
 }));
 
+jest.mock('@/hooks/useBackNavigation', () => ({
+  useBackNavigation: () => jest.fn(),
+}));
+
 jest.mock('@/features/play/components/EpisodeSelector', () => ({
   __esModule: true,
   default: ({ detailLoading }: { detailLoading: boolean }) => (
@@ -97,6 +101,7 @@ describe('PlayMainContent', () => {
     videoTitle: '测试视频',
     totalEpisodes: 1,
     detail,
+    portraitHint: false,
     detailLoading: false,
     currentEpisodeIndex: 0,
     isEpisodeSelectorCollapsed: false,

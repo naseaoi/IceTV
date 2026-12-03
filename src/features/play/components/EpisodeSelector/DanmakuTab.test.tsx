@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { DanmakuTab } from '@/features/play/components/EpisodeSelector/DanmakuTab';
+import { ExternalDanmakuContext } from '@/features/play/lib/danmaku/external-context';
 import {
   buildDanmakuScopeKey,
   readDanmakuOffset,
@@ -37,6 +38,28 @@ describe('DanmakuTab reload controls', () => {
   beforeEach(() => {
     localStorage.clear();
     mockRuntimeConfig.mockReturnValue(undefined);
+  });
+
+  it('短剧隐藏外部匹配，保留站内弹幕重载和管理', async () => {
+    mockRuntimeConfig.mockReturnValue({ ENABLE_USER_DANMAKU: true });
+    const onReload = jest.fn().mockResolvedValue({ status: 'empty' });
+    render(
+      <ExternalDanmakuContext.Provider value={false}>
+        <DanmakuTab {...props} onReload={onReload} />
+      </ExternalDanmakuContext.Provider>,
+    );
+    expect(screen.queryByText('测试选集')).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: '站内弹幕' }),
+    ).toBeInTheDocument();
+    await act(async () =>
+      fireEvent.click(screen.getByRole('button', { name: '重载弹幕' })),
+    );
+    expect(onReload).toHaveBeenCalledWith({ refreshData: true });
+    fireEvent.click(screen.getByRole('button', { name: '管理' }));
+    expect(
+      screen.getByRole('button', { name: '测试返回' }),
+    ).toBeInTheDocument();
   });
 
   it('opens my danmaku as a full panel view and returns to settings', () => {

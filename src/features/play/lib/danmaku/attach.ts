@@ -36,6 +36,7 @@ import {
   normalizeUserDanmakuColor,
   normalizeUserDanmakuMode,
   normalizeUserDanmakuText,
+  USER_DANMAKU_DEFAULT_COLOR,
   USER_DANMAKU_MAX_LENGTH,
 } from '@/lib/user-danmaku';
 import { getErrorMessage } from '@/lib/user-facing-error';
@@ -66,6 +67,7 @@ const activeDanmakuContexts = new WeakMap<object, AttachedDanmakuContext>();
 interface UserDanmakuSendState {
   player: PlayerWithPlugins | null;
   target: UserDanmakuTarget | null;
+  beforeEmit?: (danmu: DanmakuEmitPayload) => Promise<boolean>;
 }
 
 const userDanmakuSendStates = new WeakMap<object, UserDanmakuSendState>();
@@ -75,7 +77,16 @@ type DanmakuPluginApi = {
   reset: () => unknown;
   hide: () => unknown;
   show: () => unknown;
-  option?: { danmuku?: unknown };
+  emit?: (
+    danmu: DanmakuEmitPayload & { border?: boolean },
+    options?: { priority?: boolean },
+  ) => Promise<unknown>;
+  option?: {
+    danmuku?: unknown;
+    mode?: number;
+    color?: string;
+    beforeEmit?: (danmu: DanmakuEmitPayload) => Promise<boolean>;
+  };
 };
 
 type DanmakuConfigEvent = {
@@ -86,6 +97,7 @@ type DanmakuConfigEvent = {
 
 type PlayerWithPlugins = {
   constructor?: Function & { NOTICE_TIME?: number };
+  currentTime?: number;
   notice?: { get show(): boolean | string; set show(message: string) };
   template?: {
     $player?: HTMLElement;
@@ -177,6 +189,38 @@ function buildUserDanmakuEmitter(
   };
 }
 
+export async function emitUserDanmaku(
+  player: PlayerWithPlugins | null,
+  rawText: string,
+): Promise<boolean> {
+  const text = rawText.trim();
+  if (!text || !player) return false;
+  const api = getDanmakuPluginApi(player);
+  const beforeEmit =
+    userDanmakuSendStates.get(player)?.beforeEmit ?? api?.option?.beforeEmit;
+  if (!api || typeof beforeEmit !== 'function') {
+    showPlayerNotice(player, '弹幕加载中，请稍后再发');
+    return false;
+  }
+  const danmu: DanmakuEmitPayload & { border?: boolean } = {
+    text,
+    mode: typeof api.option?.mode === 'number' ? api.option.mode : 0,
+    color:
+      typeof api.option?.color === 'string'
+        ? api.option.color
+        : USER_DANMAKU_DEFAULT_COLOR,
+    time: typeof player.currentTime === 'number' ? player.currentTime : 0,
+  };
+  const shouldEcho = await beforeEmit(danmu);
+  if (shouldEcho !== true) return false;
+  if (typeof api.emit === 'function') {
+    danmu.border = true;
+    delete danmu.time;
+    await api.emit(danmu, { priority: true });
+  }
+  return true;
+}
+
 export function getDanmakuPluginApi(
   player: PlayerWithPlugins | null,
 ): DanmakuPluginApi | null {
@@ -205,6 +249,7 @@ function buildAttachedContextKey(context: DanmakuLoadContext): string {
     context.episodeIndex,
     context.searchTitle.trim(),
     context.searchYear.trim(),
+    context.externalDanmakuEnabled !== false,
   ]);
 }
 
@@ -243,6 +288,10 @@ export async function createDanmakuPluginIfEnabled(
   const sendState: UserDanmakuSendState | null = isUserDanmakuFeatureEnabled()
     ? { player: null, target: null }
     : null;
+  const beforeEmit = sendState
+    ? buildUserDanmakuEmitter(sendState, enabledRef)
+    : undefined;
+  if (sendState) sendState.beforeEmit = beforeEmit;
 
   try {
     const plugin = await createDanmakuPlugin({
@@ -274,9 +323,7 @@ export async function createDanmakuPluginIfEnabled(
       fontSize: readDanmakuFontSize(),
       visible: enabledRef.current,
       heatmap: true,
-      beforeEmit: sendState
-        ? buildUserDanmakuEmitter(sendState, enabledRef)
-        : undefined,
+      beforeEmit,
     });
 
     return (player: Parameters<typeof plugin>[0]) => {
@@ -330,14 +377,21 @@ function finishDanmakuLoad(
   if (!context) return;
   activeDanmakuContexts.delete(player);
   const loadEnabled = isContextLoadEnabled(context, enabledRef);
-  context.status = loadEnabled && !context.failed ? 'loaded' : 'unloaded';
-  const result: DanmakuLoadResult = context.failed
-    ? context.retryAfterSeconds
-      ? { status: 'rate-limited', retryAfterSeconds: context.retryAfterSeconds }
-      : { status: 'error' }
-    : count > 0
+  const result: DanmakuLoadResult =
+    count > 0
       ? { status: 'loaded', count }
-      : { status: 'empty' };
+      : context.failed
+        ? context.retryAfterSeconds
+          ? {
+              status: 'rate-limited',
+              retryAfterSeconds: context.retryAfterSeconds,
+            }
+          : { status: 'error' }
+        : { status: 'empty' };
+  context.status =
+    loadEnabled && (result.status === 'loaded' || result.status === 'empty')
+      ? 'loaded'
+      : 'unloaded';
   context.result = context.loadEnabled ? result : { status: 'disabled' };
   if (
     attachedDanmakuContexts.get(player) === context &&

@@ -7,6 +7,7 @@ import AdminContentSkeleton, {
   AdminUserDanmakuRowsSkeleton,
   AdminUserRowsSkeleton,
 } from '@/features/admin/components/AdminContentSkeleton';
+import { SOURCE_ROW_COLUMNS } from '@/features/admin/components/tabs/video-source/sourceRowColumns';
 import { COMMON_RUNTIME_PARAM_GROUPS } from '@/features/admin/lib/runtime-param-fields';
 import type { AdminConfig } from '@/types/admin';
 
@@ -38,6 +39,29 @@ it('动态内容骨架沿用当前标签和已加载的实际列表数量', () =
   );
   expect(container.querySelectorAll('.divide-y > div')).toHaveLength(6);
   expect(container.querySelectorAll('.sm\\:w-auto')).toHaveLength(6);
+});
+
+it('视频源骨架按实际条数渲染并与表头共用列宽', () => {
+  const config = { SourceConfig: [{}, {}, {}] } as AdminConfig;
+  const { container } = render(
+    <AdminContentSkeleton activeTab='video-source' config={config} />,
+  );
+  expect(container.querySelectorAll('.divide-y > div')).toHaveLength(3);
+  for (const key of [
+    'quality',
+    'usage',
+    'routes',
+    'mode',
+    'enabled',
+    'more',
+  ] as const) {
+    const columns = container.querySelectorAll(`[data-source-column="${key}"]`);
+    expect(columns).toHaveLength(4);
+    columns.forEach((column) =>
+      expect(column).toHaveClass(...SOURCE_ROW_COLUMNS[key].split(' ')),
+    );
+  }
+  expect(container.querySelector('.skeleton .skeleton')).toBeNull();
 });
 
 it('空列表按最终空态高度占位', () => {

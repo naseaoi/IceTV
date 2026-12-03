@@ -20,6 +20,8 @@ interface ProxyJsonOptions {
 }
 
 interface ProxyTextOptions extends ProxyJsonOptions {
+  // 缓冲正文的调用方可在响应头到达时结束自己的头部预算。
+  onResponseHeaders?: () => void;
   maxBytes: number;
   headers?: Record<string, string>;
 }
@@ -465,7 +467,27 @@ function fetchThroughProxy(
     }
     options.signal?.addEventListener('abort', abortRequest, { once: true });
 
+    let responseHeaderPrefix = Buffer.alloc(0);
+    let headersReceived = false;
     const collectChunk = (chunk: Buffer) => {
+      if (
+        options.onResponseHeaders &&
+        !headersReceived &&
+        targetUrl.protocol === 'https:'
+      ) {
+        responseHeaderPrefix = Buffer.concat([
+          responseHeaderPrefix,
+          chunk.subarray(
+            0,
+            MAX_PROXY_RESPONSE_HEADER_BYTES - responseHeaderPrefix.length,
+          ),
+        ]);
+        if (responseHeaderPrefix.indexOf('\r\n\r\n') !== -1) {
+          headersReceived = true;
+          responseHeaderPrefix = Buffer.alloc(0);
+          options.onResponseHeaders();
+        }
+      }
       responseBytes += chunk.length;
       if (responseBytes > options.maxBytes) {
         fail(new Error('代理响应过大'));
@@ -496,6 +518,7 @@ function fetchThroughProxy(
 
       request.setTimeout(options.timeoutMs);
       request.on('response', (response) => {
+        options.onResponseHeaders?.();
         const headerLines = [
           `HTTP/1.1 ${response.statusCode || 0} ${response.statusMessage || ''}`,
           ...Object.entries(response.headers).flatMap(([key, value]) => {

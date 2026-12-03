@@ -1558,8 +1558,9 @@ div[data-media-provider] video {
   bottom: calc(var(--art-control-height) + 27px) !important;
 }
 
-/* 手机竖屏播放器矮于面板，播放器裁切溢出部分；限高后在面板内滚动，顶部留 8px */
-.art-video-player.art-mobile .art-settings {
+/* 播放器矮于面板时（手机竖屏、窄窗口）播放器会裁切溢出部分；限高后在面板内滚动，顶部留 8px。
+   不按 .art-mobile 限定：它只看 UA，iPad Safari 与手机「桌面版网站」都拿到桌面 UA */
+.art-video-player .art-settings {
   max-height: calc(100% - var(--art-control-height) - 35px) !important;
   overflow: hidden auto !important;
 }
@@ -1644,8 +1645,9 @@ div[data-media-provider] video {
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3) !important;
 }
 
-/* --- 长按倍速常驻提示（与顶部居中 notice 同位置同视觉，有其他 notice 时让位） --- */
-.ice-fast-forward-notice {
+/* --- 持续状态提示（与顶部居中 notice 同位置同视觉，有其他 notice 时让位） --- */
+.ice-fast-forward-notice,
+.ice-danmaku-loading-notice {
   position: absolute;
   top: 0;
   left: 0;
@@ -1657,7 +1659,8 @@ div[data-media-provider] video {
   pointer-events: none;
 }
 
-.ice-fast-forward-notice-inner {
+.ice-fast-forward-notice-inner,
+.ice-danmaku-loading-notice-inner {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -1671,7 +1674,15 @@ div[data-media-provider] video {
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
 }
 
-.art-video-player.art-notice-show .ice-fast-forward-notice {
+.ice-danmaku-loading-notice-inner .ice-spinner {
+  width: 14px;
+  height: 14px;
+  margin-right: 2px;
+}
+
+.art-video-player.art-notice-show .ice-fast-forward-notice,
+.art-video-player.art-notice-show .ice-danmaku-loading-notice,
+.art-video-player:has(.ice-fast-forward-notice) .ice-danmaku-loading-notice {
   display: none;
 }
 
@@ -1882,6 +1893,84 @@ div[data-media-provider] video {
 .art-video-player.art-fullscreen,
 .art-video-player.art-fullscreen-web {
   border-radius: 0 !important;
+}
+
+/* --- 手机竖屏沉浸播放：隐藏内置控制栏与锁屏/暂停按钮，保留弹幕、文字提示与操作提示 --- */
+/* 控制栏保留布局宽度：弹幕热力图按进度条宽度绘制，宽度为 0 时路径会算出 NaN */
+[data-player-video][data-immersive='true'] .art-video-player .art-bottom {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+[data-player-video][data-immersive='true'] .art-video-player .art-mask,
+[data-player-video][data-immersive='true'] .art-video-player .art-state,
+[data-player-video][data-immersive='true'] .art-video-player .art-layer-lock,
+[data-player-video][data-immersive='true']
+  .art-video-player
+  > .artplayer-plugin-danmuku {
+  display: none !important;
+}
+
+[data-player-video][data-immersive='true']
+  .art-video-player:has(> .artplayer-plugin-danmuku) {
+  margin-bottom: 0 !important;
+}
+
+[data-player-video][data-immersive='true'] .art-video-player .art-notice,
+[data-player-video][data-immersive='true']
+  .art-video-player
+  .ice-fast-forward-notice,
+[data-player-video][data-immersive='true']
+  .art-video-player
+  .ice-danmaku-loading-notice {
+  padding-top: calc(env(safe-area-inset-top) + 3.5rem) !important;
+}
+
+/* 底部叠放的标题高度随行数变化，提示移到顶栏、夹在左右两个按钮之间 */
+[data-player-video][data-immersive='true']
+  .art-video-player
+  .ice-player-prompt {
+  top: max(0.75rem, env(safe-area-inset-top));
+  bottom: auto !important;
+  max-width: calc(100% - 120px);
+}
+
+[data-player-video][data-immersive='true']
+  .art-video-player
+  .ice-player-prompt-start {
+  left: 60px;
+}
+
+[data-player-video][data-immersive='true']
+  .art-video-player
+  .ice-player-prompt-end {
+  right: 60px;
+}
+
+/* 播放器自成层叠上下文，设置面板压不过沉浸层与加载、错误等状态遮罩；面板打开时一并隐藏，面板改为带遮罩的底部抽屉，点遮罩由 ArtPlayer 失焦关闭 */
+[data-player-video][data-immersive='true']:has(.art-setting-show)
+  :is([data-vertical-immersive-overlay], [data-player-overlay]) {
+  visibility: hidden;
+}
+
+[data-player-video][data-immersive='true']
+  .art-video-player.art-setting-show::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 89;
+  background: rgba(0, 0, 0, 0.5);
+}
+
+[data-player-video][data-immersive='true'] .art-video-player .art-settings {
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  width: auto !important;
+  max-height: 75dvh !important;
+  border-width: 1px 0 0 !important;
+  border-radius: 16px 16px 0 0 !important;
+  padding: 8px 8px calc(10px + env(safe-area-inset-bottom)) !important;
 }
 
 /* 搜索结果卡片渐显动画 */

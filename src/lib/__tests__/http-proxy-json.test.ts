@@ -61,6 +61,58 @@ function createSocket() {
   });
 }
 
+it.each(['http:', 'https:'])(
+  '缓冲 %s 响应在正文前通知响应头且只通知一次',
+  async (protocol) => {
+    const socket = createSocket();
+    const request = Object.assign(new EventEmitter(), {
+      setTimeout: jest.fn(),
+      end: jest.fn(),
+      destroy: jest.fn(),
+    });
+    mockRequest.mockReturnValue(request);
+    mockTls.mockReturnValue(socket);
+    const onResponseHeaders = jest.fn();
+    let completed = false;
+    const result = fetchResponseThroughProxy(
+      new URL(`${protocol}//example.com/image`),
+      new URL('http://proxy.example:80'),
+      {
+        timeoutMs: 1000,
+        userAgent: 'test',
+        maxBytes: 1024,
+        accept: '*/*',
+        onResponseHeaders,
+      },
+    ).then((value) => {
+      completed = true;
+      return value;
+    });
+    if (protocol === 'https:') {
+      request.emit('connect', { statusCode: 200 }, {});
+      socket.emit(
+        'data',
+        Buffer.from('HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r'),
+      );
+      expect(onResponseHeaders).not.toHaveBeenCalled();
+      socket.emit('data', Buffer.from('\n'));
+    } else {
+      Object.assign(socket, {
+        statusCode: 200,
+        statusMessage: 'OK',
+        headers: { 'content-length': '3' },
+      });
+      request.emit('response', socket);
+    }
+    expect(onResponseHeaders).toHaveBeenCalledTimes(1);
+    expect(completed).toBe(false);
+    socket.emit('data', Buffer.from('abc'));
+    socket.emit('end');
+    expect((await result).body.toString()).toBe('abc');
+    expect(onResponseHeaders).toHaveBeenCalledTimes(1);
+  },
+);
+
 it.each([false, true])(
   'buffered HTTPS verifies truncated body and decodes complete chunks (%s)',
   async (complete) => {

@@ -107,13 +107,16 @@ export function buildConfigFileFromAdminConfig(
       (category) =>
         category.name?.trim() &&
         category.query.trim() &&
-        (category.type === 'movie' || category.type === 'tv'),
+        (category.type === 'movie' ||
+          category.type === 'tv' ||
+          category.type === 'source'),
     )
     .map((category) => ({
       name: category.name?.trim() || '',
       type: category.type,
       query: category.query.trim(),
       disabled: category.disabled ?? false,
+      channel: category.channel ?? false,
     }));
 
   parsed.api_site = Object.fromEntries(apiSiteEntries);

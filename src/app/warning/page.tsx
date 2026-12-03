@@ -5,7 +5,7 @@ import { toDisplayText } from '@/lib/display-text';
 
 export function generateMetadata(): Metadata {
   return {
-    title: toDisplayText('安全警告 - IceTV'),
+    title: toDisplayText('安全警告'),
     description: toDisplayText('站点安全配置警告'),
   };
 }

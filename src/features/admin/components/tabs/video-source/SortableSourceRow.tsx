@@ -8,18 +8,11 @@ import type { CSSProperties } from 'react';
 import MoreMenu from '@/components/MoreMenu';
 import Select from '@/components/Select';
 import { AdminStatusSwitch } from '@/features/admin/components/AdminStatusSwitch';
-import {
-  describeSourceHealth,
-  formatLastOkDate,
-  isSourceStuttering,
-  SOURCE_HEALTH_CHIP_CLASS,
-  SOURCE_HEALTH_SCORE_CLASS,
-  SOURCE_HEALTH_TIER_LABEL,
-} from '@/features/admin/components/tabs/video-source/sourceHealthView';
+import { SourceHealthStatus } from '@/features/admin/components/tabs/video-source/SourceHealthStatus';
+import { SOURCE_HEALTH_CHIP_CLASS } from '@/features/admin/components/tabs/video-source/sourceHealthView';
 import {
   type SourceRouteStatsView,
   formatRouteDetails,
-  formatRouteSummary,
   getSourceRouteAdvice,
 } from '@/features/admin/components/tabs/video-source/sourceRouteView';
 import {
@@ -28,12 +21,22 @@ import {
 } from '@/features/admin/hooks/useSourceInsights';
 import type { AdminSourceAlertDetail } from '@/features/admin/lib/admin-alerts';
 import { checkboxStyles } from '@/features/admin/lib/buttonStyles';
+import { HEALTH_SCORE_CLASS } from '@/features/admin/lib/health-styles';
 import { DataSource } from '@/features/admin/types/internal';
 import {
   type SourceProxyMode,
   DEFAULT_SOURCE_PROXY_MODE,
 } from '@/lib/proxy-modes';
 import type { SourceHealthReportItem } from '@/lib/source-quality-policy';
+
+import {
+  SOURCE_ROUTE_LABELS,
+  SOURCE_ROW_CLASS,
+  SOURCE_ROW_COLUMNS,
+  SOURCE_ROW_TRAILING_CLASS,
+  SOURCE_USAGE_COUNT_CLASS,
+  SOURCE_USAGE_VALUE_CLASS,
+} from './sourceRowColumns';
 
 export type SourceValidationStatus = {
   text: string;
@@ -127,29 +130,22 @@ export function SortableSourceRow({
   } as CSSProperties;
   const proxyMode = source.proxyMode || DEFAULT_SOURCE_PROXY_MODE;
 
-  const routeSummary = formatRouteSummary(sourceRouteStats);
   const routeDetails = formatRouteDetails(sourceRouteStats, healthDays);
   const routeAdvice = getSourceRouteAdvice(proxyMode, sourceRouteStats);
   const usageHours = sourceUsage ? sourceUsage.watchSeconds / 3600 : 0;
   const usageSummary = sourceUsage
-    ? `观看 ${usageHours >= 10 ? Math.round(usageHours) : usageHours.toFixed(1)}h · ${sourceUsage.userCount} 人`
-    : '观看 —';
+    ? `${usageHours >= 10 ? Math.round(usageHours) : usageHours.toFixed(1)}h`
+    : '—';
   const usageTitle = sourceUsage
     ? `${SOURCE_USAGE_DAYS}天观看 ${usageHours.toFixed(1)} 小时 · ${sourceUsage.userCount} 位用户 · ${sourceUsage.workCount} 部作品`
     : `${SOURCE_USAGE_DAYS}天内无人观看`;
   const description = [source.api, source.detail].filter(Boolean).join(' · ');
-  const healthChipClass = sourceHealth
-    ? SOURCE_HEALTH_CHIP_CLASS[sourceHealth.tier]
-    : undefined;
-  const healthTitle = sourceHealth
-    ? describeSourceHealth(sourceHealth, healthDays)
-    : '暂无质量数据';
   return (
     <li
       ref={setNodeRef}
       style={style}
       data-source-key={source.key}
-      className={`flex flex-wrap items-center gap-3 px-3 py-3 transition-colors duration-500 last:rounded-b-xl ${
+      className={`${SOURCE_ROW_CLASS} transition-colors duration-500 last:rounded-b-xl ${
         isFollowingGroupDrag ? 'opacity-40' : ''
       } ${
         isHighlighted
@@ -198,33 +194,6 @@ export function SortableSourceRow({
               已停用
             </span>
           )}
-          {sourceAlert && (
-            <span
-              className={`rounded px-1.5 text-xs ${SOURCE_HEALTH_CHIP_CLASS.offline}`}
-              title={`最后成功后有 ${sourceAlert.failureDays} 天搜索失败，共 ${sourceAlert.failureCount} 次`}
-            >
-              持续失效 · {formatLastOkDate(sourceAlert.lastSuccessDate)}成功
-            </span>
-          )}
-          {!sourceAlert && sourceHealth && healthChipClass && (
-            <span
-              className={`rounded px-1.5 text-xs ${healthChipClass}`}
-              title={healthTitle}
-            >
-              {SOURCE_HEALTH_TIER_LABEL[sourceHealth.tier]}
-              {sourceHealth.tier === 'offline' &&
-                sourceHealth.lastOkDate &&
-                ` · ${formatLastOkDate(sourceHealth.lastOkDate)}可用`}
-            </span>
-          )}
-          {isSourceStuttering(sourceHealth) && (
-            <span
-              className={`rounded px-1.5 text-xs ${SOURCE_HEALTH_CHIP_CLASS.poor}`}
-              title={healthTitle}
-            >
-              卡顿多
-            </span>
-          )}
           {routeAdvice?.kind === 'mode' && (
             <button
               type='button'
@@ -271,83 +240,119 @@ export function SortableSourceRow({
           {description}
         </p>
       </div>
-      <div className='flex w-full shrink-0 items-center justify-end gap-3 sm:w-auto'>
-        <span
-          className='hidden whitespace-nowrap text-xs tabular-nums text-gray-500 dark:text-gray-400 md:inline'
-          title={healthTitle}
+      <div className={SOURCE_ROW_TRAILING_CLASS}>
+        <div
+          data-source-column='quality'
+          className={SOURCE_ROW_COLUMNS.quality}
         >
-          质量{' '}
-          <span
-            className={`font-medium ${
-              sourceHealth
-                ? SOURCE_HEALTH_SCORE_CLASS[sourceHealth.tier]
-                : SOURCE_HEALTH_SCORE_CLASS.insufficient
-            }`}
-          >
-            {sourceHealth?.score ?? '—'}
-          </span>
-        </span>
-        <span
-          className='hidden whitespace-nowrap text-xs tabular-nums text-gray-500 dark:text-gray-400 xl:inline'
+          <SourceHealthStatus
+            item={sourceHealth}
+            alert={sourceAlert}
+            days={healthDays}
+            name={source.name}
+          />
+        </div>
+        <div
+          data-source-column='usage'
+          className={SOURCE_ROW_COLUMNS.usage}
           title={usageTitle}
         >
-          {usageSummary}
-        </span>
-        <span
-          className='hidden whitespace-nowrap text-xs tabular-nums text-gray-500 dark:text-gray-400 lg:inline'
+          <div
+            className={`${SOURCE_USAGE_VALUE_CLASS} ${sourceUsage ? 'text-gray-900 dark:text-gray-100' : HEALTH_SCORE_CLASS.insufficient}`}
+          >
+            {usageSummary}
+          </div>
+          {sourceUsage && (
+            <div className={SOURCE_USAGE_COUNT_CLASS}>
+              {sourceUsage.userCount} 人
+            </div>
+          )}
+        </div>
+        <div
+          data-source-column='routes'
+          className={SOURCE_ROW_COLUMNS.routes}
           title={routeDetails}
+          aria-label='线路成功率'
         >
-          {routeSummary}
-        </span>
-        <Select
-          variant='pill'
-          align='end'
-          value={proxyMode}
-          onChange={(value) => {
-            if (isSourceProxyMode(value)) onChangeProxyMode(source.key, value);
-          }}
-          options={PROXY_MODE_OPTIONS}
-          disabled={isProxyModeLoading}
-          showSelectedIcon={false}
-          ariaLabel={`${source.name}流量路由`}
-        />
-        <AdminStatusSwitch
-          enabled={!source.disabled}
-          isLoading={isToggleLoading}
-          ariaLabel={`${source.name}状态`}
-          onToggle={() => onToggleEnable(source.key)}
-        />
-        <MoreMenu
-          label={`${source.name} 的操作`}
-          items={[
-            {
-              label: '编辑',
-              onSelect: () => onEdit(source),
-              disabled: isDeleteLoading,
-            },
-            {
-              label: '检测',
-              onSelect: () => onValidate(source.key),
-              disabled: isValidationLoading,
-            },
-            {
-              label: source.nsfw ? '取消成人内容标记' : '标记为成人内容',
-              onSelect: () => onToggleNsfw(source.key),
-              disabled: isNsfwLoading,
-            },
-            {
-              label: source.adminOnly ? '对所有用户开放' : '仅管理员可用',
-              onSelect: () => onToggleAdminOnly(source.key),
-              disabled: isAdminOnlyLoading,
-            },
-            {
-              label: '删除',
-              onSelect: () => onDelete(source.key),
-              danger: true,
-              disabled: isDeleteLoading,
-            },
-          ]}
-        />
+          {[
+            sourceRouteStats?.browser,
+            sourceRouteStats?.server,
+            sourceRouteStats?.serverFallback,
+          ].map((stats, index) => {
+            const rate = stats?.successRate ?? null;
+            const value = rate === null ? '—' : `${Math.round(rate * 100)}%`;
+            return (
+              <span
+                key={SOURCE_ROUTE_LABELS[index]}
+                aria-label={`${SOURCE_ROUTE_LABELS[index]} ${value}`}
+                className={`${SOURCE_ROW_COLUMNS.routeRate} text-xs tabular-nums ${rate === null ? HEALTH_SCORE_CLASS.insufficient : rate < 0.5 ? HEALTH_SCORE_CLASS.poor : 'text-gray-500 dark:text-gray-400'}`}
+              >
+                {value}
+              </span>
+            );
+          })}
+        </div>
+        <div data-source-column='mode' className={SOURCE_ROW_COLUMNS.mode}>
+          <Select
+            variant='pill'
+            className='w-full'
+            triggerClassName='w-full justify-between whitespace-nowrap'
+            align='end'
+            value={proxyMode}
+            onChange={(value) => {
+              if (isSourceProxyMode(value))
+                onChangeProxyMode(source.key, value);
+            }}
+            options={PROXY_MODE_OPTIONS}
+            disabled={isProxyModeLoading}
+            showSelectedIcon={false}
+            ariaLabel={`${source.name}流量路由`}
+          />
+        </div>
+        <div
+          data-source-column='enabled'
+          className={SOURCE_ROW_COLUMNS.enabled}
+        >
+          <AdminStatusSwitch
+            enabled={!source.disabled}
+            isLoading={isToggleLoading}
+            ariaLabel={`${source.name}状态`}
+            onToggle={() => onToggleEnable(source.key)}
+          />
+        </div>
+        <div data-source-column='more' className={SOURCE_ROW_COLUMNS.more}>
+          <MoreMenu
+            label={`${source.name} 的操作`}
+            items={[
+              {
+                label: '编辑',
+                onSelect: () => onEdit(source),
+                disabled: isDeleteLoading,
+              },
+              {
+                label: '检测',
+                onSelect: () => onValidate(source.key),
+                disabled: isValidationLoading,
+              },
+              {
+                label: source.nsfw ? '取消成人内容标记' : '标记为成人内容',
+                onSelect: () => onToggleNsfw(source.key),
+                disabled: isNsfwLoading,
+              },
+              {
+                label: source.adminOnly ? '对所有用户开放' : '仅管理员可用',
+                onSelect: () => onToggleAdminOnly(source.key),
+                disabled: isAdminOnlyLoading,
+              },
+              {
+                label: '删除',
+                onSelect: () => onDelete(source.key),
+                danger: true,
+                disabled: isDeleteLoading,
+              },
+            ]}
+          />
+        </div>
       </div>
     </li>
   );

@@ -1261,6 +1261,22 @@ class DbManager {
     return (await this.getStorage()).getPlaybackAnnualData(...args);
   }
 
+  async recordCategoryHealth(
+    ...args: Parameters<IStorage['recordCategoryHealth']>
+  ): Promise<void> {
+    await (await this.getStorage()).recordCategoryHealth(...args);
+  }
+
+  async getCategoryHealthDaily(
+    ...args: Parameters<IStorage['getCategoryHealthDaily']>
+  ): ReturnType<IStorage['getCategoryHealthDaily']> {
+    return (await this.getStorage()).getCategoryHealthDaily(...args);
+  }
+
+  async purgeCategoryHealthBefore(beforeDate: string): Promise<void> {
+    await (await this.getStorage()).purgeCategoryHealthBefore(beforeDate);
+  }
+
   async recordSourceHealthSearchBatch(
     rows: SourceHealthSearchDelta[],
   ): Promise<void> {

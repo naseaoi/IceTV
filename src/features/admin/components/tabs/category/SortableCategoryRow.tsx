@@ -6,11 +6,41 @@ import { GripVertical } from 'lucide-react';
 import type { CSSProperties } from 'react';
 
 import MoreMenu from '@/components/MoreMenu';
+import Spinner from '@/components/Spinner';
 import { AdminStatusSwitch } from '@/features/admin/components/AdminStatusSwitch';
+import { CATEGORY_HEALTH_DAYS } from '@/features/admin/hooks/useCategoryHealth';
+import { checkboxStyles } from '@/features/admin/lib/buttonStyles';
 import { CustomCategory } from '@/features/admin/types/internal';
+import type { CategoryHealthReportItem } from '@/lib/category-health-types';
+import { parseSourceCategoryQuery } from '@/lib/source-category';
+
+import { CategoryHealthStatus } from './CategoryHealthStatus';
+
+const TYPE_LABELS: Record<CustomCategory['type'], string> = {
+  movie: '电影',
+  tv: '电视剧',
+  source: '源站分类',
+};
+
+function describeCategory(category: CustomCategory, sourceName?: string) {
+  if (category.type !== 'source') return category.query;
+  const binding = parseSourceCategoryQuery(category.query);
+  if (!binding) return category.query;
+  return `${sourceName || binding.sourceKey} · 分类 ${binding.typeId}`;
+}
 
 interface SortableCategoryRowProps {
   category: CustomCategory;
+  isSelected: boolean;
+  isSelectionDisabled?: boolean;
+  isFollowingGroupDrag?: boolean;
+  onSelect: (checked: boolean) => void;
+  sourceName?: string;
+  health?: CategoryHealthReportItem;
+  healthLoading: boolean;
+  healthError: boolean;
+  isChecking: boolean;
+  onCheck: (category: CustomCategory) => void;
   isSortingDisabled?: boolean;
   isToggleLoading: boolean;
   isDeleteLoading: boolean;
@@ -21,6 +51,16 @@ interface SortableCategoryRowProps {
 
 export function SortableCategoryRow({
   category,
+  isSelected,
+  isSelectionDisabled = false,
+  isFollowingGroupDrag = false,
+  onSelect,
+  sourceName,
+  health,
+  healthLoading,
+  healthError,
+  isChecking,
+  onCheck,
   isSortingDisabled = false,
   isToggleLoading,
   isDeleteLoading,
@@ -39,12 +79,12 @@ export function SortableCategoryRow({
   } as CSSProperties;
   const operationsDisabled = isToggleLoading || isDeleteLoading;
 
-  const description = category.query;
+  const description = describeCategory(category, sourceName);
   return (
     <li
       ref={setNodeRef}
       style={style}
-      className='flex flex-wrap items-center gap-3 bg-white px-3 py-3 transition-colors last:rounded-b-xl hover:bg-gray-50 dark:bg-gray-900 dark:hover:bg-white/[0.02]'
+      className={`flex flex-wrap items-center gap-3 bg-white px-3 py-3 transition-colors last:rounded-b-xl hover:bg-gray-50 dark:bg-gray-900 dark:hover:bg-white/[0.02] ${isFollowingGroupDrag ? 'opacity-40' : ''}`}
     >
       <button
         type='button'
@@ -61,6 +101,14 @@ export function SortableCategoryRow({
       >
         <GripVertical size={16} />
       </button>
+      <input
+        type='checkbox'
+        aria-label={`选择 ${category.name || category.query}`}
+        checked={isSelected}
+        disabled={isSelectionDisabled}
+        onChange={(event) => onSelect(event.target.checked)}
+        className={`shrink-0 ${checkboxStyles}`}
+      />
       <div
         className={`min-w-0 flex-1 ${category.disabled ? 'opacity-50' : ''}`}
       >
@@ -72,8 +120,13 @@ export function SortableCategoryRow({
             {category.name || '未命名分类'}
           </span>
           <span className='rounded bg-gray-100 px-1.5 text-xs text-gray-500 dark:bg-white/[0.06] dark:text-gray-400'>
-            {category.type === 'movie' ? '电影' : '电视剧'}
+            {TYPE_LABELS[category.type]}
           </span>
+          {category.channel && (
+            <span className='rounded bg-brand-50 px-1.5 text-xs text-brand-700 dark:bg-brand-500/10 dark:text-brand-300'>
+              顶栏
+            </span>
+          )}
           {category.disabled && (
             <span className='text-xs text-gray-500 dark:text-gray-400'>
               已停用
@@ -88,6 +141,29 @@ export function SortableCategoryRow({
         </p>
       </div>
       <div className='flex w-full shrink-0 items-center justify-end gap-3 sm:w-auto'>
+        {category.type === 'source' && (
+          <div
+            className='relative w-[5.5rem] shrink-0 pl-6 md:w-[10.5rem]'
+            data-category-column='health'
+          >
+            <CategoryHealthStatus
+              item={health}
+              loading={healthLoading}
+              error={healthError}
+              days={CATEGORY_HEALTH_DAYS}
+              name={category.name || category.query}
+            />
+            {isChecking && (
+              <span
+                role='status'
+                aria-label='正在检测分类'
+                className='absolute left-0 top-1/2 -translate-y-1/2'
+              >
+                <Spinner className='h-4 w-4 text-brand-500' />
+              </span>
+            )}
+          </div>
+        )}
         <AdminStatusSwitch
           enabled={!category.disabled}
           isLoading={isToggleLoading}
@@ -97,6 +173,15 @@ export function SortableCategoryRow({
         <MoreMenu
           label={`${category.name || category.query} 的操作`}
           items={[
+            ...(category.type === 'source'
+              ? [
+                  {
+                    label: isChecking ? '检测中' : '检测',
+                    onSelect: () => onCheck(category),
+                    disabled: isChecking || operationsDisabled,
+                  },
+                ]
+              : []),
             {
               label: '编辑',
               onSelect: () => onEdit(category),

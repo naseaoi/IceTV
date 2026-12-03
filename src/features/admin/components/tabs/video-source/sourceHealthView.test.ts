@@ -1,17 +1,18 @@
 import type { SourceHealthReportItem } from '@/lib/source-quality-policy';
 
 import {
-  describeSourceHealth,
-  formatLastOkDate,
+  formatHours,
+  formatStallRatio,
+  formatStallsPer10Min,
   getProxyStutterNotice,
+  getSourceHealthDimensions,
+  getStallMetrics,
   isSourceCleanupCandidate,
   isSourceStuttering,
   sortByHealth,
 } from './sourceHealthView';
 
 const HOUR_MS = 60 * 60 * 1000;
-
-const NOW = Date.parse('2026-11-04T12:00:00Z');
 
 function item(
   overrides: Partial<SourceHealthReportItem> = {},
@@ -48,91 +49,70 @@ describe('sourceHealthView', () => {
     expect(isSourceCleanupCandidate(null)).toBe(false);
   });
 
-  it('formats last ok date relative to UTC today', () => {
-    expect(formatLastOkDate('2026-11-04', NOW)).toBe('今天');
-    expect(formatLastOkDate('2026-11-03', NOW)).toBe('昨天');
-    expect(formatLastOkDate('2026-10-29', NOW)).toBe('6 天前');
-    expect(formatLastOkDate(null, NOW)).toBe('30 天内无');
-  });
-
-  it('describes signals and marks missing ones', () => {
-    expect(describeSourceHealth(item(), 7, NOW)).toBe(
-      [
-        '近 7 天 · 优质',
-        '搜索可用 95% · 40 次',
-        '平均耗时 1.3 秒',
-        '播放可用（含测速） 80% · 6 上报者日',
-        '播放流畅 无样本',
-        '最近可用 今天',
-      ].join('\n'),
-    );
+  it('维度采用原始比率和策略门槛，保留样本说明', () => {
+    expect(getSourceHealthDimensions(item())).toEqual([
+      {
+        label: '搜索可用',
+        rate: 0.95,
+        scored: true,
+        sample: '40 次 · 平均 1.3 秒',
+      },
+      {
+        label: '播放可用',
+        rate: 0.8,
+        scored: true,
+        sample: '6 上报者日 · 含测速',
+      },
+      {
+        label: '播放流畅',
+        rate: null,
+        scored: false,
+        sample: '0 上报者日 · 0 人',
+      },
+    ]);
+    const dimensions = (overrides: Partial<SourceHealthReportItem>) =>
+      getSourceHealthDimensions(item(overrides)).map(({ scored }) => scored);
     expect(
-      describeSourceHealth(
-        item({
-          tier: 'insufficient',
-          score: null,
-          searchAttempts: 0,
-          searchAvailability: null,
-          avgSearchLatencyMs: null,
-          playReporterDays: 0,
-          playSuccessRate: null,
-          lastOkDate: null,
-        }),
-        7,
-        NOW,
-      ),
-    ).toBe(
-      [
-        '近 7 天 · 样本不足',
-        '搜索 无样本',
-        '播放可用（含测速） 无样本',
-        '播放流畅 无样本',
-        '最近可用 30 天内无',
-      ].join('\n'),
-    );
-  });
-
-  it('describes smoothness with per-layer breakdown', () => {
-    const description = describeSourceHealth(
-      item({
-        smoothReporterDays: 24,
-        smoothAccounts: 6,
-        smoothRate: 0.75,
-        stallRatio: 0.012,
-        stallsPer10Min: 1.5,
-        smoothWatchMs: 8.5 * HOUR_MS,
-        smoothBreakdown: [
-          {
-            source: 'a',
-            routeMode: 'browser',
-            mediaType: 'hls',
-            watchMs: 10 * HOUR_MS,
-            stallMs: 0,
-            stallCount: 0,
-            unknownMs: 3 * 60_000,
-            reporterDays: 20,
-          },
-        ],
+      dimensions({
+        searchAttempts: 9,
+        playReporterDays: 2,
+        smoothReporterDays: 19,
+        smoothAccounts: 5,
       }),
-      7,
-      NOW,
-    );
-    expect(description.split('\n')).toContain(
-      '播放流畅 75% · 24 上报者日 · 6 人',
-    );
-    expect(description).toContain(
-      '卡顿率 1.2% · 每 10 分钟 1.5 次 · 观察 8.5 小时',
-    );
-    expect(description).toContain(
-      '直连 HLS 卡顿率 0.0% · 每 10 分钟 0.0 次 · 10 小时 · 未归因等待 3 分钟',
+    ).toEqual([false, false, false]);
+    expect(
+      dimensions({
+        searchAttempts: 10,
+        playReporterDays: 3,
+        smoothReporterDays: 20,
+        smoothAccounts: 5,
+      }),
+    ).toEqual([true, true, true]);
+    expect(dimensions({ smoothReporterDays: 20, smoothAccounts: 4 })[2]).toBe(
+      false,
     );
     expect(
-      describeSourceHealth(
-        item({ smoothReporterDays: 4, smoothAccounts: 2, smoothRate: 0.5 }),
-        7,
-        NOW,
-      ),
-    ).toContain('播放流畅 50% · 4 上报者日 · 2 人（样本不足，未计分）');
+      getSourceHealthDimensions(item({ avgSearchLatencyMs: 200 }))[0].sample,
+    ).toBe('40 次 · 平均 200 毫秒');
+    expect(
+      getSourceHealthDimensions(item({ avgSearchLatencyMs: null }))[0].sample,
+    ).toBe('40 次');
+  });
+
+  it('卡顿分母包含已归因等待，空观察保留空值', () => {
+    const metrics = getStallMetrics(60_000, 3_600_000, 6);
+    expect(metrics.stallRatio).toBeCloseTo(60_000 / 3_660_000);
+    expect(metrics.stallsPer10Min).toBeCloseTo(3_600_000 / 3_660_000);
+    expect(formatStallRatio(metrics.stallRatio)).toBe('1.6%');
+    expect(formatStallsPer10Min(metrics.stallsPer10Min)).toBe('1.0');
+    expect(getStallMetrics(0, 0, 0)).toEqual({
+      stallRatio: null,
+      stallsPer10Min: null,
+    });
+    expect(formatStallRatio(null)).toBe('—');
+    expect(formatStallsPer10Min(null)).toBe('—');
+    expect(formatHours(8.5 * HOUR_MS)).toBe('8.5 小时');
+    expect(formatHours(10 * HOUR_MS)).toBe('10 小时');
   });
 
   it('flags stuttering only when the smoothness dimension is scored', () => {

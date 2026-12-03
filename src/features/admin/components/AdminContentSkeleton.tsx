@@ -19,6 +19,12 @@ import {
   LOGIN_PROVIDER_ROW_CLASS,
 } from '@/features/admin/components/tabs/registration/layout';
 import { TrafficTabSkeleton } from '@/features/admin/components/tabs/traffic/TrafficUsageCard';
+import {
+  SOURCE_ROW_CLASS,
+  SOURCE_ROW_HEADER_CLASS,
+  SourceColumnHeaders,
+  SourceColumnSkeleton,
+} from '@/features/admin/components/tabs/video-source/sourceRowColumns';
 import type { AdminTabId } from '@/features/admin/lib/admin-tabs';
 import {
   ANNOUNCEMENT_ACTION_CLASS,
@@ -117,17 +123,24 @@ function SourceRows({
 }) {
   return (
     <div className={ADMIN_PANEL_CLASS}>
-      {!userGroup && (
-        <div className='flex h-10 items-center gap-3 rounded-t-xl bg-gray-50 px-3 dark:bg-white/[0.03]'>
-          {(tab === 'video-source' || tab === 'user') && (
-            <Block className='h-4 w-4 shrink-0' />
-          )}
-          <Block className='h-3 w-16' />
-          {tab === 'live-source' && (
-            <Block className='ml-auto h-8 w-24 rounded-lg' />
-          )}
-        </div>
-      )}
+      {!userGroup &&
+        (tab === 'video-source' ? (
+          <div className={SOURCE_ROW_HEADER_CLASS}>
+            <div className='flex h-6 min-w-0 flex-1 items-center gap-3'>
+              <Block className='h-4 w-4 shrink-0' />
+              <Block className='h-3 w-16' />
+            </div>
+            <SourceColumnHeaders />
+          </div>
+        ) : (
+          <div className='flex h-10 items-center gap-3 rounded-t-xl bg-gray-50 px-3 dark:bg-white/[0.03]'>
+            {tab === 'user' && <Block className='h-4 w-4 shrink-0' />}
+            <Block className='h-3 w-16' />
+            {tab === 'live-source' && (
+              <Block className='ml-auto h-8 w-24 rounded-lg' />
+            )}
+          </div>
+        ))}
       <div className='divide-y divide-gray-200 dark:divide-white/[0.06]'>
         {searching ? (
           <SearchingState className={ADMIN_LIST_EMPTY_CLASS} />
@@ -151,7 +164,11 @@ function SourceRows({
           Array.from({ length: count }, (_, index) => (
             <div
               key={index}
-              className='flex flex-wrap items-center gap-3 px-3 py-3'
+              className={
+                tab === 'video-source'
+                  ? SOURCE_ROW_CLASS
+                  : 'flex flex-wrap items-center gap-3 px-3 py-3'
+              }
             >
               {!userGroup && <Block className='h-4 w-4 shrink-0' />}
               {tab === 'video-source' && <Block className='h-4 w-4 shrink-0' />}
@@ -163,22 +180,22 @@ function SourceRows({
                   <Block className='h-3 w-48 max-w-full' />
                 </div>
               </div>
-              <div
-                className={
-                  tab === 'user'
-                    ? 'shrink-0'
-                    : 'flex w-full shrink-0 items-center justify-end gap-3 sm:w-auto'
-                }
-              >
-                {tab === 'video-source' && (
-                  <>
-                    <Block className='hidden h-3 w-28 md:block' />
-                    <Block className='h-8 w-20 rounded-full' />
-                  </>
-                )}
-                {tab !== 'user' && <Block className='h-6 w-11 rounded-full' />}
-                <Block className='h-8 w-8 rounded-lg' />
-              </div>
+              {tab === 'video-source' ? (
+                <SourceColumnSkeleton />
+              ) : (
+                <div
+                  className={
+                    tab === 'user'
+                      ? 'shrink-0'
+                      : 'flex w-full shrink-0 items-center justify-end gap-3 sm:w-auto'
+                  }
+                >
+                  {tab !== 'user' && (
+                    <Block className='h-6 w-11 rounded-full' />
+                  )}
+                  <Block className='h-8 w-8 rounded-lg' />
+                </div>
+              )}
             </div>
           ))
         )}

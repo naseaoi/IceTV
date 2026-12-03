@@ -1,6 +1,8 @@
+import { installCryptoPolyfill } from '@/app/api/test-utils/crypto-polyfill';
 import { installStreamPolyfills } from '@/app/api/test-utils/stream-polyfills';
 import { validateSourceSearch } from '@/features/admin/lib/source-search-validation.server';
 import { searchFirstPageFromApi, searchFromApi } from '@/lib/downstream';
+import { searchFromXingya } from '@/lib/downstream-sources/xingya';
 import {
   clearSearchSourceFailureCooldownsForTests,
   collectSearchAggregation,
@@ -29,6 +31,7 @@ function resetXgcartoonParser() {
   );
 }
 
+installCryptoPolyfill();
 installStreamPolyfills();
 
 const originalFetch = global.fetch;
@@ -49,6 +52,24 @@ const sources = [
     api: 'https://www.xgcartoon.com',
     empty: '<html><body>共 0 条搜索结果</body></html>',
     full: '<a href="/detail/anime" class="topic-list-item"><div class="h3 mb12">Anime</div></a>',
+  },
+  {
+    key: 'xingya',
+    name: '星芽短剧',
+    api: 'https://app.whjzjx.cn',
+    empty: JSON.stringify({
+      code: 'ok',
+      data: {
+        theater: {
+          search_data: [],
+          recommend_data: [{ id: 2, title: 'Anime' }],
+        },
+      },
+    }),
+    full: JSON.stringify({
+      code: 'ok',
+      data: { theater: { search_data: [{ id: 1, title: 'Anime' }] } },
+    }),
   },
   {
     key: 'tyyszy',
@@ -86,10 +107,26 @@ describe.each(sources)('$key search failures', (site) => {
     sourceConcurrency: 1,
   };
 
-  beforeEach(() => {
+  beforeEach(async () => {
     clearSearchCachesForTests();
     clearSearchSourceFailureCooldownsForTests();
     global.fetch = jest.fn();
+    if (site.key === 'xingya') {
+      // 登录协议由适配器单测覆盖，这里固定有效会话以比较真实搜索的失败与缓存语义。
+      (global.fetch as jest.Mock).mockImplementation(
+        async (url: string) =>
+          new Response(
+            url.includes('/account/login')
+              ? JSON.stringify({
+                  code: 'ok',
+                  data: { token: 'fake-search-test-token' },
+                })
+              : site.empty,
+          ),
+      );
+      await searchFromXingya(site, 'warmup');
+      (global.fetch as jest.Mock).mockReset();
+    }
     jest.spyOn(console, 'warn').mockImplementation(() => undefined);
   });
 
@@ -198,6 +235,48 @@ describe.each(sources)('$key search failures', (site) => {
     });
     expect(global.fetch).not.toHaveBeenCalled();
   });
+});
+
+it('星芽宽松命中的非相关标题由聚合层过滤', async () => {
+  const site = sources.find((source) => source.key === 'xingya')!;
+  clearSearchCachesForTests();
+  global.fetch = jest.fn().mockImplementation(
+    async (url: string) =>
+      new Response(
+        JSON.stringify(
+          url.includes('/account/login')
+            ? { code: 'ok', data: { token: 'fake-search-test-token' } }
+            : {
+                code: 'ok',
+                data: {
+                  theater: {
+                    search_data: [
+                      { id: 1, title: 'Anime' },
+                      { id: 2, title: 'Unrelated' },
+                    ],
+                  },
+                },
+              },
+        ),
+      ),
+  );
+  try {
+    const result = await collectSearchAggregation({
+      apiSites: [site],
+      query: 'Anime',
+      maxSearchPages: 1,
+      disableYellowFilter: true,
+      sourceConcurrency: 1,
+    });
+    expect(result.failedSources).toEqual([]);
+    expect(result.results.map((item) => item.title)).toEqual(['Anime']);
+    expect(
+      await validateSourceSearch(site, '不存在', new AbortController().signal),
+    ).toBe('no_results');
+  } finally {
+    global.fetch = originalFetch;
+    clearSearchCachesForTests();
+  }
 });
 
 it('uses a successful xgcartoon fallback without reporting failure', async () => {

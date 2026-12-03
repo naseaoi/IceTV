@@ -509,7 +509,7 @@ describe('config cache persistence', () => {
 
     const publicConfig = await getPublicConfig();
     expect(publicConfig.CustomCategories).toEqual([
-      { name: '新分类', type: 'movie', query: 'fresh' },
+      { name: '新分类', type: 'movie', query: 'fresh', channel: false },
     ]);
   });
 
@@ -1176,4 +1176,176 @@ describe('config cache persistence', () => {
       },
     ]);
   });
+});
+
+describe('source category config', () => {
+  it.each(['file-first', 'local-first'] as const)(
+    'merges channel in %s mode and round trips source bindings',
+    async (mode) => {
+      const { refineConfig, configSelfCheck } = await loadConfigModule(
+        jest.fn(),
+      );
+      const { buildConfigFileFromAdminConfig } = require('../config-file-json');
+      const config = cloneBaseConfig();
+      config.CustomCategories = [
+        {
+          name: '短剧',
+          type: 'source',
+          query: 'cms:5',
+          channel: true,
+          from: 'config',
+        },
+      ];
+      refineConfig(
+        config,
+        JSON.stringify({
+          custom_category: [
+            { name: '短剧', type: 'source', query: 'cms:5', channel: false },
+            { name: '都市', type: 'source', query: 'cms:501', channel: true },
+          ],
+        }),
+        { mode },
+      );
+      expect(
+        config.CustomCategories.map((category) => category.channel),
+      ).toEqual([mode === 'local-first', true]);
+      refineConfig(
+        config,
+        JSON.stringify({
+          custom_category: [{ name: '短剧', type: 'source', query: 'cms:5' }],
+        }),
+        { mode: 'file-first' },
+      );
+      expect(config.CustomCategories[0].channel).toBe(mode === 'local-first');
+      const exported = buildConfigFileFromAdminConfig(config, '{}');
+      const restored = refineConfig(cloneBaseConfig(), exported, {
+        mode: 'file-first',
+      });
+      expect(
+        restored.CustomCategories.map(({ name, type, query, channel }) => ({
+          name,
+          type,
+          query,
+          channel,
+        })),
+      ).toEqual(
+        config.CustomCategories.map(({ name, type, query, channel }) => ({
+          name,
+          type,
+          query,
+          channel,
+        })),
+      );
+      restored.CustomCategories.push({
+        ...restored.CustomCategories[0],
+        channel: true,
+      });
+      expect(configSelfCheck(restored).CustomCategories).toHaveLength(2);
+    },
+  );
+  it.each([
+    { channel: 'true' },
+    { type: 'other' },
+    { type: 'source', query: 'cms:0' },
+  ])('validates category fields before mutation', async (invalid) => {
+    const { refineConfig, ConfigFileValidationError } = await loadConfigModule(
+      jest.fn(),
+    );
+    const config = cloneBaseConfig();
+    const before = JSON.stringify(config);
+    expect(() =>
+      refineConfig(
+        config,
+        JSON.stringify({
+          custom_category: [{ type: 'source', query: 'cms:5', ...invalid }],
+        }),
+        { mode: 'file-first' },
+      ),
+    ).toThrow(ConfigFileValidationError);
+    expect(JSON.stringify(config)).toBe(before);
+  });
+  it.each(['', '   '])(
+    'omits empty source display names (%j)',
+    async (name) => {
+      const config = cloneBaseConfig();
+      config.SourceConfig = [
+        {
+          key: 'cms:main',
+          name,
+          api: 'https://example.com',
+          from: 'custom',
+        },
+      ];
+      config.CustomCategories = [
+        {
+          name: '短剧',
+          type: 'source',
+          query: 'cms:main:5',
+          channel: true,
+          from: 'custom',
+        },
+      ];
+      const { getPublicConfig } = await loadConfigModule(jest.fn(), {
+        adminConfig: config,
+      });
+      expect((await getPublicConfig()).CustomCategories).toEqual([
+        { name: '短剧', type: 'source', query: 'cms:main:5', channel: true },
+      ]);
+    },
+  );
+
+  it.each([false, true])(
+    'filters disabled, missing and adult source bindings, adult allowed=%s',
+    async (allowed) => {
+      const config = cloneBaseConfig();
+      config.SiteConfig.DisableYellowFilter = allowed;
+      config.SourceConfig = ['open', 'adult', 'disabled'].map((key) => ({
+        key,
+        name: key,
+        api: 'https://example.com',
+        from: 'custom',
+        nsfw: key === 'adult',
+        disabled: key === 'disabled',
+      }));
+      config.CustomCategories = ['open', 'adult', 'disabled', 'missing'].map(
+        (key) => ({
+          type: 'source',
+          query: `${key}:5`,
+          name: key,
+          channel: true,
+          from: 'custom',
+        }),
+      );
+      config.CustomCategories.push({
+        type: 'movie',
+        query: '热门',
+        name: '热门',
+        from: 'custom',
+      });
+      const { getPublicConfig } = await loadConfigModule(jest.fn(), {
+        adminConfig: config,
+      });
+      expect((await getPublicConfig()).CustomCategories).toEqual([
+        {
+          name: 'open',
+          type: 'source',
+          query: 'open:5',
+          channel: true,
+          sourceName: 'open',
+        },
+        ...(allowed
+          ? [
+              {
+                name: 'adult',
+                type: 'source',
+                query: 'adult:5',
+                channel: true,
+                sourceName: 'adult',
+              },
+            ]
+          : []),
+        { name: '热门', type: 'movie', query: '热门', channel: false },
+      ]);
+    },
+  );
 });

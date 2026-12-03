@@ -261,15 +261,44 @@ const CoverImage: React.FC<CoverImageProps> = memo(function CoverImage({
   const showFallback = isEmpty || hasError;
   const revealed = loaded || knownCached;
 
+  const recordDoubanRoute = useCallback(
+    (succeeded: boolean) => {
+      if (!candidate?.doubanRoute) return;
+      recordDoubanRouteResult(
+        'image',
+        candidates.map((item) => item.doubanRoute ?? ''),
+        candidates[0]?.doubanRoute ?? '',
+        Math.min(attempt, candidates.length - 1),
+        succeeded,
+      );
+    },
+    [attempt, candidate, candidates],
+  );
+
+  const handleLoad = useCallback(() => {
+    recordDoubanRoute(true);
+    if (candidate?.sourceDirectFallback) rememberSourceCoverDirectHost(src);
+    setLoaded(true);
+    markCoverImagesLoaded(cacheKeys);
+    releaseSlotRef.current?.();
+    releaseSlotRef.current = null;
+  }, [cacheKeys, candidate, recordDoubanRoute, src]);
+
   useEffect(() => {
     if (revealed || showFallback || showLoadingIndicator) return;
 
     const timeoutId = setTimeout(() => {
+      const image = imageRef.current;
+      // 主线程繁忙时图片可能已加载完但事件尚未排到，直接显示而不补播扫光与淡入
+      if (image?.complete && image.naturalWidth > 0) {
+        handleLoad();
+        return;
+      }
       shouldAnimateRevealRef.current = true;
       setShowLoadingIndicator(true);
     }, LOADING_INDICATOR_DELAY_MS);
     return () => clearTimeout(timeoutId);
-  }, [revealed, showFallback, showLoadingIndicator]);
+  }, [handleLoad, revealed, showFallback, showLoadingIndicator]);
 
   useIsomorphicLayoutEffect(() => {
     if (!loaded || showFallback || !shouldAnimateRevealRef.current) {
@@ -312,29 +341,6 @@ const CoverImage: React.FC<CoverImageProps> = memo(function CoverImage({
 
     return () => animations.forEach((animation) => animation.cancel());
   }, [loaded, processed, showFallback]);
-
-  const recordDoubanRoute = useCallback(
-    (succeeded: boolean) => {
-      if (!candidate?.doubanRoute) return;
-      recordDoubanRouteResult(
-        'image',
-        candidates.map((item) => item.doubanRoute ?? ''),
-        candidates[0]?.doubanRoute ?? '',
-        Math.min(attempt, candidates.length - 1),
-        succeeded,
-      );
-    },
-    [attempt, candidate, candidates],
-  );
-
-  const handleLoad = useCallback(() => {
-    recordDoubanRoute(true);
-    if (candidate?.sourceDirectFallback) rememberSourceCoverDirectHost(src);
-    setLoaded(true);
-    markCoverImagesLoaded(cacheKeys);
-    releaseSlotRef.current?.();
-    releaseSlotRef.current = null;
-  }, [cacheKeys, candidate, recordDoubanRoute, src]);
 
   const failLoad = useCallback(
     (persistFailure: boolean) => {
@@ -388,6 +394,9 @@ const CoverImage: React.FC<CoverImageProps> = memo(function CoverImage({
       return;
     }
 
+    // next/image 的 onLoad 会等 img.decode() 完成，整屏并发挂载时可能拖过 200ms 误触扫光与淡入；
+    // 监听原生 load 事件在图片就绪时立即显示
+    image.addEventListener('load', finishFromImageState);
     queueMicrotask(finishFromImageState);
 
     if (typeof image.decode === 'function') {
@@ -403,6 +412,7 @@ const CoverImage: React.FC<CoverImageProps> = memo(function CoverImage({
 
     return () => {
       cancelled = true;
+      image.removeEventListener('load', finishFromImageState);
       clearTimeout(timeoutId);
     };
   }, [

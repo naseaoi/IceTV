@@ -1,12 +1,13 @@
 'use client';
 
 import { ChevronLeft, MessageSquareText, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 
 import { useAuthSession } from '@/components/AuthProvider';
 import { ListEmptyState, ListLoadingState } from '@/components/ListState';
 import Spinner from '@/components/Spinner';
 import { getPersistedEpisodeId } from '@/features/play/lib/danmaku/episode-storage';
+import { ExternalDanmakuContext } from '@/features/play/lib/danmaku/external-context';
 import {
   deleteUserDanmaku,
   fetchMyUserDanmaku,
@@ -47,6 +48,7 @@ export function MyDanmakuList({
   onDeleted,
   onBack,
 }: MyDanmakuListProps) {
+  const externalDanmakuEnabled = useContext(ExternalDanmakuContext);
   const { session } = useAuthSession();
   const profileId =
     session.status === 'authenticated' ? session.profileId : null;
@@ -55,16 +57,14 @@ export function MyDanmakuList({
   const keyRef = useRef<string | null>(null);
   const fetchPage = useCallback(
     async (cursor: string | undefined, signal: AbortSignal) => {
-      const episodeId = await getPersistedEpisodeId(
-        source,
-        videoId,
-        episodeIndex,
-      );
+      const episodeId = externalDanmakuEnabled
+        ? await getPersistedEpisodeId(source, videoId, episodeIndex)
+        : null;
       const key = buildUserDanmakuKey(episodeId, scopeKey);
       if (!signal.aborted) keyRef.current = key;
       return fetchMyUserDanmaku(key, cursor, signal);
     },
-    [source, videoId, episodeIndex, scopeKey],
+    [source, videoId, episodeIndex, scopeKey, externalDanmakuEnabled],
   );
   const {
     data,
@@ -86,6 +86,7 @@ export function MyDanmakuList({
       episodeIndex,
       scopeKey,
       refreshToken,
+      externalDanmakuEnabled,
     ]),
     queryKey: 'mine',
     enabled: profileId !== null,

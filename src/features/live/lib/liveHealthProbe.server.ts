@@ -160,7 +160,11 @@ async function requestBody(
           let response: Response | undefined;
           const proxy = getProxyUrlForTarget(new URL(url));
           if (proxy) {
-            const validation = await validateProxyUrlForRequest(url);
+            const validation = await validateProxyUrlForRequest(url, {
+              signal,
+              timeoutMs: POLICY.requestTimeoutMs,
+            });
+            signal.throwIfAborted();
             if (!validation.ok) throw new UrlValidationError(validation.reason);
             context.budget.reserve(maxBytes);
             try {

@@ -14,12 +14,14 @@
 - 提醒小圆点（版本更新等）用纯色实心点，不加描边。版本更新提醒只对站长显示，入口统一走 `useHasUpdate()`。
 - 悬浮在内容之上的圆形图标按钮（横排滚动箭头、回顶、列表定位）复用 `FLOATING_CONTROL_CLASS`（`src/components/floating-control.ts`），中性实底不用主色，尺寸与定位由调用方追加。
 - 海报卡片的徽标、悬停与按压样式取自 `poster-card-layout.ts`（`POSTER_BADGE_*`、`POSTER_CARD_INTERACTION_CLASS`、`POSTER_HOVER_SHADE_CLASS`），悬停收藏按钮用 `PosterFavoriteButton`。海报四角只放状态：左上来源、右上集数或评分、左下更新或我的评分（同一位置只显示一个）、右下悬停收藏；年份、来源数等次要信息放标题下的副标题行，播放、外链、删除等操作走卡片菜单。
-- 网格加副标题行时，虚拟网格行高改用 `POSTER_VIRTUAL_GRID_WITH_SUBTITLE_LAYOUT`（`poster-grid-layout.ts`），骨架传 `subtitle`，否则滚动定位与骨架高度会错位。
+- 网格加副标题行时，虚拟网格行高改用 `POSTER_VIRTUAL_GRID_WITH_SUBTITLE_LAYOUT`（`poster-grid-layout.ts`），骨架传 `subtitle`，否则滚动定位与骨架高度会错位。分类页的源站分类卡片带年份副标题，`DoubanPageClient`、页面 Suspense 回退（`DoubanInitialFeedLoading`）与加载骨架按同一源站分类判定切换副标题布局。
+- `VirtualizedGrid` 在首帧绘制前同步测量容器，回退 CSS 网格与绝对定位网格共用同一层 DOM、同一 key，尺寸就绪时原地复用卡片与 `<img>`。两种形态换成不同层级会让整屏卡片卸载重挂载，入场动画重播、封面重新加载，表现为数据到达或返回分类页时闪一下。
+- 卡片入场动画（`VideoCard` 的 `animateEntrance`，默认仅搜索页开启）只用于结果逐步追加的场景；接在骨架后的列表关闭，真实卡片直接替换骨架。
 
 ## 布局与导航
 
-- 桌面端导航是 `src/components/TopNav.tsx`（由 `PageLayout` 挂载），页面水平容器统一用 `PAGE_CONTAINER_CLASS`（`src/components/page-container.ts`），否则内容与导航左边缘错位。
-- 移动端顶部区域由 `PageLayout` 按路径决定：首页与 `/douban` 走 `MobileChannelHeader`（频道条，频道列表与高亮规则在 `src/components/channel-nav.ts`，与桌面顶栏共用），其余页面走 `MobileHeader`；传 `mobileHeader={false}` 表示页面自带顶部区域（搜索、`/me`）。频道页忽略 `mobileHeader` 的标题和操作按钮，入口不要放在那里。
+- 桌面顶栏 `src/components/TopNav.tsx`、移动端频道条与底部标签栏由根布局的 `SiteChromeHostProvider`（`src/components/SiteChrome.tsx`）常驻渲染，换页不随页面卸载重挂；`PageLayout` 只渲染随页面变化的部分（移动端普通顶栏、返回栏、`main`、页脚），并在布局副作用里把 `activePath` 与 `transparentTopNav` 上报给常驻导航。服务端首屏与上报之前按 `deriveSiteChromeState()` 从地址推导这两项，新增页面或改这两个 props 的取值时同步推导规则，否则首屏导航状态在水合后跳变。不挂常驻导航的全屏页面列在 `isChromelessPath()`（登录、风险提示、年度报告），这些页面里的 `PageLayout`（如登录提示）自行渲染一套导航。播放页 `main` 带 `data-player-main`，外壳列靠 `:has()` 锁定一屏高，`PageLayout` 输出的节点必须是外壳列的直接子元素，两者之间不能插入 DOM 包裹。页面水平容器统一用 `PAGE_CONTAINER_CLASS`（`src/components/page-container.ts`），否则内容与导航左边缘错位。顶栏频道与移动端频道条共用 `getChannelItems()`，个人中心入口在头像菜单与移动端底部标签栏。宽度不够时末尾频道收进「更多」：隐藏的测量行与真实导航项共用 `NAV_ITEM_CLASS` 并按选中态字重测量，改导航项字号、内边距或间距时两处一起生效，单独改真实项会让收起判断偏差；当前页被收起时选中态与指示条落在「更多」上。
+- 移动端顶部区域按 `activePath` 决定：首页、`/douban` 与片单广场走常驻的 `MobileChannelHeader`（频道条，频道列表与高亮规则在 `src/components/channel-nav.ts`，与桌面顶栏共用），其余页面走 `PageLayout` 渲染的 `MobileHeader`；传 `mobileHeader={false}` 表示页面自带顶部区域（搜索、`/me`）。频道页忽略 `mobileHeader` 的标题和操作按钮，入口不要放在那里。
 - 只改地址栏参数、不想重新请求服务端组件时，用 `window.history.replaceState(null, '', url)` 并让页面从 `useSearchParams()` 读取参数（如继续观看页的 `filter`）。传入 `window.history.state` 会带上 Next 内部标记 `__NA`，路由不会同步新地址，之后的路由重渲染或前进后退会把地址和页面状态恢复成旧值。
 - 首页入口沿用意图预取：桌面悬停或聚焦、移动端触摸时预取，站点图标与文字导航保持一致；页面挂载和消息刷新不主动刷新首页 RSC。
 - `/api/server-config` 的成功结果仅在标签页内存中按账号与角色复用 5 分钟，失败结果不复用；身份变化失效，旧身份的迟到响应丢弃。`SiteProvider` 在可见时每分钟检查并在聚焦时检查缓存，过期才回源；后台保存立即强制读取（`?fresh=1`），并广播失效通知给其他标签页（收到后同样强制读取），广播不携带用户配置。其他设备的配置变化在可见页下一次过期检查时生效，隐藏页恢复可见时检查。HTTP 请求仍使用 `no-store`，私有配置不落持久存储或公共缓存。
@@ -27,8 +29,16 @@
 - 账号相关能力（退出、登录跳转、版本更新标记、设置 / 改密 / 版本面板）在 `src/components/user-menu/`，桌面 `UserMenu` 与移动端 `/settings` 共用。
 - 版本更新标记只对站长显示。打开版本面板即把当前最新版本号记入本地，该版本的标记随之消失，更晚的版本发布后重新出现；`useHasUpdate()` 的各处实例经 `RELEASE_SEEN_EVENT` 同步，不要在单个入口自行清除标记。
 - 消息面板是固定高度的居中浮层，列表、通知设置与评价详情在同一框内滚动，空、加载与错误状态在框内居中。改回随内容伸缩会让面板在切换视图、加载完成或标记已读时整体上下跳动。
-- `/me` 下各标签页的外壳（`PageLayout`、个人横幅、标签栏）由 `app/me/layout.tsx` 的 `MeShell` 提供，子页面与其 `loading.tsx` 只渲染内容区，**再套 `PageLayout` 会出现双层导航**。概览页及其骨架放在路由组 `app/me/(overview)/`，`app/me/` 根目录不放 `loading.tsx`，否则冷加载其他标签会先闪出概览骨架。海报网格统一用 `POSTER_GRID_CLASS`（`src/components/poster-grid-layout.ts`）。
+- `/me` 下各标签页的外壳（`PageLayout`、个人横幅、标签栏）由 `app/me/layout.tsx` 的 `MeShell` 提供，子页面与其 `loading.tsx` 只渲染内容区，**再套 `PageLayout` 会出现双层移动端顶栏与嵌套 `main`**。概览页及其骨架放在路由组 `app/me/(overview)/`，`app/me/` 根目录不放 `loading.tsx`，否则冷加载其他标签会先闪出概览骨架。海报网格统一用 `POSTER_GRID_CLASS`（`src/components/poster-grid-layout.ts`）。
 - 年度报告 `/recap/[year]`（本人）与 `/u/[profileId]/recap/[year]`（公开快照）是不套 `PageLayout` 的全屏层，跟随站点主题。两条路由的 layout 都套 `RecapRoot`（`src/features/annual-report/components/RecapRoot.tsx`），它引入 `recap.css`（专用动效与细字重映射，减弱动效在同文件降级）并单独加载 200/300 字重；全站 Inter 只加载 400–800，挪出 `.recap-root` 的 `font-extralight` / `font-light` 会静默回退成常规字重。卡片文案的人称、昵称、年份切换与退出链接都取自 `RecapAudience`（`lib/audience.ts`），不在卡片里写死「你」或 `/me`；公开快照隐藏作息时由 `buildSlides()` 跳过作息卡片。舞台的点击、滚轮与触摸只响应舞台自身 DOM 内的事件，经 portal 挂到 body 的弹窗（如分享面板）冒泡上来不翻页，键盘翻页在有 `ModalShell` 打开时暂停。翻页手势只在卡片滚动区已到边缘时生效，内容超高的卡片先滚动再翻页。桌面 9:16 舞台的启用条件是宽 ≥ 768px 且高 ≥ 600px，不用 `md:`，否则手机横屏会被挤成窄条。卡片内容垂直居中用 `SlideBody` 的 `center`（`safe center`），直接写 `justify-center` 会在矮视口裁掉顶部且无法滚回。
+
+## 标签页标题
+
+- metadata 页面只声明页面语义（如「设置」与年度报告年份），根布局的 `title.default` 与 `title.template` 统一追加配置站点名。有效站点名统一经 `src/lib/site-name.ts` 解析：配置名为空时取 `NEXT_PUBLIC_SITE_NAME`，环境默认名也为空时取 `IceTV`；metadata、根布局初值与服务端确认名、客户端配置事件共用此规则。根布局、metadata、公共配置投影和权限计算共用 React `cache` 包装的同一请求配置快照；配置读取失败沿错误边界处理，标题不额外请求作品详情。
+- 客户端动态标题统一通过 `src/components/DocumentTitle.tsx` 的 `useDocumentTitle()` 登记原始语义，`DocumentTitleProvider` 追加 `useSite().siteName`，无登记时输出站点名，SSR 首屏已有兜底。Provider 放在路由门禁、Suspense 和页面错误边界之外，并与该路由 layout 的 `metadata.title: null` 成对。React 19 会把 `<title>` 提升到 head，但不去重；保留 metadata 标题会形成两个节点并受插入顺序影响。业务代码禁止命令式写入 `document.title`。
+- 登记在布局副作用中进行，Activity 隐藏与卸载时撤销，恢复时重新登记；清理按登记对象身份判断，旧页面清理保留新页面的标题。简繁转换仅发生在最终显示边界，登记语义和站点状态保持原文。
+- 站点改名沿用配置保存事件与跨标签页失效广播：当前标签页保存成功后与其他标签页取到新配置后，客户端标题立即重算；隐藏页保存强制读取意图，恢复可见后补读。metadata 由 `SiteProvider` 比较客户端站点名与根布局传入的服务端确认名，可见且不在 `/play`、`/live` 及其子路径时调用 `router.refresh()`，媒体路由延后至离开，隐藏时暂停。未获服务端同名确认时按可见性轮询重试，间隔至少一分钟；同名与只改图标、公告等字段保持路由不变。迟到的服务端 props 仅参与确认，保留当前客户端配置状态。
+- 多实例的 metadata 与公共配置遵守[配置缓存 TTL](data-storage.md#运行时配置)，刷新可能命中旧实例快照，由后续确认重试达到最终一致；其他设备的变化遵守[运行配置检查节奏](#布局与导航)。根布局失败时全局错误页独立提供通用标题，不依赖数据库或站点上下文。
 
 ## 加载反馈与骨架
 
@@ -42,10 +52,11 @@
 - 海报横排（“我的”概览的最近观看、收藏）为空时用 `src/components/PosterShelfEmpty.tsx`：与真实横排同几何的虚线格，首格放提示与入口，文字行留白使整排与有内容时同高；已知为 0 的加载占位传 `placeholder`，同样占满整排但不提前显示空状态文案。虚线格样式取 `POSTER_DASHED_SLOT_CLASS`，与收藏横排末尾的“全部收藏”入口共用。个人内容库的搜索框统一用 `LibraryToolbar.tsx` 导出的 `LibrarySearchField`（`/` 聚焦、Esc 先清空再失焦），不用完整工具栏的页面（如观看历史）也单独接入。
 - 已知为 0 时渲染与空状态同高的空状态骨架（与空状态共用留白常量，如 `LibraryEmptySkeleton`、`HISTORY_PREVIEW_EMPTY_CLASS`），不画列表骨架，也不提前渲染真实空状态：计数可能来自其他设备写入前的旧值，"还没有……"再变成列表看起来像出错。最终什么都不渲染的区块（首页继续观看、搜索历史）已知为 0 时不占位。首屏骨架期间分页底栏不再显示 `Spinner`，转圈只用于加载更多。
 - 封面统一用 `CoverImage`：它自己用 `IntersectionObserver` 与 `imageScheduler` 决定何时挂载 `<img>`，所以图片固定 `loading='eager'`，改回原生懒加载会让超时计时早于请求开始。等待上限是后台"图片代理超时"加 5 秒，服务端还在回源时前端不先判失败；超时只显示占位、不写失败缓存，加载错误才写（10 分钟），且写入本轮全部候选地址，重新挂载时首个候选即命中。源站封面 `auto` 模式下，代理失败且直连成功的域名在本标签页改为直连，10 分钟后重新尝试代理；两者都失败视为图片本身的问题，不改变同域名其他封面的加载方式。
-- `CoverImage` 的加载态先等 200ms：缓存命中的图片在此之前完成就直接显示，不播扫光与淡入；超过才显示扫光，完成后淡入。会话级显示记录（`src/lib/cover-image-cache.ts`）只表示这张图显示过，不区分尺寸规格；记录命中但 `<img>` 挂载后仍未完成（换了规格或浏览器缓存已淘汰）时回到普通加载流程。
+- `CoverImage` 的加载态先等 200ms：缓存命中的图片在此之前完成就直接显示，不播扫光与淡入；超过才显示扫光，完成后淡入。就绪判定监听原生 `load` 并在计时到点时复查 `complete`：`next/image` 的 `onLoad` 要等 `decode()`，整屏并发挂载时会拖过 200ms，已缓存的封面会误播扫光。会话级显示记录（`src/lib/cover-image-cache.ts`）只表示这张图显示过，不区分尺寸规格；记录命中但 `<img>` 挂载后仍未完成（换了规格或浏览器缓存已淘汰）时回到普通加载流程。
 - 本站数据的列表（收藏、继续观看、我的评价、观看历史）响应快、切换前后结果多有重叠，列表骨架只用于尚无结果的首次加载：已展示过结果后切换筛选或排序，保留屏幕上的旧结果（列表或空状态）并变暗、标 `aria-busy` 与 `inert`，新结果到达再替换；刷新期间同时停用无限滚动，否则触发标记不复位会让自动加载停住。游标分页列表统一用 `src/hooks/usePagedQuery.ts`（收藏、我的评价已接入）：它负责请求竞态与取消、组件实例内的首页快照、加载更多去重，返回 `initialLoading`（显示骨架）与 `refreshing`（变暗旧结果）。快照不跨页面保留；`data` 可含切换中的旧条件占位，计数、游标与操作只用 `currentData`，占位首页失败后隐藏；`errorPhase` 区分首页与续页失败，错误按钮统一走 `retry`，`loadMore` 仅接受当前条件的数据。本地写入用 `updateData` 改当前数据，收到写入事件调 `refresh` 清空快照重新拉取。
 - 切换后换成另一批内容、且要从外部数据源加载的列表，豆瓣分类筛选立即显示骨架，新的搜索关键词立即显示搜索动画，均替换旧结果并回到顶部：旧内容与刚选的条件对不上，回源又常需数秒，变暗的旧结果会被当成筛选没生效。只在本地筛选已加载结果的控件（如搜索页的结果筛选）即时生效，不经过加载态。
 - 分类页 `/douban` 的查询、已加载页与加载状态是 `useDoubanFeed` reducer 里的一个整体，请求、续页与重试都走 `fetchFeedPage()`（`src/features/douban/lib/feed-query.ts`）；结果按查询键记在 `feed-store.ts`（标签页内 1 小时、最多 20 条），返回分类时恢复上次查询与已加载页。首页只经 `seedDefaultFeedPreview()` 写入默认查询的预览，不覆盖分类自己加载过的数据，也不改最近的筛选。该存储只在客户端提交后写入，硬加载时服务端与客户端都为空，初始化时读取不会造成水合不一致；不要在服务端或渲染期间写入。
+- 自定义分类的身份是 `${type}:${query}`（`src/features/douban/lib/custom-categories.ts`），也是独立分类页 `/douban?type=custom&c=<身份>` 的 `c` 参数与源站分类的一级筛选值。带 `c` 时页面只含该分类所在的频道（同名源站频道为整组，一级筛选按源站切换；只有一个分类时隐藏一级筛选），不带 `c` 的合并入口只含未设顶栏独立显示的分类；顶栏高亮按 `type` 与组内首条的 `c` 比较。筛选骨架与分类页经 `getInitialFeedQuery()` 取同一初始查询，并传入同一份已知子分类；源站分类的二级筛选首次加载以「全部」占住一行，桌面端二级筛选按固定基准宽度决定是否换行，子分类到达前后筛选栏高度不变；父分类首屏为空且有子分类时，同一次加载改取第一个子分类，并在标签页内记住该分类 query 的空父分类状态，此后二级选项省去「全部」、默认选首个子分类，骨架与真实筛选共用这一规则。运行时配置刷新会换新的分类数组，`useDoubanFeed` 按内容稳定引用，否则列表被整体重置并重拉首屏。源站分类列表没有豆瓣客户端的请求合并，`fetchSourceCategoryPage()` 自行合并同地址的进行中请求；游客选中源站分类时不发请求，页内展示登录提示。
 
 ## 简繁显示
 
@@ -69,7 +80,7 @@
 - 浮层进出场：下拉与菜单加 `motion-popover`，弹窗面板加 `motion-dialog`，遮罩加 `motion-backdrop`，统一用 `data-open` 切换。挂载与卸载交给 `usePresence`，**卸载延时要比 CSS 离场过渡长约 40ms**，否则开发模式或主线程繁忙时离场动画会被截断。下拉与菜单用 `--popover-origin` 指定展开原点、`--popover-shift` 指定位移方向。
 - 居中弹窗一律用 `ModalShell`，它负责进出场、遮罩、滚动锁定与 Esc（叠放时只关最上层），不再手写遮罩与 `fixed` 面板。点遮罩关闭要求按下也发生在遮罩上：在面板内按下、移到遮罩上松开时，click 落在两者共同的外层容器，只看 click 会在拖选文字后误关弹窗。从一个弹窗直接切到另一个（同一次提交里卸载旧弹窗、挂载新弹窗，如资料切到修改密码）时，新弹窗沿用遮罩只播面板入场；被切入的弹窗须静态导入，按需加载会在代码块到达前留下无遮罩的空档。父组件条件渲染会让弹窗瞬间卸载、退场动画丢失：常驻的弹窗由父组件传 `isOpen` 控制，关闭时会被清空的目标数据用 `useRetainedValue` 保留最后一份，撑住退场期间的内容（传入值须是稳定引用，如 state 或 props 本身；每次渲染新建的对象会让它反复 setState 直至渲染死循环）；按需加载、打开时才挂载的面板在内部用同文件的 `useDeferredClose(onClose)` 拿到 `open` 与 `requestClose`，所有关闭入口都走 `requestClose`，退场结束后才通知父组件卸载。弹窗内容放在 `ModalShell` 的子组件里，每次打开重新挂载，初始状态在首帧直接从本地存储读出，不在副作用里补读，避免内容跳动。消息面板等不经 `ModalShell` 的自绘浮层自行监听 Esc 时，先用 `hasOpenModalShell()` 判断，有弹窗叠在上面就不处理，否则会和上层弹窗一起被关闭。自绘浮层锁页面滚动同样用 `useBodyScrollLock`，它只给 `html` 设 `overflow: hidden`；同时锁 `body` 会让 `body` 成为滚动容器，页面已滚动时顶栏等 `sticky` 元素被移出视口。
 - 同一区域整组内容切换（如“常看”切换周/月/年）时，内容容器以当前范围为 `key` 重新挂载，条目加 `motion-swap-in` 并给出 `--stagger-index`，容器的 `--swap-shift` 用正负表示切换方向；首次展示不加。
-- 导航与标签栏的选中条用 `useSlidingIndicator`：目标项加 `data-indicator-target`，容器设为定位元素。指示条由 Web Animations 驱动 `transform`，在合成层运行，换页时主线程繁忙也不掉帧，不要改回 `left`/`width` 过渡。随页面重新挂载的导航（顶栏、移动端频道条）传 `memoryKey`，新页面才能从上一页的位置滑过来；路由完成时旧导航的滑动若未播完，新导航按已播时长接着播，不在目标处直接定格；链接式导航配合同文件的 `usePendingTarget`，点击后立即切换选中态，不等路由完成。
+- 导航与标签栏的选中条用 `useSlidingIndicator`：目标项加 `data-indicator-target`，容器设为定位元素。指示条由 Web Animations 驱动 `transform`，在合成层运行，换页时主线程繁忙也不掉帧，不要改回 `left`/`width` 过渡。会重新挂载的导航（移动端频道条在频道页与其他页之间切换时）传 `memoryKey`，新挂载的导航才能从上一次的位置滑过来；路由完成时旧导航的滑动若未播完，新导航按已播时长接着播，不在目标处直接定格；链接式导航配合同文件的 `usePendingTarget`，点击后立即切换选中态，不等路由完成。
 - 收藏爱心的回弹与粒子只在用户点击后、收藏状态真正翻转时播放，异步加载或其他页面同步的状态变化不播放。评分星的弹起同理，由 `RatingInput` 在用户改分时传 `pop` 给 `RatingStars`，外部传入的新分值不播放。
 - 计数（点赞、粉丝、未读）用 `AnimatedCount`，数值变化时按增减方向滚动；首次渲染不播放，跨实体复用同一组件时（如切换个人主页）用 `key` 重置。
 - 列表增删与重排用 `useListLayoutMotion(keys)`：容器设为定位元素并挂返回的 ref，列表项根元素加 `data-list-motion-key`，值与 React key 一致。被删项由 React 移出后，原节点放回容器原位置作为残影淡出，其余项按布局偏移（`offsetLeft`/`offsetTop`，不受进行中的变换影响）做 FLIP 滑动。增或删超过 8 项、只在末尾追加（加载更多）、首批数据到达、前后没有共同项（如骨架换成数据）时直接切换。子项是无法加属性的组件时传 `matchChildOrder`，按直接子元素顺序对应 keys，`ScrollableRow` 已内置。虚拟网格按序号绝对定位，不接这个 hook。分组列表（如消息面板）整表共用一个容器，分组标题与空状态也带 key；每组各用一个容器时，组被删空会随容器卸载丢掉离场动画，下一组也不会滑动补位。
@@ -98,6 +109,7 @@
 - 确认操作复用 `ConfirmModal`，其他弹窗复用 `ModalShell`；普通失败统一走 `showError(err, fallback)`（`src/features/admin/lib/notifications.ts`，内部为 error 轻提示）。`withLoading()` 只设置状态、不防重，防重复提交靠按钮禁用或调用方的 ref。表单样式复用 `src/features/admin/lib/buttonStyles.ts`（`buttonStyles` / `inputStyles` / `checkboxStyles`）。
 - 设置类内容用 `AdminSettings.tsx` 的 `AdminSettingsGroup` / `AdminSettingRow`，开关用 `AdminStatusSwitch`，列表行操作收进 `MoreMenu`。`AdminSettingRow` 的 `description` 放标题下方的说明，测试结果、致谢链接等短状态用 `labelAddon` 与标题同行。
 - 后台列表工具栏统一用 `AdminListToolbar`：搜索在左，筛选、视图切换、排序与操作按钮依次在右；批量选择放在列表外框表头行。
+- 视频源与分类健康详情统一用 `src/features/admin/components/AdminHealthStatus.tsx`，以模块级互斥保证同一时刻只打开一个健康浮层，每行在每个断点只保留一个状态入口；浮层挂到 `body`，限高并内部滚动，内部滚动保持打开，页面或列表滚动关闭。两业务共用 `HealthPanel.tsx` 的头部、比率指标、数字块与底部，行内分数和迷你色条共用 `HealthScore.tsx`，颜色取自 `src/features/admin/lib/health-styles.ts`；状态文案、样本门槛与统计口径由各业务独立定义，不能混用。分类健康列及检测指示器预留固定宽度，加载与检测状态保持分数对齐。视频源表头、实际行和骨架共用 `video-source/sourceRowColumns.tsx` 的列宽与断点，质量分数块固定靠右，告警按内容宽度放在左侧；窄屏只显示最严重告警或分数。详情展示原始比率，未达策略样本门槛的维度保留数值并降灰注明未计分，分层卡顿诊断与有效样本总览保持各自统计口径。
 - 未保存的改动统一用吸底的 `AdminSaveBar`（表单传 `formId`，其他传 `onSave`；挂载期间 Ctrl/Cmd+S 触发保存）；设置表单与 `useSortDraft` 共用 `useReportDirty`，经 `AdminTabContent.onDirtyChange` 上报给 `src/app/admin/page.tsx` 的单一 `tabDirty`，有改动报 true，复位或卸载报 false。同一时刻只挂载当前标签，放弃改动通过重新挂载复位；切换标签确认、导航圆点、站内跳转与关闭页面确认均使用这一状态，漏报或遗漏卸载清理会导致丢失改动或残留提示。拖动排序用 `useSortDraft`：本地只存 key 顺序并与服务端最新列表合并，配置刷新不丢草稿，是否未保存由顺序比较得出。
 - 后台列表勾选后的批量操作统一用 `AdminSelectionBar`（已选数量、取消选择、操作按钮），不放在列表表头。同页需与保存栏并存时，两者放进同一个 `AdminFloatingDock` 上下叠放，保存栏改用 `AdminSaveBarPanel`；`AdminFloatingDock` 经 portal 挂到 `document.body` 固定在视口底部，并与侧栏宽度常量对齐使浮动栏在内容列内居中，原位置留一个由 `ResizeObserver` 跟随实际内容高度（含叠放多条栏）的流内占位，保证列表底部内容可滚出。
 - `ADMIN_PANEL_CLASS` 外框不裁切溢出，行内下拉才能伸出；贴边底色的子元素自行加圆角，不要给外框补 `overflow-hidden`。

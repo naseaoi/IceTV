@@ -103,6 +103,34 @@ describe('version check', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('shares a successful result between concurrent checks', async () => {
+    let resolveFetch!: (
+      response: ReturnType<typeof createVersionResponse>,
+    ) => void;
+    const fetchMock = jest.fn().mockReturnValue(
+      new Promise<ReturnType<typeof createVersionResponse>>((resolve) => {
+        resolveFetch = resolve;
+      }),
+    );
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const { checkLatestRelease, UpdateStatus } = loadVersionCheckModule();
+
+    const firstCheck = checkLatestRelease();
+    const secondCheck = checkLatestRelease();
+    resolveFetch(createVersionResponse('999.0.0'));
+
+    const [firstResult, secondResult] = await Promise.all([
+      firstCheck,
+      secondCheck,
+    ]);
+    expect(firstResult).toEqual({
+      status: UpdateStatus.HAS_UPDATE,
+      latestVersion: '999.0.0',
+    });
+    expect(secondResult).toBe(firstResult);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('reuses pending checks from session storage', async () => {
     Object.defineProperty(globalThis, 'sessionStorage', {
       configurable: true,

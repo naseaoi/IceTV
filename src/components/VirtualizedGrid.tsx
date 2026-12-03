@@ -1,6 +1,13 @@
 'use client';
 
-import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import {
   type VirtualizedGridLayoutConfig,
@@ -8,6 +15,9 @@ import {
 } from '@/components/virtualized-grid/layout';
 
 export type { VirtualizedGridLayoutConfig } from '@/components/virtualized-grid/layout';
+
+const useIsomorphicLayoutEffect =
+  typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
 interface VirtualizedGridProps<T> {
   items: T[];
@@ -19,6 +29,22 @@ interface VirtualizedGridProps<T> {
   fallbackClassName: string;
   fallbackItemClassName?: string;
 }
+
+interface GridMetrics {
+  containerWidth: number;
+  viewportWidth: number;
+  viewportHeight: number;
+  scrollY: number;
+  containerTop: number;
+}
+
+const INITIAL_METRICS: GridMetrics = {
+  containerWidth: 0,
+  viewportWidth: 0,
+  viewportHeight: 0,
+  scrollY: 0,
+  containerTop: 0,
+};
 
 function getScrollTop() {
   return (
@@ -41,115 +67,78 @@ export function VirtualizedGrid<T>({
   fallbackItemClassName = 'w-full',
 }: VirtualizedGridProps<T>) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [containerWidth, setContainerWidth] = useState(0);
-  const [viewport, setViewport] = useState({
-    width: 0,
-    height: 0,
-    scrollY: 0,
-    containerTop: 0,
-  });
+  const [metrics, setMetrics] = useState<GridMetrics>(INITIAL_METRICS);
 
-  useEffect(() => {
+  // 挂载后在首帧绘制前同步测量尺寸与视口，避免先渲染 CSS 网格回退再切到绝对定位导致整组卡片重挂载闪烁
+  useIsomorphicLayoutEffect(() => {
     const container = containerRef.current;
     if (!container) {
       return;
     }
 
     let frameId: number | null = null;
-    const updateWidth = () => {
-      if (frameId !== null) {
-        return;
-      }
 
-      frameId = window.requestAnimationFrame(() => {
-        frameId = null;
-        const nextWidth = container.getBoundingClientRect().width;
-        setContainerWidth((currentWidth) =>
-          currentWidth === nextWidth ? currentWidth : nextWidth,
-        );
-      });
-    };
-
-    updateWidth();
-
-    const observer = new ResizeObserver(updateWidth);
-    observer.observe(container);
-    window.addEventListener('resize', updateWidth);
-
-    return () => {
-      if (frameId !== null) {
-        window.cancelAnimationFrame(frameId);
-      }
-      observer.disconnect();
-      window.removeEventListener('resize', updateWidth);
-    };
-  }, []);
-
-  useEffect(() => {
-    let frameId: number | null = null;
-
-    const readViewport = () => {
+    const readMetrics = () => {
       const scrollY = getScrollTop();
-      const containerRect = containerRef.current?.getBoundingClientRect();
-      const nextViewport = {
-        width: window.innerWidth,
-        height: window.innerHeight,
+      const containerRect = container.getBoundingClientRect();
+      const nextMetrics: GridMetrics = {
+        containerWidth: containerRect.width,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
         scrollY,
-        containerTop: containerRect ? containerRect.top + scrollY : 0,
+        containerTop: containerRect.top + scrollY,
       };
 
-      setViewport((currentViewport) => {
+      setMetrics((current) => {
         if (
-          currentViewport.width === nextViewport.width &&
-          currentViewport.height === nextViewport.height &&
-          currentViewport.scrollY === nextViewport.scrollY &&
-          currentViewport.containerTop === nextViewport.containerTop
+          current.containerWidth === nextMetrics.containerWidth &&
+          current.viewportWidth === nextMetrics.viewportWidth &&
+          current.viewportHeight === nextMetrics.viewportHeight &&
+          current.scrollY === nextMetrics.scrollY &&
+          current.containerTop === nextMetrics.containerTop
         ) {
-          return currentViewport;
+          return current;
         }
 
-        return nextViewport;
+        return nextMetrics;
       });
     };
 
-    const updateViewport = () => {
-      frameId = null;
-      readViewport();
-    };
-
-    const scheduleViewportUpdate = () => {
+    const scheduleUpdate = () => {
       if (frameId !== null) {
         return;
       }
-      frameId = window.requestAnimationFrame(updateViewport);
+      frameId = window.requestAnimationFrame(() => {
+        frameId = null;
+        readMetrics();
+      });
     };
+
+    readMetrics();
 
     const resizeObserver =
       typeof ResizeObserver === 'undefined'
         ? null
-        : new ResizeObserver(scheduleViewportUpdate);
+        : new ResizeObserver(scheduleUpdate);
 
+    resizeObserver?.observe(container);
     resizeObserver?.observe(document.documentElement);
     resizeObserver?.observe(document.body);
-    if (containerRef.current) {
-      resizeObserver?.observe(containerRef.current);
-    }
 
-    document.addEventListener('scroll', scheduleViewportUpdate, {
+    document.addEventListener('scroll', scheduleUpdate, {
       capture: true,
       passive: true,
     });
-    window.addEventListener('scroll', scheduleViewportUpdate, {
+    window.addEventListener('scroll', scheduleUpdate, {
       passive: true,
     });
-    window.addEventListener('resize', scheduleViewportUpdate);
-    scheduleViewportUpdate();
+    window.addEventListener('resize', scheduleUpdate);
 
     return () => {
       resizeObserver?.disconnect();
-      document.removeEventListener('scroll', scheduleViewportUpdate, true);
-      window.removeEventListener('scroll', scheduleViewportUpdate);
-      window.removeEventListener('resize', scheduleViewportUpdate);
+      document.removeEventListener('scroll', scheduleUpdate, true);
+      window.removeEventListener('scroll', scheduleUpdate);
+      window.removeEventListener('resize', scheduleUpdate);
       if (frameId !== null) {
         window.cancelAnimationFrame(frameId);
       }
@@ -161,46 +150,59 @@ export function VirtualizedGrid<T>({
     [fallbackCount, items],
   );
 
-  if (containerWidth <= 0) {
-    return (
-      <div ref={containerRef} className={fallbackClassName}>
-        {fallbackItems.map((item) => (
-          <div key={getKey(item)} className={fallbackItemClassName}>
-            {renderItem(item)}
-          </div>
-        ))}
-      </div>
+  const computedLayout =
+    metrics.containerWidth > 0
+      ? getGridLayout(
+          metrics.containerWidth,
+          metrics.viewportWidth || window.innerWidth,
+          layout,
+        )
+      : null;
+
+  let totalHeight = 0;
+  let startIndex = 0;
+  let visibleItems = fallbackItems;
+
+  if (computedLayout) {
+    const totalRows = Math.ceil(items.length / computedLayout.columnCount);
+    totalHeight = Math.max(
+      0,
+      totalRows * computedLayout.rowHeight - computedLayout.rowGap,
     );
+    const viewportStart = Math.max(0, metrics.scrollY - metrics.containerTop);
+    const viewportEnd = viewportStart + metrics.viewportHeight;
+    const startRow = Math.max(
+      0,
+      Math.floor(viewportStart / computedLayout.rowHeight) - overscanRows,
+    );
+    const endRow = Math.min(
+      totalRows,
+      Math.ceil(viewportEnd / computedLayout.rowHeight) + overscanRows,
+    );
+    startIndex = startRow * computedLayout.columnCount;
+    const endIndex = Math.min(
+      items.length,
+      endRow * computedLayout.columnCount,
+    );
+    visibleItems = items.slice(startIndex, endIndex);
   }
 
-  const computedLayout = getGridLayout(
-    containerWidth,
-    viewport.width || window.innerWidth,
-    layout,
-  );
-  const totalRows = Math.ceil(items.length / computedLayout.columnCount);
-  const totalHeight = Math.max(
-    0,
-    totalRows * computedLayout.rowHeight - computedLayout.rowGap,
-  );
-  const viewportStart = Math.max(0, viewport.scrollY - viewport.containerTop);
-  const viewportEnd = viewportStart + viewport.height;
-  const startRow = Math.max(
-    0,
-    Math.floor(viewportStart / computedLayout.rowHeight) - overscanRows,
-  );
-  const endRow = Math.min(
-    totalRows,
-    Math.ceil(viewportEnd / computedLayout.rowHeight) + overscanRows,
-  );
-  const startIndex = startRow * computedLayout.columnCount;
-  const endIndex = Math.min(items.length, endRow * computedLayout.columnCount);
-  const visibleItems = items.slice(startIndex, endIndex);
-
+  // 回退网格与虚拟化网格共用同一层 DOM 结构，尺寸就绪切换时原地复用已挂载卡片与图片节点
   return (
     <div ref={containerRef} className='relative w-full'>
-      <div style={{ height: totalHeight, position: 'relative' }}>
+      <div
+        className={computedLayout ? 'relative' : fallbackClassName}
+        style={computedLayout ? { height: totalHeight } : undefined}
+      >
         {visibleItems.map((item, offset) => {
+          if (!computedLayout) {
+            return (
+              <div key={getKey(item)} className={fallbackItemClassName}>
+                {renderItem(item)}
+              </div>
+            );
+          }
+
           const itemIndex = startIndex + offset;
           const row = Math.floor(itemIndex / computedLayout.columnCount);
           const column = itemIndex % computedLayout.columnCount;

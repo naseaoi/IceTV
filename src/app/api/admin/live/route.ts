@@ -12,6 +12,7 @@ import {
   removeConfigFileEntries,
 } from '@/lib/config-file-json';
 import { db } from '@/lib/db';
+import { getUpstreamFailureStatus } from '@/lib/proxy-diagnostics';
 import { validateProxyUrlForRequest } from '@/lib/url-guard';
 
 export const runtime = 'nodejs';
@@ -28,8 +29,12 @@ type EditableLiveInfo = {
 
 class LiveSourceValidationError extends Error {}
 
-async function refreshOrRejectLiveSource(liveInfo: EditableLiveInfo) {
-  await validateLiveSourceUrls(liveInfo);
+async function refreshOrRejectLiveSource(
+  liveInfo: EditableLiveInfo,
+  signal: AbortSignal,
+) {
+  await validateLiveSourceUrls(liveInfo, signal);
+  signal.throwIfAborted();
 
   const channelNumber = await refreshLiveChannels(liveInfo, false);
   if (channelNumber <= 0) {
@@ -38,8 +43,13 @@ async function refreshOrRejectLiveSource(liveInfo: EditableLiveInfo) {
   return channelNumber;
 }
 
-async function validateLiveSourceUrls(liveInfo: EditableLiveInfo) {
-  const sourceValidation = await validateProxyUrlForRequest(liveInfo.url);
+async function validateLiveSourceUrls(
+  liveInfo: EditableLiveInfo,
+  signal: AbortSignal,
+) {
+  const sourceValidation = await validateProxyUrlForRequest(liveInfo.url, {
+    signal,
+  });
   if (!sourceValidation.ok) {
     throw new LiveSourceValidationError('直播源地址无效');
   }
@@ -49,7 +59,7 @@ async function validateLiveSourceUrls(liveInfo: EditableLiveInfo) {
     return;
   }
 
-  const epgValidation = await validateProxyUrlForRequest(epgUrl);
+  const epgValidation = await validateProxyUrlForRequest(epgUrl, { signal });
   if (!epgValidation.ok) {
     throw new LiveSourceValidationError('节目单地址无效');
   }
@@ -111,8 +121,20 @@ export async function POST(request: NextRequest) {
         };
 
         try {
-          liveCounts[cleanKey] = await refreshOrRejectLiveSource(liveInfo);
+          liveCounts[cleanKey] = await refreshOrRejectLiveSource(
+            liveInfo,
+            request.signal,
+          );
         } catch (error) {
+          if (request.signal.aborted) {
+            return NextResponse.json({ error: '请求已取消' }, { status: 499 });
+          }
+          if (getUpstreamFailureStatus(error) === 504) {
+            return NextResponse.json(
+              { error: '直播源请求超时' },
+              { status: 504 },
+            );
+          }
           console.error('刷新直播源失败:', error);
           return NextResponse.json(
             {
@@ -189,9 +211,20 @@ export async function POST(request: NextRequest) {
         };
 
         try {
-          liveCounts[cleanKey] =
-            await refreshOrRejectLiveSource(nextEditSource);
+          liveCounts[cleanKey] = await refreshOrRejectLiveSource(
+            nextEditSource,
+            request.signal,
+          );
         } catch (error) {
+          if (request.signal.aborted) {
+            return NextResponse.json({ error: '请求已取消' }, { status: 499 });
+          }
+          if (getUpstreamFailureStatus(error) === 504) {
+            return NextResponse.json(
+              { error: '直播源请求超时' },
+              { status: 504 },
+            );
+          }
           console.error('刷新直播源失败:', error);
           return NextResponse.json(
             {
