@@ -16,6 +16,7 @@ const LOADER_CONFIG = {
 };
 
 type Stats = {
+  fragmentMemoryCacheHit?: 'complete' | 'prefix';
   aborted: boolean;
   loaded: number;
   total: number;
@@ -389,6 +390,8 @@ describe('withFragmentMemoryCache', () => {
     expect(callbacks.onSuccess).toHaveBeenCalledTimes(1);
     expect(receivedBytes(callbacks)).toEqual(Array.from(data));
     const { stats } = loader;
+    expect(stats.fragmentMemoryCacheHit).toBe('complete');
+    expect(callbacks.onSuccess.mock.calls[0][1]).toBe(stats);
     expect(stats.loaded).toBe(4_000);
     expect(stats.total).toBe(4_000);
     expect(stats.loading.first - stats.loading.start).toBeCloseTo(120, 5);
@@ -437,6 +440,8 @@ describe('withFragmentMemoryCache', () => {
     expect(loads).toHaveLength(0);
     expect(receivedBytes(callbacks)).toEqual(Array.from(full));
     const { stats } = loader;
+    expect(stats.fragmentMemoryCacheHit).toBe('prefix');
+    expect(callbacks.onSuccess.mock.calls[0][1]).toBe(stats);
     expect(stats.loaded).toBe(1_000);
     expect(stats.total).toBe(1_000);
     expect(stats.loading.first).toBeGreaterThanOrEqual(stats.loading.start);
@@ -460,6 +465,9 @@ describe('withFragmentMemoryCache', () => {
 
     expect(loads).toHaveLength(0);
     expect(receivedBytes(callbacks)).toEqual(Array.from(full));
+    expect(callbacks.onSuccess.mock.calls[0][1].fragmentMemoryCacheHit).toBe(
+      'prefix',
+    );
   });
 
   it.each([
@@ -499,8 +507,14 @@ describe('withFragmentMemoryCache', () => {
     const callbacks = createCallbacks();
     const context = fragmentContext();
 
-    new Loader({}).load(context, LOADER_CONFIG, callbacks);
+    const loader = new Loader({}) as unknown as {
+      stats: Stats;
+      load: (...args: unknown[]) => void;
+    };
+    loader.load(context, LOADER_CONFIG, callbacks);
+    expect(loader.stats.fragmentMemoryCacheHit).toBe('prefix');
     await flush();
+    expect(loader.stats.fragmentMemoryCacheHit).toBeUndefined();
 
     expect(loads).toHaveLength(1);
     expect(loads[0].context).toBe(context);

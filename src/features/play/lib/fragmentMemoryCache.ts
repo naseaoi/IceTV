@@ -161,6 +161,8 @@ export function createFragmentMemoryCache(
 export const fragmentMemoryCache = createFragmentMemoryCache();
 
 type LoadStats = {
+  // 仅供列表测速排除内存样本；hls.js 的 ABR 继续使用回填的加载统计。
+  fragmentMemoryCacheHit?: 'complete' | 'prefix';
   aborted: boolean;
   loaded: number;
   retry: number;
@@ -460,6 +462,9 @@ export function withFragmentMemoryCache(
       this.callbacks = callbacks as FragmentLoaderCallbacks;
       this.pendingUrl = url;
       this.pendingEntry = entry;
+      this.stats.fragmentMemoryCacheHit = entry.complete
+        ? 'complete'
+        : 'prefix';
       this.stats.loading.start = performance.now();
 
       if (entry.complete) {
@@ -494,6 +499,7 @@ export function withFragmentMemoryCache(
     }
 
     private delegate(context: unknown, config: unknown, callbacks: unknown) {
+      delete this.stats.fragmentMemoryCacheHit;
       this.delegated = true;
       this.inner.load(context, config, callbacks);
     }

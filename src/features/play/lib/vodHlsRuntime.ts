@@ -58,7 +58,11 @@ import {
   getVodSourceAttempt,
   isVodRouteNetworkError,
 } from '@/features/play/lib/vodPlaybackIntent';
-import { mapDimensionsToQuality } from '@/features/play/lib/vodProbeMetrics';
+import {
+  computeProbeBytesPerSecond,
+  HLS_PROBE_SPEED_MIN_BYTES,
+  mapDimensionsToQuality,
+} from '@/features/play/lib/vodProbeMetrics';
 import { buildVodProxyUrl } from '@/features/play/lib/vodProxyUrl';
 import { createVodSegmentPrebufferController } from '@/features/play/lib/vodSegmentPrebuffer';
 import {
@@ -135,8 +139,8 @@ const HLS_LOAD_IN_PROGRESS_STATES: ReadonlySet<string | undefined> = new Set([
   'WAITING_LEVEL',
 ]);
 
-// 运行时释放时同步移除；页面层据此确认挂在 video 上的运行时仍属于当前播放地址
-const CACHED_FRAGMENT_MAX_LOAD_MS = 50;
+// 列表只采集起播阶段的有限样本，避免持续测速回写触发整表更新。
+const PLAYER_SPEED_SAMPLE_LIMIT = 3;
 
 export const VOD_ROUTE_CHANGING_EVENT = 'icetv:vod-route-changing';
 export const VOD_ROUTE_STARTED_EVENT = 'icetv:vod-route-started';
@@ -478,10 +482,12 @@ export function createVodM3u8Loader({
 
     setRealtimeLoadSpeed('测速中...');
 
-    let firstFragSpeed = '';
-    let firstFragPing = 0;
+    const speedSamples: number[] = [];
+    let sampledSpeed: string | undefined;
+    let firstFragPing: number | undefined;
     let reportedQuality = '';
-    let skippedCachedFirstFrag = false;
+    let reportedSpeed: string | undefined;
+    let skippedFirstFrag = false;
     let fragLoadStart = performance.now();
 
     let speedFallbackTimer: ReturnType<typeof setTimeout> | null = null;
@@ -597,10 +603,12 @@ export function createVodM3u8Loader({
       managedVideo.__icetvUsingServerProxy = nextServer;
       segmentPrebufferController.dispose();
       recoveryController.cancelPendingRetry();
-      firstFragSpeed = '';
-      firstFragPing = 0;
+      speedSamples.length = 0;
+      sampledSpeed = undefined;
+      firstFragPing = undefined;
       reportedQuality = '';
-      skippedCachedFirstFrag = false;
+      reportedSpeed = undefined;
+      skippedFirstFrag = false;
       setRealtimeLoadSpeed(
         nextServer ? '直连失败，切换代理...' : '代理失败，切换直连...',
       );
@@ -780,13 +788,14 @@ export function createVodM3u8Loader({
       recoveryController.handlePlaybackProgress(video.currentTime);
     };
     const reportVideoInfo = (quality: string) => {
-      if (!firstFragSpeed || !quality || quality === '未知') return;
-      if (reportedQuality === quality) return;
+      if (!quality || quality === '未知') return;
+      if (reportedQuality === quality && reportedSpeed === sampledSpeed) return;
       reportedQuality = quality;
+      reportedSpeed = sampledSpeed;
       onCurrentSourceVideoInfo?.(
         {
           quality,
-          loadSpeed: firstFragSpeed,
+          loadSpeed: sampledSpeed,
           pingTime: firstFragPing,
         },
         playbackInfoContext,
@@ -1136,49 +1145,54 @@ export function createVodM3u8Loader({
         speedFallbackTimer = null;
       }
       const stats = data.frag.stats;
-      const loadedBytes = stats.loaded ?? stats.total ?? 0;
       const requestStart = stats.loading.start ?? 0;
       const startTime = stats.loading.first ?? 0;
-      const endTime = stats.loading.end ?? 0;
-      const elapsedMs = endTime > startTime ? endTime - startTime : 0;
-      // 命中浏览器 HTTP 缓存的分片几毫秒内完成，算出的速度远超线路真实能力，
-      // 不参与首片测速与延迟写回，且标记避免后续分片继续从加载起点顺延计时
-      if (
-        requestStart > 0 &&
-        endTime - requestStart < CACHED_FRAGMENT_MAX_LOAD_MS
-      ) {
-        if (!firstFragSpeed) {
-          skippedCachedFirstFrag = true;
+      const bytesPerSecond = stats.fragmentMemoryCacheHit
+        ? undefined
+        : computeProbeBytesPerSecond({
+            bytes: stats.loaded ?? 0,
+            elapsedMs: (stats.loading.end ?? 0) - startTime,
+            minBytes: HLS_PROBE_SPEED_MIN_BYTES,
+          });
+      if (bytesPerSecond === undefined) {
+        if (speedSamples.length === 0) {
+          skippedFirstFrag = true;
+          setRealtimeLoadSpeed('未知');
         }
-        return;
-      }
-      if (loadedBytes > 0 && elapsedMs > 0) {
-        const bytesPerSecond = loadedBytes / (elapsedMs / 1000);
-        const speedStr = formatBytesPerSecond(bytesPerSecond);
-        setRealtimeLoadSpeed(speedStr);
-        if (!firstFragSpeed) {
-          firstFragSpeed = speedStr;
-          // 统一按「到首个媒体字节」计算延迟：未跳过缓存首片时从本次加载开始算到 stats.loading.first，
-          // 若首片因缓存被跳过则改取当前非缓存分片自身的首字节耗时，避免起点错位
-          if (
-            !skippedCachedFirstFrag &&
-            startTime > 0 &&
-            startTime >= fragLoadStart
-          ) {
-            firstFragPing = Math.round(startTime - fragLoadStart);
-          } else if (
-            startTime > 0 &&
-            requestStart > 0 &&
-            startTime >= requestStart
-          ) {
-            firstFragPing = Math.round(startTime - requestStart);
-          } else {
-            firstFragPing = 0;
+      } else {
+        setRealtimeLoadSpeed(formatBytesPerSecond(bytesPerSecond));
+        if (speedSamples.length < PLAYER_SPEED_SAMPLE_LIMIT) {
+          if (speedSamples.length === 0) {
+            // 首个有效样本沿用加载起点；跳过早期样本后只取当前请求的首字节耗时。
+            if (
+              !skippedFirstFrag &&
+              startTime > 0 &&
+              startTime >= fragLoadStart
+            ) {
+              firstFragPing = Math.round(startTime - fragLoadStart);
+            } else if (
+              startTime > 0 &&
+              requestStart > 0 &&
+              startTime >= requestStart
+            ) {
+              firstFragPing = Math.round(startTime - requestStart);
+            }
           }
-          reportVideoElementQuality();
+          speedSamples.push(bytesPerSecond);
+          const sorted = [...speedSamples].sort((a, b) => a - b);
+          const middle = Math.floor(sorted.length / 2);
+          const median =
+            sorted.length % 2
+              ? sorted[middle]
+              : (sorted[middle - 1] + sorted[middle]) / 2;
+          sampledSpeed = formatBytesPerSecond(median);
         }
-      } else if (loadedBytes > 0) {
-        setRealtimeLoadSpeed('0 KB/s');
+      }
+      // 画质独立于测速；档位已知而 video 元数据未到时也可补报速度。
+      if (video.videoWidth > 0 || video.videoHeight > 0) {
+        reportVideoElementQuality();
+      } else {
+        reportVideoInfo(reportedQuality);
       }
     };
 

@@ -1,7 +1,12 @@
 'use client';
 
+import { X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import {
+  MODAL_CLOSE_BUTTON_CLASS,
+  MODAL_TITLE_CLASS,
+} from '@/components/modals/modal-styles';
 import ModalShell from '@/components/modals/ModalShell';
 import { getVerticalScrollMaskStyle } from '@/lib/scroll-edge-fade';
 import { SearchResult } from '@/lib/types';
@@ -137,9 +142,7 @@ const AddSourcesContent: React.FC<Omit<AddSourcesModalProps, 'isOpen'>> = ({
   return (
     <>
       <div className='flex flex-shrink-0 items-center justify-between border-b border-gray-200 px-6 py-4 dark:border-gray-700'>
-        <h2 className='text-lg font-semibold text-gray-900 dark:text-gray-100'>
-          选择要添加的源站
-        </h2>
+        <h2 className={MODAL_TITLE_CLASS}>选择要添加的源站</h2>
         <div className='flex items-center gap-4'>
           {selectableKeys.length > 0 && (
             <button
@@ -153,23 +156,10 @@ const AddSourcesContent: React.FC<Omit<AddSourcesModalProps, 'isOpen'>> = ({
           <button
             type='button'
             onClick={onCancel}
-            className='text-gray-400 transition-colors hover:text-gray-600 dark:hover:text-gray-200'
+            className={`-mr-2 ${MODAL_CLOSE_BUTTON_CLASS}`}
             aria-label='关闭'
           >
-            <svg
-              xmlns='http://www.w3.org/2000/svg'
-              width='20'
-              height='20'
-              viewBox='0 0 24 24'
-              fill='none'
-              stroke='currentColor'
-              strokeWidth='2'
-              strokeLinecap='round'
-              strokeLinejoin='round'
-            >
-              <line x1='18' y1='6' x2='6' y2='18' />
-              <line x1='6' y1='6' x2='18' y2='18' />
-            </svg>
+            <X className='h-4 w-4' />
           </button>
         </div>
       </div>

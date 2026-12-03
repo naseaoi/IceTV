@@ -4,6 +4,10 @@ import { createElement } from 'react';
 import { SourcesTab } from '@/features/play/components/EpisodeSelector/SourcesTab';
 import type { PlaybackRequestMode } from '@/features/play/hooks/usePlayPageState';
 import { useSourceSwitch } from '@/features/play/hooks/useSourceSwitch';
+import {
+  createFragmentMemoryCache,
+  withFragmentMemoryCache,
+} from '@/features/play/lib/fragmentMemoryCache';
 import { resolveLazyEpisodeUrl } from '@/features/play/lib/lazyEpisode';
 import { PLAYBACK_STALL_CONFIRMATION_DELAY_MS } from '@/features/play/lib/playbackStallRecovery';
 import { getVodStartupProgress } from '@/features/play/lib/playerLoading';
@@ -992,7 +996,16 @@ describe('vodHlsRuntime 运行时释放', () => {
     runtime.load(video, EPISODE_1);
     runtime.setRealtimeLoadSpeed.mockClear();
 
-    getFakeHls(video).emit(FakeHls.Events.FRAG_LOADED, FRAG_LOADED);
+    getFakeHls(video).emit(FakeHls.Events.FRAG_LOADED, {
+      frag: {
+        ...FRAG_LOADED.frag,
+        stats: {
+          ...FRAG_LOADED.frag.stats,
+          loaded: 64 * 1024,
+          total: 64 * 1024,
+        },
+      },
+    });
     expect(mockReportSourceRouteStat).not.toHaveBeenCalled();
     video.dispatchEvent(new Event(VOD_ROUTE_STARTED_EVENT));
     video.dispatchEvent(new Event(VOD_ROUTE_STARTED_EVENT));
@@ -1998,6 +2011,232 @@ describe('已起播会话的线路回落', () => {
 });
 
 describe('vodHlsRuntime 测速', () => {
+  beforeEach(() => {
+    resetProbes();
+    jest.useFakeTimers();
+    jest.spyOn(performance, 'now').mockReturnValue(1000);
+    mockIsServerProxy.mockReset().mockReturnValue(false);
+    mockShouldAutoFallbackToServer.mockReset().mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    createdVideos.splice(0).forEach((video) => runManagedVideoCleanup(video));
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  function setupSpeedRuntime() {
+    const runtime = setupRuntime();
+    const onInfo = jest.fn((info, context) => {
+      writePlayerInfo(`${context.source}-${context.id}`, info);
+    });
+    runtime.options.onCurrentSourceVideoInfo = onInfo;
+    const video = createVideo();
+    Object.defineProperties(video, {
+      videoWidth: { configurable: true, get: () => 1920 },
+      videoHeight: { configurable: true, get: () => 1080 },
+    });
+    runtime.load(video, EPISODE_1);
+    return { runtime, video, hls: getFakeHls(video), onInfo };
+  }
+
+  function emitSpeed(
+    hls: FakeHls,
+    mb: number,
+    start = 1100,
+    transferMs = 1000,
+  ) {
+    hls.emit(FakeHls.Events.FRAG_LOADED, {
+      frag: {
+        ...mainFragment(1),
+        stats: {
+          loaded: mb * 1024 * 1024,
+          loading: { start, first: start + 70, end: start + 70 + transferMs },
+        },
+      },
+    });
+  }
+
+  it.each([1, 2])(
+    '等待 70ms、正文 %sms 时只回写画质并保留已有网络指标',
+    (transferMs) => {
+      const key = `${DETAIL.source}-${DETAIL.id}`;
+      writePlayerInfo(key, {
+        quality: '720p',
+        loadSpeed: '2.0 MB/s',
+        pingTime: 300,
+      });
+      const { hls, onInfo } = setupSpeedRuntime();
+      emitSpeed(hls, 1, 1100, transferMs);
+      expect(onInfo).toHaveBeenLastCalledWith(
+        { quality: '1080p', loadSpeed: undefined, pingTime: undefined },
+        expect.anything(),
+      );
+      expect(getSnapshot().get(key)?.info).toMatchObject({
+        quality: '1080p',
+        loadSpeed: '2.0 MB/s',
+        pingTime: 300,
+      });
+      emitSpeed(hls, 1, 5000);
+      expect(onInfo).toHaveBeenLastCalledWith(
+        { quality: '1080p', loadSpeed: '1.0 MB/s', pingTime: 70 },
+        expect.anything(),
+      );
+    },
+  );
+
+  it('没有有效样本时 loadeddata 仍回写画质，列表不显示零速度或零延迟', () => {
+    const { video, onInfo } = setupSpeedRuntime();
+    video.dispatchEvent(new Event('loadeddata'));
+    expect(onInfo.mock.calls[0][0]).toEqual({
+      quality: '1080p',
+      loadSpeed: undefined,
+      pingTime: undefined,
+    });
+    render(
+      createElement(SourcesTab, {
+        availableSources: [DETAIL],
+        sourceSearchLoading: false,
+        sourceSearchError: null,
+        currentSource: DETAIL.source,
+        currentId: DETAIL.id,
+      }),
+    );
+    expect(screen.getByText('1080p')).toBeInTheDocument();
+    expect(screen.queryByText('0.00s')).not.toBeInTheDocument();
+    expect(screen.queryByText(/0(?:\.0)? KB\/s/)).not.toBeInTheDocument();
+  });
+
+  it('不足 64KiB 时不计入速度，恰好 64KiB 与 50ms 时有效', () => {
+    const { hls, onInfo } = setupSpeedRuntime();
+    emitSpeed(hls, (64 * 1024 - 1) / (1024 * 1024));
+    expect(onInfo.mock.calls[0][0].loadSpeed).toBeUndefined();
+    expect(onInfo.mock.calls[0][0].pingTime).toBeUndefined();
+    emitSpeed(hls, 64 / 1024, 5000, 50);
+    expect(onInfo.mock.calls[1][0]).toEqual({
+      quality: '1080p',
+      loadSpeed: '1.3 MB/s',
+      pingTime: 70,
+    });
+  });
+
+  it.each([true, false])(
+    '内存缓存 complete=%s 的实际 loader 统计不计入速度或延迟',
+    async (complete) => {
+      const { hls, onInfo } = setupSpeedRuntime();
+      const cache = createFragmentMemoryCache();
+      const url = 'https://cdn.example/cached.ts';
+      cache.put(url, {
+        data: new Uint8Array(1024 * 1024),
+        complete,
+        totalBytes: complete ? 1024 * 1024 : 2 * 1024 * 1024,
+        ttfbMs: 70,
+        transferMs: 500,
+      });
+      const Loader = withFragmentMemoryCache(FakeLoader, {
+        cache,
+        fetcher: async () => ({
+          status: 206,
+          headers: { get: () => null },
+          arrayBuffer: async () => new ArrayBuffer(1024 * 1024),
+        }),
+      });
+      const onSuccess = jest.fn((_response, stats) => {
+        expect(stats.loading.end - stats.loading.first).toBeGreaterThanOrEqual(
+          500,
+        );
+        hls.emit(FakeHls.Events.FRAG_LOADED, {
+          frag: { ...mainFragment(1), stats },
+        });
+      });
+      new Loader({}).load({ frag: {}, url }, { timeout: 1000 }, { onSuccess });
+      jest.advanceTimersByTime(0);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(onSuccess).toHaveBeenCalledTimes(1);
+      expect(onInfo).toHaveBeenLastCalledWith(
+        { quality: '1080p', loadSpeed: undefined, pingTime: undefined },
+        expect.anything(),
+      );
+      emitSpeed(hls, 1, 5000);
+      expect(onInfo).toHaveBeenLastCalledWith(
+        { quality: '1080p', loadSpeed: '1.0 MB/s', pingTime: 70 },
+        expect.anything(),
+      );
+    },
+  );
+
+  it('按原始速度取前三个有效样本的中位数，满额后停止速度回写', () => {
+    const { hls, onInfo, video } = setupSpeedRuntime();
+    emitSpeed(hls, 9);
+    emitSpeed(hls, 1, 3000);
+    emitSpeed(hls, 2, 5000);
+    expect(onInfo.mock.calls.map(([info]) => info.loadSpeed)).toEqual([
+      '9.0 MB/s',
+      '5.0 MB/s',
+      '2.0 MB/s',
+    ]);
+    expect(onInfo.mock.calls.map(([info]) => info.pingTime)).toEqual([
+      170, 170, 170,
+    ]);
+    emitSpeed(hls, 50, 7000);
+    video.dispatchEvent(new Event('resize'));
+    expect(onInfo).toHaveBeenCalledTimes(3);
+    hls.levels = [{ width: 1280, height: 720 }];
+    hls.emit(FakeHls.Events.LEVEL_SWITCHED, { level: 0 });
+    expect(onInfo.mock.calls[3][0]).toEqual({
+      quality: '720p',
+      loadSpeed: '2.0 MB/s',
+      pingTime: 170,
+    });
+  });
+
+  it.each(['换源', '换集', '重新加载'])(
+    '%s 重置已满额的样本，即使复用 HLS 实例',
+    (action) => {
+      const { runtime, hls, onInfo, video } = setupSpeedRuntime();
+      [9, 1, 2].forEach((speed) => emitSpeed(hls, speed));
+      jest.mocked(performance.now).mockReturnValue(5000);
+      const url = action === '重新加载' ? EPISODE_1 : EPISODE_2;
+      if (action === '换源') {
+        runtime.options.detailRef.current = { ...DETAIL, source: 'other' };
+      }
+      runtime.options.playbackInfoContext = {
+        source: runtime.options.detailRef.current!.source,
+        id: DETAIL.id,
+        videoUrl: url,
+      };
+      runtime.load(video, url);
+      expect(getFakeHls(video)).toBe(hls);
+      onInfo.mockClear();
+      video.dispatchEvent(new Event('loadeddata'));
+      expect(onInfo.mock.calls[0][0]).toEqual({
+        quality: '1080p',
+        loadSpeed: undefined,
+        pingTime: undefined,
+      });
+      emitSpeed(hls, 4, 5100);
+      expect(onInfo).toHaveBeenLastCalledWith(
+        { quality: '1080p', loadSpeed: '4.0 MB/s', pingTime: 170 },
+        runtime.options.playbackInfoContext,
+      );
+    },
+  );
+
+  it('自动线路回落也重置样本', () => {
+    const { hls, onInfo } = setupSpeedRuntime();
+    [9, 1, 2].forEach((speed) => emitSpeed(hls, speed));
+    jest.mocked(performance.now).mockReturnValue(5000);
+    hls.emit(FakeHls.Events.ERROR, FATAL_MANIFEST_ERROR);
+    onInfo.mockClear();
+    emitSpeed(hls, 4, 5100);
+    expect(onInfo.mock.calls[0][0]).toEqual({
+      quality: '1080p',
+      loadSpeed: '4.0 MB/s',
+      pingTime: 170,
+    });
+  });
+
   it('浏览器缓存命中的分片不计入测速，且不让后续非缓存分片的延迟起点错位', () => {
     const nowSpy = jest.spyOn(performance, 'now');
     nowSpy.mockReturnValue(1000);
@@ -2024,8 +2263,11 @@ describe('vodHlsRuntime 测速', () => {
         },
       },
     });
-    expect(runtime.setRealtimeLoadSpeed).not.toHaveBeenCalled();
-    expect(onInfo).not.toHaveBeenCalled();
+    expect(runtime.setRealtimeLoadSpeed).toHaveBeenCalledWith('未知');
+    expect(onInfo).toHaveBeenCalledWith(
+      { quality: '1080p', loadSpeed: undefined, pingTime: undefined },
+      runtime.options.playbackInfoContext,
+    );
 
     // 几秒后加载第 2 片（非缓存）：延迟取该分片自身首字节耗时 120ms，而不是 5120 - 1000
     nowSpy.mockReturnValue(6200);

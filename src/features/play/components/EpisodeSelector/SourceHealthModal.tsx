@@ -5,6 +5,10 @@ import { useCallback, useId, useMemo } from 'react';
 
 import { ListLoadingState } from '@/components/ListState';
 import LoadErrorState from '@/components/LoadErrorState';
+import {
+  MODAL_CLOSE_BUTTON_CLASS,
+  MODAL_TITLE_CLASS,
+} from '@/components/modals/modal-styles';
 import ModalShell from '@/components/modals/ModalShell';
 import type {
   SourceHealthSummary,
@@ -162,10 +166,7 @@ export function SourceHealthModal({
       >
         <div className='flex flex-shrink-0 items-start justify-between gap-4 px-5 pb-3 pt-4'>
           <div className='min-w-0'>
-            <h2
-              id={titleId}
-              className='text-base font-semibold text-gray-900 dark:text-gray-100'
-            >
+            <h2 id={titleId} className={MODAL_TITLE_CLASS}>
               源站近况
             </h2>
             <p className='mt-0.5 text-xs text-gray-500 dark:text-gray-400'>
@@ -176,7 +177,7 @@ export function SourceHealthModal({
             type='button'
             onClick={onClose}
             aria-label='关闭'
-            className='-mr-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-white/[0.08] dark:hover:text-gray-200'
+            className={`-mr-1 ${MODAL_CLOSE_BUTTON_CLASS}`}
           >
             <X className='h-4 w-4' />
           </button>

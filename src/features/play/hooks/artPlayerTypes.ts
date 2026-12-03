@@ -10,8 +10,8 @@ import type { SearchResult, SkipConfig } from '@/lib/types';
 
 export type CurrentSourceVideoInfo = {
   quality: string;
-  loadSpeed: string;
-  pingTime: number;
+  loadSpeed?: string;
+  pingTime?: number;
 };
 
 export type CurrentSourceVideoInfoContext = {

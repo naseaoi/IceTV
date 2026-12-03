@@ -71,6 +71,102 @@ describe('sourceProbeStore helpers', () => {
     });
   });
 
+  it('仅回写画质或显式 undefined 时保留测速速度和延迟', () => {
+    const key = 'source-a-1';
+    seedProbeResults([
+      [key, { quality: '720p', loadSpeed: '2 MB/s', pingTime: 70 }],
+    ]);
+    expect(writePlayerInfo(key, { quality: '1080p' })).toEqual({
+      quality: '1080p',
+      loadSpeed: '2 MB/s',
+      pingTime: 70,
+    });
+    const merged = writePlayerInfo(key, {
+      quality: '4K',
+      loadSpeed: undefined,
+      pingTime: undefined,
+    });
+    expect(merged).toEqual({
+      quality: '4K',
+      loadSpeed: '2 MB/s',
+      pingTime: 70,
+    });
+    expect(getSnapshot().get(key)?.info).toBe(merged);
+  });
+
+  it.each([false, true])(
+    '在途测速有历史=%s 时画质回写只继承真实指标，迟到测速保持播放器优先',
+    async (hasHistory) => {
+      const key = 'source-a-1';
+      const previous = { quality: '720p', loadSpeed: '1 MB/s', pingTime: 70 };
+      const measured = { quality: '4K', loadSpeed: '3 MB/s', pingTime: 120 };
+      if (hasHistory) seedProbeResults([[key, previous]]);
+      let finish!: (value: typeof measured) => void;
+      const task = getOrProbe(createSearchResult({ episodes: ['ep1'] }), {
+        force: hasHistory,
+        probe: () =>
+          new Promise<typeof measured>((resolve) => {
+            finish = resolve;
+          }),
+      });
+      await Promise.resolve();
+      expect(getSnapshot().get(key)?.source).toBe('pending');
+      expect(getSnapshot().get(key)?.previousInfo).toEqual(
+        hasHistory ? previous : undefined,
+      );
+      const player = writePlayerInfo(key, { quality: '1080p' });
+      expect(player.loadSpeed).toBe(hasHistory ? previous.loadSpeed : '未知');
+      expect(player.pingTime).toBe(hasHistory ? previous.pingTime : Number.NaN);
+      finish(measured);
+      await task;
+      expect(getSnapshot().get(key)?.source).toBe('player');
+      expect(getSnapshot().get(key)?.info).toBe(player);
+      expect(player.quality).toBe('1080p');
+      expect(player.loadSpeed).not.toBe('测量中...');
+      expect(player.pingTime).not.toBe(0);
+    },
+  );
+
+  it.each(['queued', 'deferred'] as const)(
+    '无历史的 %s 条目不把占位指标带入画质回写',
+    async (status) => {
+      const key = 'source-a-1';
+      const task = getOrProbe(createSearchResult({ episodes: ['ep1'] }), {
+        probe: async () => {
+          throw new SourceProbeDeferredError(2);
+        },
+      });
+      if (status === 'deferred') await task;
+      expect(getSnapshot().get(key)?.source).toBe(status);
+      expect(getSnapshot().get(key)?.previousInfo).toBeUndefined();
+      writePlayerInfo(key, { quality: '1080p' });
+      await task;
+      const entry = getSnapshot().get(key)!;
+      expect(entry.source).toBe('player');
+      expect(entry.info.quality).toBe('1080p');
+      expect(entry.info.loadSpeed).toBe('未知');
+      expect(Number.isFinite(entry.info.pingTime)).toBe(false);
+    },
+  );
+
+  it('无历史指标时速度为未知、延迟非有限，播放成功不继承旧失败状态', () => {
+    const fresh = writePlayerInfo('fresh', { quality: '1080p' });
+    expect(fresh.loadSpeed).toBe('未知');
+    expect(Number.isFinite(fresh.pingTime)).toBe(false);
+    writePlayerInfo('failed', {
+      quality: '错误',
+      loadSpeed: '未知',
+      pingTime: 0,
+      hasError: true,
+      failureKind: 'timeout',
+    });
+    const recovered = writePlayerInfo('failed', { quality: '720p' });
+    expect(recovered.quality).toBe('720p');
+    expect(recovered.hasError).toBeUndefined();
+    expect(recovered.failureKind).toBeUndefined();
+    expect(Number.isFinite(recovered.pingTime)).toBe(false);
+  });
+
   describe('测速失败冷却', () => {
     const failure = {
       quality: '错误',

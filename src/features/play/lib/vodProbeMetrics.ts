@@ -2,6 +2,7 @@ import { formatBytesPerSecond } from '@/lib/player-utils';
 
 /** 有效测速时间窗下限（毫秒）；短于此窗口的样本视为噪声，记为「未知」。 */
 export const PROBE_SPEED_MIN_WINDOW_MS = 50;
+export const HLS_PROBE_SPEED_MIN_BYTES = 64 * 1024;
 
 /**
  * 统一宽高判档：按「宽 >= 阈值 或 高 >= 阈值」映射画质标签，
@@ -20,16 +21,13 @@ export function mapDimensionsToQuality(width: number, height = 0): string {
   return '未知';
 }
 
-/**
- * 统一测速带宽计算：基于排除首块后的有效字节与有效时间窗计算速度，
- * 样本字节或时间窗不足时返回「未知」。
- */
-export function computeProbeLoadSpeed(params: {
+/** 调用方提供有效字节与时间窗，样本不足时保持未知。 */
+export function computeProbeBytesPerSecond(params: {
   bytes: number;
   elapsedMs: number;
   minBytes: number;
   minWindowMs?: number;
-}): string {
+}): number | undefined {
   const {
     bytes,
     elapsedMs,
@@ -43,10 +41,17 @@ export function computeProbeLoadSpeed(params: {
     bytes < minBytes ||
     elapsedMs < minWindowMs
   ) {
-    return '未知';
+    return undefined;
   }
 
-  return formatBytesPerSecond(bytes / (elapsedMs / 1000));
+  return bytes / (elapsedMs / 1000);
+}
+
+export function computeProbeLoadSpeed(
+  params: Parameters<typeof computeProbeBytesPerSecond>[0],
+): string {
+  const speed = computeProbeBytesPerSecond(params);
+  return speed === undefined ? '未知' : formatBytesPerSecond(speed);
 }
 
 /**

@@ -20,6 +20,7 @@ import {
   PlayErrorView,
   PlayLoadingView,
 } from '@/features/play/components/PlayStateViews';
+import type { CurrentSourceVideoInfo } from '@/features/play/hooks/artPlayerTypes';
 import { useArtPlayer } from '@/features/play/hooks/useArtPlayer';
 import { useAuthRecovery } from '@/features/play/hooks/useAuthRecovery';
 import { useDanmakuPreference } from '@/features/play/hooks/useDanmakuPreference';
@@ -54,7 +55,6 @@ import { cancelNextEpisodePreload } from '@/features/play/lib/nextEpisodePreload
 import { getVodStartupNow } from '@/features/play/lib/playerLoading';
 import { clearMatchingPlaybackCheckpoint } from '@/features/play/lib/playProgressRestore';
 import {
-  type VideoInfo,
   holdBackgroundSourceProbes,
   releaseBackgroundSourceProbes,
   writePlayerInfo,
@@ -1097,17 +1097,17 @@ function AuthenticatedPlayPageClient({
     ]),
     onCurrentSourceVideoInfo: useCallback(
       (
-        info: VideoInfo,
+        info: CurrentSourceVideoInfo,
         context?: { source: string; id: string; videoUrl: string },
       ) => {
         const src = context?.source || currentSourceRef.current;
         const id = context?.id || currentIdRef.current;
         if (!src || !id) return;
         const key = `${src}-${id}`;
-        writePlayerInfo(key, info);
+        const merged = writePlayerInfo(key, info);
         setPrecomputedVideoInfo((prev) => {
           const next = new Map(prev);
-          next.set(key, info);
+          next.set(key, merged);
           return next;
         });
       },

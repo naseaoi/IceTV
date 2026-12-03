@@ -134,14 +134,35 @@ function deleteEntry(key: string) {
   if (state.entries.delete(key)) emit();
 }
 
-export function writePlayerInfo(key: string, info: VideoInfo) {
+export function writePlayerInfo(
+  key: string,
+  info: Omit<VideoInfo, 'loadSpeed' | 'pingTime'> &
+    Partial<Pick<VideoInfo, 'loadSpeed' | 'pingTime'>>,
+): VideoInfo {
+  const entry = state.entries.get(key);
+  const previous =
+    entry?.source === 'queued' ||
+    entry?.source === 'pending' ||
+    entry?.source === 'deferred'
+      ? entry.previousInfo
+      : entry?.info;
+  const usable =
+    previous && !previous.hasError && !previous.missingEpisode
+      ? previous
+      : undefined;
+  const merged: VideoInfo = {
+    ...info,
+    loadSpeed: info.loadSpeed ?? usable?.loadSpeed ?? '未知',
+    // 列表与排序通过 Number.isFinite 判定延迟；未知值保持非有限数，避免显示为 0s。
+    pingTime: info.pingTime ?? usable?.pingTime ?? Number.NaN,
+    ...(info.hasError ? { failureKind: info.failureKind ?? 'unknown' } : {}),
+  };
   setEntry(key, {
-    info: info.hasError
-      ? { ...info, failureKind: info.failureKind ?? 'unknown' }
-      : info,
+    info: merged,
     ts: Date.now(),
     source: 'player',
   });
+  return merged;
 }
 
 // 仅在源级恢复用尽后调用；调用方先排除取消、资源等待和可恢复的线路错误。

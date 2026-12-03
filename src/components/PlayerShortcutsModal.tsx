@@ -4,6 +4,10 @@ import { X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
 import ConfirmModal from '@/components/modals/ConfirmModal';
+import {
+  MODAL_CLOSE_BUTTON_CLASS,
+  MODAL_TITLE_CLASS,
+} from '@/components/modals/modal-styles';
 import ModalShell from '@/components/modals/ModalShell';
 import {
   type PlayerShortcutAction,
@@ -162,16 +166,15 @@ export default function PlayerShortcutsModal({
       <div className='p-6'>
         <div className='mb-6 flex items-start justify-between'>
           <div>
-            <h3 className='text-xl font-bold text-gray-800 dark:text-gray-200'>
-              快捷键配置
-            </h3>
+            <h3 className={MODAL_TITLE_CLASS}>快捷键配置</h3>
             <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
               点击右侧按键后按下新的键位即可修改，按 Esc 取消录制
             </p>
           </div>
           <button
+            type='button'
             onClick={handleClose}
-            className='flex h-8 w-8 shrink-0 items-center justify-center rounded-full p-1 text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-700 dark:text-gray-400 dark:hover:bg-white/10 dark:hover:text-gray-200'
+            className={`-mr-2 -mt-1 ${MODAL_CLOSE_BUTTON_CLASS}`}
             title='关闭'
             aria-label='关闭'
           >

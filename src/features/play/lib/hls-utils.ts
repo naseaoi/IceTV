@@ -16,6 +16,7 @@ import {
 } from '@/features/play/lib/sourceProbeRequestPolicy';
 import {
   computeProbeLoadSpeed,
+  HLS_PROBE_SPEED_MIN_BYTES,
   isInvalidMediaContentType,
   mapDimensionsToQuality,
 } from '@/features/play/lib/vodProbeMetrics';
@@ -621,8 +622,6 @@ const BANDWIDTH_SAMPLE_TARGET_BYTES = 512 * 1024;
 const BANDWIDTH_SAMPLE_MAX_BYTES = 1024 * 1024;
 /** 带宽测量整体超时（毫秒），超时视为失败。 */
 const BANDWIDTH_PROBE_TIMEOUT_MS = 12_000;
-/** 低于该样本量的测速视为可信度不足，统一返回"未知"。 */
-const BANDWIDTH_MIN_VALID_BYTES = 64 * 1024;
 const PROBE_SAMPLE_REGISTRY_LIMIT = 4;
 const PROBE_SAMPLE_TTL_MS = 60_000;
 
@@ -722,7 +721,7 @@ async function measureSegmentBandwidth(
       const loadSpeed = computeProbeLoadSpeed({
         bytes: buf.byteLength,
         elapsedMs: transferEndAt - responseAt,
-        minBytes: BANDWIDTH_MIN_VALID_BYTES,
+        minBytes: HLS_PROBE_SPEED_MIN_BYTES,
       });
       return {
         loadSpeed,
@@ -778,7 +777,7 @@ async function measureSegmentBandwidth(
     const loadSpeed = computeProbeLoadSpeed({
       bytes: measuredBytes,
       elapsedMs,
-      minBytes: BANDWIDTH_MIN_VALID_BYTES,
+      minBytes: HLS_PROBE_SPEED_MIN_BYTES,
     });
 
     return {
