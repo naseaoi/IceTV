@@ -54,7 +54,8 @@
 ## 发布前提
 
 - 工作区干净，分支已同步；未解决的分叉不能发布。
-- 日常验证按 [AGENTS.md](../AGENTS.md#验证)；发布前须通过全量检查和 `pnpm build`。构建生成的忽略文件不提交。
+- 日常验证按 [AGENTS.md](../AGENTS.md#验证)。发布前 lint、类型检查与测试以该提交的 CI 结果为准，本地不重跑：dev tag 要求推送 `dev` 触发的 `Quality Gate` 已成功，正式版以 PR 检查为准。
+- 上次 `pnpm build` 通过后改动过代码、依赖或构建配置时，打 tag 前在本地补跑一次；镜像构建在 tag 推送后才执行，失败只能换新版本号重打。构建生成的忽略文件不提交。
 - 正式版的 PR 检查通过且已合并，tag 解析后的提交与本次 `origin/main` 发布提交一致。
 - PR 使用 merge commit，合并后将 `dev` 快进同步至 `main`。同步前确认没有新的 dev 提交，不强推覆盖。
 
@@ -74,9 +75,10 @@ gh auth status
 
 在 `dev` 上，第一组计数左侧为 `0` 表示已包含 main；第二组为 `0 0` 表示与远端 dev 完全同步。
 
-开发镜像（当前分支必须是已同步的 `dev`）：
+开发镜像（当前分支必须是已同步的 `dev`，且该提交的 `Quality Gate` 已成功）：
 
 ```powershell
+gh run list --workflow "Quality Gate" --commit (git rev-parse HEAD) --limit 1
 git tag -a vX.Y.Z-dev.N -m "vX.Y.Z-dev.N"
 git push origin vX.Y.Z-dev.N
 ```
