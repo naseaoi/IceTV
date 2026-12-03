@@ -81,6 +81,25 @@ function buildGroupPages(
   return pages;
 }
 
+export function buildEpisodePages(
+  totalEpisodes: number,
+  episodesPerPage: number,
+  episodeGroups?: EpisodeGroup[],
+): EpisodePage[] {
+  const groupTotal = (episodeGroups || []).reduce(
+    (sum, group) => sum + group.count,
+    0,
+  );
+  if (
+    episodeGroups &&
+    episodeGroups.length > 1 &&
+    groupTotal === totalEpisodes
+  ) {
+    return buildGroupPages(episodeGroups, episodesPerPage);
+  }
+  return buildNumericPages(totalEpisodes, episodesPerPage);
+}
+
 export const EpisodesTab: React.FC<EpisodesTabProps> = ({
   totalEpisodes,
   episodes_titles,
@@ -95,20 +114,10 @@ export const EpisodesTab: React.FC<EpisodesTabProps> = ({
   loading = false,
   episodeProgress,
 }) => {
-  const pages = useMemo(() => {
-    const groupTotal = (episodeGroups || []).reduce(
-      (sum, group) => sum + group.count,
-      0,
-    );
-    if (
-      episodeGroups &&
-      episodeGroups.length > 1 &&
-      groupTotal === totalEpisodes
-    ) {
-      return buildGroupPages(episodeGroups, episodesPerPage);
-    }
-    return buildNumericPages(totalEpisodes, episodesPerPage);
-  }, [episodeGroups, episodesPerPage, totalEpisodes]);
+  const pages = useMemo(
+    () => buildEpisodePages(totalEpisodes, episodesPerPage, episodeGroups),
+    [episodeGroups, episodesPerPage, totalEpisodes],
+  );
 
   const findPageIndex = useCallback(
     (episodeNumber: number) => {

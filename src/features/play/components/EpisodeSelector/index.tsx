@@ -31,11 +31,20 @@ import {
   EpisodeProgressMark,
   getEpisodeProgressLabel,
 } from '@/features/play/components/EpisodeSelector/EpisodeProgressMark';
-import { EpisodesTab } from '@/features/play/components/EpisodeSelector/EpisodesTab';
+import {
+  buildEpisodePages,
+  EpisodesTab,
+} from '@/features/play/components/EpisodeSelector/EpisodesTab';
 import type { InfoRating } from '@/features/play/components/EpisodeSelector/InfoTab';
 import {
+  DESKTOP_INFO_COVER_CLASS,
+  DESKTOP_INFO_HEADER_CLASS,
   DESKTOP_MAIN_GRID_CLASS,
+  DESKTOP_MAIN_GRID_ELASTIC_ROWS_CLASS,
+  DESKTOP_MAIN_GRID_FIXED_ROWS_CLASS,
   INFO_COVER_CLASS,
+  INFO_HEADER_ROW_CLASS,
+  INFO_HEADER_TEXT_CLASS,
   INFO_RATING_LINE_CLASS,
   INFO_RATING_TEXT_CLASS,
 } from '@/features/play/components/EpisodeSelector/layout';
@@ -81,26 +90,24 @@ function InfoTabLoading({
   scrollMode?: 'panel' | 'desc';
 }) {
   const desc = scrollMode === 'desc';
-  const header = (
-    <div
-      className={`flex flex-shrink-0 gap-4 ${
-        desc ? `${PLAYER_PANEL_INSET_CLASS} pb-3 pt-5` : ''
-      }`.trim()}
-    >
+  const headerRow = (
+    <div className={`flex-shrink-0 ${INFO_HEADER_ROW_CLASS}`}>
       <div
-        className={`skeleton flex-shrink-0 rounded-lg ${INFO_COVER_CLASS}`}
+        className={`skeleton flex-shrink-0 rounded-lg ${
+          desc ? DESKTOP_INFO_COVER_CLASS : INFO_COVER_CLASS
+        }`}
       />
-      <div className='flex min-w-0 flex-1 flex-col justify-between gap-2'>
+      <div className={INFO_HEADER_TEXT_CLASS}>
         <div className='space-y-1.5'>
           <SkeletonText
-            className='text-lg leading-snug'
+            className='text-lg leading-snug detail-tall:justify-center'
             barClassName='h-4 w-2/3 rounded-md'
           />
           <SkeletonText
-            className='text-[13px]'
+            className='text-[13px] detail-tall:justify-center'
             barClassName='h-3 w-1/3 rounded'
           />
-          <div className='skeleton h-5 w-1/2 rounded' />
+          <div className='skeleton h-5 w-1/2 rounded detail-tall:mx-auto' />
           <div className={INFO_RATING_LINE_CLASS}>
             <SkeletonText
               className={INFO_RATING_TEXT_CLASS}
@@ -108,9 +115,14 @@ function InfoTabLoading({
             />
           </div>
         </div>
-        <div className='skeleton h-7 w-16 rounded-full' />
+        <div className='skeleton h-7 w-16 rounded-full detail-tall:mx-auto' />
       </div>
     </div>
+  );
+  const header = desc ? (
+    <div className={DESKTOP_INFO_HEADER_CLASS}>{headerRow}</div>
+  ) : (
+    headerRow
   );
   const lines = (
     <div
@@ -355,6 +367,16 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   // 单集且无其他版本时只有一个「正片」按钮，不提供选择意义
   const hasEpisodesTab = totalEpisodes > 1 || variantSources.length > 1;
   const showDesktopEpisodes = detailLoading || hasEpisodesTab;
+  const desktopEpisodeCount = detailLoading
+    ? totalEpisodes || 24
+    : totalEpisodes;
+  const desktopEpisodesPaginated =
+    showDesktopEpisodes &&
+    buildEpisodePages(
+      desktopEpisodeCount,
+      episodesPerPage,
+      detail?.episode_groups,
+    ).length > 1;
 
   // 消息面板的评价详情可带 tab=reviews 进入，直接展示评价。参数打开面板后即从地址移除，
   // 否则换源同步地址时参数串变化会再次抢回评价；播放页之间跳转不会重新挂载，再次带参进入仍能触发
@@ -845,10 +867,16 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
         />
 
         <PlayerPanelContent>
-          {desktopTab === 'main' &&
-            (showDesktopEpisodes ? (
-              <div className={DESKTOP_MAIN_GRID_CLASS}>
-                {renderInfoTab('desc', openDesktopReviewEditor)}
+          {desktopTab === 'main' && (
+            <div
+              className={`${DESKTOP_MAIN_GRID_CLASS} ${
+                desktopEpisodesPaginated
+                  ? DESKTOP_MAIN_GRID_FIXED_ROWS_CLASS
+                  : DESKTOP_MAIN_GRID_ELASTIC_ROWS_CLASS
+              }`}
+            >
+              {renderInfoTab('desc', openDesktopReviewEditor)}
+              {showDesktopEpisodes && (
                 <section
                   aria-label='选集'
                   className='flex min-h-0 min-w-0 flex-col overflow-hidden border-t border-gray-100 pt-3 dark:border-white/[0.06]'
@@ -862,7 +890,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                   {detailLoading ? (
                     <EpisodesTab
                       loading
-                      totalEpisodes={totalEpisodes || 24}
+                      totalEpisodes={desktopEpisodeCount}
                       episodes_titles={episodes_titles}
                       episodesPerPage={episodesPerPage}
                       value={value}
@@ -875,10 +903,9 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                     renderEpisodesTab()
                   )}
                 </section>
-              </div>
-            ) : (
-              renderInfoTab('panel', openDesktopReviewEditor)
-            ))}
+              )}
+            </div>
+          )}
           {desktopTab === 'sources' && renderSourcesTab()}
           {danmakuEnabled && desktopTab === 'danmaku' && renderDanmakuTab()}
           {desktopTab === 'reviews' && renderReviewsTab()}

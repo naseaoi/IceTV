@@ -13,7 +13,11 @@ import { PLAYER_PANEL_INSET_CLASS } from '@/components/PlayerPanelTabBar';
 import RatingStars from '@/components/RatingStars';
 import { FollowedOpinionsButton } from '@/features/play/components/EpisodeSelector/FollowedOpinions';
 import {
+  DESKTOP_INFO_COVER_CLASS,
+  DESKTOP_INFO_HEADER_CLASS,
   INFO_COVER_CLASS,
+  INFO_HEADER_ROW_CLASS,
+  INFO_HEADER_TEXT_CLASS,
   INFO_RATING_LINE_CLASS,
   INFO_RATING_TEXT_CLASS,
 } from '@/features/play/components/EpisodeSelector/layout';
@@ -123,20 +127,18 @@ export const InfoTab: React.FC<InfoTabProps> = ({
     ),
   );
 
-  const header = (
-    <div
-      className={`flex min-w-0 shrink-0 gap-4 ${
-        descOnlyScroll ? `${PLAYER_PANEL_INSET_CLASS} pb-3 pt-5` : ''
-      }`.trim()}
-    >
+  const headerRow = (
+    <div className={`shrink-0 ${INFO_HEADER_ROW_CLASS}`}>
       <div
         data-play-detail-cover
-        className={`relative flex-shrink-0 overflow-hidden rounded-lg bg-gray-200 shadow-md shadow-black/10 ring-1 ring-black/10 dark:bg-gray-800 dark:shadow-black/30 dark:ring-white/10 ${INFO_COVER_CLASS}`}
+        className={`relative flex-shrink-0 overflow-hidden rounded-lg bg-gray-200 shadow-md shadow-black/10 ring-1 ring-black/10 dark:bg-gray-800 dark:shadow-black/30 dark:ring-white/10 ${
+          descOnlyScroll ? DESKTOP_INFO_COVER_CLASS : INFO_COVER_CLASS
+        }`}
       >
         <CoverImage
           src={videoCover}
           alt={videoTitle}
-          sizes='(max-width: 1280px) 96px, 104px'
+          sizes={descOnlyScroll ? '240px' : '(max-width: 1280px) 96px, 104px'}
           quality={60}
           priority
         />
@@ -151,13 +153,13 @@ export const InfoTab: React.FC<InfoTabProps> = ({
         />
       </div>
 
-      <div className='flex min-w-0 flex-1 flex-col justify-between gap-2'>
+      <div className={INFO_HEADER_TEXT_CLASS}>
         <div className='min-w-0 space-y-1.5'>
           <h3 className='line-clamp-2 text-lg font-bold leading-snug text-gray-900 dark:text-gray-50'>
             {videoTitle || '影片标题'}
           </h3>
           {(metaItems.length > 0 || doubanId > 0) && (
-            <p className='flex min-w-0 items-center text-[13px] text-gray-600 dark:text-gray-300'>
+            <p className='flex min-w-0 items-center text-[13px] text-gray-600 detail-tall:justify-center dark:text-gray-300'>
               <span className='truncate'>{metaItems.join(' · ')}</span>
               {doubanId > 0 && (
                 <>
@@ -182,7 +184,7 @@ export const InfoTab: React.FC<InfoTabProps> = ({
           {genres.length > 0 && (
             <ul
               aria-label='类型'
-              className='flex max-h-[3.25rem] flex-wrap gap-1 overflow-hidden'
+              className='flex max-h-[3.25rem] flex-wrap gap-1 overflow-hidden detail-tall:justify-center'
             >
               {genres.map((genre) => (
                 <li
@@ -218,13 +220,13 @@ export const InfoTab: React.FC<InfoTabProps> = ({
           </div>
         </div>
 
-        <div className='flex min-w-0 flex-wrap items-center gap-1.5'>
+        <div className='flex min-w-0 flex-wrap items-center gap-1.5 detail-tall:justify-center'>
           {onOpenReview && (
             <button
               type='button'
               aria-label={myReview ? '编辑我的评价' : '写评价'}
               // 无底色胶囊左移内边距，让图标与上方文字左缘对齐
-              className='-ml-2.5 inline-flex h-7 shrink-0 items-center rounded-full px-2.5 text-xs text-gray-600 transition-colors hover:bg-gray-900/[0.05] hover:text-gray-900 dark:text-gray-300 dark:hover:bg-white/[0.07] dark:hover:text-white'
+              className='-ml-2.5 inline-flex h-7 shrink-0 items-center rounded-full px-2.5 text-xs text-gray-600 transition-colors hover:bg-gray-900/[0.05] hover:text-gray-900 detail-tall:ml-0 dark:text-gray-300 dark:hover:bg-white/[0.07] dark:hover:text-white'
               onClick={onOpenReview}
             >
               {/* 高度取文字行高，图标多出部分向上溢出，图标底与文字基线齐平且文字与相邻按钮同高 */}
@@ -263,6 +265,11 @@ export const InfoTab: React.FC<InfoTabProps> = ({
         </div>
       </div>
     </div>
+  );
+  const header = descOnlyScroll ? (
+    <div className={DESKTOP_INFO_HEADER_CLASS}>{headerRow}</div>
+  ) : (
+    headerRow
   );
 
   const desc = formattedDesc ? (
