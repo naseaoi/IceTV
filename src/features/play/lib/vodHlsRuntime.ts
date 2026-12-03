@@ -14,7 +14,6 @@ import {
   getHlsPlaybackFailureKind,
   getHlsResourceRetryDelay,
 } from '@/features/play/lib/hlsSourceFailure';
-import { getForwardBufferSeconds } from '@/features/play/lib/nextEpisodePreload';
 import {
   PLAYBACK_STALL_CONFIRMATION_DELAY_MS,
   resolvePlaybackStallDecision,
@@ -52,6 +51,7 @@ import {
   type HlsLevelFailure,
   createVodHlsQualityController,
 } from '@/features/play/lib/vodHlsQualityController';
+import { createVodHlsRateLimitLoader } from '@/features/play/lib/vodHlsRateLimitLoader';
 import {
   type VodPlaybackIntent,
   createVodPlaybackIntent,
@@ -64,7 +64,6 @@ import {
   mapDimensionsToQuality,
 } from '@/features/play/lib/vodProbeMetrics';
 import { buildVodProxyUrl } from '@/features/play/lib/vodProxyUrl';
-import { createVodSegmentPrebufferController } from '@/features/play/lib/vodSegmentPrebuffer';
 import {
   getVodHlsBufferOverrides,
   getVodHlsLoadingOverrides,
@@ -171,9 +170,11 @@ export function registerVodNativeRuntime(
   getManagedVideo(video).__icetvSwitchToServerProxy = null;
   vodRuntimeSourceUrls.set(video, url);
   const attempt = intent?.activeSource;
+  let playbackStarted = false;
   const beginProgress = () => {
     const next = beginVodStartupProgress(video, '');
-    if (attempt) {
+    next.playbackStarted = playbackStarted;
+    if (attempt && !playbackStarted) {
       attempt.startedAt ??= next.startedAt;
       next.startedAt = attempt.startedAt;
     }
@@ -198,6 +199,8 @@ export function registerVodNativeRuntime(
     progress.lastProgressAt = getVodStartupNow();
   };
   const onPlaying = () => {
+    playbackStarted = true;
+    progress.playbackStarted = true;
     if (attempt) attempt.startedAt = null;
   };
   video.addEventListener('playing', onPlaying);
@@ -284,7 +287,10 @@ export function createVodM3u8Loader({
     const sharedHlsConfig = createHlsConfig({
       preserveManualLevelOnError: true,
     });
-    const sourceBufferOverrides = getVodHlsBufferOverrides(sourceKey);
+    const sourceBufferOverrides = getVodHlsBufferOverrides(
+      sourceKey,
+      sharedHlsConfig,
+    );
     const sourceLoadingOverrides = getVodHlsLoadingOverrides(sourceKey);
     const hlsConfig = {
       ...sharedHlsConfig,
@@ -296,10 +302,11 @@ export function createVodM3u8Loader({
     const baseLoader = useClientAdFilter
       ? adBlockingHlsLoader
       : (Hls.DefaultConfig.loader as HlsLoaderConstructor);
-    const sourceLoader = createVodFragmentCacheRecoveryLoader(
-      baseLoader,
-      sourceKey,
+    const rateLimitLoader = createVodHlsRateLimitLoader(
+      createVodFragmentCacheRecoveryLoader(baseLoader, sourceKey),
+      { sourceKey, onWaitingChange: onRateLimitWaitingChange },
     );
+    const sourceLoader = rateLimitLoader.Loader;
     const existingHls = managedVideo.hls;
     const canReuseHls =
       !!existingHls &&
@@ -358,6 +365,37 @@ export function createVodM3u8Loader({
     managedVideo.__icetvFragmentHttpCacheRecovery = fragmentHttpCacheRecovery;
 
     let resourceWaitAt: number | null = null;
+    let rateLimitWaitAt: number | null = null;
+    const accountRateLimitWait = () => {
+      if (rateLimitWaitAt === null) return;
+      const now = getVodStartupNow();
+      const elapsed = now - rateLimitWaitAt;
+      rateLimitWaitAt = now;
+      if (attempt.startedAt !== null) attempt.startedAt += elapsed;
+      if (startupProgress) {
+        startupProgress.startedAt += elapsed;
+        startupProgress.lastProgressAt += elapsed;
+      }
+    };
+    function onRateLimitWaitingChange(waiting: boolean) {
+      if (videoRuntimeCleaned) return;
+      if (waiting) {
+        if (
+          attempt.startedAt === null &&
+          !loadingSessionRef.current.playbackStartNotified
+        )
+          startupProgress = beginMediaLoad();
+        rateLimitWaitAt = getVodStartupNow();
+        vodRuntimeResourceWaits.add(video);
+        clearStallConfirmation();
+        setIsVideoLoading(true);
+        setRealtimeLoadSpeed('源站限流，稍后自动重试');
+      } else {
+        accountRateLimitWait();
+        rateLimitWaitAt = null;
+        if (resourceWaitAt === null) vodRuntimeResourceWaits.delete(video);
+      }
+    }
     let cancelForbiddenRefresh: (() => void) | null = null;
     const accountResourceWait = () => {
       if (resourceWaitAt === null) return;
@@ -383,7 +421,10 @@ export function createVodM3u8Loader({
       const observedBytes = new WeakMap<object, number>();
       const progress = beginVodStartupProgress(video, sourceKey, () => {
         if (videoRuntimeCleaned || managedVideo.hls !== hls) return;
-        if (resourceWaitAt !== null) {
+        progress.playbackStarted =
+          loadingSessionRef.current.playbackStartNotified;
+        if (isVodRuntimeWaitingForResource(video)) {
+          accountRateLimitWait();
           accountResourceWait();
           return;
         }
@@ -400,8 +441,12 @@ export function createVodM3u8Loader({
           }
         }
       });
-      attempt.startedAt ??= progress.startedAt;
-      progress.startedAt = attempt.startedAt;
+      progress.playbackStarted =
+        loadingSessionRef.current.playbackStartNotified;
+      if (!progress.playbackStarted) {
+        attempt.startedAt ??= progress.startedAt;
+        progress.startedAt = attempt.startedAt;
+      }
       return progress;
     };
     let startupProgress: ReturnType<typeof beginMediaLoad> | null = null;
@@ -436,12 +481,6 @@ export function createVodM3u8Loader({
       currentUseServerProxy = false;
     let targetUrl = buildTargetUrl(url, currentUseServerProxy);
     managedVideo.__icetvUsingServerProxy = currentUseServerProxy;
-    const segmentPrebufferController = createVodSegmentPrebufferController({
-      getCurrentTime: () => video.currentTime || 0,
-      getForwardBufferSeconds: () => getForwardBufferSeconds(video),
-      isServerProxy: () => currentUseServerProxy,
-      sourceKey,
-    });
     const failureWindowMs = resolveAutoRouteFailureWindowMs(fragmentTimeoutMs);
     const browserFailureTracker = new ConsecutiveRouteFailureTracker(
       BROWSER_ROUTE_FAILURE_THRESHOLD,
@@ -601,7 +640,6 @@ export function createVodM3u8Loader({
       fallbackAwaitingProgress = true;
       targetUrl = buildTargetUrl(url, nextServer);
       managedVideo.__icetvUsingServerProxy = nextServer;
-      segmentPrebufferController.dispose();
       recoveryController.cancelPendingRetry();
       speedSamples.length = 0;
       sampledSpeed = undefined;
@@ -652,7 +690,7 @@ export function createVodM3u8Loader({
 
     // 清单从未加载成功时 hls 没有 level，startLoad 不会重新请求清单，只能按当前线路重新 loadSource
     const resumeLoading = () => {
-      if (resourceWaitAt !== null) return;
+      if (isVodRuntimeWaitingForResource(video)) return;
       if (hls.levels?.length) {
         hls.startLoad();
         return;
@@ -698,7 +736,7 @@ export function createVodM3u8Loader({
 
     const tryRecoverPlaybackStall = (reason: 'waiting' | 'stalled') => {
       if (
-        resourceWaitAt !== null ||
+        isVodRuntimeWaitingForResource(video) ||
         video.paused ||
         video.ended ||
         stallConfirmationTimer
@@ -710,7 +748,12 @@ export function createVodM3u8Loader({
       const observedBufferedEnd = getBufferedEnd(observedTime);
       stallConfirmationTimer = setTimeout(() => {
         stallConfirmationTimer = null;
-        if (video.paused || video.ended) return;
+        if (
+          video.paused ||
+          video.ended ||
+          isVodRuntimeWaitingForResource(video)
+        )
+          return;
 
         const currentTime = video.currentTime || 0;
         if (currentTime - observedTime >= 0.05) return;
@@ -765,18 +808,18 @@ export function createVodM3u8Loader({
     };
     const onPlaying = () => {
       if (
-        resourceWaitAt !== null ||
+        isVodRuntimeWaitingForResource(video) ||
         videoRuntimeCleaned ||
         (playbackIntentRef && playbackIntentRef.current !== intent)
       )
         return;
-      // 起播完成关闭本轮预算，后续故障开启恢复预算；线路与换源尝试仍属于同一意图。
+      // 起播完成关闭本轮预算；后续故障只计停滞窗口，线路与换源尝试仍属于同一意图。
       attempt.startedAt = null;
       clearStallConfirmation();
     };
     const onRouteStarted = () => {
       if (
-        resourceWaitAt !== null ||
+        isVodRuntimeWaitingForResource(video) ||
         videoRuntimeCleaned ||
         (playbackIntentRef && playbackIntentRef.current !== intent)
       )
@@ -784,7 +827,7 @@ export function createVodM3u8Loader({
       reportRouteStat(true);
     };
     const onTimeUpdate = () => {
-      if (resourceWaitAt !== null) return;
+      if (isVodRuntimeWaitingForResource(video)) return;
       recoveryController.handlePlaybackProgress(video.currentTime);
     };
     const reportVideoInfo = (quality: string) => {
@@ -812,7 +855,7 @@ export function createVodM3u8Loader({
     const onOnline = () => {
       if (
         !offlineFatalPending ||
-        resourceWaitAt !== null ||
+        isVodRuntimeWaitingForResource(video) ||
         navigator.onLine === false ||
         videoRuntimeCleaned ||
         managedVideo.hls !== hls ||
@@ -838,8 +881,8 @@ export function createVodM3u8Loader({
       vodRuntimeSourceUrls.delete(video);
       vodRuntimeResourceWaits.delete(video);
       clearVodStartupProgress(video);
+      rateLimitLoader.dispose();
       qualityController.dispose();
-      segmentPrebufferController.dispose();
       recoveryController.dispose();
       cancelForbiddenRefresh?.();
       clearStallConfirmation();
@@ -886,7 +929,11 @@ export function createVodM3u8Loader({
       const pending = onPlaybackUrlForbidden(url, controller.signal);
       if (!pending) return false;
 
-      if (attempt.startedAt === null) startupProgress = beginMediaLoad();
+      if (
+        attempt.startedAt === null &&
+        !loadingSessionRef.current.playbackStartNotified
+      )
+        startupProgress = beginMediaLoad();
       resourceWaitAt = getVodStartupNow();
       vodRuntimeResourceWaits.add(video);
       recoveryController.cancelPendingRetry();
@@ -972,7 +1019,11 @@ export function createVodM3u8Loader({
         setRealtimeLoadSpeed('服务器繁忙，稍后自动重试');
         clearStallConfirmation();
         hls.stopLoad?.();
-        if (attempt.startedAt === null) startupProgress = beginMediaLoad();
+        if (
+          attempt.startedAt === null &&
+          !loadingSessionRef.current.playbackStartNotified
+        )
+          startupProgress = beginMediaLoad();
         const result = recoveryController.recover(
           {
             startLoad: () => {
@@ -994,6 +1045,17 @@ export function createVodM3u8Loader({
         return;
       }
       const isRouteNetworkError = isVodRouteNetworkError(data);
+      // loader 内的 429 重试不会发出 ERROR；到这里已耗尽，整轮仅记一次失败并结束当前线路。
+      if (isRouteNetworkError && getHlsErrorStatus(data) === 429) {
+        recoveryController.recordNetworkFailure(data.frag);
+        (currentUseServerProxy
+          ? serverFailureTracker
+          : browserFailureTracker
+        ).record();
+        reportRouteStat(false);
+        if (!switchRoute(errorReason)) failCurrentSource(errorReason, data);
+        return;
+      }
       const rememberHostFailure = () =>
         currentUseServerProxy &&
         isRouteNetworkError &&
@@ -1123,10 +1185,9 @@ export function createVodM3u8Loader({
       markStartupProgress();
       bufferBudgetController.handleFragmentLoaded(data?.frag);
       qualityController.handleFragmentLoaded(data?.frag);
-      segmentPrebufferController.handlePlaybackProgress();
       // 恢复时重下的失败位置之前的分片可能命中浏览器缓存，不能当作线路恢复，否则直连失败永远凑不满回退阈值
       if (
-        resourceWaitAt === null &&
+        !isVodRuntimeWaitingForResource(video) &&
         recoveryController.handleFragmentLoaded(data?.frag)
       ) {
         // 下载完成只确认网络恢复；线路成功由播放器共用的起播门禁确认。
@@ -1209,16 +1270,8 @@ export function createVodM3u8Loader({
       video.dispatchEvent(new Event(VOD_BUFFER_UPDATED_EVENT));
     };
 
-    const onHlsLevelLoaded = function (_: unknown, data: any) {
+    const onHlsLevelLoaded = function () {
       markStartupProgress();
-      const levelIndex = Number.isInteger(data?.level)
-        ? Number(data.level)
-        : -1;
-      const levelHeight = Number(hls.levels?.[levelIndex]?.height);
-      segmentPrebufferController.handleLevelLoaded({
-        fragments: data?.details?.fragments,
-        levelHeight: Number.isFinite(levelHeight) ? levelHeight : undefined,
-      });
     };
 
     const onHlsLevelSwitched = function (_: unknown, data: any) {

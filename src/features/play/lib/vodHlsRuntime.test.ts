@@ -20,6 +20,7 @@ import {
 import {
   createVodM3u8Loader,
   getVodRuntimeSourceUrl,
+  isVodRuntimeWaitingForResource,
   pauseIfVodRuntimeReleased,
   registerVodNativeRuntime,
   VOD_ROUTE_STARTED_EVENT,
@@ -653,6 +654,94 @@ describe('vodHlsRuntime 运行时释放', () => {
         hook.unmount();
         global.fetch = originalFetch;
       }
+    },
+  );
+
+  it.each([false, true])(
+    '429 retries preserve playbackStarted=%s and only pause an active startup budget',
+    async (started) => {
+      jest.useFakeTimers();
+      const runtime = setupRuntime();
+      let capturedConfig: any;
+      let capturedCallbacks: any;
+      class RetryLoader {
+        load(_context: unknown, config: unknown, callbacks: unknown) {
+          capturedConfig = config;
+          capturedCallbacks = callbacks;
+        }
+        getResponseHeader(name: string) {
+          return name === 'retry-after' ? '2' : null;
+        }
+        abort() {}
+      }
+      runtime.options.playbackIntentRef = {
+        current: createVodPlaybackIntent(),
+      };
+      runtime.options.adBlockingHlsLoader = RetryLoader;
+      runtime.options.blockAdEnabledRef.current = true;
+      const video = createVideo();
+      await runtime.load(video, EPISODE_1);
+      const hls = getFakeHls(video);
+      runtime.options.loadingSessionRef.current.playbackStartNotified = started;
+      if (started) video.dispatchEvent(new Event('playing'));
+      const initialProgress = getVodStartupProgress(video);
+      const Loader = hls.config.loader as typeof RetryLoader;
+      const loader = new Loader();
+      loader.load(
+        { url: 'https://cdn.example/segment.ts' },
+        {
+          loadPolicy: { errorRetry: null },
+        },
+        {
+          onError: () =>
+            hls.emit(FakeHls.Events.ERROR, {
+              ...NON_FATAL_FRAG_ERROR,
+              response: { code: 429 },
+            }),
+        },
+      );
+      const retry = capturedConfig.loadPolicy.errorRetry;
+      const before = getVodStartupProgress(video)!.startedAt;
+      for (let count = 0; count < 3; count++) {
+        expect(
+          retry.shouldRetry(retry, count, false, { code: 429 }, false),
+        ).toBe(true);
+        expect(isVodRuntimeWaitingForResource(video)).toBe(true);
+        video.dispatchEvent(new Event('waiting'));
+        jest.advanceTimersByTime(2000);
+        getVodStartupProgress(video);
+      }
+      expect(getVodStartupProgress(video)).toBe(initialProgress);
+      expect(getVodStartupProgress(video)?.playbackStarted).toBe(started);
+      if (started)
+        expect(
+          runtime.options.playbackIntentRef?.current.activeSource?.startedAt,
+        ).toBeNull();
+      expect(getVodStartupProgress(video)!.startedAt - before).toBeCloseTo(
+        6000,
+      );
+      expect(mockReportSourceRouteStat).not.toHaveBeenCalled();
+      expect(hls.loadSource).toHaveBeenCalledTimes(1);
+      expect(hls.startLoad).not.toHaveBeenCalled();
+      capturedCallbacks.onError({ code: 429 });
+      expect(isVodRuntimeWaitingForResource(video)).toBe(false);
+      expect(hls.loadSource).toHaveBeenCalledTimes(2);
+      expect(mockReportSourceRouteStat).toHaveBeenCalledTimes(1);
+      expect(mockReportSourceRouteStat).toHaveBeenCalledWith(
+        'demo',
+        'browser',
+        false,
+        'primary',
+      );
+      hls.emit(FakeHls.Events.ERROR, {
+        ...NON_FATAL_FRAG_ERROR,
+        response: { code: 429 },
+      });
+      expect(runtime.onPlaybackRecoveryExhausted).toHaveBeenCalledTimes(1);
+      expect(runtime.setError).toHaveBeenCalledWith('当前源加载失败');
+      jest.advanceTimersByTime(120_000);
+      expect(hls.loadSource).toHaveBeenCalledTimes(2);
+      expect(hls.startLoad).not.toHaveBeenCalled();
     },
   );
 

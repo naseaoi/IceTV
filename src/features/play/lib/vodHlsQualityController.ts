@@ -155,7 +155,10 @@ export function createVodHlsQualityController({
     setAutoQualityMinLevel(hls, autoMinLevelIndex);
   };
 
-  const releaseToAuto = (message = '所选画质加载失败，已临时切回自动') => {
+  const releaseToAuto = (
+    message = '所选画质加载失败，已临时切回自动',
+    restartLoading = true,
+  ) => {
     if (!active || !controlOptions) {
       return false;
     }
@@ -164,9 +167,9 @@ export function createVodHlsQualityController({
       minLevelIndex: controlOptions.autoInitialMinLevelIndex,
       maxLevelIndex: controlOptions.autoMaxLevelIndex,
     });
-    hls.startLoad();
+    if (restartLoading) hls.startLoad();
     markQualityControlTemporaryAuto(artPlayerRef, hls, controlOptions);
-    showNotice(message);
+    if (message) showNotice(message);
     return true;
   };
 
@@ -197,7 +200,9 @@ export function createVodHlsQualityController({
     autoMinLevelIndex = policy.autoMinHeight
       ? findLevelIndexByHeight(levels, policy.autoMinHeight)
       : null;
-    autoPreferredLevelIndex = autoStartLevelIndex;
+    autoPreferredLevelIndex = policy.emergencyBufferSeconds
+      ? autoStartLevelIndex
+      : autoMinLevelIndex;
     const autoMaxLevelIndex = policy.autoMaxHeight
       ? findLevelIndexByHeight(levels, policy.autoMaxHeight)
       : null;
@@ -246,7 +251,8 @@ export function createVodHlsQualityController({
           hls.autoLevelEnabled === false &&
           hls.__icetvManualQualityLocked !== true
         ) {
-          releaseToAuto();
+          // 默认档探测结束只放开 ABR；原请求可能仍在下载或限流退避，保持其生命周期。
+          releaseToAuto('', false);
         }
       }, DEFAULT_QUALITY_PROBE_MS);
     } else {
@@ -274,7 +280,6 @@ export function createVodHlsQualityController({
     ) {
       loadedLevelIndexes.add(frag.level);
     }
-    clearQualityProbe();
     if (hls.__icetvManualQualityLocked === true) {
       manualQualityNetworkFailures = 0;
     }

@@ -12,6 +12,7 @@ import {
   SourceProbeDeferredError,
 } from '@/features/play/lib/sourceProbeRequestPolicy';
 import { probeVodEpisodeUrl } from '@/features/play/lib/vodProbe';
+import { shouldSkipVodSpeculativeMedia } from '@/features/play/lib/vodSourcePlaybackPolicy';
 import { isLazyEpisodeUrl } from '@/lib/lazy-episodes';
 import { getProxyModes, getSourcePlaybackRoute } from '@/lib/proxy-modes';
 import { reportSourcePlayOutcome } from '@/lib/source-route-stats.client';
@@ -349,6 +350,8 @@ export async function getOrProbe(
       return entry.info;
     }
   }
+
+  if (shouldSkipVodSpeculativeMedia(sourceInput.source)) return;
 
   const taskOptions: ProbeOptions = { ...options };
   const consumers = new Set<ProbeConsumer>();

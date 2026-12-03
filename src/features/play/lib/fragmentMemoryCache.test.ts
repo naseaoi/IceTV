@@ -321,6 +321,21 @@ describe('createFragmentEntryFromResponse', () => {
 });
 
 describe('withFragmentMemoryCache', () => {
+  it('delegates old xigua prefixes instead of fetching an unthrottled range', () => {
+    const url = 'https://xgct-video.bzcdn.net/segment.ts';
+    const cache = createFragmentMemoryCache();
+    cache.put(
+      url,
+      entryOf(createBytes(8), { complete: false, totalBytes: 16 }),
+    );
+    const { BaseLoader, loads } = createBaseLoaderHarness();
+    const fetcher = jest.fn();
+    const Loader = withFragmentMemoryCache(BaseLoader, { cache, fetcher });
+    new Loader({}).load(fragmentContext(url), LOADER_CONFIG, createCallbacks());
+    expect(loads).toHaveLength(1);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
   it('delegates misses, non-fragment and bitrate test requests', () => {
     const cache = createFragmentMemoryCache();
     cache.put(SEGMENT_URL, entryOf(createBytes(8)));

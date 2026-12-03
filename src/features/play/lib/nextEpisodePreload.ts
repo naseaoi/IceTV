@@ -13,6 +13,7 @@ import {
   buildVodProxyUrl,
   isVodM3u8Url,
 } from '@/features/play/lib/vodProxyUrl';
+import { shouldSkipVodSpeculativeMedia } from '@/features/play/lib/vodSourcePlaybackPolicy';
 import { createTimedAbortController } from '@/lib/downstream-sources/shared';
 import { getManagedVideo } from '@/lib/player-runtime';
 import { resolveSourcePlaybackRoute } from '@/lib/proxy-modes';
@@ -337,6 +338,7 @@ export async function preloadEpisodeFragments(
   options: PreloadEpisodeFragmentsOptions,
 ): Promise<number> {
   const { sourceKey, signal } = options;
+  if (shouldSkipVodSpeculativeMedia(sourceKey)) return 0;
   const cache = options.cache ?? fragmentMemoryCache;
   const fetcher = options.fetcher ?? defaultFetcher;
 

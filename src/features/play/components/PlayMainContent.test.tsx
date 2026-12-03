@@ -11,11 +11,17 @@ import {
   getVodStartupProgress,
 } from '@/features/play/lib/playerLoading';
 import type { SourcePlaybackDisplay } from '@/features/play/lib/playTypes';
+import * as vodRuntime from '@/features/play/lib/vodHlsRuntime';
 import {
   createVodPlaybackIntent,
   getVodSourceAttempt,
 } from '@/features/play/lib/vodPlaybackIntent';
 import type { SearchResult } from '@/lib/types';
+
+jest.mock('@/features/play/lib/vodHlsRuntime', () => ({
+  ...jest.requireActual('@/features/play/lib/vodHlsRuntime'),
+  isVodRuntimeWaitingForResource: jest.fn(() => false),
+}));
 
 jest.mock('@/components/PlayerPageLayout', () => ({
   PlayerPageLayout: ({
@@ -156,6 +162,9 @@ describe('PlayMainContent', () => {
   });
 
   beforeEach(() => {
+    jest
+      .mocked(vodRuntime.isVodRuntimeWaitingForResource)
+      .mockReturnValue(false);
     jest.useFakeTimers();
     window.matchMedia = jest.fn().mockImplementation(() => ({
       matches: true,
@@ -184,6 +193,108 @@ describe('PlayMainContent', () => {
     jest.useRealTimers();
     window.matchMedia = originalMatchMedia;
     global.ResizeObserver = originalResizeObserver;
+  });
+
+  it.each([
+    ['xigua', true],
+    ['source-a', true],
+    ['xigua', false],
+    ['source-a', false],
+  ] as const)(
+    '%s playbackStarted=%s freezes resource waits without reviving the startup total budget',
+    (source, started) => {
+      let waiting = false;
+      const waitingSpy = jest
+        .mocked(vodRuntime.isVodRuntimeWaitingForResource)
+        .mockImplementation(() => waiting);
+      const onLoadingTimeout = jest.fn(() => false);
+      const intent = createVodPlaybackIntent();
+      const attempt = getVodSourceAttempt(intent, source, 'id');
+      const props = {
+        ...createBaseProps(),
+        currentSource: source,
+        onLoadingTimeout,
+        playbackIntentRef: { current: intent },
+      };
+      const { rerender } = render(
+        <PlayMainContent {...props} isVideoLoading />,
+      );
+      const video = document.querySelector('video')!;
+      let last = performance.now();
+      const progress = beginVodStartupProgress(video, source, () => {
+        const now = performance.now();
+        if (waiting) {
+          const elapsed = now - last;
+          progress.startedAt += elapsed;
+          progress.lastProgressAt += elapsed;
+          if (attempt.startedAt !== null) attempt.startedAt += elapsed;
+        }
+        last = now;
+      });
+      attempt.startedAt = progress.startedAt;
+      progress.playbackStarted = started;
+      if (started)
+        rerender(<PlayMainContent {...props} isVideoLoading={false} />);
+      for (const duration of [40_000, 66_000, 60_000]) {
+        waiting = true;
+        rerender(<PlayMainContent {...props} isVideoLoading />);
+        act(() => jest.advanceTimersByTime(duration));
+        expect(onLoadingTimeout).not.toHaveBeenCalled();
+        expect(screen.queryByText('加载视频超时')).not.toBeInTheDocument();
+        getVodStartupProgress(video);
+        waiting = false;
+        act(() => jest.advanceTimersByTime(1000));
+        expect(onLoadingTimeout).not.toHaveBeenCalled();
+        if (started) {
+          // 加载态持续存在，但视频正常推进；真实运行时间也超过 140 秒。
+          for (let i = 0; i < 6; i++) {
+            video.currentTime += 10;
+            act(() => jest.advanceTimersByTime(10_000));
+            expect(onLoadingTimeout).not.toHaveBeenCalled();
+          }
+        }
+      }
+      // 最后一次等待结束后保持加载；真实无进展仍按原窗口判失败。
+      waiting = true;
+      rerender(<PlayMainContent {...props} isVideoLoading />);
+      act(() => jest.advanceTimersByTime(41_000));
+      expect(onLoadingTimeout).not.toHaveBeenCalled();
+      getVodStartupProgress(video);
+      waiting = false;
+      act(() =>
+        jest.advanceTimersByTime((source === 'xigua' ? 35_000 : 15_000) + 250),
+      );
+      expect(onLoadingTimeout).toHaveBeenCalledTimes(1);
+      waitingSpy.mockRestore();
+    },
+  );
+
+  it('deducts a 41-second recovery wait while retaining earlier real idle time', () => {
+    let waiting = false;
+    jest
+      .mocked(vodRuntime.isVodRuntimeWaitingForResource)
+      .mockImplementation(() => waiting);
+    const onLoadingTimeout = jest.fn(() => false);
+    render(
+      <PlayMainContent
+        {...createBaseProps()}
+        currentSource='xigua'
+        isVideoLoading
+        onLoadingTimeout={onLoadingTimeout}
+      />,
+    );
+    const progress = startMedia('xigua');
+    progress.playbackStarted = true;
+    act(() => jest.advanceTimersByTime(250));
+    act(() => jest.advanceTimersByTime(20_000));
+    waiting = true;
+    act(() => jest.advanceTimersByTime(41_000));
+    expect(onLoadingTimeout).not.toHaveBeenCalled();
+    waiting = false;
+    act(() => jest.advanceTimersByTime(14_000));
+    expect(onLoadingTimeout).not.toHaveBeenCalled();
+    act(() => jest.advanceTimersByTime(1500));
+    expect(onLoadingTimeout).toHaveBeenCalledTimes(1);
   });
 
   it('uses the configured timeout seconds in loading timeout copy', () => {

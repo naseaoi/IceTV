@@ -71,6 +71,26 @@ describe('sourceProbeStore helpers', () => {
     });
   });
 
+  it.each([false, true])(
+    'skips xigua probes even when forced=%s without recording failure',
+    async (force) => {
+      const source = createSearchResult({ source: 'xigua', episodes: ['ep1'] });
+      const probe = jest.fn();
+      await getOrProbe(source, { force, probe });
+      expect(probe).not.toHaveBeenCalled();
+      expect(probeVodEpisodeUrl).not.toHaveBeenCalled();
+      expect(getSnapshot().has('xigua-1')).toBe(false);
+      const info = writePlayerInfo('xigua-1', {
+        quality: '720p',
+        loadSpeed: '2 MB/s',
+        pingTime: 10,
+      });
+      await getOrProbe(source, { force, probe });
+      expect(getSnapshot().get('xigua-1')?.info).toBe(info);
+      expect(probe).not.toHaveBeenCalled();
+    },
+  );
+
   it('仅回写画质或显式 undefined 时保留测速速度和延迟', () => {
     const key = 'source-a-1';
     seedProbeResults([

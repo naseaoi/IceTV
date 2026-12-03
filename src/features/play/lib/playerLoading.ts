@@ -39,6 +39,7 @@ export interface VodStartupProgress {
   sourceKey: string;
   startedAt: number;
   lastProgressAt: number;
+  playbackStarted?: boolean;
   sampleProgress?: () => void;
 }
 

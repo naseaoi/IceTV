@@ -22,7 +22,10 @@ import type { SearchResult } from '@/lib/types';
 type Listener = (...args: unknown[]) => void;
 
 class MockLoader {
-  load = jest.fn();
+  callbacks?: { onSuccess: (...args: unknown[]) => unknown };
+  load = jest.fn((_context: unknown, _config: unknown, callbacks: unknown) => {
+    this.callbacks = callbacks as MockLoader['callbacks'];
+  });
 }
 
 class MockHls {
@@ -1369,9 +1372,9 @@ describe('initializeArtPlayer 拉流控制', () => {
       expect(fallback('page-loading-timeout')).toBe(true);
       expect(params.setIsVideoLoading).toHaveBeenLastCalledWith(true);
       expect(params.onSourceProxyFallbackStarted).toHaveBeenCalledTimes(1);
-      expect(params.playbackIntentRef.current.activeSource?.startedAt).toBe(
-        300_000,
-      );
+      expect(
+        params.playbackIntentRef.current.activeSource?.startedAt,
+      ).toBeNull();
 
       Object.defineProperty(video, 'readyState', {
         configurable: true,
@@ -1441,9 +1444,9 @@ describe('initializeArtPlayer 拉流控制', () => {
       const loader = new Loader({});
       const callbacks = { onSuccess: jest.fn() };
       const context = { type: 'level', url: EPISODE_1 };
-      loader.load(context, {}, callbacks);
+      loader.load(context, { loadPolicy: { errorRetry: null } }, callbacks);
       const response = { data: content, url: EPISODE_2 };
-      callbacks.onSuccess(response, {}, context);
+      loader.callbacks!.onSuccess(response, {}, context);
       return response.data;
     };
     params.blockAdEnabledRef.current = true;

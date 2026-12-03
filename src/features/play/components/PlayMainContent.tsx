@@ -30,6 +30,7 @@ import {
   getVodStartupProgress,
 } from '@/features/play/lib/playerLoading';
 import type { SourcePlaybackDisplay } from '@/features/play/lib/playTypes';
+import { isVodRuntimeWaitingForResource } from '@/features/play/lib/vodHlsRuntime';
 import type { VodPlaybackIntent } from '@/features/play/lib/vodPlaybackIntent';
 import {
   resolveVodStartupTimeouts,
@@ -356,6 +357,12 @@ export function PlayMainContent(props: PlayMainContentProps) {
       startedAt: effectStartedAt,
       lastProgressAt: effectStartedAt,
     };
+    let lastCheckAt = effectStartedAt;
+    let wasWaiting = false;
+    let wasRecovering: boolean | null = null;
+    let lastMediaTime =
+      artRef.current?.querySelector('video')?.currentTime ?? 0;
+    let lastRuntimeProgressAt: number | null = null;
     let expiredProgress: ReturnType<typeof getVodStartupProgress> = null;
     const intent = playbackIntentRef?.current;
     const timer = setInterval(() => {
@@ -363,12 +370,55 @@ export function PlayMainContent(props: PlayMainContentProps) {
       const video = artRef.current?.querySelector('video');
       const runtimeProgress = video ? getVodStartupProgress(video) : null;
       const attempt = playbackIntentRef?.current.activeSource;
+      const now = getVodStartupNow();
+      const validRuntime =
+        runtimeProgress &&
+        (!runtimeProgress.sourceKey ||
+          runtimeProgress.sourceKey === currentSource);
+      const waiting = !!(
+        video &&
+        validRuntime &&
+        isVodRuntimeWaitingForResource(video)
+      );
+      const recovering = !!(
+        validRuntime &&
+        (runtimeProgress.playbackStarted ||
+          runtimeProgress === settledStartupProgressRef.current)
+      );
+      if (recovering && wasRecovering === false) {
+        fallbackProgress.startedAt = now;
+        fallbackProgress.lastProgressAt = now;
+        lastCheckAt = now;
+      }
+      wasRecovering = recovering;
+      if (waiting || wasWaiting) {
+        const elapsed = now - lastCheckAt;
+        fallbackProgress.startedAt += elapsed;
+        fallbackProgress.lastProgressAt += elapsed;
+        lastRuntimeProgressAt = runtimeProgress?.lastProgressAt ?? null;
+      }
+      lastCheckAt = now;
+      wasWaiting = waiting;
+      if (waiting) return;
+      // 起播后的加载态只观察停滞，播放推进和真实下载进展续期；不再读取起播总预算。
+      if (recovering && video) {
+        if (
+          video.currentTime > lastMediaTime ||
+          (lastRuntimeProgressAt !== null &&
+            runtimeProgress.lastProgressAt > lastRuntimeProgressAt)
+        ) {
+          fallbackProgress.lastProgressAt = now;
+        }
+        lastMediaTime = video.currentTime;
+        lastRuntimeProgressAt = runtimeProgress.lastProgressAt;
+      }
       const attemptTimeouts = resolveVodStartupTimeouts(
         attempt?.source || currentSource,
         runtimeConfig.VOD_PAGE_TIMEOUT_SECONDS,
         runtimeConfig.VOD_FRAGMENT_TIMEOUT_SECONDS,
       );
       const progress =
+        !recovering &&
         runtimeProgress &&
         runtimeProgress !== settledStartupProgressRef.current &&
         (!runtimeProgress.sourceKey ||
@@ -376,15 +426,16 @@ export function PlayMainContent(props: PlayMainContentProps) {
           ? runtimeProgress
           : fallbackProgress;
       if (progress === expiredProgress) return;
-      const startedAt = attempt?.startedAt ?? progress.startedAt;
+      const startedAt = recovering
+        ? progress.startedAt
+        : (attempt?.startedAt ?? progress.startedAt);
       // 首条线路最多占用总预算减去一个窗口，保证回落仍有完整的无进展窗口。
       const totalBudget =
         attemptTimeouts.totalMs -
         (attempt?.allowAutoFallback && !attempt.routeSwitched
           ? attemptTimeouts.idleMs
           : 0);
-      const now = getVodStartupNow();
-      const totalLimit = now - startedAt >= totalBudget;
+      const totalLimit = !recovering && now - startedAt >= totalBudget;
       if (!totalLimit && now - progress.lastProgressAt < attemptTimeouts.idleMs)
         return;
       expiredProgress = progress;

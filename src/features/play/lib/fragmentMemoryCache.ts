@@ -1,4 +1,5 @@
 import type { HlsLoaderConstructor } from '@/features/play/lib/vodFragmentCacheRecovery';
+import { resolveVodMediaRequestPolicy } from '@/features/play/lib/vodSourcePlaybackPolicy';
 import { normalizeSegmentCacheKey } from '@/lib/segment-cache-key';
 
 export const FRAGMENT_MEMORY_CACHE_LIMITS = {
@@ -452,7 +453,12 @@ export function withFragmentMemoryCache(
       const loaderContext = context as FragmentLoaderContext;
       const url = resolveCacheableFragmentUrl(loaderContext);
       const entry = url ? cache.take(url) : null;
-      if (!url || !entry) {
+      // 西瓜停用测速样本预热；遗留前缀也交给主 loader 整片请求，避免 Range 补齐绕过页面控速。
+      if (
+        !url ||
+        !entry ||
+        (!entry.complete && resolveVodMediaRequestPolicy('xigua', url))
+      ) {
         this.delegate(context, config, callbacks);
         return;
       }

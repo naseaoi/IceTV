@@ -79,6 +79,16 @@ describe('VOD fragment cache recovery', () => {
     });
   });
 
+  it('keeps CDN 429 retries free of cache-bypass preflight headers', () => {
+    const { BaseLoader, requests } = createLoaderHarness();
+    const Loader = createVodFragmentCacheRecoveryLoader(BaseLoader, 'xigua');
+    const url = 'https://xgct-video.bzcdn.net/video75.ts';
+    loadFragment(Loader, url);
+    requests[0].callbacks.onError?.({ code: 429 });
+    loadFragment(Loader, url);
+    expect(requests[1].context.headers).toBeUndefined();
+  });
+
   it('keeps unrelated fragments cacheable after a failure', () => {
     const { BaseLoader, requests } = createLoaderHarness();
     const Loader = createVodFragmentCacheRecoveryLoader(BaseLoader, 'xigua');
