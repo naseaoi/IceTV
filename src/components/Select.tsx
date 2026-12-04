@@ -96,6 +96,21 @@ export default function Select({
   const selectedIndex = options.findIndex((opt) => opt.value === value);
   const selectedOption = options[selectedIndex];
 
+  // 关联 label 的点击会被浏览器转发成触发器点击；设置行的 label 占满整行，点空白处也会展开，这里只认触发器本身
+  useEffect(() => {
+    const handleLabelClick = (event: MouseEvent) => {
+      const trigger = triggerRef.current;
+      const target = event.target;
+      if (!trigger || !(target instanceof Element)) return;
+      const label = target.closest('label');
+      if (label?.control === trigger && !trigger.contains(target)) {
+        event.preventDefault();
+      }
+    };
+    document.addEventListener('click', handleLabelClick, true);
+    return () => document.removeEventListener('click', handleLabelClick, true);
+  }, []);
+
   useEffect(() => {
     if (!isOpen) return;
     const handleClickOutside = (event: MouseEvent) => {

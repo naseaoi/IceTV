@@ -27,6 +27,8 @@ describe('SortableLiveSourceRow', () => {
             disabled: true,
             from: 'custom',
           }}
+          isSelected={false}
+          onSelect={jest.fn()}
           isToggleLoading={false}
           isEditLoading={false}
           isDeleteLoading={false}

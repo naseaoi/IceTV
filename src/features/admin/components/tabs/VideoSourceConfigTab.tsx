@@ -52,6 +52,7 @@ import { SourceValidationModal } from '@/features/admin/components/tabs/video-so
 import { VideoSourceAddForm } from '@/features/admin/components/tabs/video-source/VideoSourceAddForm';
 import { VideoSourceEditForm } from '@/features/admin/components/tabs/video-source/VideoSourceEditForm';
 import { useAdminSourceActions } from '@/features/admin/hooks/useAdminSourceActions';
+import { useKeySelection } from '@/features/admin/hooks/useKeySelection';
 import { useLoadingState } from '@/features/admin/hooks/useLoadingState';
 import { useSortDraft } from '@/features/admin/hooks/useSortDraft';
 import { useSourceBatchOperation } from '@/features/admin/hooks/useSourceBatchOperation';
@@ -70,6 +71,7 @@ import {
   checkboxStyles,
 } from '@/features/admin/lib/buttonStyles';
 import { ADMIN_LIST_EMPTY_CLASS } from '@/features/admin/lib/list-layout';
+import { sortByName, sortByValueDesc } from '@/features/admin/lib/list-sort';
 import { moveSelectedKeys } from '@/features/admin/lib/move-selected-keys';
 import { DataSource } from '@/features/admin/types/internal';
 import { useModalState } from '@/hooks/useModalState';
@@ -77,21 +79,49 @@ import {
   type SourceProxyMode,
   DEFAULT_SOURCE_PROXY_MODE,
 } from '@/lib/proxy-modes';
+import type { SourceHealthReportItem } from '@/lib/source-quality-policy';
 import { getErrorMessage } from '@/lib/user-facing-error';
 import { AdminConfig } from '@/types/admin';
 
-type SourceHealthFilter = 'all' | 'alert' | 'cleanup' | 'disabled';
+const SOURCE_HEALTH_FILTERS = [
+  'all',
+  'alert',
+  'cleanup',
+  'enabled',
+  'disabled',
+] as const;
+type SourceHealthFilter = (typeof SOURCE_HEALTH_FILTERS)[number];
 
 function isSourceHealthFilter(value: string): value is SourceHealthFilter {
-  return (
-    value === 'all' ||
-    value === 'alert' ||
-    value === 'cleanup' ||
-    value === 'disabled'
-  );
+  return (SOURCE_HEALTH_FILTERS as readonly string[]).includes(value);
 }
 const SOURCE_FOCUS_HIGHLIGHT_MS = 4000;
-type SourceSortMode = 'manual' | 'quality';
+const SOURCE_SORT_MODES = ['manual', 'quality', 'usage', 'name'] as const;
+type SourceSortMode = (typeof SOURCE_SORT_MODES)[number];
+
+function isSourceSortMode(value: string): value is SourceSortMode {
+  return (SOURCE_SORT_MODES as readonly string[]).includes(value);
+}
+
+function matchesSourceHealthFilter(
+  filter: SourceHealthFilter,
+  source: DataSource,
+  isAlerting: boolean,
+  health: SourceHealthReportItem | undefined,
+): boolean {
+  switch (filter) {
+    case 'all':
+      return true;
+    case 'alert':
+      return isAlerting;
+    case 'cleanup':
+      return isSourceCleanupCandidate(health);
+    case 'enabled':
+      return !source.disabled;
+    case 'disabled':
+      return !!source.disabled;
+  }
+}
 const NO_SOURCES: DataSource[] = [];
 const getSourceKey = (source: DataSource) => source.key;
 
@@ -165,6 +195,12 @@ const VideoSourceConfig = ({
     routeFilter !== 'all';
   const isSortingLocked =
     isFiltering || sortMode !== 'manual' || isLoading('saveSourceOrder');
+  const resetView = () => {
+    setFilterQuery('');
+    setHealthFilter('all');
+    setRouteFilter('all');
+    setSortMode('manual');
+  };
   const alertCount = useMemo(
     () => sources.filter((item) => sourceAlerts.has(item.key)).length,
     [sources, sourceAlerts],
@@ -172,30 +208,45 @@ const VideoSourceConfig = ({
   const visibleRows = useMemo(() => {
     const matched = sources.filter(
       (item) =>
-        (healthFilter === 'all' ||
-          (healthFilter === 'alert'
-            ? sourceAlerts.has(item.key)
-            : healthFilter === 'cleanup'
-              ? isSourceCleanupCandidate(sourceHealth.get(item.key))
-              : item.disabled)) &&
+        matchesSourceHealthFilter(
+          healthFilter,
+          item,
+          sourceAlerts.has(item.key),
+          sourceHealth.get(item.key),
+        ) &&
         (routeFilter === 'all' ||
           (item.proxyMode ?? DEFAULT_SOURCE_PROXY_MODE) === routeFilter) &&
         [item.name, item.key, item.api, item.detail].some((value) =>
           value?.toLowerCase().includes(normalizedQuery),
         ),
     );
-    return sortMode === 'quality'
-      ? sortByHealth(matched, sourceHealth)
-      : matched;
+    switch (sortMode) {
+      case 'quality':
+        return sortByHealth(matched, sourceHealth);
+      case 'usage':
+        return sortByValueDesc(
+          matched,
+          (item) => sourceUsage.get(item.key)?.watchSeconds ?? 0,
+        );
+      case 'name':
+        return sortByName(matched, (item) => item.name);
+      default:
+        return matched;
+    }
   }, [
     sources,
     sourceAlerts,
     sourceHealth,
+    sourceUsage,
     healthFilter,
     routeFilter,
     sortMode,
     normalizedQuery,
   ]);
+  const visibleKeys = useMemo(
+    () => visibleRows.map(getSourceKey),
+    [visibleRows],
+  );
 
   // 从告警跳转来时定位到该源：清掉会把它筛掉的条件，滚到该行并短暂高亮，随后移除地址参数
   const router = useRouter();
@@ -245,13 +296,13 @@ const VideoSourceConfig = ({
     from: 'config',
   });
 
-  const [selectedSources, setSelectedSources] = useState<Set<string>>(
-    new Set(),
-  );
-
-  const selectAll =
-    visibleRows.length > 0 &&
-    visibleRows.every((source) => selectedSources.has(source.key));
+  const {
+    selected: selectedSources,
+    toggle: handleSelectSource,
+    toggleAll: handleSelectAll,
+    clear: clearSelection,
+    allVisibleSelected: selectAll,
+  } = useKeySelection(visibleKeys, config);
 
   const [showValidationModal, setShowValidationModal, openValidationModal] =
     useModalState(false);
@@ -272,10 +323,6 @@ const VideoSourceConfig = ({
       },
     }),
   );
-
-  useEffect(() => {
-    setSelectedSources(new Set());
-  }, [config]);
 
   const callSourceApi = useCallback(
     async (body: Record<string, unknown>) => {
@@ -458,34 +505,6 @@ const VideoSourceConfig = ({
     handleOpenValidationModal(Array.from(selectedSources));
   };
 
-  const handleSelectAll = useCallback(
-    (checked: boolean) => {
-      setSelectedSources((previous) => {
-        const next = new Set(previous);
-        visibleRows.forEach((source) => {
-          if (checked) next.add(source.key);
-          else next.delete(source.key);
-        });
-        return next;
-      });
-    },
-    [visibleRows],
-  );
-
-  const handleSelectSource = useCallback((key: string, checked: boolean) => {
-    setSelectedSources((prev) => {
-      const newSelected = new Set(prev);
-      if (checked) {
-        newSelected.add(key);
-      } else {
-        newSelected.delete(key);
-      }
-      return newSelected;
-    });
-  }, []);
-
-  const clearSelection = useCallback(() => setSelectedSources(new Set()), []);
-
   const { confirmModal, requestBatchOperation } = useSourceBatchOperation({
     selectedSources,
     onClearSelection: clearSelection,
@@ -520,6 +539,7 @@ const VideoSourceConfig = ({
         </p>
       )}
       <AdminListToolbar
+        onReset={isFiltering || sortMode !== 'manual' ? resetView : undefined}
         search={
           <AdminSearchField
             value={filterQuery}
@@ -542,6 +562,7 @@ const VideoSourceConfig = ({
                   ? [{ value: 'alert', label: '告警中' }]
                   : []),
                 { value: 'cleanup', label: '待清理' },
+                { value: 'enabled', label: '已启用' },
                 { value: 'disabled', label: '已禁用' },
               ]}
               showSelectedIcon={false}
@@ -569,11 +590,13 @@ const VideoSourceConfig = ({
               align='end'
               value={sortMode}
               onChange={(value) =>
-                setSortMode(value === 'quality' ? 'quality' : 'manual')
+                setSortMode(isSourceSortMode(value) ? value : 'manual')
               }
               options={[
                 { value: 'manual', label: '手动排序' },
-                { value: 'quality', label: '质量排序' },
+                { value: 'quality', label: '质量优先' },
+                { value: 'usage', label: '观看最多' },
+                { value: 'name', label: '按名称' },
               ]}
               showSelectedIcon={false}
               ariaLabel='视频源排序方式'

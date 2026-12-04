@@ -15,6 +15,7 @@ import {
   formatRouteDetails,
   getSourceRouteAdvice,
 } from '@/features/admin/components/tabs/video-source/sourceRouteView';
+import { isRangeSelectEvent } from '@/features/admin/hooks/useKeySelection';
 import {
   type SourceUsageItem,
   SOURCE_USAGE_DAYS,
@@ -85,7 +86,7 @@ interface SortableSourceRowProps {
   onToggleNsfw: (key: string) => void;
   isDeleteLoading: boolean;
   isValidationLoading: boolean;
-  onSelectSource: (key: string, checked: boolean) => void;
+  onSelectSource: (key: string, checked: boolean, range: boolean) => void;
   onChangeProxyMode: (key: string, proxyMode: SourceProxyMode) => void;
   onToggleEnable: (key: string) => void;
   onToggleAdminOnly: (key: string) => void;
@@ -172,7 +173,13 @@ export function SortableSourceRow({
         type='checkbox'
         aria-label={`选择 ${source.name}`}
         checked={isSelected}
-        onChange={(event) => onSelectSource(source.key, event.target.checked)}
+        onChange={(event) =>
+          onSelectSource(
+            source.key,
+            event.target.checked,
+            isRangeSelectEvent(event),
+          )
+        }
         className={`shrink-0 ${checkboxStyles}`}
       />
       <div className={`min-w-0 flex-1 ${source.disabled ? 'opacity-50' : ''}`}>

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+import { MAX_BATCH_LIVE_SOURCES } from '@/features/admin/lib/live-limits';
 import {
   deleteCachedLiveChannels,
   refreshLiveChannels,
@@ -186,6 +187,54 @@ export async function POST(request: NextRequest) {
         }
         disableSource.disabled = true;
         break;
+
+      case 'batch_enable':
+      case 'batch_disable':
+      case 'batch_delete': {
+        const items: unknown = body.keys;
+        if (
+          !Array.isArray(items) ||
+          items.length === 0 ||
+          items.length > MAX_BATCH_LIVE_SOURCES
+        ) {
+          return NextResponse.json(
+            { error: `直播源列表须包含 1 至 ${MAX_BATCH_LIVE_SOURCES} 项` },
+            { status: 400 },
+          );
+        }
+        const keys = new Set<string>();
+        for (const item of items) {
+          if (typeof item !== 'string' || !item.trim() || item.length > 255) {
+            return NextResponse.json(
+              { error: '直播源 key 格式错误' },
+              { status: 400 },
+            );
+          }
+          keys.add(item.trim());
+        }
+        // 已被其他管理员移除的源直接跳过。
+        if (action === 'batch_delete') {
+          const keysToDelete = config.LiveConfig.filter((live) =>
+            keys.has(live.key),
+          ).map((live) => live.key);
+          keysToDelete.forEach((key) => deleteCachedLiveChannels(key));
+          config.LiveConfig = config.LiveConfig.filter(
+            (live) => !keys.has(live.key),
+          );
+          configFile = removeConfigFileEntries(
+            configFile,
+            'lives',
+            keysToDelete,
+          );
+        } else {
+          config.LiveConfig.forEach((live) => {
+            if (keys.has(live.key)) {
+              live.disabled = action === 'batch_disable';
+            }
+          });
+        }
+        break;
+      }
 
       case 'edit':
         // 编辑直播源

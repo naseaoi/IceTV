@@ -139,7 +139,7 @@ function SourceRows({
           </div>
         ) : (
           <div className='flex h-10 items-center gap-3 rounded-t-xl bg-gray-50 px-3 dark:bg-white/[0.03]'>
-            {tab === 'user' && <Block className='h-4 w-4 shrink-0' />}
+            <Block className='h-4 w-4 shrink-0' />
             <Block className='h-3 w-16' />
             {tab === 'live-source' && (
               <Block className='ml-auto h-8 w-24 rounded-lg' />
@@ -176,7 +176,8 @@ function SourceRows({
               }
             >
               {!userGroup && <Block className='h-4 w-4 shrink-0' />}
-              {tab === 'video-source' && <Block className='h-4 w-4 shrink-0' />}
+              {/* 可拖动排序的列表多一个拖动手柄 */}
+              {tab !== 'user' && <Block className='h-4 w-4 shrink-0' />}
               <div className='min-w-0 flex-1'>
                 <div className='flex h-5 items-center'>
                   <Block className='h-3.5 w-32 max-w-full' />
@@ -211,6 +212,14 @@ function SourceRows({
   );
 }
 
+// 与各列表工具栏的筛选、排序下拉数量一致（用户组筛选按是否有用户组另加）
+const LIST_FILTER_PILL_COUNT: Partial<Record<AdminTabId, number>> = {
+  'video-source': 3,
+  'live-source': 2,
+  category: 3,
+  user: 3,
+};
+
 function SearchToolbar({
   tab,
   userGroups = false,
@@ -224,20 +233,15 @@ function SearchToolbar({
       search={
         <Block className={`${ADMIN_CONTROL_HEIGHT_CLASS} w-full rounded-lg`} />
       }
-      filters={
-        <>
-          <Block className='h-8 w-24 rounded-full' />
-          {(user || tab === 'video-source') && (
-            <>
-              <Block className='h-8 w-24 rounded-full' />
-              {user && userGroups && (
-                <Block className='h-8 w-24 rounded-full' />
-              )}
-              <Block className='h-8 w-24 rounded-full' />
-            </>
-          )}
-        </>
-      }
+      filters={Array.from(
+        {
+          length:
+            (LIST_FILTER_PILL_COUNT[tab] ?? 1) + (user && userGroups ? 1 : 0),
+        },
+        (_, index) => (
+          <Block key={index} className='h-8 w-24 rounded-full' />
+        ),
+      )}
       actions={
         <>
           {user && <Block className='h-8 w-24 rounded-lg' />}

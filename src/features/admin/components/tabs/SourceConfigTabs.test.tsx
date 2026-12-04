@@ -1227,3 +1227,166 @@ it.each([500, 501])(
   // 保留 500 行的真实提交重渲染，为开发模式渲染与 CI 调度留出余量。
   10_000,
 );
+
+describe('直播源多选、排序与重置', () => {
+  const liveConfig = {
+    ...config,
+    LiveConfig: [
+      {
+        name: 'Gamma 直播',
+        key: 'live-c',
+        url: 'https://c.test/x.m3u',
+        channelNumber: 5,
+        from: 'custom' as const,
+      },
+      {
+        name: 'Alpha 直播',
+        key: 'live-a',
+        url: 'https://a.test/x.m3u',
+        channelNumber: 30,
+        from: 'custom' as const,
+      },
+      {
+        name: 'Beta 直播',
+        key: 'live-b',
+        url: 'https://b.test/x.m3u',
+        channelNumber: 12,
+        from: 'custom' as const,
+      },
+    ],
+  };
+  const rowNames = () =>
+    within(screen.getByRole('list', { name: '直播源列表' }))
+      .getAllByRole('listitem')
+      .map((row) => row.textContent);
+
+  it.each([
+    ['启用', 'batch_enable'],
+    ['禁用', 'batch_disable'],
+    ['删除', 'batch_delete'],
+  ])('批量%s确认后按配置顺序提交 key 并清空选择', async (label, action) => {
+    const refreshConfig = jest.fn().mockResolvedValue(undefined);
+    jest.mocked(adminPost).mockResolvedValueOnce({});
+    await act(async () => {
+      render(
+        <LiveSourceConfig config={liveConfig} refreshConfig={refreshConfig} />,
+      );
+    });
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择 Beta 直播' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择 Gamma 直播' }));
+    expect(screen.getByText('已选 2 个直播源')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '批量操作' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: label }));
+    expect(adminPost).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '确认' }));
+    });
+    expect(adminPost).toHaveBeenCalledWith(
+      '/api/admin/live',
+      { action, keys: ['live-c', 'live-b'] },
+      '操作失败',
+    );
+    expect(refreshConfig).toHaveBeenCalledTimes(1);
+    expect(
+      screen.queryByRole('region', { name: '批量操作' }),
+    ).not.toBeInTheDocument();
+    expect(showToast).toHaveBeenCalledWith(`已批量${label}直播源`, 'success');
+  });
+
+  it('按住 Shift 连选按当前显示顺序选中区间，取消同理', async () => {
+    await act(async () => {
+      render(
+        <LiveSourceConfig config={liveConfig} refreshConfig={jest.fn()} />,
+      );
+    });
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择 Gamma 直播' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择 Beta 直播' }), {
+      shiftKey: true,
+    });
+    expect(screen.getByText('已选 3 个直播源')).toBeVisible();
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择 Alpha 直播' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择 Beta 直播' }), {
+      shiftKey: true,
+    });
+    expect(screen.getByText('已选 1 个直播源')).toBeVisible();
+    expect(
+      screen.getByRole('checkbox', { name: '选择 Gamma 直播' }),
+    ).toBeChecked();
+  });
+
+  it('非手动排序时锁定拖拽，重置恢复手动排序与全部条件', async () => {
+    await act(async () => {
+      render(
+        <LiveSourceConfig config={liveConfig} refreshConfig={jest.fn()} />,
+      );
+    });
+    expect(
+      screen.queryByRole('button', { name: '重置' }),
+    ).not.toBeInTheDocument();
+    const chooseSort = (label: string) => {
+      fireEvent.click(screen.getByRole('button', { name: '直播源排序方式' }));
+      fireEvent.click(screen.getByRole('option', { name: label }));
+    };
+    chooseSort('频道最多');
+    expect(rowNames().map((text) => text?.slice(0, 8))).toEqual([
+      expect.stringContaining('Alpha'),
+      expect.stringContaining('Beta'),
+      expect.stringContaining('Gamma'),
+    ]);
+    expect(
+      screen.getByRole('button', { name: '拖动排序 Alpha 直播' }),
+    ).toHaveAttribute('aria-disabled', 'true');
+    act(() =>
+      mockOnDragEnd({
+        active: { id: 'live-a' },
+        over: { id: 'live-c' },
+      } as DragEndEvent),
+    );
+    expect(
+      screen.queryByRole('button', { name: '保存排序' }),
+    ).not.toBeInTheDocument();
+    chooseSort('按名称');
+    expect(rowNames()[0]).toContain('Alpha');
+    fireEvent.change(screen.getByRole('searchbox', { name: '搜索直播源' }), {
+      target: { value: 'beta' },
+    });
+    expect(rowNames()).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole('button', { name: '重置' }));
+    expect(rowNames()[0]).toContain('Gamma');
+    expect(rowNames()).toHaveLength(3);
+    expect(screen.getByRole('searchbox', { name: '搜索直播源' })).toHaveValue(
+      '',
+    );
+    expect(
+      screen.getByRole('button', { name: '拖动排序 Gamma 直播' }),
+    ).toHaveAttribute('aria-disabled', 'false');
+    expect(
+      screen.queryByRole('button', { name: '重置' }),
+    ).not.toBeInTheDocument();
+  });
+});
+
+it('分类按类型筛选并可按名称排序', async () => {
+  await act(async () => {
+    render(<CategoryConfig config={config} refreshConfig={jest.fn()} />);
+  });
+  const rows = () =>
+    within(screen.getByRole('list', { name: '分类列表' })).getAllByRole(
+      'listitem',
+    );
+  fireEvent.click(screen.getByRole('button', { name: '筛选分类类型' }));
+  fireEvent.click(screen.getByRole('option', { name: '豆瓣电视剧' }));
+  expect(rows()).toHaveLength(1);
+  expect(rows()[0]).toHaveTextContent('Classic');
+  fireEvent.click(screen.getByRole('button', { name: '重置' }));
+  expect(rows()).toHaveLength(2);
+  expect(rows()[0]).toHaveTextContent('Alpha 分类');
+  fireEvent.click(screen.getByRole('button', { name: '分类排序方式' }));
+  fireEvent.click(screen.getByRole('option', { name: '按名称' }));
+  expect(rows()[0]).toHaveTextContent('Alpha 分类');
+  expect(rows()[1]).toHaveTextContent('Classic');
+  expect(
+    screen.getByRole('button', { name: '拖动排序 Alpha 分类' }),
+  ).toHaveAttribute('aria-disabled', 'true');
+});

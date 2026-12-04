@@ -90,7 +90,7 @@
 
 ## 通用组件
 
-- 下拉统一用 `src/components/Select.tsx`（`field` 表单整宽、`pill` 工具栏胶囊），`AdminSelect` 只是 `field` 的包装。下拉层挂到 `body` 上按触发器 `fixed` 定位，放在弹窗等滚动容器内不会被裁切，下方空间不足时向上展开；`field` 与触发器等宽，`pill` 随最长选项自适应。“更多”操作菜单统一用 `src/components/MoreMenu.tsx`，同样挂 `body`。
+- 下拉统一用 `src/components/Select.tsx`（`field` 表单整宽、`pill` 工具栏胶囊），`AdminSelect` 只是 `field` 的包装。只认触发器本身的点击：关联 `<label>` 的点击会被浏览器转发给触发器，`Select` 在捕获阶段拦掉，整行 label 的设置行点空白处不会展开。下拉层挂到 `body` 上按触发器 `fixed` 定位，放在弹窗等滚动容器内不会被裁切，下方空间不足时向上展开；`field` 与触发器等宽，`pill` 随最长选项自适应。“更多”操作菜单统一用 `src/components/MoreMenu.tsx`，同样挂 `body`。
 - 操作结果、错误与提醒的轻提示统一调 `showToast()`（`src/lib/toast.ts`），由根布局的 `ToastViewport` 渲染；`triggerGlobalError()`、消息中心新消息提醒、站长的新版本提醒都走这条路径。结果告知使用轻提示，确认操作使用 `ConfirmModal`，其他居中弹窗使用 `ModalShell`。
   - 同一 `key` 的提示原地更新文案并重新计时，同时播放一次回弹，不叠加；默认 `key` 为语气加文案，所以连续重复同一操作只会回弹不会刷屏。轮询类提醒传固定 `key`，需要主动收起时调 `dismissToast(key)`。
   - `notice` 用于需要用户留意的提醒，可带一个 `action`；点击后执行回调并收起提示。
@@ -110,8 +110,8 @@
 - 新增 tab：在 `src/features/admin/lib/admin-tabs.ts` 注册，在 `AdminTabContent.tsx` 挂载；`useAdminTab.ts` 经注册表解析，无需改动。
 - 确认操作复用 `ConfirmModal`，其他弹窗复用 `ModalShell`；普通失败统一走 `showError(err, fallback)`（`src/features/admin/lib/notifications.ts`，内部为 error 轻提示）。`withLoading()` 只设置状态、不防重，防重复提交靠按钮禁用或调用方的 ref。表单样式复用 `src/features/admin/lib/buttonStyles.ts`（`buttonStyles` / `inputStyles` / `checkboxStyles`）；设置行与表单里的单行控件（输入框、行内按钮、预览框）及骨架占位共用 `ADMIN_CONTROL_HEIGHT_CLASS`（36px，`h-9`），后台 `field` 形态的 `Select` / `AdminSelect` 统一传 `size={ADMIN_SELECT_SIZE}` 与之等高。
 - 设置类内容用 `AdminSettings.tsx` 的 `AdminSettingsGroup` / `AdminSettingRow`，开关用 `AdminStatusSwitch`，列表行操作收进 `MoreMenu`。`AdminSettingRow` 的 `description` 放标题下方的说明，测试结果、致谢链接等短状态用 `labelAddon` 与标题同行。
-- 后台列表工具栏统一用 `AdminListToolbar`：搜索在左，筛选、视图切换、排序与操作按钮依次在右；批量选择放在列表外框表头行。
-- 视频源与分类健康详情统一用 `src/features/admin/components/AdminHealthStatus.tsx`，以模块级互斥保证同一时刻只打开一个健康浮层，每行在每个断点只保留一个状态入口；浮层挂到 `body`，限高并内部滚动，内部滚动保持打开，页面或列表滚动关闭。两业务共用 `HealthPanel.tsx` 的头部、比率指标、数字块与底部，行内分数和迷你色条共用 `HealthScore.tsx`，颜色取自 `src/features/admin/lib/health-styles.ts`；状态文案、样本门槛与统计口径由各业务独立定义，不能混用。分类健康列及检测指示器预留固定宽度，加载与检测状态保持分数对齐。视频源表头、实际行和骨架共用 `video-source/sourceRowColumns.tsx` 的列宽与断点，质量分数块固定靠右，告警按内容宽度放在左侧；窄屏只显示最严重告警或分数。详情展示原始比率，未达策略样本门槛的维度保留数值并降灰注明未计分，分层卡顿诊断与有效样本总览保持各自统计口径。
+- 后台列表工具栏统一用 `AdminListToolbar`：搜索在左，筛选、视图切换、排序与操作按钮依次在右；批量选择放在列表外框表头行。条件偏离默认时传 `onReset` 显示「重置」，一键恢复搜索、筛选与排序。可拖动排序的列表在筛选中或非手动排序时禁用拖动，拖动只在完整的手动顺序上进行；名称与数值排序复用 `src/features/admin/lib/list-sort.ts`。勾选状态用 `src/features/admin/hooks/useKeySelection.ts`（服务端分页的用户列表只用其中的 `useRangeKeys`），Shift 连选按当前可见顺序取区间，配置重新加载时清空勾选。
+- 视频源与分类健康详情统一用 `src/features/admin/components/AdminHealthStatus.tsx`，以模块级互斥保证同一时刻只打开一个健康浮层，每行在每个断点只保留一个状态入口；浮层挂到 `body`，优先贴在触发器可见内容左侧（触发器占满列宽、内容右对齐，按子元素左缘定位），不遮挡同列上下行，左侧放不下才上下展开；限高并内部滚动，内部滚动保持打开，页面或列表滚动关闭。两业务共用 `HealthPanel.tsx` 的头部、比率指标、数字块与底部，行内分数和迷你色条共用 `HealthScore.tsx`，颜色取自 `src/features/admin/lib/health-styles.ts`；状态文案、样本门槛与统计口径由各业务独立定义，不能混用。分类健康列及检测指示器预留固定宽度，加载与检测状态保持分数对齐。视频源表头、实际行和骨架共用 `video-source/sourceRowColumns.tsx` 的列宽与断点，质量分数块固定靠右，告警按内容宽度放在左侧；窄屏只显示最严重告警或分数。详情展示原始比率，未达策略样本门槛的维度保留数值并降灰注明未计分，分层卡顿诊断与有效样本总览保持各自统计口径。
 - 未保存的改动统一用吸底的 `AdminSaveBar`（表单传 `formId`，其他传 `onSave`；挂载期间 Ctrl/Cmd+S 触发保存）；设置表单与 `useSortDraft` 共用 `useReportDirty`，经 `AdminTabContent.onDirtyChange` 上报给 `src/app/admin/page.tsx` 的单一 `tabDirty`，有改动报 true，复位或卸载报 false。同一时刻只挂载当前标签，放弃改动通过重新挂载复位；切换标签确认、导航圆点、站内跳转与关闭页面确认均使用这一状态，漏报或遗漏卸载清理会导致丢失改动或残留提示。拖动排序用 `useSortDraft`：本地只存 key 顺序并与服务端最新列表合并，配置刷新不丢草稿，是否未保存由顺序比较得出。
 - 后台列表勾选后的批量操作统一用 `AdminSelectionBar`（已选数量、取消选择、操作按钮），不放在列表表头。同页需与保存栏并存时，两者放进同一个 `AdminFloatingDock` 上下叠放，保存栏改用 `AdminSaveBarPanel`；`AdminFloatingDock` 经 portal 挂到 `document.body` 固定在视口底部，并与侧栏宽度常量对齐使浮动栏在内容列内居中，原位置留一个由 `ResizeObserver` 跟随实际内容高度（含叠放多条栏）的流内占位，保证列表底部内容可滚出。
 - `ADMIN_PANEL_CLASS` 外框不裁切溢出，行内下拉才能伸出；贴边底色的子元素自行加圆角，不要给外框补 `overflow-hidden`。

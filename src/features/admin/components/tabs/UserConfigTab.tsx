@@ -31,6 +31,7 @@ import {
 } from '@/features/admin/components/tabs/user-config/UserTable';
 import { useAdminUserActions } from '@/features/admin/hooks/useAdminUserActions';
 import { useAdminUsers } from '@/features/admin/hooks/useAdminUsers';
+import { useRangeKeys } from '@/features/admin/hooks/useKeySelection';
 import { useLoadingState } from '@/features/admin/hooks/useLoadingState';
 import { ADMIN_USER_SEARCH_PARAM } from '@/features/admin/lib/admin-tabs';
 import { adminGet, adminPost } from '@/features/admin/lib/api';
@@ -288,6 +289,12 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
       ),
     [visibleUsers, permissionContext, currentUsername],
   );
+
+  const selectableVisibleUsernames = useMemo(
+    () => selectableVisibleUsers.map((user) => user.username),
+    [selectableVisibleUsers],
+  );
+  const rangeUsernames = useRangeKeys(selectableVisibleUsernames);
 
   const selectAllUsers =
     selectableVisibleUsers.length > 0 &&
@@ -579,27 +586,29 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
   };
 
   const handleSelectUser = useCallback(
-    (username: string, checked: boolean) => {
+    (username: string, checked: boolean, range = false) => {
+      const usernames = rangeUsernames(username, range);
       if (allMatching) {
         setExcludedUsers((previous) => {
           const next = new Set(previous);
-          if (checked) next.delete(username);
-          else next.add(username);
+          usernames.forEach((name) => {
+            if (checked) next.delete(name);
+            else next.add(name);
+          });
           return next;
         });
         return;
       }
       setSelectedUsers((prev) => {
         const next = new Set(prev);
-        if (checked) {
-          next.add(username);
-        } else {
-          next.delete(username);
-        }
+        usernames.forEach((name) => {
+          if (checked) next.add(name);
+          else next.delete(name);
+        });
         return next;
       });
     },
-    [allMatching],
+    [allMatching, rangeUsernames],
   );
 
   const handleSelectAllUsers = useCallback(
@@ -798,6 +807,21 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
         </h2>
         <div className='mb-4'>
           <AdminListToolbar
+            onReset={
+              userSearch ||
+              userRole !== 'all' ||
+              userLogin !== 'all' ||
+              userGroupFilter ||
+              userSort !== 'priority'
+                ? () => {
+                    setUserSearch('');
+                    setUserRole('all');
+                    setUserLogin('all');
+                    setUserGroupFilter('');
+                    setUserSort('priority');
+                  }
+                : undefined
+            }
             search={
               <AdminSearchField
                 value={userSearch}

@@ -6,6 +6,7 @@ import { type ComponentType, useMemo } from 'react';
 import { LinuxDoIcon } from '@/components/LinuxDoIcon';
 import { ListEmptyState } from '@/components/ListState';
 import MoreMenu, { type MoreMenuItem } from '@/components/MoreMenu';
+import { isRangeSelectEvent } from '@/features/admin/hooks/useKeySelection';
 import { checkboxStyles } from '@/features/admin/lib/buttonStyles';
 import { ADMIN_LIST_EMPTY_CLASS } from '@/features/admin/lib/list-layout';
 import {
@@ -61,7 +62,7 @@ interface UserTableProps {
   selectAllUsers: boolean;
   isLoading: (key: string) => boolean;
   onSelectAllUsers: (checked: boolean) => void;
-  onSelectUser: (username: string, checked: boolean) => void;
+  onSelectUser: (username: string, checked: boolean, range: boolean) => void;
   onConfigureUserGroup: (user: User) => void;
   onConfigureUserApis: (user: User) => void;
   onShowChangePassword: (username: string) => void;
@@ -230,7 +231,11 @@ export function UserTable({
                     aria-label={`选择用户 ${user.username}`}
                     checked={selectedUsers.has(user.username)}
                     onChange={(event) =>
-                      onSelectUser(user.username, event.target.checked)
+                      onSelectUser(
+                        user.username,
+                        event.target.checked,
+                        isRangeSelectEvent(event),
+                      )
                     }
                     className={`${checkboxStyles} shrink-0`}
                   />
