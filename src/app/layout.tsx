@@ -16,6 +16,7 @@ import ReleaseNotifier from '@/components/ReleaseNotifier';
 import { RuntimeConfigProvider } from '@/components/RuntimeConfigProvider';
 import { SiteChromeHostProvider } from '@/components/SiteChrome';
 import { SiteProvider } from '@/components/SiteProvider';
+import { SkeletonSweepSync } from '@/components/SkeletonSweepSync';
 import { SWRegister } from '@/components/SWRegister';
 import { ThemeProvider } from '@/components/ThemeProvider';
 import ToastViewport from '@/components/ToastViewport';
@@ -206,6 +207,7 @@ export default async function RootLayout({
                       </WatchRecordProvider>
                       <PageScrollRestorer />
                       <ClientErrorReporter />
+                      <SkeletonSweepSync />
                       <ToastViewport />
                       <LinuxDoBindNotifier />
                       <ReleaseNotifier />

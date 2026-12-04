@@ -1,5 +1,7 @@
 import { act, render } from '@testing-library/react';
+import type { ReactNode } from 'react';
 
+import { getGridLayout } from '@/components/virtualized-grid/layout';
 import { VirtualizedGrid } from '@/components/VirtualizedGrid';
 
 interface ResizeObserverRecord {
@@ -185,5 +187,35 @@ describe('VirtualizedGrid', () => {
     expect(firstCardAfter?.parentElement).toHaveClass('absolute');
     expect(onMount).toHaveBeenCalledTimes(12);
     expect(onUnmount).not.toHaveBeenCalled();
+  });
+
+  it('传入末行占位时按实际列数补齐最后一行，不追加整行', () => {
+    const items = Array.from({ length: 7 }, (_, index) => ({
+      id: String(index),
+    }));
+    const renderGrid = (placeholder?: ReactNode) => (
+      <VirtualizedGrid
+        items={items}
+        getKey={(item) => item.id}
+        renderItem={(item) => <span data-card-id={item.id}>{item.id}</span>}
+        fallbackClassName='grid'
+        lastRowPlaceholder={placeholder}
+      />
+    );
+    const { container, rerender } = render(
+      renderGrid(<span data-placeholder />),
+    );
+    flushAnimationFrames();
+
+    const { columnCount } = getGridLayout(900, window.innerWidth);
+    const missing = (columnCount - (7 % columnCount)) % columnCount;
+    expect(missing).toBeGreaterThan(0);
+    expect(container.querySelectorAll('[data-card-id]')).toHaveLength(7);
+    expect(container.querySelectorAll('[data-placeholder]')).toHaveLength(
+      missing,
+    );
+
+    rerender(renderGrid());
+    expect(container.querySelectorAll('[data-placeholder]')).toHaveLength(0);
   });
 });
