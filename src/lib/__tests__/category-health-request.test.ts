@@ -174,6 +174,58 @@ it.each(['classes-dns', 'page-dns', 'page-response'] as const)(
   },
 );
 
+it.each(['parent', 'child'] as const)(
+  'keeps the shared deadline and discards late empty-parent fallback results at %s',
+  async (stage) => {
+    jest.useFakeTimers();
+    let release: () => void = () => {};
+    jest
+      .mocked(fetchViaUpstreamRoute)
+      .mockImplementation(async (_route, url) => {
+        const params = new URL(url).searchParams;
+        if (params.get('ac') === 'list')
+          return Response.json({
+            ...classes,
+            class: [
+              ...classes.class,
+              { type_id: 6, type_pid: 5, type_name: '都市' },
+            ],
+          });
+        if (stage === 'child' && params.get('t') === '5') {
+          return new Promise((resolve) =>
+            setTimeout(
+              () => resolve(Response.json({ code: 1, list: [] })),
+              6000,
+            ),
+          );
+        }
+        return new Promise((resolve) => {
+          release = () =>
+            resolve(
+              Response.json(stage === 'parent' ? { code: 1, list: [] } : list),
+            );
+        });
+      });
+    const pending = checkSourceCategory('cms:5');
+    await settle();
+    jest.advanceTimersByTime(6000);
+    await settle();
+    jest.advanceTimersByTime(4000);
+    expect(await pending).toMatchObject({
+      outcome: 'error',
+      latencyMs: 10_000,
+      error: '分类检测超时',
+    });
+    release();
+    await settle();
+    expect(db.recordCategoryHealth).not.toHaveBeenCalled();
+    expect(fetchViaUpstreamRoute).toHaveBeenCalledTimes(
+      stage === 'parent' ? 2 : 3,
+    );
+    expect(jest.getTimerCount()).toBe(0);
+  },
+);
+
 it.each(['http://127.0.0.1/api', 'ftp://category.example/api'])(
   'excludes local URL safety rejection on frontend class loading and manual checks: %s',
   async (api) => {
