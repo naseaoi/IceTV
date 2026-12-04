@@ -26,8 +26,35 @@ import {
   hasDisplayableRate,
   usePosterPlay,
 } from '@/hooks/usePosterPlay';
+import { buildTmdbImageUrl } from '@/lib/tmdb-image';
 
 const ROTATE_INTERVAL_MS = 8000;
+
+// 服务端只在整组都有横图时下发 backdrop，否则整组沿用海报版式
+function isBackdropHero(items: HomeHeroItem[]): boolean {
+  return items.length > 0 && items.every((item) => Boolean(item.backdrop));
+}
+
+// 横图加载失败时隐藏该层，露出页面底色，不显示无图占位
+function useFailedBackdrops() {
+  const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
+  const markFailed = useCallback((id: string) => {
+    setFailed((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
+  }, []);
+  return { failed, markFailed };
+}
+// 横图四边淡出交给 mask 透明度而非叠底色，暗图在浅色底上不会被叠出灰雾。
+// 横纵各一道无平台的钟形渐变相交，相乘后等透明度线近似椭圆，不出现方角
+const DESKTOP_BACKDROP_MASK = [
+  'linear-gradient(to right, transparent, rgba(0,0,0,.08) 10%, rgba(0,0,0,.26) 20%, rgba(0,0,0,.55) 30%, rgba(0,0,0,.84) 40%, rgba(0,0,0,.98) 50%, rgba(0,0,0,.99) 60%, rgba(0,0,0,.84) 70%, rgba(0,0,0,.51) 80%, rgba(0,0,0,.2) 90%, transparent)',
+  'linear-gradient(to bottom, transparent, rgba(0,0,0,.21) 10%, rgba(0,0,0,.56) 20%, rgba(0,0,0,.9) 30%, #000 40%, rgba(0,0,0,.97) 50%, rgba(0,0,0,.82) 60%, rgba(0,0,0,.57) 70%, rgba(0,0,0,.32) 80%, rgba(0,0,0,.14) 90%, transparent)',
+].join(', ');
+const DESKTOP_BACKDROP_MASK_STYLE = {
+  maskImage: DESKTOP_BACKDROP_MASK,
+  WebkitMaskImage: DESKTOP_BACKDROP_MASK,
+  maskComposite: 'intersect',
+  WebkitMaskComposite: 'source-in',
+} as const;
 // 真实 Hero 与骨架共用的几何类，骨架行高由同一字号行高撑出
 const DESKTOP_HERO_COVER_CLASS =
   'aspect-[2/3] w-48 shrink-0 rounded-xl lg:w-56';
@@ -166,24 +193,28 @@ function HeroActions({ item }: { item: HomeHeroItem }) {
 function HeroSlideContent({
   item,
   priority,
+  showCover,
 }: {
   item: HomeHeroItem;
   priority: boolean;
+  showCover: boolean;
 }) {
   const credits = heroCredits(item);
 
   return (
     <>
-      <div
-        className={`${DESKTOP_HERO_COVER_CLASS} relative overflow-hidden shadow-2xl shadow-black/30 ring-1 ring-black/5 dark:ring-white/10`}
-      >
-        <CoverImage
-          src={item.poster}
-          alt={item.title}
-          sizes='(min-width: 1024px) 224px, 192px'
-          priority={priority}
-        />
-      </div>
+      {showCover && (
+        <div
+          className={`${DESKTOP_HERO_COVER_CLASS} relative overflow-hidden shadow-2xl shadow-black/30 ring-1 ring-black/5 dark:ring-white/10`}
+        >
+          <CoverImage
+            src={item.poster}
+            alt={item.title}
+            sizes='(min-width: 1024px) 224px, 192px'
+            priority={priority}
+          />
+        </div>
+      )}
 
       <div className={HERO_TEXT_COLUMN_CLASS}>
         <p
@@ -236,6 +267,89 @@ interface HeroSlideState {
 const SLIDE_CLASS =
   'absolute inset-0 flex items-end gap-10 pb-10 pt-24 motion-reduce:animate-none';
 
+function DesktopPosterBackground({
+  items,
+  activeIndex,
+}: {
+  items: HomeHeroItem[];
+  activeIndex: number;
+}) {
+  return (
+    <>
+      {items.map((item, index) => (
+        <div
+          key={item.id}
+          className={`absolute inset-0 scale-125 blur-3xl transition-opacity duration-1000 ${
+            index === activeIndex ? 'opacity-60 dark:opacity-45' : 'opacity-0'
+          }`}
+        >
+          <CoverImage src={item.poster} alt='' sizes='128px' />
+        </div>
+      ))}
+      <div className='absolute inset-0 bg-gradient-to-r from-gray-50/90 via-gray-50/60 to-gray-50/10 dark:from-gray-950/90 dark:via-gray-950/60 dark:to-gray-950/10' />
+      <div className='absolute inset-x-0 bottom-0 h-40 bg-gradient-to-t from-gray-50 to-transparent dark:from-gray-950' />
+    </>
+  );
+}
+
+function DesktopBackdropBackground({
+  items,
+  activeIndex,
+  priority,
+}: {
+  items: HomeHeroItem[];
+  activeIndex: number;
+  priority: boolean;
+}) {
+  const { failed, markFailed } = useFailedBackdrops();
+  // 只挂载看过的与下一张，未轮到的横图不提前下载；挂载过的保留以便淡出
+  const [visited, setVisited] = useState<ReadonlySet<number>>(
+    () => new Set([0]),
+  );
+  const nextIndex = (activeIndex + 1) % items.length;
+
+  useEffect(() => {
+    setVisited((prev) =>
+      prev.has(activeIndex) ? prev : new Set(prev).add(activeIndex),
+    );
+  }, [activeIndex]);
+
+  return (
+    <>
+      {/* 横图右缘与内容列对齐，和左侧留白对称 */}
+      <div className={`${PAGE_CONTAINER_CLASS} absolute inset-0`}>
+        <div className='relative h-full'>
+          {items.map((item, index) => {
+            const active = index === activeIndex;
+            const mounted = active || index === nextIndex || visited.has(index);
+            return (
+              <div
+                key={item.id}
+                style={DESKTOP_BACKDROP_MASK_STYLE}
+                className={`absolute inset-y-0 right-0 w-full transition-[opacity,transform] duration-1000 ease-out motion-reduce:transition-none lg:w-[80%] ${
+                  active ? 'scale-100 opacity-100' : 'scale-[1.03] opacity-0'
+                }`}
+              >
+                {mounted && item.backdrop && !failed.has(item.id) && (
+                  <CoverImage
+                    src={buildTmdbImageUrl(item.backdrop, 'w1280')}
+                    alt=''
+                    sizes='(min-width: 1024px) 80vw, 100vw'
+                    priority={priority && index === 0}
+                    onUnavailable={() => markFailed(item.id)}
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      {/* 只在文字列下铺底色保证可读，不延伸到画面主体 */}
+      <div className='absolute inset-0 bg-gradient-to-r from-gray-50 from-15% via-gray-50/60 via-35% to-transparent to-50% dark:from-gray-950 dark:via-gray-950/60' />
+    </>
+  );
+}
+
 function DesktopHero({
   items,
   priority,
@@ -250,8 +364,11 @@ function DesktopHero({
     seq: 0,
   });
   const [paused, setPaused] = useState(false);
+  // 移出后轮播重新计时，进度条随之从头开始
+  const [resumeCount, setResumeCount] = useState(0);
   const count = items.length;
   const activeIndex = Math.min(slide.index, count - 1);
+  const backdropMode = isBackdropHero(items);
 
   const goTo = useCallback((target: number, direction: 1 | -1) => {
     setSlide((state) =>
@@ -297,21 +414,21 @@ function DesktopHero({
       aria-label='精选'
       className='relative -mt-16 hidden overflow-hidden md:block'
       onMouseEnter={() => setPaused(true)}
-      onMouseLeave={() => setPaused(false)}
+      onMouseLeave={() => {
+        setPaused(false);
+        setResumeCount((value) => value + 1);
+      }}
     >
       <div className='absolute inset-0' aria-hidden='true'>
-        {items.map((item, index) => (
-          <div
-            key={item.id}
-            className={`absolute inset-0 scale-125 blur-3xl transition-opacity duration-1000 ${
-              index === activeIndex ? 'opacity-60 dark:opacity-45' : 'opacity-0'
-            }`}
-          >
-            <CoverImage src={item.poster} alt='' sizes='128px' />
-          </div>
-        ))}
-        <div className='absolute inset-0 bg-gradient-to-r from-gray-50/90 via-gray-50/60 to-gray-50/10 dark:from-gray-950/90 dark:via-gray-950/60 dark:to-gray-950/10' />
-        <div className='absolute inset-x-0 bottom-0 h-40 bg-gradient-to-t from-gray-50 to-transparent dark:from-gray-950' />
+        {backdropMode ? (
+          <DesktopBackdropBackground
+            items={items}
+            activeIndex={activeIndex}
+            priority={priority}
+          />
+        ) : (
+          <DesktopPosterBackground items={items} activeIndex={activeIndex} />
+        )}
       </div>
 
       <div className={DESKTOP_HERO_CONTAINER_CLASS}>
@@ -325,7 +442,11 @@ function DesktopHero({
               className={`${SLIDE_CLASS} pointer-events-none animate-hero-slide-out motion-reduce:hidden`}
               onAnimationEnd={() => finishLeaving(slide.seq)}
             >
-              <HeroSlideContent item={previousItem} priority={false} />
+              <HeroSlideContent
+                item={previousItem}
+                priority={false}
+                showCover={!backdropMode}
+              />
             </div>
           )}
           <div
@@ -339,7 +460,8 @@ function DesktopHero({
           >
             <HeroSlideContent
               item={items[activeIndex]}
-              priority={priority && activeIndex === 0}
+              priority={priority && activeIndex === 0 && !backdropMode}
+              showCover={!backdropMode}
             />
           </div>
         </div>
@@ -350,23 +472,59 @@ function DesktopHero({
             role='tablist'
             aria-label='切换精选'
           >
-            {items.map((item, index) => (
-              <button
-                key={item.id}
-                type='button'
-                role='tab'
-                aria-selected={index === activeIndex}
-                aria-label={item.title}
-                onClick={() => goTo(index, index > activeIndex ? 1 : -1)}
-                className={`relative aspect-[2/3] overflow-hidden rounded-md transition-all duration-300 ${
-                  index === activeIndex
-                    ? 'w-14 opacity-100 ring-2 ring-brand-400 ring-offset-2 ring-offset-gray-50 dark:ring-offset-gray-950'
-                    : 'w-11 opacity-50 hover:opacity-90'
-                }`}
-              >
-                <CoverImage src={item.poster} alt='' sizes='64px' />
-              </button>
-            ))}
+            {items.map((item, index) => {
+              const active = index === activeIndex;
+              const select = () => goTo(index, index > activeIndex ? 1 : -1);
+              return backdropMode && item.backdrop ? (
+                <button
+                  key={item.id}
+                  type='button'
+                  role='tab'
+                  aria-selected={active}
+                  aria-label={item.title}
+                  onClick={select}
+                  className={`relative aspect-video w-20 overflow-hidden rounded-md shadow-lg shadow-black/20 transition-[opacity,box-shadow] duration-300 xl:w-28 ${
+                    active
+                      ? 'opacity-100 ring-2 ring-white/90 dark:ring-white/80'
+                      : 'opacity-55 hover:opacity-90'
+                  }`}
+                >
+                  <CoverImage
+                    src={buildTmdbImageUrl(item.backdrop, 'w300')}
+                    alt=''
+                    sizes='112px'
+                  />
+                  {active && (
+                    <span className='absolute inset-x-0 bottom-0 z-[110] h-[3px] bg-black/35'>
+                      <span
+                        key={`${slide.seq}-${resumeCount}`}
+                        className='block h-full origin-left animate-hero-progress bg-white motion-reduce:hidden'
+                        style={{
+                          animationDuration: `${ROTATE_INTERVAL_MS}ms`,
+                          animationPlayState: paused ? 'paused' : 'running',
+                        }}
+                      />
+                    </span>
+                  )}
+                </button>
+              ) : (
+                <button
+                  key={item.id}
+                  type='button'
+                  role='tab'
+                  aria-selected={active}
+                  aria-label={item.title}
+                  onClick={select}
+                  className={`relative aspect-[2/3] overflow-hidden rounded-md transition-all duration-300 ${
+                    active
+                      ? 'w-14 opacity-100 ring-2 ring-brand-400 ring-offset-2 ring-offset-gray-50 dark:ring-offset-gray-950'
+                      : 'w-11 opacity-50 hover:opacity-90'
+                  }`}
+                >
+                  <CoverImage src={item.poster} alt='' sizes='64px' />
+                </button>
+              );
+            })}
           </div>
         )}
       </div>

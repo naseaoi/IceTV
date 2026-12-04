@@ -8,6 +8,10 @@ import AdminContentSkeleton, {
   AdminUserRowsSkeleton,
 } from '@/features/admin/components/AdminContentSkeleton';
 import { SOURCE_ROW_COLUMNS } from '@/features/admin/components/tabs/video-source/sourceRowColumns';
+import {
+  ADMIN_CONTROL_HEIGHT_CLASS,
+  ADMIN_SWITCH_SIZE_CLASS,
+} from '@/features/admin/lib/buttonStyles';
 import { COMMON_RUNTIME_PARAM_GROUPS } from '@/features/admin/lib/runtime-param-fields';
 import type { AdminConfig } from '@/types/admin';
 
@@ -15,6 +19,31 @@ it('站点骨架的扫光仅出现在叶子块', () => {
   const { container } = render(<AdminContentSkeleton activeTab='site' />);
   expect(container.querySelector('.skeleton .skeleton')).toBeNull();
   expect(container.firstElementChild).not.toHaveClass('rounded-xl');
+});
+
+it('站点骨架的单行控件与开关占位复用后台高度常量', () => {
+  render(<AdminContentSkeleton activeTab='site' />);
+  for (const label of [
+    '站点名称',
+    '站点图标',
+    '站点须知',
+    '底部声明',
+    '豆瓣数据代理',
+    '豆瓣图片代理',
+    '源站封面加载',
+    'TMDB 密钥',
+  ]) {
+    const row = screen.getByText(label).closest('.flex');
+    const blocks = row?.querySelectorAll('.skeleton') ?? [];
+    expect(blocks.length).toBeGreaterThan(0);
+    blocks.forEach((block) =>
+      expect(block).toHaveClass(ADMIN_CONTROL_HEIGHT_CLASS),
+    );
+  }
+  const switchRow = screen.getByText('显示直播入口').closest('.flex');
+  expect(switchRow?.querySelector('.skeleton')).toHaveClass(
+    ...ADMIN_SWITCH_SIZE_CLASS.split(' '),
+  );
 });
 
 it('运行参数骨架与真实字段分组共用元数据', () => {

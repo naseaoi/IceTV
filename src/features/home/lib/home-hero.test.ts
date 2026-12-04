@@ -25,6 +25,26 @@ describe('pickHomeHeroItems', () => {
     expect(picked[1].type).toBeUndefined();
   });
 
+  it('候选扩展到十部仍沿用原五部的排序前缀', () => {
+    const movies = Array.from({ length: 6 }, (_, i) =>
+      item(`m${i}`, i < 3 ? '8' : '6'),
+    );
+    const shows = Array.from({ length: 6 }, (_, i) =>
+      item(`t${i}`, i < 3 ? '8' : '6'),
+    );
+    const candidates = pickHomeHeroItems(movies, shows, 10);
+    expect(candidates).toHaveLength(10);
+    expect(candidates.slice(0, 5)).toEqual(pickHomeHeroItems(movies, shows));
+    expect(candidates.slice(0, 6).map((entry) => entry.id)).toEqual([
+      'm0',
+      't0',
+      'm1',
+      't1',
+      'm2',
+      't2',
+    ]);
+  });
+
   it('跳过无海报条目并限制数量', () => {
     const movies = Array.from({ length: 6 }, (_, i) => item(`m${i}`, '8.0'));
     const picked = pickHomeHeroItems(movies, [item('t0', '9.0', '')]);

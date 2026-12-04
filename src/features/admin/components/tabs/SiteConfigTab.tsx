@@ -20,7 +20,13 @@ import { useLoadingState } from '@/features/admin/hooks/useLoadingState';
 import { useReportDirty } from '@/features/admin/hooks/useReportDirty';
 import { SITE_CONFIG_FORM_ID } from '@/features/admin/lib/admin-form-ids';
 import { adminPost } from '@/features/admin/lib/api';
-import { buttonStyles, inputStyles } from '@/features/admin/lib/buttonStyles';
+import {
+  ADMIN_CONTROL_HEIGHT_CLASS,
+  ADMIN_CONTROL_SQUARE_CLASS,
+  ADMIN_SELECT_SIZE,
+  buttonStyles,
+  inputStyles,
+} from '@/features/admin/lib/buttonStyles';
 import { SiteConfig } from '@/features/admin/types/internal';
 import {
   getThanksInfo,
@@ -166,12 +172,13 @@ const SiteConfigComponent = ({
 }) => {
   const { withLoading } = useLoadingState();
   const [error, setError] = useState('');
-  const [siteSettings, setSiteSettings] = useState<SiteConfig>(
-    DEFAULT_SITE_SETTINGS,
+  // 挂载时已有配置就直接用，避免首帧按默认值渲染后条件行（如直播观看范围）闪一下
+  const [siteSettings, setSiteSettings] = useState<SiteConfig>(() =>
+    config?.SiteConfig ? buildSiteSettings(config) : DEFAULT_SITE_SETTINGS,
   );
   const [baselineSiteSettings, setBaselineSiteSettings] =
     useState<EditableSiteSettings>(() =>
-      normalizeEditableSiteSettings(DEFAULT_SITE_SETTINGS),
+      normalizeEditableSiteSettings(siteSettings),
     );
 
   // 站点图标相关状态
@@ -186,10 +193,16 @@ const SiteConfigComponent = ({
     success: boolean;
     message: string;
   } | null>(null);
+  // 密钥只写不读：输入新值或标记清除才算改动
+  const [tmdbKeyInput, setTmdbKeyInput] = useState('');
+  const [tmdbKeyClearing, setTmdbKeyClearing] = useState(false);
   const normalizedSiteSettings = normalizeEditableSiteSettings(siteSettings);
   const siteSettingsDirty =
     JSON.stringify(normalizedSiteSettings) !==
-      JSON.stringify(baselineSiteSettings) || pendingIconFile !== null;
+      JSON.stringify(baselineSiteSettings) ||
+    pendingIconFile !== null ||
+    tmdbKeyInput.trim() !== '' ||
+    tmdbKeyClearing;
 
   const revokeIconPreviewObjectUrl = () => {
     if (!iconPreviewObjectUrlRef.current) return;
@@ -202,6 +215,8 @@ const SiteConfigComponent = ({
       const nextSiteSettings = buildSiteSettings(config);
       setSiteSettings(nextSiteSettings);
       setBaselineSiteSettings(normalizeEditableSiteSettings(nextSiteSettings));
+      setTmdbKeyInput('');
+      setTmdbKeyClearing(false);
       setPendingIconFile(null);
       revokeIconPreviewObjectUrl();
       // 初始化图标预览
@@ -286,6 +301,8 @@ const SiteConfigComponent = ({
           '/api/admin/site',
           {
             ...siteSettings,
+            TmdbApiKey: tmdbKeyClearing ? '' : tmdbKeyInput.trim(),
+            ...(tmdbKeyClearing ? { ClearTmdbApiKey: true } : {}),
             ...(stagingToken ? { SiteIconStagingToken: stagingToken } : {}),
             ...(removeSiteIcon ? { RemoveSiteIcon: true } : {}),
           },
@@ -293,6 +310,8 @@ const SiteConfigComponent = ({
         );
 
         setBaselineSiteSettings(normalizedSiteSettings);
+        setTmdbKeyInput('');
+        setTmdbKeyClearing(false);
         setPendingIconFile(null);
         revokeIconPreviewObjectUrl();
         await refreshConfig();
@@ -378,8 +397,10 @@ const SiteConfigComponent = ({
           />
         </AdminSettingRow>
         <AdminSettingRow label='站点图标' htmlFor='site-icon'>
-          <div className='flex w-full min-w-0 items-start gap-3 sm:w-[32rem]'>
-            <div className='flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-gray-50 ring-1 ring-inset ring-gray-200 dark:bg-gray-800 dark:ring-gray-700'>
+          <div className='flex w-full min-w-0 items-start gap-2 sm:w-[32rem]'>
+            <div
+              className={`flex ${ADMIN_CONTROL_SQUARE_CLASS} shrink-0 items-center justify-center overflow-hidden rounded-lg bg-gray-50 ring-1 ring-inset ring-gray-200 dark:bg-gray-800 dark:ring-gray-700`}
+            >
               {iconPreview ? (
                 <img
                   src={iconPreview}
@@ -388,7 +409,7 @@ const SiteConfigComponent = ({
                   onError={() => setIconPreview('')}
                 />
               ) : (
-                <ImagePlus className='h-5 w-5 text-gray-400' />
+                <ImagePlus className='h-4 w-4 text-gray-400' />
               )}
             </div>
             <div className='min-w-0 flex-1 space-y-2'>
@@ -406,7 +427,7 @@ const SiteConfigComponent = ({
                     setIconPreview(url);
                   }}
                   placeholder='输入图标 URL 或上传文件'
-                  className={`${inputStyles.withFocus} min-w-0 flex-1 basis-48`}
+                  className={`${inputStyles.withFocus} ${ADMIN_CONTROL_HEIGHT_CLASS} min-w-0 flex-1 basis-48`}
                 />
                 <div className='flex shrink-0 items-center gap-2'>
                   <button
@@ -415,9 +436,9 @@ const SiteConfigComponent = ({
                     onClick={() => iconFileRef.current?.click()}
                     aria-label={iconUploading ? '上传中' : '上传图标'}
                     title={iconUploading ? '上传中...' : '上传图标'}
-                    className={`${buttonStyles.outline} flex h-10 w-10 shrink-0 items-center justify-center !p-0 disabled:opacity-60`}
+                    className={`${buttonStyles.outline} flex ${ADMIN_CONTROL_SQUARE_CLASS} shrink-0 items-center justify-center !p-0 disabled:opacity-60`}
                   >
-                    <Upload className='h-5 w-5' />
+                    <Upload className='h-4 w-4' />
                   </button>
                   {siteSettings.SiteIcon && (
                     <button
@@ -428,10 +449,11 @@ const SiteConfigComponent = ({
                         setSiteSettings((prev) => ({ ...prev, SiteIcon: '' }));
                         setIconPreview('');
                       }}
-                      className={`${buttonStyles.outline} flex shrink-0 items-center gap-1.5`}
+                      aria-label='清除图标'
+                      title='清除图标'
+                      className={`${buttonStyles.outline} flex ${ADMIN_CONTROL_SQUARE_CLASS} shrink-0 items-center justify-center !p-0 hover:text-red-600 dark:hover:text-red-400`}
                     >
-                      <Trash2 className='h-3.5 w-3.5' />
-                      清除
+                      <Trash2 className='h-4 w-4' />
                     </button>
                   )}
                 </div>
@@ -534,6 +556,7 @@ const SiteConfigComponent = ({
         >
           <AdminSelect
             id='site-douban-proxy-type'
+            size={ADMIN_SELECT_SIZE}
             value={siteSettings.DoubanProxyType}
             onChange={(value) => handleDoubanDataSourceChange(value)}
             options={siteDoubanDataSourceOptions}
@@ -565,6 +588,7 @@ const SiteConfigComponent = ({
         >
           <AdminSelect
             id='site-douban-image-proxy-type'
+            size={ADMIN_SELECT_SIZE}
             value={siteSettings.DoubanImageProxyType}
             onChange={(value) => handleDoubanImageProxyChange(value)}
             options={siteDoubanImageProxyTypeOptions}
@@ -577,6 +601,7 @@ const SiteConfigComponent = ({
         >
           <AdminSelect
             id='site-source-cover-proxy-mode'
+            size={ADMIN_SELECT_SIZE}
             value={siteSettings.SourceCoverProxyMode}
             onChange={(value) =>
               setSiteSettings((prev) => ({
@@ -587,6 +612,59 @@ const SiteConfigComponent = ({
             options={sourceCoverProxyModeOptions}
             className='w-full sm:w-80'
           />
+        </AdminSettingRow>
+        <AdminSettingRow
+          label='TMDB 密钥'
+          htmlFor='site-tmdb-api-key'
+          labelAddon={
+            <a
+              href='https://www.themoviedb.org/settings/api'
+              target='_blank'
+              rel='noopener noreferrer'
+              className='inline-flex items-center gap-1 text-xs text-gray-500 transition-colors hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'
+            >
+              <span className='font-medium'>申请</span>
+              <ExternalLink className='h-3 w-3 opacity-70' />
+            </a>
+          }
+        >
+          <div className='flex w-full items-center gap-2 sm:w-80'>
+            <input
+              id='site-tmdb-api-key'
+              name='tmdbApiKey'
+              type='password'
+              autoComplete='new-password'
+              spellCheck={false}
+              value={tmdbKeyInput}
+              disabled={tmdbKeyClearing}
+              onChange={(e) => setTmdbKeyInput(e.target.value)}
+              placeholder={
+                tmdbKeyClearing
+                  ? '保存后清除'
+                  : siteSettings.TmdbKeySource === 'admin'
+                    ? '已配置，留空保留'
+                    : siteSettings.TmdbKeySource === 'env'
+                      ? '已使用环境变量，填写后覆盖'
+                      : '未配置'
+              }
+              className={`${inputStyles.withFocus} min-w-0 flex-1`}
+            />
+            {siteSettings.TmdbKeySource === 'admin' && (
+              <button
+                type='button'
+                onClick={() => {
+                  setTmdbKeyInput('');
+                  setTmdbKeyClearing((value) => !value);
+                }}
+                className={`inline-flex ${ADMIN_CONTROL_HEIGHT_CLASS} shrink-0 items-center gap-1.5 ${buttonStyles.outline}`}
+              >
+                {!tmdbKeyClearing && (
+                  <Trash2 aria-hidden='true' className='h-3.5 w-3.5' />
+                )}
+                {tmdbKeyClearing ? '撤销' : '清除'}
+              </button>
+            )}
+          </div>
         </AdminSettingRow>
         {siteSettings.UpstreamProxyPoolConfigured && (
           <AdminSettingRow label='视频分片走代理池' layout='inline'>
@@ -621,6 +699,7 @@ const SiteConfigComponent = ({
           <AdminSettingRow label='直播观看范围' htmlFor='site-live-access'>
             <AdminSelect
               id='site-live-access'
+              size={ADMIN_SELECT_SIZE}
               value={siteSettings.LiveAccess}
               onChange={(value) =>
                 setSiteSettings((prev) => ({
@@ -674,7 +753,7 @@ const SiteConfigComponent = ({
             type='button'
             onClick={handleDanmakuTest}
             disabled={danmakuTesting}
-            className={`${buttonStyles.outline} flex items-center gap-1.5 whitespace-nowrap !text-xs disabled:cursor-not-allowed disabled:opacity-60`}
+            className={`${buttonStyles.outline} flex h-7 items-center gap-1.5 whitespace-nowrap !text-xs disabled:cursor-not-allowed disabled:opacity-60`}
             aria-label={danmakuTesting ? '测试中' : '测试弹幕连接'}
           >
             {danmakuTesting ? (

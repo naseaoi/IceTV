@@ -45,6 +45,8 @@ function needsImageUnoptimized(
 ): boolean {
   // 台标代理需要登录会话，由浏览器直接请求；Image 优化器既不携带会话，也不允许该查询地址。
   if (url.startsWith('/api/proxy/logo?')) return true;
+  // TMDB 横图已按尺寸档位出图，优化器的设备宽度上限会把全宽背景压到 1080 以下
+  if (url.startsWith('/api/tmdb-image/')) return true;
   if (
     usesCoverVariants ||
     !url ||

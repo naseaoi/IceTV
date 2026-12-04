@@ -733,6 +733,9 @@ export function configSelfCheck(adminConfig: AdminConfig): AdminConfig {
   const site = adminConfig.SiteConfig;
   adminConfig.SiteConfig = {
     SiteName: site.SiteName,
+    ...(typeof site.TmdbApiKey === 'string'
+      ? { TmdbApiKey: site.TmdbApiKey.trim() }
+      : {}),
     SiteIcon: site.SiteIcon,
     Announcement: site.Announcement,
     FooterText: site.FooterText,

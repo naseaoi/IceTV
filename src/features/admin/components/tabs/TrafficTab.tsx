@@ -13,7 +13,12 @@ import {
   TrafficUsageCard,
 } from '@/features/admin/components/tabs/traffic/TrafficUsageCard';
 import { adminGet, adminPatch, adminPost } from '@/features/admin/lib/api';
-import { buttonStyles, inputStyles } from '@/features/admin/lib/buttonStyles';
+import {
+  ADMIN_CONTROL_HEIGHT_CLASS,
+  ADMIN_SELECT_SIZE,
+  buttonStyles,
+  inputStyles,
+} from '@/features/admin/lib/buttonStyles';
 import { showError, showSuccess } from '@/features/admin/lib/notifications';
 import {
   type HostTrafficStatus,
@@ -237,7 +242,7 @@ export default function TrafficTab() {
               placeholder='不限'
               aria-invalid={quota === null}
               onChange={(event) => setQuotaInput(event.target.value)}
-              className={`${inputStyles.base} w-full pr-10 tabular-nums ${
+              className={`${inputStyles.base} ${ADMIN_CONTROL_HEIGHT_CLASS} w-full pr-10 tabular-nums ${
                 quota === null ? 'ring-red-400 dark:ring-red-500' : ''
               }`}
             />
@@ -249,6 +254,7 @@ export default function TrafficTab() {
         <AdminSettingRow label='重置日' htmlFor='traffic-reset-day'>
           <Select
             id='traffic-reset-day'
+            size={ADMIN_SELECT_SIZE}
             value={resetDay}
             onChange={setResetDay}
             options={RESET_DAY_OPTIONS}

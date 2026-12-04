@@ -12,6 +12,9 @@ export interface AdminConfig {
   ConfigFile: string;
   SiteConfig: {
     SiteName: string;
+    TmdbApiKey?: string;
+    // 仅后台响应：当前有效 TMDB 密钥来源，配置规范化时剥离
+    TmdbKeySource?: 'admin' | 'env' | 'none';
     SiteIcon: string;
     Announcement: string;
     FooterText: string;

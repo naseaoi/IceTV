@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+import Select from '@/components/Select';
 import { adminPost } from '@/features/admin/lib/api';
+import { ADMIN_CONTROL_HEIGHT_CLASS } from '@/features/admin/lib/buttonStyles';
 import { localPreferenceToggleDefinitions } from '@/lib/local-preference-toggles';
 import type { AdminConfig } from '@/types/admin';
 
@@ -149,4 +151,41 @@ it('配置未就绪时保持空内容', () => {
     <SiteConfigTab config={null} refreshConfig={jest.fn()} />,
   );
   expect(container).toBeEmptyDOMElement();
+});
+
+it('站点设置中的下拉控件采用后台 36px 紧凑高度且不影响默认 Select', () => {
+  render(
+    <>
+      <SiteConfigTab
+        config={
+          {
+            ...config,
+            SiteConfig: { ...config.SiteConfig, EnableLiveEntry: true },
+          } as AdminConfig
+        }
+        refreshConfig={jest.fn()}
+      />
+      <Select
+        ariaLabel='默认下拉'
+        value='a'
+        onChange={jest.fn()}
+        options={[{ value: 'a', label: 'A' }]}
+      />
+    </>,
+  );
+
+  for (const label of [
+    '豆瓣数据代理',
+    '豆瓣图片代理',
+    '源站封面加载',
+    '直播观看范围',
+  ]) {
+    const trigger = screen.getByLabelText(label);
+    expect(trigger).toHaveClass(ADMIN_CONTROL_HEIGHT_CLASS, 'py-0');
+    expect(trigger).not.toHaveClass('py-2.5');
+  }
+
+  const defaultSelect = screen.getByRole('button', { name: '默认下拉' });
+  expect(defaultSelect).toHaveClass('py-2.5');
+  expect(defaultSelect).not.toHaveClass(ADMIN_CONTROL_HEIGHT_CLASS);
 });

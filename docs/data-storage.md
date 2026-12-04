@@ -13,6 +13,8 @@
 
 ## 运行时配置
 
+- `SiteConfig.TmdbApiKey` 是服务端凭证，后台响应置空；`TmdbKeySource` 仅用于后台响应，配置白名单剥离。密钥优先级与备份边界见 [TMDB 首页横图](deployment.md#tmdb-首页横图)。
+
 - 写入原地修改 `getConfig()` 返回的对象再 `saveConfig()`。版本号绑定在该对象身份上，展开或 `JSON` 克隆后保存会丢失版本，绕过读取时的冲突检测，覆盖期间的并发修改。
 - 缓存 TTL 默认 60 秒，可由 `CONFIG_CACHE_TTL_MS` 覆盖；写路径一律先 `invalidateConfigCache()`，不依赖 TTL 长短。
 - 服务端保存配置后本实例立即使用新值，其他实例在各自缓存 TTL 到期后读取新值。`/api/server-config` 默认读 TTL 缓存；管理员保存后的强制刷新（含其他标签页收到的失效广播）带 `fresh=1`，服务端仅对 admin / owner 改走 `getConfigFresh()`，避免跨实例或开发执行路径的旧快照被客户端再次缓存 5 分钟。普通请求不能改成 `getConfigFresh()`：它会清空进程内配置缓存并重读数据库，这是访问量最高的接口之一。客户端的复用、保存广播与可见性刷新规则见[前端界面](frontend.md#布局与导航)。进行中的请求与播放沿用已读取的值；已发出的浏览器缓存响应（如豆瓣接口）按响应发出时的缓存时长过期。

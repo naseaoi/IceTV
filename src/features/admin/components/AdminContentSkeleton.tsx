@@ -36,6 +36,11 @@ import {
   ANNOUNCEMENT_SKELETON_MAX_ROWS,
   ANNOUNCEMENT_TEXT_CLASS,
 } from '@/features/admin/lib/announcement-layout';
+import {
+  ADMIN_CONTROL_HEIGHT_CLASS,
+  ADMIN_CONTROL_SQUARE_CLASS,
+  ADMIN_SWITCH_SIZE_CLASS,
+} from '@/features/admin/lib/buttonStyles';
 import { getKnownAdminListCount } from '@/features/admin/lib/list-counts';
 import {
   ADMIN_LIST_COMPACT_EMPTY_CLASS,
@@ -82,10 +87,10 @@ function Field({
       <Block
         className={
           wide
-            ? 'h-9 w-full rounded-lg'
+            ? `${ADMIN_CONTROL_HEIGHT_CLASS} w-full rounded-lg`
             : inline
-              ? 'h-6 w-11 rounded-full'
-              : 'h-9 w-full rounded-lg sm:w-80'
+              ? `${ADMIN_SWITCH_SIZE_CLASS} rounded-full`
+              : `${ADMIN_CONTROL_HEIGHT_CLASS} w-full rounded-lg sm:w-80`
         }
       />
     </AdminSettingRow>
@@ -191,7 +196,9 @@ function SourceRows({
                   }
                 >
                   {tab !== 'user' && (
-                    <Block className='h-6 w-11 rounded-full' />
+                    <Block
+                      className={`${ADMIN_SWITCH_SIZE_CLASS} rounded-full`}
+                    />
                   )}
                   <Block className='h-8 w-8 rounded-lg' />
                 </div>
@@ -214,7 +221,9 @@ function SearchToolbar({
   const user = tab === 'user';
   return (
     <AdminListToolbar
-      search={<Block className='h-9 w-full rounded-lg' />}
+      search={
+        <Block className={`${ADMIN_CONTROL_HEIGHT_CLASS} w-full rounded-lg`} />
+      }
       filters={
         <>
           <Block className='h-8 w-24 rounded-full' />
@@ -351,29 +360,47 @@ export default function AdminContentSkeleton({
           <AdminSettingsGroup title='基本信息'>
             <Field label='站点名称' />
             <AdminSettingRow label='站点图标'>
-              <div className='flex w-full gap-3 sm:w-[32rem]'>
-                <Block className='h-10 w-10 shrink-0 rounded-lg' />
-                <Block className='h-10 min-w-0 flex-1 rounded-lg' />
-                <Block className='h-10 w-10 shrink-0 rounded-lg' />
+              <div className='flex w-full gap-2 sm:w-[32rem]'>
+                <Block
+                  className={`${ADMIN_CONTROL_SQUARE_CLASS} shrink-0 rounded-lg`}
+                />
+                <Block
+                  className={`${ADMIN_CONTROL_HEIGHT_CLASS} min-w-0 flex-1 rounded-lg`}
+                />
+                <Block
+                  className={`${ADMIN_CONTROL_SQUARE_CLASS} shrink-0 rounded-lg`}
+                />
+                {data?.SiteConfig.SiteIcon && (
+                  <Block
+                    className={`${ADMIN_CONTROL_SQUARE_CLASS} shrink-0 rounded-lg`}
+                  />
+                )}
               </div>
             </AdminSettingRow>
             <Field label='站点须知' wide />
             <Field label='底部声明' wide />
           </AdminSettingsGroup>
           <AdminSettingsGroup title='数据与图片代理'>
-            {[
-              '豆瓣数据代理',
-              '豆瓣图片代理',
-              'Bangumi 数据代理',
-              '源站封面加载',
-            ].map((label) => (
-              <Field key={label} label={label} />
-            ))}
+            {['豆瓣数据代理', '豆瓣图片代理', '源站封面加载', 'TMDB 密钥'].map(
+              (label) => (
+                <Field key={label} label={label} />
+              ),
+            )}
+            {data?.SiteConfig.UpstreamProxyPoolConfigured && (
+              <Field label='视频分片走代理池' inline />
+            )}
           </AdminSettingsGroup>
           <AdminSettingsGroup title='功能'>
-            {['显示直播入口', 'NSFW 模式', '播放器弹幕'].map((label) => (
-              <Field key={label} label={label} inline />
-            ))}
+            <Field label='显示直播入口' inline />
+            {data?.SiteConfig.EnableLiveEntry && <Field label='直播观看范围' />}
+            <Field label='NSFW 模式' inline />
+            <AdminSettingRow label='播放器弹幕' layout='inline'>
+              <Block className='h-7 w-[4.5rem] rounded-lg' />
+              <Block className={`${ADMIN_SWITCH_SIZE_CLASS} rounded-full`} />
+            </AdminSettingRow>
+            {data?.SiteConfig.EnableDanmaku && (
+              <Field label='用户发送弹幕' inline />
+            )}
           </AdminSettingsGroup>
           <AdminSettingsGroup title='本地设置默认值'>
             {localPreferenceToggleDefinitions.map((definition) => (
@@ -399,15 +426,14 @@ export default function AdminContentSkeleton({
                   label={field.label}
                   description={field.hint}
                 >
-                  <Block className='h-9 w-32 rounded-lg' />
+                  <Block
+                    className={`${ADMIN_CONTROL_HEIGHT_CLASS} w-32 rounded-lg`}
+                  />
                   <div className='h-8 w-8 shrink-0' />
                 </AdminSettingRow>
               ))}
             </AdminSettingsGroup>
           ))}
-          <div className='flex h-8 items-center'>
-            <Block className='h-5 w-24' />
-          </div>
         </div>
       );
       break;
@@ -416,7 +442,9 @@ export default function AdminContentSkeleton({
         <div className='space-y-8'>
           <AdminSettingsGroup title='配置订阅'>
             <AdminSettingRow label='订阅地址'>
-              <Block className='h-9 w-full rounded-lg sm:w-96' />
+              <Block
+                className={`${ADMIN_CONTROL_HEIGHT_CLASS} w-full rounded-lg sm:w-96`}
+              />
             </AdminSettingRow>
             <Field label='自动更新' inline />
           </AdminSettingsGroup>
@@ -503,7 +531,9 @@ export default function AdminContentSkeleton({
                 </div>
               </div>
               <Block className='h-8 w-[4.5rem] shrink-0 rounded-lg' />
-              <Block className='h-6 w-11 shrink-0 rounded-full' />
+              <Block
+                className={`${ADMIN_SWITCH_SIZE_CLASS} shrink-0 rounded-full`}
+              />
             </div>
           </AdminSettingsGroup>
           <AdminSettingsGroup title='邀请码'>
@@ -548,7 +578,11 @@ export default function AdminContentSkeleton({
       content = (
         <div className='space-y-5'>
           <AdminListToolbar
-            search={<Block className='h-9 w-full rounded-lg' />}
+            search={
+              <Block
+                className={`${ADMIN_CONTROL_HEIGHT_CLASS} w-full rounded-lg`}
+              />
+            }
           />
           <div className={ADMIN_PANEL_CLASS}>
             <div className={USER_DANMAKU_HEADER_CLASS}>
@@ -567,8 +601,16 @@ export default function AdminContentSkeleton({
       content = (
         <div className='space-y-5'>
           <AdminListToolbar
-            search={<Block className='h-9 w-full rounded-lg' />}
-            filters={<Block className='h-9 w-64 rounded-lg' />}
+            search={
+              <Block
+                className={`${ADMIN_CONTROL_HEIGHT_CLASS} w-full rounded-lg`}
+              />
+            }
+            filters={
+              <Block
+                className={`${ADMIN_CONTROL_HEIGHT_CLASS} w-64 rounded-lg`}
+              />
+            }
           />
           <div className={ADMIN_PANEL_CLASS}>
             <AdminReviewRowsSkeleton />
