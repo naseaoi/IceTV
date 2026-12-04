@@ -90,6 +90,7 @@ type MockArtplayerOption = {
   url: string;
   autoplay?: boolean;
   screenshot?: boolean;
+  type?: string;
   moreVideoAttr?: { crossOrigin?: string | null; preload?: string };
   customType: { m3u8: (video: HTMLVideoElement, url: string) => void };
 };
@@ -516,17 +517,24 @@ describe('initializeArtPlayer 拉流控制', () => {
     );
   });
 
-  it('HLS 与 MP4 切换时重建播放器并同步截图与 crossorigin', async () => {
+  it('HLS 与 MP4 切换时重建播放器并同步类型、截图与 crossorigin', async () => {
     const params = createParams();
-    for (const [url, screenshot, crossOrigin] of [
-      [EPISODE_1, true, 'anonymous'],
-      ['https://cdn.example/movie.mp4', false, null],
-      [EPISODE_2, true, 'anonymous'],
+    for (const [url, type, screenshot, crossOrigin] of [
+      [EPISODE_1, 'm3u8', true, 'anonymous'],
+      ['https://cdn.example/movie.mp4', 'mp4', false, null],
+      // 路径无扩展名、以末尾查询参数标注格式的清单也交给 hls.js
+      [
+        'https://cdn.example/m3u8/1?auth_key=a&.m3u8',
+        'm3u8',
+        true,
+        'anonymous',
+      ],
     ] as const) {
       const previous = params.artPlayerRef.current;
       params.videoUrl = url;
       const { player, video } = await setupPlayer(params);
       expect(player).not.toBe(previous);
+      expect(player.option.type).toBe(type);
       expect(player.option.screenshot).toBe(screenshot);
       expect(player.option.moreVideoAttr?.crossOrigin).toBe(crossOrigin);
       expect(video.getAttribute('crossorigin')).toBe(crossOrigin);

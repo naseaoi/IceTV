@@ -13,6 +13,9 @@ const cases: Array<
   ['全集', { vod_remarks: '全集' }, 'ended'],
   ['全话', { vod_remarks: '全 12 話' }, 'ended'],
   ['全期', { vod_remarks: '全10期' }, 'ended'],
+  ['集数在前', { vod_remarks: '40集全' }, 'ended'],
+  ['括号省略单位', { vod_remarks: '(40全)' }, 'ended'],
+  ['全字接汉字不算完结', { vod_remarks: '12集全网独播' }, undefined],
   [
     '连载优先于 isend 和总集数',
     {

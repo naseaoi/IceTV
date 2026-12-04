@@ -5,6 +5,7 @@ import { inspect } from 'node:util';
 import { installStreamPolyfills } from '@/app/api/test-utils/stream-polyfills';
 import type { ApiSite } from '@/lib/config';
 import {
+  requestSourceBytes,
   requestSourceJson,
   requestSourceText,
 } from '@/lib/downstream-sources/request.server';
@@ -59,18 +60,39 @@ it('成功时返回正文与最终地址', async () => {
   ).resolves.toEqual({ ok: 1 });
 });
 
-it('非 2xx 取消正文并保留状态码', async () => {
+it('二进制正文保留原始字节并限制响应体大小', async () => {
+  const bytes = new Uint8Array([0, 255, 128, 10, 32]);
+  (global.fetch as jest.Mock).mockResolvedValue(new Response(bytes));
+  expect(
+    new Uint8Array(await requestSourceBytes('示例', 'https://example.com/a')),
+  ).toEqual(bytes);
   const cancel = jest.fn().mockResolvedValue(undefined);
   (global.fetch as jest.Mock).mockResolvedValue({
-    ok: false,
-    status: 503,
+    ok: true,
+    headers: new Headers({ 'content-length': '999999999' }),
     body: { cancel },
   });
   await expect(
-    requestSourceText('示例', 'https://example.com/a'),
-  ).rejects.toThrow('示例请求失败 (503)');
+    requestSourceBytes('示例', 'https://example.com/a'),
+  ).rejects.toThrow('示例请求失败');
   expect(cancel).toHaveBeenCalled();
 });
+
+it.each([requestSourceText, requestSourceBytes])(
+  '非 2xx 取消正文并保留状态码 (%p)',
+  async (request) => {
+    const cancel = jest.fn().mockResolvedValue(undefined);
+    (global.fetch as jest.Mock).mockResolvedValue({
+      ok: false,
+      status: 503,
+      body: { cancel },
+    });
+    await expect(request('示例', 'https://example.com/a')).rejects.toThrow(
+      '示例请求失败 (503)',
+    );
+    expect(cancel).toHaveBeenCalled();
+  },
+);
 
 it.each(['SECRET_TOKEN_123', '{"token":"SECRET_TOKEN_123"'])(
   'JSON 解析失败的完整错误日志隐藏正文：%s',
@@ -88,47 +110,51 @@ it.each(['SECRET_TOKEN_123', '{"token":"SECRET_TOKEN_123"'])(
   },
 );
 
-it('底层错误只暴露错误类型，ResourceLimitError 原样抛出', async () => {
-  const networkError = Object.assign(new TypeError('fetch failed'), {
-    cause: { code: 'ECONNRESET' },
-  });
-  (global.fetch as jest.Mock).mockRejectedValue(networkError);
-  await expect(
-    requestSourceText('示例', 'https://example.com/a?wd=secret'),
-  ).rejects.toMatchObject({
-    message: '示例请求失败 (TypeError:ECONNRESET)',
-    cause: networkError,
-  });
+it.each([requestSourceText, requestSourceBytes])(
+  '底层错误只暴露错误类型，ResourceLimitError 原样抛出 (%p)',
+  async (request) => {
+    const networkError = Object.assign(new TypeError('fetch failed'), {
+      cause: { code: 'ECONNRESET' },
+    });
+    (global.fetch as jest.Mock).mockRejectedValue(networkError);
+    await expect(
+      request('示例', 'https://example.com/a?wd=secret'),
+    ).rejects.toMatchObject({
+      message: '示例请求失败 (TypeError:ECONNRESET)',
+      cause: networkError,
+    });
 
-  const limit = new ResourceLimitError();
-  (global.fetch as jest.Mock).mockRejectedValue(limit);
-  await expect(requestSourceText('示例', 'https://example.com/a')).rejects.toBe(
-    limit,
-  );
-});
+    const limit = new ResourceLimitError();
+    (global.fetch as jest.Mock).mockRejectedValue(limit);
+    await expect(request('示例', 'https://example.com/a')).rejects.toBe(limit);
+  },
+);
 
-it('超时与父级取消区分', async () => {
-  jest.useFakeTimers();
-  (global.fetch as jest.Mock).mockImplementation(
-    (_url: string, init: RequestInit) =>
-      new Promise((_resolve, reject) => {
-        init.signal?.addEventListener('abort', () =>
-          reject(init.signal?.reason),
-        );
-      }),
-  );
-  const timed = requestSourceText('示例', 'https://example.com/a', {
-    timeoutMs: 50,
-  });
-  const timedAssertion = expect(timed).rejects.toThrow('示例请求超时');
-  jest.advanceTimersByTime(50);
-  await timedAssertion;
+it.each([requestSourceText, requestSourceBytes])(
+  '超时与父级取消区分 (%p)',
+  async (request) => {
+    jest.useFakeTimers();
+    (global.fetch as jest.Mock).mockImplementation(
+      (_url: string, init: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () =>
+            reject(init.signal?.reason),
+          );
+        }),
+    );
+    const timed = request('示例', 'https://example.com/a', {
+      timeoutMs: 50,
+    });
+    const timedAssertion = expect(timed).rejects.toThrow('示例请求超时');
+    jest.advanceTimersByTime(50);
+    await timedAssertion;
 
-  const parent = new AbortController();
-  const reason = Object.assign(new Error('aborted'), { name: 'AbortError' });
-  const cancelled = requestSourceText('示例', 'https://example.com/a', {
-    signal: parent.signal,
-  });
-  parent.abort(reason);
-  await expect(cancelled).rejects.toBe(reason);
-});
+    const parent = new AbortController();
+    const reason = Object.assign(new Error('aborted'), { name: 'AbortError' });
+    const cancelled = request('示例', 'https://example.com/a', {
+      signal: parent.signal,
+    });
+    parent.abort(reason);
+    await expect(cancelled).rejects.toBe(reason);
+  },
+);

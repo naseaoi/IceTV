@@ -1,4 +1,8 @@
-import { buildVodProxyUrl } from '@/features/play/lib/vodProxyUrl';
+import {
+  buildVodProxyUrl,
+  isVodM3u8Url,
+  isVodMp4Url,
+} from '@/features/play/lib/vodProxyUrl';
 import { getSourcePlaybackRoute } from '@/lib/proxy-modes';
 
 const rawUrl = 'https://cdn.example/show/master.m3u8?token=a%2Fb#part';
@@ -27,3 +31,18 @@ it.each(['browser', 'server', 'relay', 'auto'])(
     });
   },
 );
+
+it.each([
+  ['https://cdn.example/a/index.m3u8?sign=1', true],
+  ['https://cdn.example/m3u8/98882?auth_key=1-0-0-abc&.m3u8', true],
+  ['https://cdn.example/play?.m3u8', true],
+  ['https://cdn.example/play?file=a.m3u8', false],
+  ['https://cdn.example/video/1?auth_key=1&.mp4', false],
+  ['https://cdn.example/video/1', false],
+])('识别 HLS 地址 %s', (url, expected) => {
+  expect(isVodM3u8Url(url)).toBe(expected);
+});
+
+it('末尾独立参数也可标注 MP4', () => {
+  expect(isVodMp4Url('https://cdn.example/video/1?auth_key=1&.mp4')).toBe(true);
+});

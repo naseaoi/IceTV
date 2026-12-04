@@ -2,6 +2,7 @@ import 'server-only';
 
 import { getUpstreamErrorType } from '@/lib/proxy-diagnostics';
 import {
+  readArrayBufferLimited,
   readJsonLimited,
   readTextLimited,
   UPSTREAM_METADATA_MAX_BYTES,
@@ -69,6 +70,17 @@ export async function requestSourceText(
     readTextLimited(res, UPSTREAM_METADATA_MAX_BYTES),
   );
   return { text: data, finalUrl };
+}
+
+export async function requestSourceBytes(
+  label: string,
+  url: string,
+  options: SourceRequestOptions = {},
+): Promise<ArrayBuffer> {
+  const { data } = await requestSource(label, url, options, (res) =>
+    readArrayBufferLimited(res, UPSTREAM_METADATA_MAX_BYTES),
+  );
+  return data;
 }
 
 export async function requestSourceJson(

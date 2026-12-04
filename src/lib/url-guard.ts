@@ -31,7 +31,7 @@ const DNS_CACHE_MAX_ENTRIES = 1024;
 type DnsLookup = typeof lookup;
 
 export type GuardedFetchInit = RequestInit & {
-  // 仅幂等只读请求可开启；网络失败后只重放 string / URLSearchParams 正文，沿用原预算。
+  // 仅幂等只读请求可开启；网络失败后只重放可复用正文（字符串、表单参数、字节），沿用原预算。
   retrySafeReadOnlyBody?: boolean;
   skipInitialValidation?: boolean;
   timeoutMs?: number;
@@ -231,14 +231,23 @@ async function loadUpstream(
         ((error instanceof UpstreamCooldownError && error.responseReceived) ||
           (networkFailed &&
             !(
-              (typeof fetchInit.body === 'string' ||
-                fetchInit.body instanceof URLSearchParams) &&
+              isReusableBody(fetchInit.body) &&
               (retrySafeReadOnlyBody || isUpstreamConnectFailure(error))
             )));
       if (!retryable || bodyBlocksRetry || index + 1 >= routes.length)
         throw error;
     }
   }
+}
+
+// fetch 发送字节正文时复制内容，同一实例可再次发送；流只能读一次。
+function isReusableBody(body: BodyInit): boolean {
+  return (
+    typeof body === 'string' ||
+    body instanceof URLSearchParams ||
+    body instanceof ArrayBuffer ||
+    ArrayBuffer.isView(body)
+  );
 }
 
 export function clearUrlGuardDnsCacheForTests(): void {

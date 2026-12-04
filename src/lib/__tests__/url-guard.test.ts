@@ -173,6 +173,7 @@ describe('upstream route failover', () => {
   it.each([
     ['string', 'payload'],
     ['URLSearchParams', new URLSearchParams({ a: '1' })],
+    ['Uint8Array', new Uint8Array([1, 2, 3])],
   ])(
     'retries a replayable %s body after a connect-phase failure',
     async (_kind, body) => {
@@ -205,6 +206,8 @@ describe('upstream route failover', () => {
       it.each([
         ['string', 'payload'],
         ['URLSearchParams', new URLSearchParams({ a: '1' })],
+        ['ArrayBuffer', new Uint8Array([1, 2, 3]).buffer],
+        ['Uint8Array', new Uint8Array([1, 2, 3])],
       ])('replays the same %s body on the next exit', async (_kind, body) => {
         const error = new TypeError('fetch failed', { cause: { code } });
         const fetchRoute = jest

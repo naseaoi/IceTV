@@ -454,7 +454,8 @@ export async function initializeArtPlayer(
       }),
       // 首次播放只由前向缓冲达标后的 requestInitialPlayback 发起。
       autoplay: false,
-      type: mediaKind === 'native' && isVodMp4Url(videoUrl) ? 'mp4' : '',
+      // Artplayer 只按 `?` 前的路径推断类型，`/m3u8/1?…&.m3u8` 这类地址须显式指定。
+      type: mediaKind === 'hls' ? 'm3u8' : isVodMp4Url(videoUrl) ? 'mp4' : '',
       customType: {
         m3u8: m3u8Loader,
       },

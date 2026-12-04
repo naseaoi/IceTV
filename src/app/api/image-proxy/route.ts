@@ -78,8 +78,15 @@ async function fetchImageOrigin(
   url: string,
   method: 'GET' | 'HEAD',
   timeoutMs: number,
-  signal?: AbortSignal,
-  onResponseHeaders?: () => void,
+  {
+    signal,
+    onResponseHeaders,
+    transcode = false,
+  }: {
+    signal?: AbortSignal;
+    onResponseHeaders?: () => void;
+    transcode?: boolean;
+  } = {},
 ): Promise<{ response: Response; contentType: string }> {
   const target = new URL(url);
   const hostname = getImageHostname(url);
@@ -127,7 +134,15 @@ async function fetchImageOrigin(
   recordImageHostReachable(hostname);
 
   const contentType = response.headers.get('content-type');
-  if (!contentType?.toLowerCase().startsWith('image/')) {
+  const normalizedType = contentType?.toLowerCase() ?? '';
+  // 部分源站把封面标成 octet-stream；转码由 sharp 按内容解码并固定输出 webp，
+  // 非图片会解码失败，因此只在转码路径放行，直出路径仍要求 image/*。
+  const acceptsUntyped =
+    transcode && normalizedType.startsWith('application/octet-stream');
+  if (
+    !contentType ||
+    (!normalizedType.startsWith('image/') && !acceptsUntyped)
+  ) {
     await response.body?.cancel().catch(() => {});
     throw new ImageOriginError(contentType || 'content-type');
   }
@@ -207,6 +222,7 @@ async function proxyImage(request: NextRequest, method: 'GET' | 'HEAD') {
                 originUrl,
                 method,
                 originTimeoutMs,
+                { transcode: true },
               );
               return readArrayBufferLimited(response, MAX_IMAGE_BYTES);
             }, resizeTarget),
@@ -228,8 +244,7 @@ async function proxyImage(request: NextRequest, method: 'GET' | 'HEAD') {
       validation.url,
       method,
       originTimeoutMs,
-      signal,
-      abortState.cleanup,
+      { signal, onResponseHeaders: abortState.cleanup },
     );
 
     // 创建响应头
