@@ -66,6 +66,7 @@ type SegmentProbeResult = {
   loadSpeed: string;
   firstByteAt: number;
   dimensions: VideoDimensions | null;
+  videoCodec: TsVideoCodec | null;
   sample: FragmentMemoryEntry | null;
 };
 
@@ -299,6 +300,70 @@ function ensureCodecsPlayable(playlistContent: string): void {
 
   if (!anyPlayable) {
     throw new Error(`Unsupported codec: ${codecsList.join(' | ')}`);
+  }
+}
+
+type TsVideoCodec = 'avc' | 'hevc';
+
+/** 从 TS 首片的 PAT / PMT 读取首个视频流类型；加密或非 TS 分片返回 null。 */
+export function detectTsVideoCodec(sample: Uint8Array): TsVideoCodec | null {
+  let pmtPid = -1;
+  for (let offset = 0; offset + 188 <= sample.byteLength; offset += 188) {
+    if (sample[offset] !== 0x47) continue;
+    const pid = ((sample[offset + 1] & 0x1f) << 8) | sample[offset + 2];
+    const payloadStart = (sample[offset + 1] & 0x40) !== 0;
+    if (!payloadStart || (pid !== 0 && pid !== pmtPid)) continue;
+    const adaptationControl = (sample[offset + 3] >> 4) & 0x03;
+    if (adaptationControl === 0 || adaptationControl === 2) continue;
+    const packetEnd = offset + 188;
+    let pos = offset + 4;
+    if (adaptationControl === 3) pos += 1 + sample[pos];
+    if (pos >= packetEnd) continue;
+    pos += 1 + sample[pos];
+    if (pos + 12 > packetEnd) continue;
+    const sectionLength = ((sample[pos + 1] & 0x0f) << 8) | sample[pos + 2];
+    // 段长含末尾 4 字节 CRC；只解析落在本包内的部分。
+    const sectionEnd = Math.min(packetEnd, pos + 3 + sectionLength - 4);
+    if (pid === 0) {
+      if (sample[pos] !== 0x00) continue;
+      for (let entry = pos + 8; entry + 4 <= sectionEnd; entry += 4) {
+        const programNumber = (sample[entry] << 8) | sample[entry + 1];
+        if (programNumber === 0) continue;
+        pmtPid = ((sample[entry + 2] & 0x1f) << 8) | sample[entry + 3];
+        break;
+      }
+      continue;
+    }
+    if (sample[pos] !== 0x02) continue;
+    const programInfoLength =
+      ((sample[pos + 10] & 0x0f) << 8) | sample[pos + 11];
+    for (
+      let entry = pos + 12 + programInfoLength;
+      entry + 5 <= sectionEnd;
+      entry += 5 + (((sample[entry + 3] & 0x0f) << 8) | sample[entry + 4])
+    ) {
+      if (sample[entry] === 0x1b) return 'avc';
+      if (sample[entry] === 0x24) return 'hevc';
+    }
+    return null;
+  }
+  return null;
+}
+
+// HEVC Main 3.1 是最低常见档；连它都不支持的设备无法播放任何 HEVC 分片。
+const HEVC_BASELINE_TYPE = 'video/mp4; codecs="hvc1.1.6.L93.B0"';
+
+function canDecodeHevc(): boolean {
+  if (typeof window === 'undefined') return true;
+  const mediaSource =
+    window.MediaSource ??
+    (window as { ManagedMediaSource?: typeof MediaSource }).ManagedMediaSource;
+  // 无 MSE 时由浏览器原生播放 HLS，是否支持交给播放器判断。
+  if (typeof mediaSource?.isTypeSupported !== 'function') return true;
+  try {
+    return mediaSource.isTypeSupported(HEVC_BASELINE_TYPE);
+  } catch {
+    return true;
   }
 }
 
@@ -727,6 +792,7 @@ async function measureSegmentBandwidth(
         loadSpeed,
         firstByteAt: responseAt,
         dimensions: detectSegmentDimensions(sample),
+        videoCodec: detectTsVideoCodec(sample),
         sample: sampleEntry,
       };
     }
@@ -784,6 +850,7 @@ async function measureSegmentBandwidth(
       loadSpeed,
       firstByteAt: firstChunkAt || responseAt,
       dimensions,
+      videoCodec: detectTsVideoCodec(sample),
       sample: sampleEntry,
     };
   } catch (err) {
@@ -895,6 +962,9 @@ async function probeWithMode(
     // 下载首个分片样本做带宽估算。
     const segmentProbe = await measureSegmentBandwidth(firstSegmentUrl, signal);
     throwIfPlaybackCancelled(signal);
+    if (segmentProbe.videoCodec === 'hevc' && !canDecodeHevc()) {
+      throw new ProbeError('Unsupported codec: hevc segment');
+    }
     const loadSpeed = segmentProbe.loadSpeed;
     const pingTime = Math.max(
       0,

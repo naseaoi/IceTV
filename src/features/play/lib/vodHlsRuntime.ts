@@ -93,7 +93,7 @@ import {
 } from '@/lib/proxy-modes';
 import { getRuntimeConfig } from '@/lib/runtime-config';
 import { reportSourceRouteStat } from '@/lib/source-route-stats.client';
-import type { SearchResult } from '@/lib/types';
+import type { SearchResult, SourcePlayFailureKind } from '@/lib/types';
 
 type HlsLoaderConstructor = new (config: unknown) => {
   load: (...args: unknown[]) => void;
@@ -119,7 +119,10 @@ type CreateVodM3u8LoaderOptions = {
   setRealtimeLoadSpeed: Dispatch<SetStateAction<string>>;
   onSourceProxyFallbackStarted?: () => void;
   // 返回 true 表示外层已接手（如自动换源），不再展示当前源失败
-  onPlaybackRecoveryExhausted?: (reason: string) => boolean;
+  onPlaybackRecoveryExhausted?: (
+    reason: string,
+    failureKind: SourcePlayFailureKind,
+  ) => boolean;
   onPlaybackResourceDeferred?: UseArtPlayerParams['onPlaybackResourceDeferred'];
   onPlaybackUrlForbidden?: UseArtPlayerParams['onPlaybackUrlForbidden'];
   onCurrentSourceVideoInfo?: (
@@ -557,12 +560,13 @@ export function createVodM3u8Loader({
       bufferFullErrorDetail: Hls.ErrorDetails?.BUFFER_FULL_ERROR,
     });
     const failCurrentSource = (reason: string, error?: unknown) => {
+      const failureKind = getHlsPlaybackFailureKind(error);
       writeSourcePlaybackFailure(
         playbackInfoContext.source,
         playbackInfoContext.id,
-        getHlsPlaybackFailureKind(error),
+        failureKind,
       );
-      if (onPlaybackRecoveryExhausted?.(reason)) {
+      if (onPlaybackRecoveryExhausted?.(reason, failureKind)) {
         return;
       }
       // 自动换源接手时由换源流程释放；否则先取消恢复，再停止加载，保留实例供手动重试。

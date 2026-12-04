@@ -24,6 +24,7 @@ import { reportSourcePlayOutcome } from '@/lib/source-route-stats.client';
 import type { SearchResult } from '@/lib/types';
 
 jest.mock('@/features/play/lib/vodProbe', () => ({
+  isEpisodeResolveFailure: jest.fn(() => false),
   probeVodEpisodeUrl: jest.fn(),
 }));
 
@@ -619,7 +620,7 @@ describe('sourceProbeStore helpers', () => {
     expect(reportSourcePlayOutcome).toHaveBeenCalledWith(
       'source-failed',
       false,
-      { probe: true },
+      { probe: true, failure: { stage: 'media', kind: 'unknown' } },
     );
   });
 
@@ -642,7 +643,7 @@ describe('sourceProbeStore helpers', () => {
     expect(reportSourcePlayOutcome).toHaveBeenCalledWith(
       'source-empty',
       false,
-      { probe: true },
+      { probe: true, failure: { stage: 'detail', kind: 'unknown' } },
     );
   });
 
@@ -1155,9 +1156,14 @@ it.each([
   [new SyntaxError('Unexpected token'), 'invalid', '无法解析'],
   [new Error('播放地址解析失败'), 'invalid', '无法解析'],
   [new Error('Unknown problem'), 'unknown', '检测失败'],
-  [new SourceProbeNetworkError('Upstream returned 503'), 'unknown', '检测失败'],
+  [
+    new SourceProbeNetworkError('Upstream returned 503'),
+    'serverError',
+    '源站出错',
+  ],
+  [new Error('Unsupported codec: hevc segment'), 'decode', '无法解码'],
   [new TypeError('Invalid argument'), 'unknown', '检测失败'],
-  [{ status: 500, message: '播放地址解析失败' }, 'unknown', '检测失败'],
+  [{ status: 500, message: '播放地址解析失败' }, 'serverError', '源站出错'],
   [null, 'unknown', '检测失败'],
 ])('已有错误 %p 映射为 %s', (error, kind, label) => {
   expect(classifySourceProbeFailure(error)).toBe(kind);

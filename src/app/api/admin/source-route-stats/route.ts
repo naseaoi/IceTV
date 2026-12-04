@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { isGuardFailure, requireAdmin } from '@/lib/api-auth';
 import { db } from '@/lib/db';
 import { NO_STORE_HEADERS } from '@/lib/http-cache';
+import { flushSourcePlayFailures } from '@/lib/source-play-failures.server';
 import { flushSourceProxyFailures } from '@/lib/source-proxy-failures.server';
 
 export const runtime = 'nodejs';
@@ -26,14 +27,15 @@ export async function GET(request: NextRequest) {
 
     const days = readDays(request.nextUrl.searchParams.get('days'));
     const sinceDate = getSinceDate(days);
-    await flushSourceProxyFailures();
-    const [stats, proxyFailures] = await Promise.all([
+    await Promise.all([flushSourceProxyFailures(), flushSourcePlayFailures()]);
+    const [stats, proxyFailures, playFailures] = await Promise.all([
       db.getSourceRouteStats(sinceDate),
       db.getSourceProxyFailures(sinceDate),
+      db.getSourcePlayFailures(sinceDate),
     ]);
 
     return NextResponse.json(
-      { days, stats, proxyFailures },
+      { days, stats, proxyFailures, playFailures },
       { status: 200, headers: NO_STORE_HEADERS },
     );
   } catch (error) {

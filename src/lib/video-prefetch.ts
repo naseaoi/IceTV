@@ -76,7 +76,9 @@ export function fetchSharedPlaybackDetail(
         ) {
           throw new PlaybackDetailResourceLimitedError();
         }
-        throw new Error('获取视频详情失败');
+        throw Object.assign(new Error('获取视频详情失败'), {
+          status: response.status,
+        });
       }
       const detail = (await response.json()) as SearchResult;
       if (!Array.isArray(detail?.episodes) || !detail.episodes.length)

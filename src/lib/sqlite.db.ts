@@ -209,6 +209,8 @@ import {
   SOURCE_ROUTE_STAT_STORAGE_MODES,
   SourceHealthSearchDaily,
   SourceHealthSearchDelta,
+  SourcePlayFailureDelta,
+  SourcePlayFailureItem,
   SourcePlayReporterDaily,
   SourcePlayReporterSummary,
   SourcePlayReportInput,
@@ -919,6 +921,19 @@ export class LocalSqliteStorage implements IStorage {
       );
       CREATE INDEX IF NOT EXISTS idx_source_proxy_failures_bucket
         ON source_proxy_failures (bucket_date);
+
+      CREATE TABLE IF NOT EXISTS source_play_failures (
+        source TEXT NOT NULL,
+        bucket_date TEXT NOT NULL,
+        stage TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        probe INTEGER NOT NULL,
+        failure_count INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (source, bucket_date, stage, kind, probe)
+      );
+      CREATE INDEX IF NOT EXISTS idx_source_play_failures_bucket
+        ON source_play_failures (bucket_date);
 
       CREATE TABLE IF NOT EXISTS category_health (
         category_query TEXT NOT NULL,
@@ -4181,6 +4196,54 @@ export class LocalSqliteStorage implements IStorage {
   async purgeSourceProxyFailuresBefore(beforeDate: string): Promise<void> {
     this.db
       .prepare('DELETE FROM source_proxy_failures WHERE bucket_date < ?')
+      .run(beforeDate);
+  }
+
+  async recordSourcePlayFailureBatch(
+    rows: SourcePlayFailureDelta[],
+  ): Promise<void> {
+    if (!rows.length) return;
+    const statement = this.db.prepare(
+      `INSERT INTO source_play_failures (source, bucket_date, stage, kind, probe, failure_count, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(source, bucket_date, stage, kind, probe) DO UPDATE SET
+         failure_count = failure_count + excluded.failure_count,
+         updated_at = excluded.updated_at`,
+    );
+    this.db.transaction(() => {
+      const now = Date.now();
+      for (const row of rows) {
+        statement.run(
+          row.source,
+          row.bucketDate,
+          row.stage,
+          row.kind,
+          Number(row.probe),
+          row.failureCount,
+          now,
+        );
+      }
+    })();
+  }
+
+  async getSourcePlayFailures(
+    sinceDate: string,
+  ): Promise<SourcePlayFailureItem[]> {
+    const rows = this.db
+      .prepare(
+        `SELECT source, stage, kind, probe, SUM(failure_count) AS failureCount
+       FROM source_play_failures WHERE bucket_date >= ?
+       GROUP BY source, stage, kind, probe ORDER BY source ASC, stage ASC, kind ASC, probe ASC`,
+      )
+      .all(sinceDate) as (Omit<SourcePlayFailureItem, 'probe'> & {
+      probe: number;
+    })[];
+    return rows.map((row) => ({ ...row, probe: Boolean(row.probe) }));
+  }
+
+  async purgeSourcePlayFailuresBefore(beforeDate: string): Promise<void> {
+    this.db
+      .prepare('DELETE FROM source_play_failures WHERE bucket_date < ?')
       .run(beforeDate);
   }
 

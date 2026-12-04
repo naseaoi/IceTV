@@ -1,3 +1,5 @@
+import type { SourcePlayFailureKind } from '@/lib/types';
+
 export const SOURCE_PROBE_HEADER = 'X-IceTV-Probe';
 export const SOURCE_PROBE_CONCURRENCY = 2;
 // 小于起播无进展窗口 W 的 5 秒下限（默认 15 秒），给自动换源的同步 peek 留出测速时间。
@@ -24,19 +26,15 @@ export class SourceProbeRelayCooldownError extends SourceProbeNetworkError {
   }
 }
 
-export type SourceProbeFailureKind =
-  | 'timeout'
-  | 'forbidden'
-  | 'notFound'
-  | 'network'
-  | 'invalid'
-  | 'unknown';
+export type SourceProbeFailureKind = SourcePlayFailureKind;
 
 const FAILURE_LABELS: Record<SourceProbeFailureKind, string> = {
   timeout: '超时',
   forbidden: '拒绝访问',
   notFound: '资源不存在',
+  serverError: '源站出错',
   network: '无法连接',
+  decode: '无法解码',
   invalid: '无法解析',
   unknown: '检测失败',
 };
@@ -79,10 +77,12 @@ export function classifySourceProbeFailure(
   if (value?.name === 'TimeoutError' || /timeout|timed out|超时/i.test(message))
     return 'timeout';
   // HTTP 拒绝和服务端错误不等同连接失败，其余状态保留未知。
+  if (status >= 500) return 'serverError';
   if (status >= 400) return 'unknown';
+  if (/Unsupported codec/i.test(message)) return 'decode';
   if (
     value?.name === 'SyntaxError' ||
-    /Invalid (?:m3u8|segment|mp4|key)|Empty (?:segment|mp4|key) response|Missing media segment|Unsupported (?:codec|vod url)|播放地址解析失败/i.test(
+    /Invalid (?:m3u8|segment|mp4|key)|Empty (?:segment|mp4|key) response|Missing media segment|Unsupported vod url|播放地址解析失败|无可播放剧集/i.test(
       message,
     )
   )

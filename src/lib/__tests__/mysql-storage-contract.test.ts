@@ -29,6 +29,7 @@ import {
 } from '@/lib/__tests__/__fixtures__/playback-maintenance-contract';
 import { assertPlaybackPeriodRange } from '@/lib/__tests__/__fixtures__/playback-period-contract';
 import {
+  assertSourcePlayFailures,
   assertSourcePlayProbePrecedence,
   assertSourceProxyFailures,
   assertSourceRoutePhases,
@@ -44,6 +45,7 @@ import {
 } from '@/lib/play-records';
 import type {
   CategoryHealthRow,
+  SourcePlayFailureDelta,
   SourceProxyFailureDelta,
   SourceSmoothBreakdownItem,
   SourceSmoothReporterDaily,
@@ -102,6 +104,7 @@ type HealthPlayRow = {
 
 type FakeState = ListFakeState & {
   announcements: Map<string, AnnouncementRow>;
+  playFailures: SourcePlayFailureDelta[];
   proxyFailures: SourceProxyFailureDelta[];
   categoryHealth: CategoryHealthRow[];
   healthSearch: HealthSearchRow[];
@@ -152,6 +155,7 @@ function cloneState(state: FakeState): FakeState {
     announcements: new Map(
       [...state.announcements].map(([id, row]) => [id, { ...row }]),
     ),
+    playFailures: state.playFailures.map((row) => ({ ...row })),
     proxyFailures: state.proxyFailures.map((row) => ({ ...row })),
     categoryHealth: state.categoryHealth.map((row) => ({ ...row })),
     healthSearch: state.healthSearch.map((row) => ({ ...row })),
@@ -210,6 +214,7 @@ function createState(): FakeState {
     listItems: [],
     listLikes: [],
     announcements: new Map(),
+    playFailures: [],
     proxyFailures: [],
     categoryHealth: [],
     healthSearch: [],
@@ -1695,6 +1700,44 @@ function createFakePool() {
       normalized === 'DELETE FROM source_proxy_failures WHERE bucket_date < ?'
     ) {
       currentState.proxyFailures = currentState.proxyFailures.filter(
+        (row) => row.bucketDate >= (params[0] as string),
+      );
+      return [[], []];
+    }
+
+    if (normalized.startsWith('INSERT INTO source_play_failures (')) {
+      const [source, bucketDate, stage, kind, probe, failureCount] = params as [
+        string,
+        string,
+        SourcePlayFailureDelta['stage'],
+        SourcePlayFailureDelta['kind'],
+        number,
+        number,
+      ];
+      const row = currentState.playFailures.find(
+        (item) =>
+          item.source === source &&
+          item.bucketDate === bucketDate &&
+          item.stage === stage &&
+          item.kind === kind &&
+          item.probe === Boolean(probe),
+      );
+      if (row) row.failureCount += failureCount;
+      else
+        currentState.playFailures.push({
+          source,
+          bucketDate,
+          stage,
+          kind,
+          probe: Boolean(probe),
+          failureCount,
+        });
+      return [[], []];
+    }
+    if (
+      normalized === 'DELETE FROM source_play_failures WHERE bucket_date < ?'
+    ) {
+      currentState.playFailures = currentState.playFailures.filter(
         (row) => row.bucketDate >= (params[0] as string),
       );
       return [[], []];
@@ -3375,6 +3418,50 @@ function createFakePool() {
 
     if (
       normalized ===
+      'SELECT source, stage, kind, probe, SUM(failure_count) AS failureCount FROM source_play_failures WHERE bucket_date >= ? GROUP BY source, stage, kind, probe ORDER BY source ASC, stage ASC, kind ASC, probe ASC'
+    ) {
+      const grouped = new Map<
+        string,
+        {
+          source: string;
+          stage: SourcePlayFailureDelta['stage'];
+          kind: SourcePlayFailureDelta['kind'];
+          probe: number;
+          failureCount: number;
+        }
+      >();
+      for (const row of currentState.playFailures) {
+        if (row.bucketDate < (params[0] as string)) continue;
+        const key = JSON.stringify([
+          row.source,
+          row.stage,
+          row.kind,
+          row.probe,
+        ]);
+        const current = grouped.get(key) ?? {
+          source: row.source,
+          stage: row.stage,
+          kind: row.kind,
+          probe: Number(row.probe),
+          failureCount: 0,
+        };
+        current.failureCount += row.failureCount;
+        grouped.set(key, current);
+      }
+      return [
+        [...grouped.values()].sort(
+          (a, b) =>
+            a.source.localeCompare(b.source) ||
+            a.stage.localeCompare(b.stage) ||
+            a.kind.localeCompare(b.kind) ||
+            a.probe - b.probe,
+        ),
+        [],
+      ];
+    }
+
+    if (
+      normalized ===
       'SELECT source, route_mode, COALESCE(SUM(success_count), 0) AS success_count, COALESCE(SUM(failure_count), 0) AS failure_count FROM source_route_stats WHERE bucket_date >= ? GROUP BY source, route_mode'
     ) {
       const [sinceDate] = params as [string];
@@ -3772,6 +3859,7 @@ describe('mysql storage contract', () => {
   it.each([
     ['source_route_stats', ['source', 'route_mode', 'bucket_date']],
     ['source_proxy_failures', ['source', 'bucket_date', 'reason']],
+    ['source_play_failures', ['source', 'bucket_date', 'stage', 'kind']],
     ['source_health_search', ['source', 'bucket_date']],
     ['source_health_play', ['source', 'bucket_date', 'reporter']],
     [
@@ -3835,7 +3923,7 @@ describe('mysql storage contract', () => {
               ? 'CHAR(10)'
               : column === 'source' || column === 'reporter'
                 ? 'VARCHAR(191)'
-                : column === 'reason'
+                : column === 'reason' || column === 'kind'
                   ? 'VARCHAR(32)'
                   : 'VARCHAR(16)';
           expect(alters.map(([sql]) => sql)).toEqual([
@@ -4972,6 +5060,11 @@ describe('mysql storage contract', () => {
   it('aggregates and purges source proxy failures', async () => {
     const storage = new MySqlStorage('mysql://demo:demo@localhost:3306/icetv');
     await assertSourceProxyFailures(storage);
+  });
+
+  it('aggregates and purges source play failures', async () => {
+    const storage = new MySqlStorage('mysql://demo:demo@localhost:3306/icetv');
+    await assertSourcePlayFailures(storage);
   });
 
   it('isolates current route semantics while retaining and purging both versions', async () => {

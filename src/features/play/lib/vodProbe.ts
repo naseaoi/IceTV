@@ -166,6 +166,10 @@ async function probeMp4WithOffscreenVideo(
     };
 
     const onLoadedMetadata = () => {
+      if (video.videoWidth <= 0 && video.videoHeight <= 0) {
+        finishReject(new Error('Unsupported codec: mp4 video track'));
+        return;
+      }
       const quality = mapDimensionsToQuality(
         video.videoWidth,
         video.videoHeight,
@@ -348,6 +352,17 @@ async function probeMp4(
   }
 }
 
+const episodeResolveFailures = new WeakSet<object>();
+
+// 逐集取址失败属于详情阶段，统计时与清单、分片的加载失败区分。
+export function isEpisodeResolveFailure(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    episodeResolveFailures.has(error)
+  );
+}
+
 export async function probeVodEpisodeUrl(
   rawUrl: string,
   route: SourcePlaybackRoute,
@@ -355,9 +370,19 @@ export async function probeVodEpisodeUrl(
   signal?: AbortSignal,
 ): Promise<VodProbeResult> {
   throwIfPlaybackCancelled(signal);
-  const targetUrl = isLazyEpisodeUrl(rawUrl)
-    ? await resolveLazyEpisodeUrl(sourceKey, rawUrl, { probe: true, signal })
-    : rawUrl;
+  let targetUrl = rawUrl;
+  if (isLazyEpisodeUrl(rawUrl)) {
+    try {
+      targetUrl = await resolveLazyEpisodeUrl(sourceKey, rawUrl, {
+        probe: true,
+        signal,
+      });
+    } catch (error) {
+      if (typeof error === 'object' && error !== null)
+        episodeResolveFailures.add(error);
+      throw error;
+    }
+  }
 
   throwIfPlaybackCancelled(signal);
   if (targetUrl !== rawUrl)

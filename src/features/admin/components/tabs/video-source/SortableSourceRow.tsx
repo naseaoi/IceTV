@@ -250,6 +250,7 @@ export function SortableSourceRow({
             alert={sourceAlert}
             days={healthDays}
             name={source.name}
+            playFailures={sourceRouteStats?.playFailures}
           />
         </div>
         <div

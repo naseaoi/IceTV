@@ -27,6 +27,7 @@ import {
 import { assertPlaybackAnnualData } from '@/lib/__tests__/__fixtures__/playback-annual-contract';
 import { assertPlaybackPeriodRange } from '@/lib/__tests__/__fixtures__/playback-period-contract';
 import {
+  assertSourcePlayFailures,
   assertSourcePlayProbePrecedence,
   assertSourceProxyFailures,
   assertSourceRoutePhases,
@@ -1175,6 +1176,35 @@ describe('sqlite storage contract', () => {
   it('aggregates and purges source proxy failures', async () => {
     const storage = new LocalSqliteStorage(':memory:');
     await assertSourceProxyFailures(storage);
+  });
+
+  it('aggregates and purges source play failures', async () => {
+    const storage = new LocalSqliteStorage(':memory:');
+    const sql = (
+      storage as unknown as { db: import('better-sqlite3').Database }
+    ).db;
+    try {
+      await assertSourcePlayFailures(storage);
+      expect(sql.pragma('index_info(idx_source_play_failures_bucket)')).toEqual(
+        [expect.objectContaining({ name: 'bucket_date' })],
+      );
+      expect(sql.pragma('table_info(source_play_failures)')).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ name: 'source', pk: 1 }),
+          expect.objectContaining({ name: 'bucket_date', pk: 2 }),
+          expect.objectContaining({ name: 'stage', pk: 3 }),
+          expect.objectContaining({ name: 'kind', pk: 4 }),
+          expect.objectContaining({ name: 'probe', pk: 5, type: 'INTEGER' }),
+          expect.objectContaining({
+            name: 'failure_count',
+            dflt_value: '0',
+            notnull: 1,
+          }),
+        ]),
+      );
+    } finally {
+      sql.close();
+    }
   });
 
   it('isolates current route semantics while retaining and purging both versions', async () => {

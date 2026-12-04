@@ -303,6 +303,11 @@ async function setupPlayer(params = createParams()) {
   const { video } = player;
   createdVideos.push(video);
   video.pause = jest.fn();
+  // jsdom 不解码媒体；默认给出画面尺寸，模拟编码受支持的原生播放。
+  Object.defineProperties(video, {
+    videoWidth: { configurable: true, get: () => 1280 },
+    videoHeight: { configurable: true, get: () => 720 },
+  });
   if (!params.videoUrl.endsWith('.mp4')) {
     player.option.customType.m3u8(video, player.option.url);
   }
@@ -360,8 +365,7 @@ describe('initializeArtPlayer 拉流控制', () => {
       player.emit('video:error', new Error('media failed'));
       expect(getSnapshot().get(key)?.info).toMatchObject({
         hasError: true,
-        failureKind:
-          code === 2 ? 'network' : code === 3 ? 'invalid' : 'unknown',
+        failureKind: code === 2 ? 'network' : code === 3 ? 'decode' : 'unknown',
       });
     },
   );
@@ -577,6 +581,7 @@ describe('initializeArtPlayer 拉流控制', () => {
       player.emit('video:error', new Error('failed'));
       expect(params.onPlaybackRecoveryExhausted).toHaveBeenCalledWith(
         code === 2 ? 'native-network-error' : 'native-media-error',
+        code === 2 ? 'network' : 'decode',
       );
       expect(params.setError).toHaveBeenCalledWith('当前源加载失败');
       expect(params.setIsVideoLoading).toHaveBeenLastCalledWith(false);
@@ -621,6 +626,7 @@ describe('initializeArtPlayer 拉流控制', () => {
       expect(player.switchUrl).toHaveBeenCalledTimes(1);
       expect(params.onPlaybackRecoveryExhausted).toHaveBeenCalledWith(
         'native-network-error',
+        'network',
       );
       expect(params.setError).not.toHaveBeenCalledWith('当前源加载失败');
     },
@@ -2133,9 +2139,33 @@ it('禁用内建重连后 video:error 仍驱动原生媒体错误处理', async 
   player.emit('video:error', new Error('decode'));
   expect(params.onPlaybackRecoveryExhausted).toHaveBeenCalledWith(
     'native-media-error',
+    'decode',
   );
   runManagedVideoCleanup(video);
   log.mockRestore();
+});
+
+it('原生 MP4 元数据没有画面尺寸时按解码失败交给换源', async () => {
+  jest.mocked(resolveSourcePlaybackRoute).mockResolvedValue({
+    useServerProxy: false,
+    directManifest: true,
+    allowAutoFallback: false,
+  });
+  const params = createParams();
+  params.videoUrl = 'https://cdn.example/hevc.mp4';
+  params.onPlaybackRecoveryExhausted = jest.fn(() => false);
+  const { player, video } = await setupPlayer(params);
+  Object.defineProperties(video, {
+    videoWidth: { configurable: true, get: () => 0 },
+    videoHeight: { configurable: true, get: () => 0 },
+  });
+  player.emit('video:loadedmetadata');
+  expect(params.onPlaybackRecoveryExhausted).toHaveBeenCalledWith(
+    'native-video-unsupported',
+    'decode',
+  );
+  expect(params.setError).toHaveBeenCalledWith('当前源加载失败');
+  runManagedVideoCleanup(video);
 });
 
 it('原生 MP4 播放在 loadedmetadata 后回写真实分辨率并沿用已有速度与延迟', async () => {

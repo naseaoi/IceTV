@@ -1392,7 +1392,11 @@ describe('usePlayInit 直达入口读取播放记录', () => {
 
 describe('入口恢复与失效源回退', () => {
   function reply(value: unknown, ok = true) {
-    return Promise.resolve({ ok, json: async () => value });
+    return Promise.resolve({
+      ok,
+      status: ok ? 200 : 500,
+      json: async () => value,
+    });
   }
 
   it.each([1, 8])(
@@ -1657,7 +1661,9 @@ describe('入口恢复与失效源回退', () => {
         expect(params.setDetail).toHaveBeenCalledWith(backupDetail),
       );
       expect(params.setError).not.toHaveBeenCalled();
-      expect(reportSourcePlayOutcome).toHaveBeenCalledWith('olevod', false);
+      expect(reportSourcePlayOutcome).toHaveBeenCalledWith('olevod', false, {
+        failure: { stage: 'detail', kind: 'serverError' },
+      });
       expect(readSourceWorkFailures()).toContain(
         sourceWorkFailureKey(broken.source, broken.id),
       );
@@ -1726,7 +1732,9 @@ describe('入口恢复与失效源回退', () => {
       );
       expect(params.setLoading).toHaveBeenCalledWith(false);
       expect(params.setDetail).not.toHaveBeenCalled();
-      expect(reportSourcePlayOutcome).toHaveBeenCalledWith('olevod', false);
+      expect(reportSourcePlayOutcome).toHaveBeenCalledWith('olevod', false, {
+        failure: { stage: 'detail', kind: 'serverError' },
+      });
       expect(params.playbackIntentRef.current.attempts).toBe(0);
       consoleError.mockRestore();
     });
@@ -1759,7 +1767,9 @@ describe('入口恢复与失效源回退', () => {
       expect(params.setLoading).toHaveBeenCalledWith(false);
       expect(params.setDetail).not.toHaveBeenCalled();
       expect(reportSourcePlayOutcome).toHaveBeenCalledTimes(1);
-      expect(reportSourcePlayOutcome).toHaveBeenCalledWith('olevod', false);
+      expect(reportSourcePlayOutcome).toHaveBeenCalledWith('olevod', false, {
+        failure: { stage: 'detail', kind: 'serverError' },
+      });
       consoleError.mockRestore();
     });
 
@@ -1783,7 +1793,9 @@ describe('入口恢复与失效源回退', () => {
         expect(params.setError).toHaveBeenCalledWith('未找到匹配结果'),
       );
       expect(params.setLoading).toHaveBeenCalledWith(false);
-      expect(reportSourcePlayOutcome).toHaveBeenCalledWith('olevod', false);
+      expect(reportSourcePlayOutcome).toHaveBeenCalledWith('olevod', false, {
+        failure: { stage: 'detail', kind: 'serverError' },
+      });
       expect(readSourceWorkFailures()).toContain(
         sourceWorkFailureKey('olevod', '46008'),
       );

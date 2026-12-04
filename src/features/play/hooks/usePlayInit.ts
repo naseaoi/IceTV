@@ -87,7 +87,11 @@ import {
   readSourceWorkFailures,
   sourceWorkFailureKey,
 } from '@/lib/source-work-failures';
-import { PlayRecord, SearchResult } from '@/lib/types';
+import {
+  type SourcePlayFailureKind,
+  PlayRecord,
+  SearchResult,
+} from '@/lib/types';
 import { parseStorageKey } from '@/lib/utils';
 import {
   fetchSharedPlaybackDetail,
@@ -827,6 +831,7 @@ export function usePlayInit({
       | { status: 'failed' };
 
     const initDetailTasks = new Map<string, Promise<DetailFetchResult>>();
+    const detailFailureKinds = new Map<string, SourcePlayFailureKind>();
     const fetchSourceDetail = (
       source: string,
       id: string,
@@ -859,6 +864,7 @@ export function usePlayInit({
           ? await waitForSharedLoad(() => shared, signal)
           : await fetchDetailData(source, id);
         if (!detailData?.episodes?.length) {
+          detailFailureKinds.set(JSON.stringify([source, id]), 'invalid');
           return { status: 'failed' };
         }
         return { status: 'ok', detail: detailData };
@@ -873,6 +879,10 @@ export function usePlayInit({
           return { status: 'offline' };
         }
         console.error('获取视频详情失败:', err);
+        detailFailureKinds.set(
+          JSON.stringify([source, id]),
+          classifySourceProbeFailure(err),
+        );
         return { status: 'failed' };
       }
     };
@@ -1092,7 +1102,10 @@ export function usePlayInit({
     };
 
     const reportDetailFailure = (source: string, id: string) => {
-      reportVodPlaybackOutcome(playbackIntentRef.current, source, false, id);
+      reportVodPlaybackOutcome(playbackIntentRef.current, source, false, id, {
+        stage: 'detail',
+        kind: detailFailureKinds.get(JSON.stringify([source, id])) ?? 'unknown',
+      });
     };
 
     const finalizePlaybackDetail = async (detailData: SearchResult) => {

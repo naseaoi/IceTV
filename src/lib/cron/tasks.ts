@@ -33,6 +33,7 @@ export async function executeCronTask(task: CronTask): Promise<void> {
     cutoff.setUTCDate(cutoff.getUTCDate() - SOURCE_ROUTE_STATS_RETENTION_DAYS);
     await db.purgeSourceRouteStatsBefore(cutoff.toISOString().slice(0, 10));
     await db.purgeSourceProxyFailuresBefore(cutoff.toISOString().slice(0, 10));
+    await db.purgeSourcePlayFailuresBefore(cutoff.toISOString().slice(0, 10));
   }
   // Existing production and development schedulers both dispatch metadata.
   if (task === 'all' || task === 'metadata' || task === 'source-health') {

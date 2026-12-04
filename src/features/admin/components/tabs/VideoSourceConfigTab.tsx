@@ -126,6 +126,7 @@ const VideoSourceConfig = ({
   const {
     routeStats,
     proxyFailures,
+    playFailures,
     health: sourceHealth,
     refresh: refreshSourceInsights,
   } = useSourceInsights(config, Boolean(config?.SourceConfig));
@@ -135,8 +136,8 @@ const VideoSourceConfig = ({
     [sourceHealth],
   );
   const sourceRouteStats = useMemo(
-    () => buildSourceRouteViews(routeStats, proxyFailures),
-    [routeStats, proxyFailures],
+    () => buildSourceRouteViews(routeStats, proxyFailures, playFailures),
+    [routeStats, proxyFailures, playFailures],
   );
   const adminAlerts = useAdminAlerts();
   const refreshAdminAlerts = useRefreshAdminAlerts();

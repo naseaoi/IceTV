@@ -34,7 +34,7 @@ import {
   HLS_FATAL_NETWORK_RECOVERY_DELAYS_MS,
 } from '@/lib/player-utils';
 import { readSourceWorkFailures } from '@/lib/source-work-failures';
-import type { SearchResult } from '@/lib/types';
+import type { SearchResult, SourcePlayFailureKind } from '@/lib/types';
 
 const mockIsServerProxy = jest.fn<boolean, [string, string | undefined]>();
 const mockShouldAutoFallbackToServer = jest.fn<boolean, [string]>();
@@ -206,7 +206,10 @@ function setupRuntime() {
   const setError = jest.fn();
   const setIsVideoLoading = jest.fn();
   const setRealtimeLoadSpeed = jest.fn();
-  const onPlaybackRecoveryExhausted = jest.fn<boolean, [string]>(() => false);
+  const onPlaybackRecoveryExhausted = jest.fn<
+    boolean,
+    [string, SourcePlayFailureKind]
+  >(() => false);
   const options: LoaderOptions = {
     Hls: FakeHls,
     adBlockingHlsLoader: FakeLoader,
@@ -478,6 +481,7 @@ describe('vodHlsRuntime 运行时释放', () => {
       } else {
         expect(runtime.onPlaybackRecoveryExhausted).toHaveBeenCalledWith(
           `networkError:${details}`,
+          'forbidden',
         );
       }
     },
@@ -1185,6 +1189,7 @@ describe('vodHlsRuntime 运行时释放', () => {
       expect(hls.stopLoad).toHaveBeenCalledTimes(1);
       expect(runtime.onPlaybackRecoveryExhausted).toHaveBeenCalledWith(
         'networkError:manifestLoadError',
+        'notFound',
       );
       expect(runtime.setError).toHaveBeenCalledWith('当前源加载失败');
       expect(mockReportSourceRouteStat).toHaveBeenCalledWith(
@@ -1347,6 +1352,7 @@ describe('vodHlsRuntime 致命网络错误恢复', () => {
 
     expect(runtime.onPlaybackRecoveryExhausted).toHaveBeenCalledWith(
       'networkError:fragLoadError',
+      'network',
     );
     expect(runtime.setError).toHaveBeenCalledWith('当前源加载失败');
     expect(hls.stopLoad).toHaveBeenCalledTimes(1);
@@ -1412,6 +1418,7 @@ describe('vodHlsRuntime 致命网络错误恢复', () => {
     hls.emit(FakeHls.Events.ERROR, FATAL_MANIFEST_ERROR);
     expect(runtime.onPlaybackRecoveryExhausted).toHaveBeenCalledWith(
       'networkError:manifestLoadError',
+      'notFound',
     );
     expect(runtime.setError).toHaveBeenCalledWith('当前源加载失败');
   });
@@ -2094,6 +2101,7 @@ describe('已起播会话的线路回落', () => {
     hls.emit(FakeHls.Events.ERROR, fatalFragError(11));
     expect(runtime.onPlaybackRecoveryExhausted).toHaveBeenCalledWith(
       'networkError:fragLoadError',
+      'network',
     );
     expect(runtime.setError).toHaveBeenCalledWith('当前源加载失败');
   });

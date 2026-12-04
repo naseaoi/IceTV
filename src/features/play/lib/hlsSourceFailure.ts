@@ -51,11 +51,21 @@ export function getHlsPlaybackFailureKind(data: any): SourceProbeFailureKind {
   // hls.js 的结构化 details/type，不从面向用户的包装文案猜测。
   if (typeof data?.details === 'string' && data.details.endsWith('TimeOut'))
     return 'timeout';
+  // 浏览器不支持清单或分片声明的编码，或解码器拒收已解封装的媒体数据。
+  if (
+    [
+      'manifestIncompatibleCodecsError',
+      'bufferAddCodecError',
+      'bufferIncompatibleCodecsError',
+      'bufferAppendError',
+      'bufferAppendingError',
+    ].includes(data?.details)
+  )
+    return 'decode';
   if (
     [
       'manifestParsingError',
       'levelParsingError',
-      'manifestIncompatibleCodecsError',
       'fragParsingError',
       'fragDecryptError',
     ].includes(data?.details)

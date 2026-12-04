@@ -2,6 +2,7 @@
 
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth.client';
 import type {
+  SourcePlayFailure,
   SourceRouteMode,
   SourceRouteStatPhase,
   SourceSmoothnessPayload,
@@ -11,9 +12,10 @@ type SourceOutcomePayload = {
   source: string;
   success: boolean;
   probe?: boolean;
+  failure?: SourcePlayFailure;
   eventAt: number;
 };
-type SourceRouteStatPayload = SourceOutcomePayload & {
+type SourceRouteStatPayload = Omit<SourceOutcomePayload, 'failure'> & {
   routeMode: SourceRouteMode;
   phase: SourceRouteStatPhase;
 };
@@ -126,7 +128,7 @@ function enqueueReport(
 export function reportSourcePlayOutcome(
   source: string,
   success: boolean,
-  options?: { probe?: boolean },
+  options?: { probe?: boolean; failure?: SourcePlayFailure },
 ): void {
   const trimmed = source.trim();
   enqueueReport(
@@ -135,6 +137,7 @@ export function reportSourcePlayOutcome(
       source: trimmed,
       success,
       ...(options?.probe ? { probe: true } : {}),
+      ...(!success && options?.failure ? { failure: options.failure } : {}),
       eventAt: Date.now(),
     },
     options?.probe ? JSON.stringify(['probe', trimmed, success]) : undefined,

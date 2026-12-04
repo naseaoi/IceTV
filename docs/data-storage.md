@@ -144,13 +144,14 @@
 
 - `source_health_play` 按「源 × UTC 日 × HMAC 上报者」存四个增量计数：`success_count` / `failure_count` 保存真实播放，`probe_success_count` / `probe_failure_count` 保存测速。SQLite 与 MySQL 新装包含两列，已有库幂等补齐非空、默认 0 的测速列，原计数保持不变；旧样本未携带类型，沿用真实播放列，不推测拆分。日成功 / 失败与最近成功日共用 `source-quality-policy.ts` 的 SQL 谓词，优先级见[源站健康](sources-search.md#源站健康)。
 
-- `source_health_search`、`source_health_play`、`source_health_smooth`、`source_route_stats`、`source_proxy_failures` 的全部文本主键列（源、日期、上报者、线路、媒体类型、原因）在 MySQL 使用 `utf8mb4_bin`，与 SQLite 一样区分大小写；初始化按 `information_schema` 自检，仅修改排序规则不符的列，保留已有计数。旧库已合并的大小写变体计数保持原值，无法自动拆分。
+- `source_health_search`、`source_health_play`、`source_health_smooth`、`source_route_stats`、`source_proxy_failures`、`source_play_failures` 的全部文本主键列（源、日期、上报者、线路、媒体类型、原因、阶段、类别）在 MySQL 使用 `utf8mb4_bin`，与 SQLite 一样区分大小写；初始化按 `information_schema` 自检，仅修改排序规则不符的列，保留已有计数。旧库已合并的大小写变体计数保持原值，无法自动拆分。
 
 - `source_health_smooth` 按「源 × UTC 日 × HMAC 上报者 × 线路 × 媒体类型」保存观看、卡顿、未知等待的增量；主键冲突时累加，属于增量协议，客户端重发会重复计数。评分读取跨线路与媒体类型的上报者日合计，诊断读取各分层的合计与去重上报者日数；同一分层每个主键恰好对应一个上报者日。与 `source_health_search`、`source_health_play` 共用 `SOURCE_HEALTH_RETENTION_DAYS`（30 天），由 `purgeSourceHealthBefore()` 同事务按 UTC 日期清理；HMAC 身份沿用播放可用率口径，不参与删号清理。
 
 - `source_route_stats.route_mode` 按「线路 × 阶段」保存四个 v3 键：首选 `browser-v3` / `server-v3`，回落 `browser-fb-v3` / `server-fb-v3`；接口收发 `routeMode` 与 `phase`。管理端聚合只读 v3，v2 及更早的行不混入、由保留期清理淘汰。自动模式下代理多为直连失败后的回落，首选与回落混算会把「代理也救不回」误读为代理不可用。
 - 存储键受 MySQL `VARCHAR(16)` 约束，新增键须不超过 16 个字符，两后端均保持原表结构。定时清理按日期作用于整表。
 - `source_proxy_failures` 由服务端在代理路由最终返回失败时按「源 × UTC 日 × 原因」累计（进程内合并后批量写入），原因为上游 403 / 404 / 其他 4xx / 5xx、超时、连接中断、响应异常；直播、客户端取消、鉴权与校验失败、资源额度与月流量暂停不计。浏览器直连失败多被 CORS 遮蔽、拿不到原因，因此原因只描述服务器出口，与线路统计同一保留期清理。
+- `source_play_failures` 按「源 × UTC 日 × 阶段 × 类别 × 是否测速」累计播放失败，来源是播放结果上报 `outcome` 的 `failure` 字段；不记录上报者与地址，与线路统计使用同一保留期。
 
 ## 共享缓存
 

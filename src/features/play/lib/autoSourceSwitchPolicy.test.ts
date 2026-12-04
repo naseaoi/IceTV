@@ -22,6 +22,7 @@ import {
 import type { SearchResult } from '@/lib/types';
 
 jest.mock('@/features/play/lib/vodProbe', () => ({
+  isEpisodeResolveFailure: jest.fn(() => false),
   probeVodEpisodeUrl: jest.fn(),
 }));
 jest.mock('@/lib/proxy-modes', () => ({

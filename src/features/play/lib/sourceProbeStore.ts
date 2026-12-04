@@ -11,7 +11,10 @@ import {
   SOURCE_PROBE_STARTUP_HOLD_MS,
   SourceProbeDeferredError,
 } from '@/features/play/lib/sourceProbeRequestPolicy';
-import { probeVodEpisodeUrl } from '@/features/play/lib/vodProbe';
+import {
+  isEpisodeResolveFailure,
+  probeVodEpisodeUrl,
+} from '@/features/play/lib/vodProbe';
 import { shouldSkipVodSpeculativeMedia } from '@/features/play/lib/vodSourcePlaybackPolicy';
 import { isLazyEpisodeUrl } from '@/lib/lazy-episodes';
 import { getProxyModes, getSourcePlaybackRoute } from '@/lib/proxy-modes';
@@ -581,7 +584,10 @@ async function runProbe(
     throwIfPlaybackCancelled(options.signal);
     let route = getSourcePlaybackRoute(resolved.source, undefined, proxyModes);
     if (!resolved.episodes || resolved.episodes.length === 0) {
-      reportSourcePlayOutcome(resolved.source, false, { probe: true });
+      reportSourcePlayOutcome(resolved.source, false, {
+        probe: true,
+        failure: { stage: 'detail', kind: detailFailure },
+      });
       return writeProbeEntry(
         {
           quality: '未知',
@@ -647,14 +653,21 @@ async function runProbe(
       if (error instanceof SourceProbeDeferredError) throw error;
       throwIfPlaybackCancelled(options.signal);
       if ((error as Error)?.name === 'AbortError') throw error;
-      reportSourcePlayOutcome(resolved.source, false, { probe: true });
+      const failureKind = classifySourceProbeFailure(error);
+      reportSourcePlayOutcome(resolved.source, false, {
+        probe: true,
+        failure: {
+          stage: isEpisodeResolveFailure(error) ? 'detail' : 'media',
+          kind: failureKind,
+        },
+      });
       return writeProbeEntry(
         {
           quality: '错误',
           loadSpeed: '未知',
           pingTime: 0,
           hasError: true,
-          failureKind: classifySourceProbeFailure(error),
+          failureKind,
         },
         { episodeIndex: probedEpisodeIndex, isLazySource },
       );

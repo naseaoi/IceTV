@@ -593,7 +593,10 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
             );
             // 本次换源到此结束，放开进行中标记才能接着尝试下一个候选
             sourceSwitchInFlightRef.current = false;
-            reportVodPlaybackOutcome(intent, newSource, false, newId);
+            reportVodPlaybackOutcome(intent, newSource, false, newId, {
+              stage: 'detail',
+              kind: newDetail.episodes?.length ? 'notFound' : detailFailure,
+            });
             if (!tryAutoSwitchSourceRef.current('missing-episode')) {
               setIsVideoLoading(false);
               setRealtimeLoadSpeed('');
@@ -604,7 +607,10 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
           }
 
           if (!newDetail.episodes?.length) {
-            reportVodPlaybackOutcome(intent, newSource, false, newId);
+            reportVodPlaybackOutcome(intent, newSource, false, newId, {
+              stage: 'detail',
+              kind: detailFailure,
+            });
           }
           const targetEpisodeNumber = episodeAnchor.episodeIndex + 1;
           const notice = `该源没有第 ${targetEpisodeNumber} 集，已保留当前播放`;
@@ -774,12 +780,12 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
           (err as Error)?.name !== 'AbortError' &&
           canHandleVodPlaybackFailure(intent, playbackIntentRef.current)
         ) {
-          writeSourcePlaybackFailure(
-            newSource,
-            newId,
-            classifySourceProbeFailure(err),
-          );
-          reportVodPlaybackOutcome(intent, newSource, false, newId);
+          const kind = classifySourceProbeFailure(err);
+          writeSourcePlaybackFailure(newSource, newId, kind);
+          reportVodPlaybackOutcome(intent, newSource, false, newId, {
+            stage: 'media',
+            kind,
+          });
           setSourceSwitchTarget({
             source: newSource,
             id: newId,
@@ -1002,6 +1008,7 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
         currentSourceRef.current,
         false,
         currentIdRef.current,
+        { stage: 'media', kind: 'timeout' },
       );
       if (tryAutoSwitchSourceRef.current('loading-timeout')) {
         return true;
@@ -1024,7 +1031,11 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
   );
 
   const handlePlaybackRecoveryExhausted = useCallback(
-    (reason: string, intent: VodPlaybackIntent = playbackIntentRef.current) => {
+    (
+      reason: string,
+      failureKind: SourceProbeFailureKind = 'unknown',
+      intent: VodPlaybackIntent = playbackIntentRef.current,
+    ) => {
       if (!canHandleVodPlaybackFailure(intent, playbackIntentRef.current))
         return false;
       if (resourceDeferredIntentRef.current === intent) return true;
@@ -1036,6 +1047,7 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
         currentSourceRef.current,
         false,
         currentIdRef.current,
+        { stage: 'media', kind: failureKind },
       );
       if (tryAutoSwitchSourceRef.current(reason)) return true;
       return false;
@@ -1089,16 +1101,19 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
         return;
       }
       onPlaybackStartFailed?.();
+      const failureKind =
+        error === undefined ? 'invalid' : classifySourceProbeFailure(error);
       writeSourcePlaybackFailure(
         currentSourceRef.current,
         currentIdRef.current,
-        error === undefined ? 'invalid' : classifySourceProbeFailure(error),
+        failureKind,
       );
       reportVodPlaybackOutcome(
         intent,
         currentSourceRef.current,
         false,
         currentIdRef.current,
+        { stage: 'detail', kind: failureKind },
       );
       if (tryAutoSwitchSourceRef.current('episode-url-resolve-failed')) {
         return;

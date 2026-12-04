@@ -213,6 +213,16 @@ test('probe outcomes dedupe by account, source and result; real playback intents
   jest.runOnlyPendingTimers();
   expect(global.fetch).toHaveBeenCalledTimes(3);
 });
+test('失败结果携带阶段与类别，成功结果忽略类别', () => {
+  const failure = { stage: 'media', kind: 'decode' } as const;
+  reportSourcePlayOutcome('a', false, { failure });
+  reportSourcePlayOutcome('b', true, { failure });
+  jest.runOnlyPendingTimers();
+  const outcomes = sentReports().map((report) => report.outcome);
+  expect(outcomes[0]).toMatchObject({ source: 'a', success: false, failure });
+  expect(outcomes[1]).not.toHaveProperty('failure');
+});
+
 test('drops queued reports for a previous account and bounds UTF-8 batches', () => {
   reportSourcePlayOutcome('old', true);
   mockUsername = 'bob';

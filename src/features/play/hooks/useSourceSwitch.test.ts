@@ -462,6 +462,7 @@ describe('useSourceSwitch 自动换源', () => {
             expect(
               result.current.handlePlaybackRecoveryExhausted(
                 'late-error',
+                'unknown',
                 intent,
               ),
             ).toBe(true);
@@ -977,7 +978,9 @@ describe('useSourceSwitch 自动换源', () => {
     expect(options.playbackRequestModeRef.current).toBe('initial');
     expect(result.current.playbackIntentRef.current.attempts).toBe(0);
     expect(reportSourcePlayOutcome).toHaveBeenCalledTimes(1);
-    expect(reportSourcePlayOutcome).toHaveBeenCalledWith('a', false);
+    expect(reportSourcePlayOutcome).toHaveBeenCalledWith('a', false, {
+      failure: { stage: 'media', kind: 'unknown' },
+    });
     online.mockReturnValue(true);
     act(() => {
       result.current.resetAutoSourceSwitch();
@@ -1027,7 +1030,9 @@ describe('useSourceSwitch 自动换源', () => {
     );
     expect(result.current.playbackIntentRef.current.attempts).toBe(0);
     expect(reportSourcePlayOutcome).toHaveBeenCalledTimes(1);
-    expect(reportSourcePlayOutcome).toHaveBeenCalledWith('a', false);
+    expect(reportSourcePlayOutcome).toHaveBeenCalledWith('a', false, {
+      failure: { stage: 'media', kind: 'unknown' },
+    });
   });
 
   it.each([429, 503])(
@@ -1097,8 +1102,15 @@ describe('useSourceSwitch 自动换源', () => {
     reportVodPlaybackOutcome(intent, 'b', true, 'b-id');
     result.current.handlePlaybackRecoveryExhausted('fatal');
     expect(reportSourcePlayOutcome).toHaveBeenCalledTimes(2);
-    expect(reportSourcePlayOutcome).toHaveBeenNthCalledWith(1, 'a', false);
-    expect(reportSourcePlayOutcome).toHaveBeenNthCalledWith(2, 'b', true);
+    expect(reportSourcePlayOutcome).toHaveBeenNthCalledWith(1, 'a', false, {
+      failure: { stage: 'detail', kind: 'invalid' },
+    });
+    expect(reportSourcePlayOutcome).toHaveBeenNthCalledWith(
+      2,
+      'b',
+      true,
+      undefined,
+    );
     expect(readSourceWorkFailures()).toEqual(
       new Set([sourceWorkFailureKey('a', 'a-id')]),
     );
