@@ -130,46 +130,43 @@ describe.each(['hit', 'missing-key', 'empty'] as const)(
   },
 );
 
-it.each(['favoritesUpdated', 'playRecordsUpdated'] as const)(
-  'invalidates server library only after %s mutation settles',
-  async (eventName) => {
-    const invalidate = jest.fn();
-    window.addEventListener('userLibraryUpdated', invalidate);
-    let resolve!: () => void;
-    const writer = createOptimisticWriter({
-      getCached: () => ({}),
-      setCached: jest.fn(),
-      eventName,
-    });
-    try {
-      const pending = writer({
-        mutateCached: (value) => value,
-        syncToServer: () =>
-          new Promise<void>((done) => {
-            resolve = done;
-          }),
-      });
-      expect(invalidate).not.toHaveBeenCalled();
-      resolve();
-      await pending;
-      expect(invalidate).toHaveBeenCalledTimes(1);
-      const rollback = jest.fn().mockResolvedValue(undefined);
-      await expect(
-        writer({
-          mutateCached: (value) => value,
-          syncToServer: async () => {
-            throw new Error('failed');
-          },
-          onServerError: rollback,
+it('收藏写入完成后才派发资源更新，成功与失败均派发', async () => {
+  const invalidate = jest.fn();
+  window.addEventListener('userLibraryUpdated', invalidate);
+  let resolve!: () => void;
+  const writer = createOptimisticWriter({
+    getCached: () => ({}),
+    setCached: jest.fn(),
+    eventName: 'favoritesUpdated',
+  });
+  try {
+    const pending = writer({
+      mutateCached: (value) => value,
+      syncToServer: () =>
+        new Promise<void>((done) => {
+          resolve = done;
         }),
-      ).rejects.toThrow('failed');
-      expect(rollback).toHaveBeenCalled();
-      expect(invalidate).toHaveBeenCalledTimes(2);
-    } finally {
-      window.removeEventListener('userLibraryUpdated', invalidate);
-    }
-  },
-);
+    });
+    expect(invalidate).not.toHaveBeenCalled();
+    resolve();
+    await pending;
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    const rollback = jest.fn().mockResolvedValue(undefined);
+    await expect(
+      writer({
+        mutateCached: (value) => value,
+        syncToServer: async () => {
+          throw new Error('failed');
+        },
+        onServerError: rollback,
+      }),
+    ).rejects.toThrow('failed');
+    expect(rollback).toHaveBeenCalled();
+    expect(invalidate).toHaveBeenCalledTimes(2);
+  } finally {
+    window.removeEventListener('userLibraryUpdated', invalidate);
+  }
+});
 
 describe('无本地缓存时删除只按服务端全量结果更新', () => {
   const originalFetch = global.fetch;

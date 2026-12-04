@@ -118,12 +118,10 @@ export function useFavoriteLibrary(
 
   useEffect(() => {
     const unsubFavorites = subscribeToDataUpdates('favoritesUpdated', refresh);
-    const unsubRecords = subscribeToDataUpdates('playRecordsUpdated', refresh);
     window.addEventListener('userLibraryUpdated', refresh);
     window.addEventListener(VIDEO_REVIEWS_UPDATED_EVENT, refresh);
     return () => {
       unsubFavorites();
-      unsubRecords();
       window.removeEventListener('userLibraryUpdated', refresh);
       window.removeEventListener(VIDEO_REVIEWS_UPDATED_EVENT, refresh);
     };

@@ -205,11 +205,11 @@ export default function ContinueCard({
 
   const openActions = useCallback(
     async (anchorRect?: CardActionAnchor) => {
-      let favorited = false;
+      let favorited: boolean | null = null;
       try {
         favorited = await isFavorited(source, id);
       } catch {
-        favorited = false;
+        // 数据层已提示失败，收藏项保持未知并禁用，重新打开菜单时重试。
       }
 
       showActionSheet(interactionId, {
@@ -221,6 +221,7 @@ export default function ContinueCard({
           favorite: {
             favorited,
             onToggle: async () => {
+              if (favorited === null) return;
               if (favorited) {
                 await deleteFavorite(source, id);
                 showToast('已取消收藏', 'success');

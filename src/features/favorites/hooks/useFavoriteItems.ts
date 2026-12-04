@@ -9,7 +9,6 @@ import {
 import type { FavoriteItem } from '@/features/favorites/types';
 import {
   getCachedFavoritesSnapshot,
-  getCachedPlayRecordsSnapshot,
   subscribeToDataUpdates,
 } from '@/lib/db.client';
 import { FAVORITE_PREVIEW_LIMIT } from '@/lib/favorites-count';
@@ -25,7 +24,6 @@ const useIsomorphicLayoutEffect =
 function readCachedFavoriteItems(): FavoriteItem[] | null {
   const cachedFavorites = getCachedFavoritesSnapshot();
   if (!cachedFavorites) return null;
-  const cachedPlayRecords = getCachedPlayRecordsSnapshot() || {};
   return Object.entries(cachedFavorites)
     .sort(
       ([leftKey, left], [rightKey, right]) =>
@@ -36,7 +34,6 @@ function readCachedFavoriteItems(): FavoriteItem[] | null {
       const item = toFavoriteItem({
         key,
         favorite,
-        playRecord: cachedPlayRecords[key],
       });
       return item ? [item] : [];
     });

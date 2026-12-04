@@ -9,16 +9,11 @@ import {
 import {
   clearAllPlayRecords,
   deletePlayRecords,
-  getCachedPlayRecordsSnapshot,
   getPlayRecordPage,
   subscribeToDataUpdates,
 } from '@/lib/db.client';
 import { writeContinueWatchingPageCount } from '@/lib/local-preferences';
-import {
-  hasPlayRecordUpdate,
-  isPlayRecordShelved,
-  selectPlayRecordPage,
-} from '@/lib/play-records';
+import { hasPlayRecordUpdate, isPlayRecordShelved } from '@/lib/play-records';
 import type { PlayRecord, PlayRecordPage } from '@/lib/types';
 import { getErrorMessage, isAbortError } from '@/lib/user-facing-error';
 
@@ -34,10 +29,6 @@ function toItems(records: Record<string, PlayRecord>): ContinueWatchingItem[] {
   return Object.entries(records)
     .map(([key, record]) => ({ ...record, key }))
     .sort((left, right) => right.save_time - left.save_time);
-}
-
-function countUpdated(records: Record<string, PlayRecord>): number {
-  return Object.values(records).filter(hasPlayRecordUpdate).length;
 }
 
 function fetchFirstPage(filter: ContinueWatchingFilter) {
@@ -58,6 +49,9 @@ export function useContinueWatchingItems({
   initialCounts?: ContinueWatchingCounts;
 } = {}) {
   const [items, setItems] = useState<ContinueWatchingItem[]>([]);
+  const [itemsFilter, setItemsFilter] = useState<ContinueWatchingFilter | null>(
+    null,
+  );
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [counts, setCounts] = useState<ContinueWatchingCounts>(
     initialCounts ?? { all: null, updated: null, shelved: null },
@@ -83,6 +77,7 @@ export function useContinueWatchingItems({
 
   const applyPage = useCallback(
     (page: PlayRecordPage, activeFilter: ContinueWatchingFilter) => {
+      setItemsFilter(activeFilter);
       setItems(toItems(page.items));
       setNextCursor(page.nextCursor);
       setCounts((current) => ({ ...current, [activeFilter]: page.total }));
@@ -95,31 +90,6 @@ export function useContinueWatchingItems({
     [],
   );
 
-  // 本地快照是全量播放记录，所有筛选的计数都可以直接算出
-  const applySnapshot = useCallback(
-    (
-      records: Record<string, PlayRecord>,
-      activeFilter: ContinueWatchingFilter,
-      limit: number,
-    ) => {
-      const page = selectPlayRecordPage(
-        records,
-        limit,
-        null,
-        activeFilter !== 'all' ? { filter: activeFilter } : undefined,
-      );
-      applyPage(page, activeFilter);
-      setCounts({
-        all: Object.keys(records).length,
-        updated: countUpdated(records),
-        shelved: Object.values(records).filter((record) =>
-          isPlayRecordShelved(record),
-        ).length,
-      });
-    },
-    [applyPage],
-  );
-
   useEffect(() => {
     const generation = ++generationRef.current;
     setError(null);
@@ -127,12 +97,7 @@ export function useContinueWatchingItems({
     setLoadingMore(false);
     morePending.current = false;
     failedMore.current = false;
-    const cachedRecords = getCachedPlayRecordsSnapshot();
-    if (cachedRecords) {
-      applySnapshot(cachedRecords, filter, CONTINUE_WATCHING_PAGE_SIZE);
-    } else if (hasLoadedRef.current) {
-      setRefreshing(true);
-    }
+    if (hasLoadedRef.current) setRefreshing(true);
 
     const loadInitial = async () => {
       try {
@@ -152,34 +117,9 @@ export function useContinueWatchingItems({
 
     void loadInitial();
 
-    const handleRecordsUpdate = (records: Record<string, PlayRecord>) => {
-      applySnapshot(
-        records,
-        filter,
-        Math.max(CONTINUE_WATCHING_PAGE_SIZE, itemsRef.current.length),
-      );
-    };
-
-    const unsubscribe = subscribeToDataUpdates(
-      'playRecordsUpdated',
-      handleRecordsUpdate,
-    );
-    const unsubscribeRecent = subscribeToDataUpdates(
-      'recentPlayRecordsUpdated',
-      handleRecordsUpdate,
-    );
     const unsubscribeStates = subscribeToDataUpdates(
       'playRecordStatesUpdated',
       (updates: Record<string, PlayRecord>) => {
-        const snapshot = getCachedPlayRecordsSnapshot();
-        if (snapshot) {
-          applySnapshot(
-            snapshot,
-            filter,
-            Math.max(CONTINUE_WATCHING_PAGE_SIZE, itemsRef.current.length),
-          );
-          return;
-        }
         let updatedDelta = 0;
         let shelvedDelta = 0;
         const merged = itemsRef.current.map((item) => {
@@ -216,22 +156,32 @@ export function useContinueWatchingItems({
 
     return () => {
       generationRef.current += 1;
-      unsubscribe();
-      unsubscribeRecent();
       unsubscribeStates();
     };
-  }, [filter, applyPage, applySnapshot, retryCount]);
+  }, [filter, applyPage, retryCount]);
 
   // 计数 cookie 记的是全部记录的首屏条数，筛选结果不写入
   useEffect(() => {
-    if (filter === 'all' && hasLoaded && !loading && !refreshing)
+    if (
+      filter === 'all' &&
+      itemsFilter === filter &&
+      hasLoaded &&
+      !loading &&
+      !refreshing
+    )
       writeContinueWatchingPageCount(
         Math.min(items.length, CONTINUE_WATCHING_PAGE_SIZE),
       );
-  }, [filter, hasLoaded, items.length, loading, refreshing]);
+  }, [filter, itemsFilter, hasLoaded, items.length, loading, refreshing]);
 
   const loadMore = useCallback(async () => {
-    if (!nextCursor || morePending.current || refreshing) return;
+    if (
+      itemsFilter !== filter ||
+      !nextCursor ||
+      morePending.current ||
+      refreshing
+    )
+      return;
     morePending.current = true;
     setError(null);
 
@@ -265,9 +215,8 @@ export function useContinueWatchingItems({
         setLoadingMore(false);
       }
     }
-  }, [filter, refreshing, nextCursor]);
+  }, [filter, itemsFilter, refreshing, nextCursor]);
 
-  // 有本地快照时删除事件已经同步过列表与计数，这里只处理剩下的条目
   const forgetItems = useCallback((keys: Set<string>) => {
     const removed = itemsRef.current.filter((item) => keys.has(item.key));
     if (removed.length === 0) return;
@@ -295,7 +244,12 @@ export function useContinueWatchingItems({
     async (keys: string[]) => {
       if (keys.length === 0) return;
       const clearsEverything =
-        filter === 'all' && !nextCursor && keys.length === items.length;
+        filter === 'all' &&
+        itemsFilter === filter &&
+        !refreshing &&
+        !nextCursor &&
+        keys.length === items.length &&
+        keys.every((key) => itemsRef.current.some((item) => item.key === key));
       if (clearsEverything) {
         await clearAllPlayRecords();
         setItems([]);
@@ -304,10 +258,16 @@ export function useContinueWatchingItems({
         setSkeletonCount(0);
         return;
       }
-      await deletePlayRecords(keys);
+      try {
+        await deletePlayRecords(keys);
+      } catch (error) {
+        // 分批删除可能已落库，重新读取以移除成功批次，同时保留确认框的错误反馈。
+        setRetryCount((count) => count + 1);
+        throw error;
+      }
       forgetItems(new Set(keys));
     },
-    [filter, forgetItems, items.length, nextCursor],
+    [filter, itemsFilter, refreshing, forgetItems, items.length, nextCursor],
   );
 
   // 卡片菜单已完成删除请求，这里只同步列表
@@ -328,7 +288,7 @@ export function useContinueWatchingItems({
     refreshing,
     loadingMore,
     skeletonCount,
-    hasMore: !!nextCursor,
+    hasMore: itemsFilter === filter && !!nextCursor,
     loadMore,
     removeItems,
     removeItem,

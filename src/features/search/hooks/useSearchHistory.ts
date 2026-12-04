@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import { getSearchHistory, subscribeToDataUpdates } from '@/lib/db.client';
 
@@ -8,17 +8,23 @@ import { getSearchHistory, subscribeToDataUpdates } from '@/lib/db.client';
 export function useSearchHistory(enabled = true) {
   const [history, setHistory] = useState<string[]>([]);
   const [loading, setLoading] = useState(enabled);
+  const [failed, setFailed] = useState(false);
+  const [version, setVersion] = useState(0);
+  const retry = useCallback(() => setVersion((value) => value + 1), []);
 
   useEffect(() => {
     if (!enabled) return;
 
     let cancelled = false;
+    let updated = false;
     setLoading(true);
+    setFailed(false);
     getSearchHistory()
       .then((next) => {
-        if (!cancelled) setHistory(next);
+        if (!cancelled && !updated) setHistory(next);
       })
       .catch((error) => {
+        if (!cancelled && !updated) setFailed(true);
         console.error('获取搜索历史失败:', error);
       })
       .finally(() => {
@@ -27,14 +33,19 @@ export function useSearchHistory(enabled = true) {
 
     const unsubscribe = subscribeToDataUpdates<string[]>(
       'searchHistoryUpdated',
-      setHistory,
+      (next) => {
+        updated = true;
+        setFailed(false);
+        setHistory(next);
+        setLoading(false);
+      },
     );
 
     return () => {
       cancelled = true;
       unsubscribe();
     };
-  }, [enabled]);
+  }, [enabled, version]);
 
-  return { history, loading };
+  return { history, loading, failed, retry };
 }

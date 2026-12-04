@@ -90,7 +90,8 @@ export function useMediaCardMenu({
   );
 
   const toggleFavorite = useCallback(
-    async (favorited: boolean) => {
+    async (favorited: boolean | null) => {
+      if (favorited === null) return;
       if (!favorited) {
         await saveFavorite(source, id, {
           title: target.title,

@@ -1,10 +1,13 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 
+import { buildCardActions } from '@/components/card-actions/actions';
 import {
   CardInteractionProvider,
   useCardInteractionManager,
+  useFavoriteStatus,
 } from '@/components/CardInteractionProvider';
+import { getAllFavorites } from '@/lib/db.client';
 
 jest.mock('@/components/card-actions/CardActionOverlay', () => ({
   __esModule: true,
@@ -148,5 +151,66 @@ it.each(['favorite', 'tracking', 'mark-update-read', 'delete'])(
     await act(async () => finish());
     fireEvent.click(screen.getByText('打开'));
     expect(screen.getByText('操作')).toBeEnabled();
+  },
+);
+
+it.each([true, false])(
+  '冷读失败保持未知，下一次触发可重试并通知收藏状态 %s',
+  async (favorited) => {
+    jest.mocked(getAllFavorites).mockRejectedValueOnce(new Error('offline'));
+    const toggle = jest.fn();
+    function Harness() {
+      const status = useFavoriteStatus('src', '1');
+      const { ensureFavoritesLoaded } = useCardInteractionManager();
+      const action = buildCardActions({
+        favorite: { favorited: status, onToggle: toggle },
+      })[0];
+      return (
+        <>
+          <button onClick={() => void ensureFavoritesLoaded()}>读取收藏</button>
+          <output>
+            {status === null ? '未知' : status ? '已收藏' : '未收藏'}
+          </output>
+          <button
+            disabled={action.disabled}
+            onClick={() => void action.onClick()}
+          >
+            {action.label}
+          </button>
+        </>
+      );
+    }
+    render(
+      <CardInteractionProvider>
+        <Harness />
+      </CardInteractionProvider>,
+    );
+    await act(async () => fireEvent.click(screen.getByText('读取收藏')));
+    expect(screen.getByText('未知')).toBeInTheDocument();
+    expect(screen.queryByText('未收藏')).not.toBeInTheDocument();
+    expect(screen.getByText('加入收藏')).toBeDisabled();
+    fireEvent.click(screen.getByText('加入收藏'));
+    expect(toggle).not.toHaveBeenCalled();
+    const calls = jest.mocked(getAllFavorites).mock.calls.length;
+    jest.mocked(getAllFavorites).mockResolvedValueOnce(
+      favorited
+        ? {
+            'src+1': {
+              title: '作品',
+              source_name: '',
+              year: '',
+              cover: '',
+              total_episodes: 1,
+              save_time: 1,
+            },
+          }
+        : {},
+    );
+    await act(async () => fireEvent.click(screen.getByText('读取收藏')));
+    expect(getAllFavorites).toHaveBeenCalledTimes(calls + 1);
+    expect(
+      screen.getByText(favorited ? '已收藏' : '未收藏'),
+    ).toBeInTheDocument();
+    expect(screen.getByText(favorited ? '取消收藏' : '加入收藏')).toBeEnabled();
   },
 );

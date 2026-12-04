@@ -4,7 +4,10 @@ import { Heart } from 'lucide-react';
 import type React from 'react';
 import { useEffect, useRef, useState } from 'react';
 
+import Spinner from '@/components/Spinner';
+
 interface FavoriteHeartButtonProps {
+  status?: 'loading' | 'error';
   favorited: boolean;
   onClick: React.MouseEventHandler<HTMLButtonElement>;
   className?: string;
@@ -39,6 +42,7 @@ const PARTICLES = Array.from({ length: 10 }, (_, index) => {
 type Feedback = { kind: 'like' | 'unlike'; id: number };
 
 export function FavoriteHeartButton({
+  status,
   favorited,
   onClick,
   className = '',
@@ -63,6 +67,33 @@ export function FavoriteHeartButton({
       id: (current?.id ?? 0) + 1,
     }));
   }, [favorited]);
+
+  if (status) {
+    return (
+      <button
+        type='button'
+        disabled={status === 'loading'}
+        aria-busy={status === 'loading'}
+        aria-label={status === 'loading' ? '正在读取收藏状态' : '重试收藏状态'}
+        onClick={onClick}
+        className={`inline-flex items-center justify-center transition-transform duration-300 ease-out hover:scale-[1.1] ${className}`.trim()}
+        style={style}
+        onContextMenu={onContextMenu}
+      >
+        {status === 'loading' ? (
+          <span style={{ width: iconSize, height: iconSize }}>
+            <Spinner className='h-full w-full' />
+          </span>
+        ) : (
+          <Heart
+            size={iconSize}
+            className={`${unfavoritedIconClassName} ${iconClassName}`.trim()}
+          />
+        )}
+        {label}
+      </button>
+    );
+  }
 
   const burstDistance = Math.round(iconSize * 0.95);
 

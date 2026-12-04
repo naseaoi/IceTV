@@ -56,6 +56,7 @@ interface LiveChannelSidebarProps {
   searchQuery: string;
   onSearchChange: (query: string) => void;
   favoriteReady: boolean;
+  favoriteLoading?: boolean;
   isGroupFavorited: (group: LiveChannelGroup) => boolean;
   toggleGroupFavorite: (group: LiveChannelGroup) => void;
   groupContainerRef: MutableRefObject<HTMLDivElement | null>;
@@ -316,6 +317,7 @@ export function LiveChannelSidebar({
   searchQuery,
   onSearchChange,
   favoriteReady,
+  favoriteLoading = false,
   isGroupFavorited,
   toggleGroupFavorite,
 }: LiveChannelSidebarProps) {
@@ -500,15 +502,30 @@ export function LiveChannelSidebar({
                       </button>
                       <button
                         type='button'
-                        aria-label={`${favorited ? '取消收藏' : '收藏'} ${channel.name}`}
+                        aria-label={
+                          !favoriteReady
+                            ? favoriteLoading
+                              ? '正在读取收藏状态'
+                              : '重试收藏状态'
+                            : `${favorited ? '取消收藏' : '收藏'} ${channel.name}`
+                        }
+                        aria-busy={favoriteLoading}
                         aria-pressed={favorited}
-                        disabled={!favoriteReady || isSwitchingSource}
+                        disabled={favoriteLoading || isSwitchingSource}
                         onClick={() => toggleGroupFavorite(channel)}
                         className={`live-channel-favorite mr-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-gray-200 dark:hover:bg-gray-700 ${favorited ? 'text-amber-600 dark:text-amber-400' : 'live-channel-favorite-idle text-gray-400 dark:text-gray-500'}`}
                       >
-                        <Star
-                          className={`h-4 w-4 ${favorited ? 'fill-current' : ''}`}
-                        />
+                        {!favoriteReady ? (
+                          favoriteLoading ? (
+                            <Spinner className='h-4 w-4' />
+                          ) : (
+                            <Star className='h-4 w-4' />
+                          )
+                        ) : (
+                          <Star
+                            className={`h-4 w-4 ${favorited ? 'fill-current' : ''}`}
+                          />
+                        )}
                       </button>
                     </div>
                   );

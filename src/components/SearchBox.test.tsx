@@ -89,3 +89,19 @@ describe('SearchBox history dropdown', () => {
     expect(screen.queryByText('历史1')).not.toBeInTheDocument();
   });
 });
+
+it('历史冷读失败后区块隐藏，下次聚焦重新读取', async () => {
+  const log = jest.spyOn(console, 'error').mockImplementation();
+  getSearchHistory
+    .mockReset()
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce(['重试后的历史']);
+  render(<Harness />);
+  await focusInput();
+  expect(screen.queryByText('重试后的历史')).not.toBeInTheDocument();
+  fireEvent.blur(screen.getByRole('searchbox'));
+  await focusInput();
+  expect(getSearchHistory).toHaveBeenCalledTimes(2);
+  expect(screen.getByText('重试后的历史')).toBeInTheDocument();
+  log.mockRestore();
+});

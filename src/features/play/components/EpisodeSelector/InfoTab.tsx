@@ -43,6 +43,7 @@ interface InfoTabProps {
   detail: SearchResult | null;
   videoYear: string;
   favorited: boolean;
+  favoriteStatus?: 'loading' | 'error';
   onToggleFavorite: () => void;
   videoCover: string;
   videoDoubanId: number;
@@ -97,6 +98,7 @@ export const InfoTab: React.FC<InfoTabProps> = ({
   detail,
   videoYear,
   favorited,
+  favoriteStatus,
   onToggleFavorite,
   videoCover,
   videoDoubanId,
@@ -375,6 +377,7 @@ export const InfoTab: React.FC<InfoTabProps> = ({
             <div className={INFO_ACTION_ROW_CLASS}>
               <FavoriteHeartButton
                 favorited={favorited}
+                status={favoriteStatus}
                 onClick={onToggleFavorite}
                 className={INFO_ACTION_BUTTON_CLASS}
                 iconSize={14}
@@ -418,6 +421,7 @@ export const InfoTab: React.FC<InfoTabProps> = ({
             />
             <FavoriteHeartButton
               favorited={favorited}
+              status={favoriteStatus}
               onClick={(e) => {
                 e.preventDefault();
                 e.stopPropagation();

@@ -14,7 +14,6 @@ import { createVodPlaybackIntent } from '@/features/play/lib/vodPlaybackIntent';
 import { probeVodEpisodeUrl } from '@/features/play/lib/vodProbe';
 import { buildVodProxyUrl } from '@/features/play/lib/vodProxyUrl';
 import { generateStorageKey } from '@/lib/db.client';
-import { cacheManager } from '@/lib/db.client.cache';
 import { AUTO_SWITCH_SOURCE_STORAGE_KEY } from '@/lib/local-preferences';
 import { PLAY_INTENT_KEY, savePlayIntent } from '@/lib/play-intent';
 import { prefetchM3U8 } from '@/lib/player-runtime';
@@ -116,10 +115,9 @@ function createPlayRecords(
   };
 }
 
-function cachePlayRecord(source: SearchResult, episodeIndex: number) {
+function preparePlayRecord(source: SearchResult, episodeIndex: number) {
   signIn();
   const records = createPlayRecords(source, episodeIndex);
-  cacheManager.cachePlayRecords(records);
   return records;
 }
 
@@ -1068,11 +1066,11 @@ describe('usePlayInit 按续播的集测速', () => {
     document.cookie = 'auth_meta=; expires=Thu, 01 Jan 1970 00:00:00 GMT';
   });
 
-  it('常用源按缓存记录里续播的集检查清单，备选预取和后台测速沿用这一集', async () => {
+  it('常用源按已返回网络记录的续播集检查清单，备选预取和后台测速沿用这一集', async () => {
     const trusted = createSeries('a', 3);
     const other = createSeries('b', 3);
     markTrusted('a');
-    const records = cachePlayRecord(trusted, 2);
+    const records = preparePlayRecord(trusted, 2);
     installFetch(
       { [trusted.episodes[2]]: 'ok' },
       {},
@@ -1080,7 +1078,16 @@ describe('usePlayInit 按续播的集测速', () => {
     );
     probeOnly([trusted.episodes[2], other.episodes[2]]);
 
+    let releaseContext!: () => void;
+    jest.mocked(getSourceSelectionContext).mockReturnValueOnce(
+      new Promise((resolve) => {
+        releaseContext = () => resolve({ proxyModes: {}, healthTiers: {} });
+      }),
+    );
     const params = setupHook([other, trusted]);
+    // 候选记录先返回，再放行原本就需要等待的选源上下文。
+    await act(async () => {});
+    await act(async () => releaseContext());
 
     await waitFor(() =>
       expect(params.setCurrentSource).toHaveBeenCalledWith('a'),
@@ -1105,11 +1112,20 @@ describe('usePlayInit 按续播的集测速', () => {
   it('常规测速时各源按自己续播的集测，选中后备选预取沿用选中源的集', async () => {
     const resumed = createSeries('a', 3);
     const fresh = createSeries('b', 3);
-    const records = cachePlayRecord(resumed, 1);
+    const records = preparePlayRecord(resumed, 1);
     installFetch({}, {}, { '/api/playrecords': Promise.resolve(records) });
     probeOnly([resumed.episodes[1], fresh.episodes[0]]);
 
+    let releaseContext!: () => void;
+    jest.mocked(getSourceSelectionContext).mockReturnValueOnce(
+      new Promise((resolve) => {
+        releaseContext = () => resolve({ proxyModes: {}, healthTiers: {} });
+      }),
+    );
     const params = setupHook([resumed, fresh]);
+    // 候选记录先返回，再放行原本就需要等待的选源上下文。
+    await act(async () => {});
+    await act(async () => releaseContext());
 
     await waitFor(() =>
       expect(params.setCurrentSource).toHaveBeenCalledWith('a'),

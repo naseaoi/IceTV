@@ -66,7 +66,6 @@ import { parseStorageKey } from '@/lib/utils';
 import {
   canUseHoverPrefetch,
   canUseNetworkPrefetch,
-  findLocalPlaybackTargetByTitle,
   PREFETCH_INTENT_DELAY_MS,
   transferWarmedSearchToAggregateGroup,
   warmupForPlayback,
@@ -234,14 +233,12 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
         setWorkFavoriteKey(entry?.key ?? null);
         setSearchFavorited(Boolean(entry));
       } catch {
-        if (request === workFavoriteRequestRef.current) {
-          setSearchFavorited((current) => current ?? false);
-        }
+        // 保留未知状态，重新打开菜单时重试。
       }
     }, [aggregateLead, actualTitle, actualYear]);
 
     const toggleWorkFavorite = useCallback(async () => {
-      if (!aggregateLead) return;
+      if (!aggregateLead || searchFavorited === null) return;
       // 让切换前发出的状态查询作废，避免旧结果覆盖切换后的状态
       workFavoriteRequestRef.current += 1;
       const existing = workFavoriteKey
@@ -267,6 +264,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
     }, [
       aggregateLead,
       workFavoriteKey,
+      searchFavorited,
       actualTitle,
       actualYear,
       actualPoster,
@@ -304,7 +302,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
         if (from === 'douban' || !actualSource || !actualId) return;
 
         try {
-          let currentFavorited: boolean;
+          let currentFavorited: boolean | null;
 
           if (from === 'favorite') {
             currentFavorited = true;
@@ -314,6 +312,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
             currentFavorited = await loadFavoriteStatus();
           }
 
+          if (currentFavorited === null) return;
           if (currentFavorited) {
             if (from === 'favorite' || from === 'playrecord') {
               showConfirm(interactionId, {
@@ -439,23 +438,6 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       }
       const portraitParam =
         origin === 'vod' && portraitHint ? '&portrait=1' : '';
-      if (playsByTitle) {
-        const localTarget = findLocalPlaybackTargetByTitle(
-          actualTitle,
-          actualYear,
-        );
-        if (localTarget) {
-          return `/play?source=${encodeURIComponent(localTarget.source)}&id=${encodeURIComponent(
-            localTarget.id,
-          )}&title=${encodeURIComponent(actualTitle.trim())}${
-            actualYear ? `&year=${actualYear}` : ''
-          }${actualSearchType ? `&stype=${actualSearchType}` : ''}${
-            actualQuery
-              ? `&stitle=${encodeURIComponent(actualQuery.trim())}`
-              : ''
-          }${portraitParam}`;
-        }
-      }
       if (playsByTitle || (isAggregate && !actualSource && !actualId)) {
         saveAggregateGroup();
         return `/play?title=${encodeURIComponent(actualTitle.trim())}${
@@ -521,18 +503,9 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
 
     const warmupDanmaku = useCallback(() => {
       if (siteDanmakuOnly) return;
-      const localTarget = playsByTitle
-        ? findLocalPlaybackTargetByTitle(actualTitle, actualYear)
-        : null;
       void warmupDanmakuForNavigation({
-        source:
-          isAggregate || (playsByTitle && !localTarget)
-            ? ''
-            : (localTarget?.source ?? actualSource ?? ''),
-        videoId:
-          isAggregate || (playsByTitle && !localTarget)
-            ? ''
-            : (localTarget?.id ?? actualId ?? ''),
+        source: isAggregate || playsByTitle ? '' : (actualSource ?? ''),
+        videoId: isAggregate || playsByTitle ? '' : (actualId ?? ''),
         episodeIndex:
           from === 'playrecord'
             ? (resumeEpisodeIndex ?? Math.max(0, (currentEpisode || 1) - 1))
@@ -562,9 +535,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       if (isAggregate) return;
 
       if (playsByTitle || !actualSource || !actualId) {
-        if (!findLocalPlaybackTargetByTitle(actualTitle, actualYear)) {
-          transferWarmedSearchToAggregateGroup(actualQuery || actualTitle);
-        }
+        transferWarmedSearchToAggregateGroup(actualQuery || actualTitle);
         warmupSearchForTitle(actualQuery || actualTitle);
         return;
       }
@@ -577,7 +548,6 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       actualId,
       actualQuery,
       actualTitle,
-      actualYear,
       warmupDanmaku,
     ]);
 
@@ -718,11 +688,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
     // 检查搜索结果的收藏状态
     const checkSearchFavoriteStatus = useCallback(async () => {
       if (from === 'search' && favoriteStorageKey && searchFavorited === null) {
-        try {
-          await loadFavoriteStatus();
-        } catch {
-          setSearchFavorited(false);
-        }
+        await loadFavoriteStatus();
       }
     }, [from, favoriteStorageKey, searchFavorited, loadFavoriteStatus]);
 

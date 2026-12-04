@@ -447,7 +447,7 @@ function AuthenticatedPlayPageClient({
       setCurrentEpisodeIndex,
     });
 
-  const { handleToggleFavorite } = usePlayFavorite({
+  const { handleToggleFavorite, favoriteStatus } = usePlayFavorite({
     currentSource,
     currentId,
     searchTitle,
@@ -1188,6 +1188,7 @@ function AuthenticatedPlayPageClient({
         videoYear={videoYear}
         favorited={favorited}
         onToggleFavorite={handleToggleFavorite}
+        favoriteStatus={favoriteStatus}
         videoCover={videoCover}
         videoDoubanId={videoDoubanId}
         onSourceDetailFetched={handleSourceDetailFetched}

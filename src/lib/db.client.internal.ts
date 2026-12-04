@@ -13,6 +13,7 @@ import {
 } from './auth.client';
 import type { CacheUpdateEvent } from './db.client';
 import { showToast } from './toast';
+import type { PlayRecord } from './types';
 import { getErrorMessage, isAbortError } from './user-facing-error';
 
 export { cacheManager } from './db.client.cache';
@@ -343,6 +344,13 @@ export async function fetchFromApi<T>(
 // 错误处理辅助
 // ================================================================
 
+export function isHandledAuthError(error: unknown): boolean {
+  return (
+    isClientRequestError(error) &&
+    (error.kind === 'session_lost' || error.kind === 'auth_rejected')
+  );
+}
+
 export async function handleDatabaseOperationFailure(
   dataType: 'playRecords' | 'favorites' | 'searchHistory',
   error: unknown,
@@ -362,10 +370,7 @@ export async function handleDatabaseOperationFailure(
 
 // 播放页读取记录持续失败时，保存处于阻断状态，不会触发保存失败提示；登录失效交给统一会话处理
 export function reportPlaybackRecordsReadFailure(error: unknown): void {
-  if (
-    isClientRequestError(error) &&
-    (error.kind === 'session_lost' || error.kind === 'auth_rejected')
-  ) {
+  if (isHandledAuthError(error)) {
     return;
   }
   triggerGlobalError('播放进度暂时无法同步，服务恢复后会回到上次看到的位置');
@@ -376,10 +381,7 @@ function getDatabaseOperationFailureMessage(
   error: unknown,
   failureMessage?: string,
 ): string | null {
-  if (
-    isClientRequestError(error) &&
-    (error.kind === 'session_lost' || error.kind === 'auth_rejected')
-  ) {
+  if (isHandledAuthError(error)) {
     return null;
   }
   if (isAbortError(error)) return null;
@@ -432,6 +434,8 @@ function getDatabaseOperationFailureMessage(
  */
 let readerUsername: string | null = null;
 let readerGeneration = 0;
+let playRecordsReadGeneration = 0;
+const reportedReadFailures = new WeakSet<Promise<unknown>>();
 const readFlights = new Map<string, Promise<unknown>>();
 const writeRevisions = new Map<CacheUpdateEvent, number>();
 
@@ -463,103 +467,69 @@ function mergeReadFlight<T>(key: string, load: () => Promise<T>): Promise<T> {
   return request;
 }
 
-export function createKeyedNetworkReader<T>(options: {
-  getCached: () => Record<string, T> | null;
-  setCached: (data: Record<string, T>) => void;
-  fetchApi: (keys: string[], signal: AbortSignal) => Promise<Record<string, T>>;
-  mergeConcurrentRead?: (current: T, incoming: T) => T;
-  eventName: CacheUpdateEvent;
-}): (
-  keys: string[],
-  options?: { timeoutMs?: number },
-) => {
-  cached: Record<string, T> | null;
-  fresh: Promise<Record<string, T>>;
-} {
-  return (requestedKeys, readOptions) => {
-    const keys = [...new Set(requestedKeys)].sort();
-    if (typeof window === 'undefined' || !keys.length)
-      return { cached: null, fresh: Promise.resolve({}) };
-    const scope = getReaderScope();
-    if (!getAuthInfoFromBrowserCookie()?.username)
-      return { cached: null, fresh: Promise.resolve({}) };
+// 删除后新进入的播放页重新读取；旧调用仍消费自己的结果。
+export function invalidatePlayRecordsReadFlights(): void {
+  playRecordsReadGeneration += 1;
+}
 
-    const { getCached, setCached, fetchApi, eventName } = options;
-    const select = (data: Record<string, T> | null) =>
-      Object.fromEntries(
-        keys
-          .filter((key) => data?.[key] !== undefined)
-          .map((key) => [key, data![key]]),
-      );
-    const cached = getCached();
-    const baseline = JSON.stringify(select(cached));
-    const revision = writeRevisions.get(eventName);
-    const timeoutMs = readOptions?.timeoutMs ?? 8000;
-    // 独立命名空间避免复用旧 reader 吞掉错误的请求；超时不同的调用独立计时。
-    const fresh = mergeReadFlight(
-      `${scope}:${eventName}:network:${timeoutMs}:${JSON.stringify(keys)}`,
-      async () => {
-        const controller = new AbortController();
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const timeout = new Promise<never>((_, reject) => {
-          timer = setTimeout(() => {
-            const error = new DOMException(
-              'Playback records read timed out',
-              'TimeoutError',
-            );
-            reject(error);
-            controller.abort(error);
-          }, timeoutMs);
-        });
-        try {
-          const result = await Promise.race([
-            fetchApi(keys, controller.signal),
-            timeout,
-          ]);
-          if (getReaderScope() !== scope) return {};
-          const current = getCached();
-          if (
-            writeRevisions.get(eventName) !== revision ||
-            JSON.stringify(select(current)) !== baseline
-          ) {
-            // 无缓存时写入不留本地结果，网络结果是唯一可信来源
-            if (current === null) return result;
-            const selected = select(current);
-            // 并发写入后的主记录与删除结果优先；业务可单独保留网络补回的附属数据。
-            if (options.mergeConcurrentRead) {
-              for (const key of Object.keys(selected)) {
-                if (result[key] !== undefined) {
-                  selected[key] = options.mergeConcurrentRead(
-                    selected[key],
-                    result[key],
-                  );
-                }
-              }
-            }
-            return selected;
-          }
-          if (current) {
-            const merged = { ...current };
-            for (const key of keys) {
-              if (result[key] !== undefined) merged[key] = result[key];
-              else delete merged[key];
-            }
-            setCached(merged);
-            window.dispatchEvent(
-              new CustomEvent(eventName, { detail: merged }),
-            );
-          }
-          return result;
-        } catch (error) {
-          if (getReaderScope() !== scope) return {};
-          throw error;
-        } finally {
-          clearTimeout(timer);
-        }
-      },
-    );
-    return { cached: cached === null ? null : select(cached), fresh };
-  };
+function reportColdReadFailure(
+  request: Promise<unknown>,
+  error: unknown,
+  message: string,
+): void {
+  if (
+    reportedReadFailures.has(request) ||
+    isAbortError(error) ||
+    isHandledAuthError(error)
+  )
+    return;
+  reportedReadFailures.add(request);
+  triggerGlobalError(message);
+}
+
+export function readPlayRecordsFromNetwork(
+  requestedKeys: string[],
+  fetchApi: (
+    keys: string[],
+    signal: AbortSignal,
+  ) => Promise<Record<string, PlayRecord>>,
+  options?: { timeoutMs?: number },
+): Promise<Record<string, PlayRecord>> {
+  const keys = [...new Set(requestedKeys)].sort();
+  if (typeof window === 'undefined' || !keys.length) return Promise.resolve({});
+  const scope = getReaderScope();
+  if (!getAuthInfoFromBrowserCookie()?.username) return Promise.resolve({});
+  const timeoutMs = options?.timeoutMs ?? 8000;
+  // 超时不同的调用独立计时；同账号、同键集合共享在途请求。
+  return mergeReadFlight(
+    `${scope}:playRecords:${playRecordsReadGeneration}:${timeoutMs}:${JSON.stringify(keys)}`,
+    async () => {
+      const controller = new AbortController();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          const error = new DOMException(
+            'Playback records read timed out',
+            'TimeoutError',
+          );
+          reject(error);
+          controller.abort(error);
+        }, timeoutMs);
+      });
+      try {
+        const result = await Promise.race([
+          fetchApi(keys, controller.signal),
+          timeout,
+        ]);
+        return getReaderScope() === scope ? result : {};
+      } catch (error) {
+        if (getReaderScope() !== scope) return {};
+        throw error;
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+  );
 }
 
 // 定向结果只合并已有快照，避免把部分条目冒充全账户缓存。
@@ -588,47 +558,40 @@ export function createKeyedCacheFirstReader<T>(options: {
     const hasCached = cached !== null;
     const request = mergeReadFlight(
       `${scope}:${eventName}:${JSON.stringify(keys)}`,
-      async () => {
-        try {
-          const fresh = await fetchApi(keys);
-          if (getReaderScope() !== scope) return {};
-          const current = getCached();
-          if (
-            writeRevisions.get(eventName) !== revision ||
-            JSON.stringify(select(current)) !== baseline
-          )
-            // 无缓存时写入不留本地结果，网络结果是唯一可信来源
-            return current === null ? fresh : select(current);
-          if (current) {
-            const merged = { ...current };
-            for (const key of keys) {
-              if (fresh[key] !== undefined) merged[key] = fresh[key];
-              else delete merged[key];
-            }
-            setCached(merged);
-            window.dispatchEvent(
-              new CustomEvent(eventName, { detail: merged }),
-            );
-          }
-          return fresh;
-        } catch (error) {
-          if (getReaderScope() !== scope) return {};
-          if (hasCached) console.warn(`后台同步${eventName}失败:`, error);
-          else console.error(`读取${eventName}失败:`, error);
-          if (
-            !hasCached &&
-            !isAbortError(error) &&
-            !(
-              isClientRequestError(error) &&
-              ['session_lost', 'auth_rejected'].includes(error.kind)
-            )
-          )
-            triggerGlobalError('加载失败，请稍后重试');
-          return select(getCached());
-        }
-      },
+      () => fetchApi(keys),
     );
-    return hasCached ? select(cached) : request;
+    const result = request.then((fresh) => {
+      if (getReaderScope() !== scope) return {};
+      const current = getCached();
+      if (
+        writeRevisions.get(eventName) !== revision ||
+        JSON.stringify(select(current)) !== baseline
+      )
+        return current === null ? fresh : select(current);
+      if (current) {
+        const merged = { ...current };
+        for (const key of keys) {
+          if (fresh[key] !== undefined) merged[key] = fresh[key];
+          else delete merged[key];
+        }
+        setCached(merged);
+        window.dispatchEvent(new CustomEvent(eventName, { detail: merged }));
+      }
+      return fresh;
+    });
+    if (hasCached) {
+      void result.catch((error) => {
+        if (getReaderScope() === scope)
+          console.warn(`后台同步${eventName}失败:`, error);
+      });
+      return select(cached);
+    }
+    return result.catch((error) => {
+      if (getReaderScope() !== scope) return {};
+      console.error(`读取${eventName}失败:`, error);
+      reportColdReadFailure(request, error, '加载失败，请稍后重试');
+      throw error;
+    });
   };
 }
 
@@ -656,39 +619,38 @@ export function createCacheFirstReader<T>(options: {
     const cachedData = getCached();
     const baseline = JSON.stringify(cachedData);
     const revision = writeRevisions.get(eventName);
-    const request = mergeReadFlight(`${scope}:${eventName}:all`, async () => {
-      try {
-        const freshData = await fetchApi();
-        if (getReaderScope() !== scope) return fallback;
-        if (
-          writeRevisions.get(eventName) !== revision ||
-          JSON.stringify(getCached()) !== baseline
-        )
-          // 无缓存时写入不留本地结果，返回网络结果但不缓存，由写入完成后的刷新重建
-          return getCached() ?? freshData;
-        setCached(freshData);
-        if (cachedData !== null && baseline !== JSON.stringify(freshData)) {
-          window.dispatchEvent(
-            new CustomEvent(eventName, { detail: freshData }),
-          );
-        }
-        return freshData;
-      } catch (err) {
-        if (getReaderScope() !== scope) return fallback;
-        console.warn(`读取${eventName}失败:`, err);
-        if (
-          cachedData === null &&
-          !isAbortError(err) &&
-          !(
-            isClientRequestError(err) &&
-            ['session_lost', 'auth_rejected'].includes(err.kind)
-          )
-        )
-          triggerGlobalError(getErrorMessage(err, '加载失败，请稍后重试'));
-        return getCached() ?? fallback;
+    const request = mergeReadFlight(`${scope}:${eventName}:all`, fetchApi);
+    const result = request.then((freshData) => {
+      if (getReaderScope() !== scope) return fallback;
+      if (
+        writeRevisions.get(eventName) !== revision ||
+        JSON.stringify(getCached()) !== baseline
+      )
+        // 无缓存时写入不留本地结果，返回网络结果但不缓存，由写入完成后的刷新重建
+        return getCached() ?? freshData;
+      setCached(freshData);
+      if (cachedData !== null && baseline !== JSON.stringify(freshData)) {
+        window.dispatchEvent(new CustomEvent(eventName, { detail: freshData }));
       }
+      return freshData;
     });
-    return cachedData ?? request;
+    if (cachedData !== null) {
+      void result.catch((error) => {
+        if (getReaderScope() === scope)
+          console.warn(`后台同步${eventName}失败:`, error);
+      });
+      return cachedData;
+    }
+    return result.catch((error) => {
+      if (getReaderScope() !== scope) return fallback;
+      console.warn(`读取${eventName}失败:`, error);
+      reportColdReadFailure(
+        request,
+        error,
+        getErrorMessage(error, '加载失败，请稍后重试'),
+      );
+      throw error;
+    });
   };
 }
 
@@ -700,7 +662,7 @@ export function createCacheFirstReader<T>(options: {
  * 2. 已认证 localdb 模式：
  *    a. 有缓存 → mutateCached → 写回缓存 → dispatch → syncToServer
  *    b. 无缓存 → 只 syncToServer，成功后按需 refreshAfterColdWrite 全量重建
- *    c. 主动操作失败按条目恢复；自动播放进度上报可保留最新值
+ *    c. 主动操作失败按条目恢复；自动搜索历史记录可保留最新值
  *
  * 缓存代表全量数据，单条写入不能从空集合起步新建，否则消费方会把部分条目当成全部。
  */
@@ -819,10 +781,7 @@ export function createOptimisticWriter<TCache>(options: {
       for (const [key, owner] of owners) {
         if (owner === token) owners.delete(key);
       }
-      if (
-        eventName === 'favoritesUpdated' ||
-        eventName === 'playRecordsUpdated'
-      ) {
+      if (eventName === 'favoritesUpdated') {
         window.dispatchEvent(new Event('userLibraryUpdated'));
       }
     }

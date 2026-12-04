@@ -1,12 +1,8 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 
 import ContinueWatching from '@/components/ContinueWatching';
-import {
-  getCachedPlayRecordsSnapshot,
-  getPlayRecordPage,
-  subscribeToDataUpdates,
-} from '@/lib/db.client';
+import { getPlayRecordPage, subscribeToDataUpdates } from '@/lib/db.client';
 import type { PlayRecord, PlayRecordPage } from '@/lib/types';
 
 const mockAuth = { username: 'tester' };
@@ -14,7 +10,6 @@ jest.mock('@/lib/auth.client', () => ({
   getAuthInfoFromBrowserCookie: () => ({ username: mockAuth.username }),
 }));
 jest.mock('@/lib/db.client', () => ({
-  getCachedPlayRecordsSnapshot: jest.fn(),
   getPlayRecordPage: jest.fn(),
   subscribeToDataUpdates: jest.fn(),
 }));
@@ -24,13 +19,17 @@ jest.mock('@/lib/local-preferences', () => ({
 }));
 jest.mock('@/components/ContinueCard', () => ({
   __esModule: true,
-  default: ({ title }: { title: string }) => <div>{title}</div>,
+  default: ({ title, onDelete }: { title: string; onDelete: () => void }) => (
+    <div>
+      {title}
+      <button onClick={onDelete}>删除 {title}</button>
+    </div>
+  ),
 }));
 jest.mock('@/components/ScrollableRow', () => ({
   __esModule: true,
   default: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
-const mockSnapshot = jest.mocked(getCachedPlayRecordsSnapshot);
 const mockPage = jest.mocked(getPlayRecordPage);
 const mockSubscribe = jest.mocked(subscribeToDataUpdates);
 const updated: PlayRecord = {
@@ -67,10 +66,9 @@ beforeEach(() => {
   jest.useFakeTimers();
   jest.clearAllMocks();
   // 上一用例留下的展示记忆随写入事件作废，再清空订阅表
-  listeners.get('playRecordsUpdated')?.forEach((listener) => listener({}));
+  window.dispatchEvent(new Event('userLibraryUpdated'));
   listeners.clear();
   mockAuth.username = 'tester';
-  mockSnapshot.mockReturnValue(null);
   mockPage.mockResolvedValue({ items: records, total: 1, nextCursor: null });
   mockSubscribe.mockImplementation((event, callback) => {
     const callbacks = listeners.get(event) ?? new Set();
@@ -127,44 +125,7 @@ it('服务端种子保留首页更新数，不采用已清零的消息摘要', (
   expect(mockPage).not.toHaveBeenCalled();
 });
 
-it('完整快照覆盖种子：消息已读保留计数，卡片已读与取消追更减少计数', async () => {
-  mockSnapshot.mockReturnValue({ ...records, 's+2': updated });
-  render(<ContinueWatching initialRecords={records} initialUpdateCount={5} />);
-  await flushCount();
-  expect(screen.getByRole('link', { name: '2 部有更新' })).toBeInTheDocument();
-
-  const read = { ...updated, update_message_read_episodes: 9 };
-  mockSnapshot.mockReturnValue({ 's+1': read, 's+2': updated });
-  emit('playRecordStatesUpdated', { 's+1': read });
-  act(() => {
-    window.dispatchEvent(new CustomEvent('messagesUpdated'));
-  });
-  expect(screen.getByRole('link', { name: '2 部有更新' })).toBeInTheDocument();
-
-  const acknowledged = { ...read, update_baseline_episodes: 9 };
-  mockSnapshot.mockReturnValue({ 's+1': acknowledged, 's+2': updated });
-  emit('playRecordsUpdated', { 's+1': acknowledged, 's+2': updated });
-  expect(screen.getByRole('link', { name: '1 部有更新' })).toBeInTheDocument();
-
-  mockSnapshot.mockReturnValue({
-    's+1': acknowledged,
-    's+2': { ...updated, tracking_enabled: false },
-  });
-  emit('playRecordStatesUpdated', {
-    's+2': { ...updated, tracking_enabled: false },
-  });
-  expect(screen.getByRole('link', { name: '更多' })).toHaveAttribute(
-    'href',
-    '/continue-watching',
-  );
-  expect(
-    mockPage.mock.calls.filter(
-      ([, , options]) => options?.filter === 'updated',
-    ),
-  ).toHaveLength(0);
-});
-
-it('无完整快照时按筛选总数计数，合并重复事件且不把 recent 局部记录当总数', async () => {
+it('按筛选总数计数并合并重复状态事件', async () => {
   let total = 3;
   mockPage.mockImplementation(async (_limit, _cursor, options) => ({
     items: records,
@@ -179,7 +140,6 @@ it('无完整快照时按筛选总数计数，合并重复事件且不把 recent
   emit('playRecordStatesUpdated', {
     's+1': { ...updated, update_message_read_episodes: 9 },
   });
-  emit('recentPlayRecordsUpdated');
   emit('playRecordStatesUpdated');
   await flushCount();
   expect(mockPage).toHaveBeenCalledTimes(1);
@@ -229,7 +189,7 @@ it('新状态使在途计数作废，卸载取消在途请求和事件订阅', a
   unmount();
   expect(pending[1].signal.aborted).toBe(true);
   // 展示记忆的订阅在卸载后保留，写入事件使其作废并退订，剩下的只可能是组件泄漏的订阅
-  emit('playRecordsUpdated');
+  window.dispatchEvent(new Event('userLibraryUpdated'));
   expect(
     [...listeners.values()].every((callbacks) => callbacks.size === 0),
   ).toBe(true);
@@ -264,7 +224,10 @@ it('首页路由回退没有种子时直接渲染上次展示的记录与更新�
 });
 
 it.each([
-  ['播放记录写入后', () => emit('recentPlayRecordsUpdated')],
+  [
+    '播放记录写入后',
+    () => window.dispatchEvent(new Event('userLibraryUpdated')),
+  ],
   [
     '换了账号',
     () => {
@@ -285,4 +248,25 @@ it.each([
   render(<ContinueWatching initialSkeletonCount={3} refreshOnMount={false} />);
   expect(screen.queryByText('作品')).not.toBeInTheDocument();
   expect(screen.getByRole('link', { name: '更多' })).toBeInTheDocument();
+});
+
+it('删除成功后只重新读取更新计数，不重新加载列表', async () => {
+  render(
+    <ContinueWatching
+      initialRecords={{ ...records, 's+2': { ...updated, title: '保留作品' } }}
+      initialUpdateCount={2}
+      initialFetchedAt={Date.now()}
+    />,
+  );
+  mockPage.mockResolvedValueOnce({ items: {}, total: 1, nextCursor: null });
+  fireEvent.click(screen.getByRole('button', { name: '删除 作品' }));
+  await flushCount();
+  expect(screen.queryByText('作品')).not.toBeInTheDocument();
+  expect(screen.getByText('保留作品')).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: '1 部有更新' })).toBeInTheDocument();
+  expect(mockPage).toHaveBeenCalledTimes(1);
+  expect(mockPage).toHaveBeenCalledWith(1, null, {
+    filter: 'updated',
+    signal: expect.any(AbortSignal),
+  });
 });

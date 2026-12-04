@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
   type LiveChannelGroup,
@@ -23,14 +23,19 @@ export function useLiveFavorite({
 }) {
   const [keys, setKeys] = useState<Set<string>>(new Set());
   const [ready, setReady] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [version, setVersion] = useState(0);
+  const retry = useCallback(() => setVersion((value) => value + 1), []);
   const pending = useRef(new Set<string>());
   useEffect(() => {
     let active = true;
+    setLoading(true);
     let revision = 0;
     const sync = (favorites: Record<string, unknown>) => {
       if (active) {
         setKeys(new Set(Object.keys(favorites)));
         setReady(true);
+        setLoading(false);
       }
     };
     const unsubscribe = subscribeToDataUpdates(
@@ -46,13 +51,16 @@ export function useLiveFavorite({
         if (revision === initialRevision) sync(favorites);
       })
       .catch(() => {
-        if (active) showToast('收藏状态加载失败，请刷新重试', 'error');
+        // 数据层已提示失败；保留原状态，ready 为 false 时禁止切换。
+      })
+      .finally(() => {
+        if (active) setLoading(false);
       });
     return () => {
       active = false;
       unsubscribe();
     };
-  }, []);
+  }, [version]);
   const idsFor = (group: LiveChannelGroup) => [
     liveGroupFavoriteId(group.groupKey),
     ...group.lines.map((line) => `live_${line.id}`),
@@ -65,7 +73,11 @@ export function useLiveFavorite({
       ),
     );
   const toggleGroupFavorite = async (group: LiveChannelGroup) => {
-    if (!currentSource || !ready) return;
+    if (!ready) {
+      if (!loading) retry();
+      return;
+    }
+    if (!currentSource) return;
     const source = `live_${currentSource.key}`;
     const id = liveGroupFavoriteId(group.groupKey);
     const key = generateStorageKey(source, id);
@@ -105,6 +117,8 @@ export function useLiveFavorite({
   };
   return {
     ready,
+    loading,
+    retry,
     isGroupFavorited,
     toggleGroupFavorite,
     favoriteGroups: groups.filter(isGroupFavorited),

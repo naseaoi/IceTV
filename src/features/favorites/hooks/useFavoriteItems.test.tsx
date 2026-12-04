@@ -11,7 +11,6 @@ jest.mock('@/lib/db.client.internal', () => ({
 }));
 jest.mock('@/lib/db.client', () => ({
   getCachedFavoritesSnapshot: () => null,
-  getCachedPlayRecordsSnapshot: () => null,
   subscribeToDataUpdates: (event: string, callback: () => void) => {
     mockListeners.set(event, callback);
     return () => mockListeners.delete(event);

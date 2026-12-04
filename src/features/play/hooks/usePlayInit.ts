@@ -63,7 +63,6 @@ import {
 import { waitForSharedLoad, withAbortableTimeout } from '@/lib/concurrency';
 import {
   generateStorageKey,
-  getCachedPlayRecordsSnapshot,
   readPlayRecordsForPlayback,
 } from '@/lib/db.client';
 import { remapEpisodeIndexToDetail } from '@/lib/episode-groups';
@@ -988,23 +987,16 @@ export function usePlayInit({
     };
 
     let aggregateGroupRawToClear = '';
-    // 候选身份确定后定向读取；测速不等待远端历史，仍可使用本地快照。
+    // 候选身份确定后定向读取，测速不等待远端历史。
     let startupPlayRecordsRequest: Promise<Record<string, PlayRecord>> | null =
-      null;
-    let startupPlayRecordsFresh: Promise<Record<string, PlayRecord>> | null =
       null;
     let startupPlayRecords: Record<string, PlayRecord> | null = null;
     const requestStartupRecords = (
       sources: { source: string; id: string }[],
     ) => {
-      const read = readPlayRecordsForPlayback(
+      startupPlayRecordsRequest = readPlayRecordsForPlayback(
         sources.map((source) => generateStorageKey(source.source, source.id)),
       );
-      startupPlayRecordsRequest = read.cached
-        ? Promise.resolve(read.cached)
-        : read.fresh;
-      startupPlayRecordsFresh = read.cached ? read.fresh : null;
-      void startupPlayRecordsFresh?.catch(() => undefined);
       void startupPlayRecordsRequest.then(
         (records) => {
           startupPlayRecords = records;
@@ -1019,8 +1011,7 @@ export function usePlayInit({
       const records = await withAbortableTimeout(
         () => {
           if (startupPlayRecordsRequest) return startupPlayRecordsRequest;
-          const read = readPlayRecordsForPlayback([key]);
-          return read.cached ? Promise.resolve(read.cached) : read.fresh;
+          return readPlayRecordsForPlayback([key]);
         },
         HISTORY_RESTORE_WAIT_TIMEOUT_MS,
         'History lookup timeout',
@@ -1144,7 +1135,6 @@ export function usePlayInit({
       if (detailData.episodes.length > 0) {
         const historyRestoreGate = historyRestoreGateRef.current;
         historyRestoreGate.playRecords = startupPlayRecordsRequest;
-        historyRestoreGate.playRecordsFresh = startupPlayRecordsFresh;
         await waitForHistoryRestore(
           historyRestoreGate,
           detailData,
@@ -1152,7 +1142,6 @@ export function usePlayInit({
           signal,
         );
         historyRestoreGate.playRecords = null;
-        historyRestoreGate.playRecordsFresh = null;
         if (signal.aborted) return;
       }
       setLoading(false);
@@ -1229,7 +1218,6 @@ export function usePlayInit({
           requestedId = target.id;
           startupPlayRecords = records;
           startupPlayRecordsRequest = Promise.resolve(records);
-          startupPlayRecordsFresh = null;
           quickController.abort();
           savePlayIntent({
             source: target.source,
@@ -1498,15 +1486,12 @@ export function usePlayInit({
           setLoadingStage('preferring');
           setLoadingMessage('正在优选最佳播放源...');
 
-          // 续播的集按已到的播放记录预判，未到时退回本地缓存，不为测速等待记录请求
-          const cachedPlayRecords = getCachedPlayRecordsSnapshot();
+          // 续播的集按已到的播放记录预判，不为测速等待记录请求。
           detailData = await preferBestSource(
             candidateSources,
             (source) =>
-              peekHistoryRestoreEpisodeIndex(
-                source,
-                startupPlayRecords ?? cachedPlayRecords,
-              ) ?? currentEpisodeIndex,
+              peekHistoryRestoreEpisodeIndex(source, startupPlayRecords) ??
+              currentEpisodeIndex,
             getActiveSourceKey,
             getPlayingSourceKey,
             setPrecomputedVideoInfo,

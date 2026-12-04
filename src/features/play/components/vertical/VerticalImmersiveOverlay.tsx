@@ -37,6 +37,7 @@ interface VerticalImmersiveOverlayProps {
   episodesTitles: string[];
   currentEpisodeIndex: number;
   favorited: boolean;
+  favoriteStatus?: 'loading' | 'error';
   onToggleFavorite: () => void;
   danmakuEnabled: boolean;
   onToggleDanmaku?: () => void;
@@ -96,6 +97,7 @@ export function VerticalImmersiveOverlay({
   episodesTitles,
   currentEpisodeIndex,
   favorited,
+  favoriteStatus,
   onToggleFavorite,
   danmakuEnabled,
   onToggleDanmaku,
@@ -469,6 +471,7 @@ export function VerticalImmersiveOverlay({
           >
             <FavoriteHeartButton
               favorited={favorited}
+              status={favoriteStatus}
               onClick={(event) => {
                 event.stopPropagation();
                 onToggleFavorite();

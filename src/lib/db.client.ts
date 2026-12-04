@@ -16,18 +16,15 @@ import {
   cacheManager,
   createCacheFirstReader,
   createKeyedCacheFirstReader,
-  createKeyedNetworkReader,
   createOptimisticWriter,
   fetchFromApi,
   fetchWithAuth,
   handleDatabaseOperationFailure,
+  invalidatePlayRecordsReadFlights,
+  readPlayRecordsFromNetwork,
   reportPlaybackRecordsReadFailure,
   retryClientRequest,
 } from './db.client.internal';
-import {
-  applyEpisodeProgressWrite,
-  mergeEpisodeProgress,
-} from './episode-progress';
 import type { PlayRecordPage } from './play-records';
 import {
   DEFAULT_RECENT_PLAY_RECORD_LIMIT,
@@ -55,14 +52,6 @@ export function generateStorageKey(source: string, id: string): string {
 // ================================================================
 // 模式A工厂实例：缓存优先+后台同步（读操作）
 // ================================================================
-
-const _getAllPlayRecords = createCacheFirstReader<Record<string, PlayRecord>>({
-  getCached: () => cacheManager.getCachedPlayRecords(),
-  setCached: (data) => cacheManager.cachePlayRecords(data),
-  fetchApi: () => fetchFromApi<Record<string, PlayRecord>>(`/api/playrecords`),
-  eventName: 'playRecordsUpdated',
-  fallback: {},
-});
 
 const _getSearchHistory = createCacheFirstReader<string[]>({
   getCached: () => cacheManager.getCachedSearchHistory(),
@@ -103,22 +92,6 @@ async function fetchPlayRecordsByKeys(
   return records;
 }
 
-const _readPlayRecordsForPlayback = createKeyedNetworkReader<PlayRecord>({
-  getCached: () => cacheManager.getCachedPlayRecords(),
-  setCached: (data) => cacheManager.cachePlayRecords(data),
-  fetchApi: fetchPlayRecordsByKeys,
-  mergeConcurrentRead: (current, incoming) => {
-    const progress = mergeEpisodeProgress([
-      current.episode_progress,
-      incoming.episode_progress,
-    ]);
-    return progress.length
-      ? { ...current, episode_progress: progress }
-      : current;
-  },
-  eventName: 'playRecordsUpdated',
-});
-
 const _getFavorite = createKeyedCacheFirstReader<Favorite>({
   getCached: () => cacheManager.getCachedFavorites(),
   setCached: (data) => cacheManager.cacheFavorites(data),
@@ -131,37 +104,38 @@ const _getFavorite = createKeyedCacheFirstReader<Favorite>({
   eventName: 'favoritesUpdated',
 });
 
-function fetchSkipConfig(source: string, id: string, signal?: AbortSignal) {
+async function fetchSkipConfig(
+  source: string,
+  id: string,
+  signal?: AbortSignal,
+) {
+  const username = getAuthInfoFromBrowserCookie()?.username;
+  const assertCurrent = () => {
+    if (
+      !username ||
+      signal?.aborted ||
+      getAuthInfoFromBrowserCookie()?.username !== username
+    )
+      throw new DOMException('Skip config read cancelled', 'AbortError');
+  };
+  assertCurrent();
   const params = new URLSearchParams({ source, id });
-  return fetchFromApi<SkipConfig | null>(
-    `/api/skipconfigs?${params}`,
-    signal ? { signal } : undefined,
-  );
-}
-
-const _getSkipConfig = createKeyedCacheFirstReader<SkipConfig>({
-  getCached: () => cacheManager.getCachedSkipConfigs(),
-  setCached: (data) => cacheManager.cacheSkipConfigs(data),
-  fetchApi: async ([key]) => {
-    const separator = key.indexOf('+');
-    const config = await fetchSkipConfig(
-      key.slice(0, separator),
-      key.slice(separator + 1),
+  try {
+    const config = await fetchFromApi<SkipConfig | null>(
+      `/api/skipconfigs?${params}`,
+      signal ? { signal } : undefined,
     );
-    return config ? { [key]: config } : {};
-  },
-  eventName: 'skipConfigsUpdated',
-});
+    assertCurrent();
+    return config;
+  } catch (error) {
+    assertCurrent();
+    throw error;
+  }
+}
 
 // ================================================================
 // 模式B工厂实例：乐观更新（写/删操作）
 // ================================================================
-
-const _writePlayRecords = createOptimisticWriter<Record<string, PlayRecord>>({
-  getCached: () => cacheManager.getCachedPlayRecords(),
-  setCached: (data) => cacheManager.cachePlayRecords(data),
-  eventName: 'playRecordsUpdated',
-});
 
 const PLAY_RECORD_SAVE_DRAIN_TIMEOUT_MS = 5000;
 const inFlightPlayRecordSaves = new Map<Promise<void>, string>();
@@ -211,42 +185,19 @@ const _writeSearchHistory = createOptimisticWriter<string[]>({
   },
 });
 
-const _writeSkipConfigs = createOptimisticWriter<Record<string, SkipConfig>>({
-  getCached: () => cacheManager.getCachedSkipConfigs(),
-  setCached: (data) => cacheManager.cacheSkipConfigs(data),
-  eventName: 'skipConfigsUpdated',
-});
-
 // ================================================================
 // 导出的业务函数
 // ================================================================
 
 // ---- 播放记录 ----
 
-export interface PlaybackRecordsRead {
-  cached: Record<string, PlayRecord> | null;
-  fresh: Promise<Record<string, PlayRecord>>;
-}
-
 export { reportPlaybackRecordsReadFailure };
 
 export function readPlayRecordsForPlayback(
   keys: string[],
   options?: { timeoutMs?: number },
-): PlaybackRecordsRead {
-  const read = _readPlayRecordsForPlayback(keys, options);
-  // 列表缓存省略逐集进度，不能用它决定下一集从头播放；由定向结果确认。
-  if (
-    read.cached &&
-    Object.values(read.cached).some((record) => !record.episode_progress)
-  ) {
-    return { cached: null, fresh: read.fresh };
-  }
-  return read;
-}
-
-export async function getAllPlayRecords(): Promise<Record<string, PlayRecord>> {
-  return _getAllPlayRecords();
+): Promise<Record<string, PlayRecord>> {
+  return readPlayRecordsFromNetwork(keys, fetchPlayRecordsByKeys, options);
 }
 
 export async function getPlayRecordPage(
@@ -271,28 +222,21 @@ export async function getPlayRecordPage(
     `/api/playrecords?${params.toString()}`,
     options?.signal ? { signal: options.signal } : undefined,
   );
-  mergePlayRecordsIntoCache(page.items);
   return page;
 }
 
-function mergePlayRecordsIntoCache(items: Record<string, PlayRecord>): void {
-  if (typeof window === 'undefined') return;
-
-  const cachedRecords = cacheManager.getCachedPlayRecords();
-  if (!cachedRecords) return;
-
-  cacheManager.cachePlayRecords({ ...cachedRecords, ...items });
-}
-
-export function getCachedPlayRecordsSnapshot(): Record<
-  string,
-  PlayRecord
-> | null {
-  if (typeof window === 'undefined') {
-    return null;
+async function writePlayRecords(
+  syncToServer: () => Promise<void>,
+  failureMessage?: string,
+): Promise<void> {
+  try {
+    await syncToServer();
+  } catch (error) {
+    await handleDatabaseOperationFailure('playRecords', error, failureMessage);
+    throw error;
+  } finally {
+    window.dispatchEvent(new Event('userLibraryUpdated'));
   }
-
-  return cacheManager.getCachedPlayRecords();
 }
 
 export async function savePlayRecord(
@@ -301,46 +245,23 @@ export async function savePlayRecord(
   record: PlayRecord,
 ): Promise<void> {
   const key = generateStorageKey(source, id);
-  const cached = cacheManager.getCachedPlayRecords();
   const { episode_progress: _ignored, ...normalizedRecord } =
-    mergePlayRecordUpdateBaseline(cached?.[key], record);
-  return _writePlayRecords({
-    rollbackOnError: false,
-    affectedKeys: [key],
-    mutateCached: (cached) => {
-      // 缓存按服务端同样的规则合并每集进度；请求只带 episode_key，整表由服务端维护
-      const { episode_key: _key, ...cachedRecord } = normalizedRecord;
-      const episodeProgress = applyEpisodeProgressWrite(
-        cached[key]?.episode_progress,
-        normalizedRecord,
-        { source },
-      );
-      cached[key] = episodeProgress
-        ? { ...cachedRecord, episode_progress: episodeProgress }
-        : cachedRecord;
-      return cached;
-    },
-    syncToServer: () =>
-      trackPlayRecordSave(
-        key,
-        retryClientRequest(
-          () =>
-            fetchWithAuth('/api/playrecords', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ key, record: normalizedRecord }),
-              keepalive: true,
-            }).then(() => {}),
-          {
-            retries: 2,
-            delayMs: 600,
-          },
-        ),
+    mergePlayRecordUpdateBaseline(undefined, record);
+  return writePlayRecords(() =>
+    trackPlayRecordSave(
+      key,
+      retryClientRequest(
+        () =>
+          fetchWithAuth('/api/playrecords', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ key, record: normalizedRecord }),
+            keepalive: true,
+          }).then(() => {}),
+        { retries: 2, delayMs: 600 },
       ),
-    onServerError: async (err) => {
-      await handleDatabaseOperationFailure('playRecords', err);
-    },
-  });
+    ),
+  );
 }
 
 export async function deletePlayRecord(
@@ -348,32 +269,19 @@ export async function deletePlayRecord(
   id: string,
 ): Promise<void> {
   const key = generateStorageKey(source, id);
-  await _writePlayRecords({
-    affectedKeys: [key],
-    mutateCached: (cached) => {
-      delete cached[key];
-      return cached;
-    },
-    syncToServer: async () => {
-      await waitForPlayRecordSaves([key]);
-      await fetchWithAuth(`/api/playrecords?key=${encodeURIComponent(key)}`, {
-        method: 'DELETE',
-      });
-    },
-    onServerError: async (err) => {
-      await handleDatabaseOperationFailure(
-        'playRecords',
-        err,
-        '删除播放记录失败，请重试',
-      );
-    },
-  });
+  await writePlayRecords(async () => {
+    await waitForPlayRecordSaves([key]);
+    await fetchWithAuth(`/api/playrecords?key=${encodeURIComponent(key)}`, {
+      method: 'DELETE',
+    });
+    invalidatePlayRecordsReadFlights();
+  }, '删除播放记录失败，请重试');
   notifyMessagesUpdated();
 }
 
 export async function deletePlayRecords(keys: string[]): Promise<void> {
-  if (keys.length === 0) return;
   const uniqueKeys = [...new Set(keys)];
+  if (!uniqueKeys.length) return;
   for (
     let offset = 0;
     offset < uniqueKeys.length;
@@ -383,29 +291,20 @@ export async function deletePlayRecords(keys: string[]): Promise<void> {
       offset,
       offset + MAX_DELETE_PLAY_RECORD_KEYS,
     );
-    await _writePlayRecords({
-      affectedKeys: batch,
-      mutateCached: (cached) => {
-        for (const key of batch) delete cached[key];
-        return cached;
-      },
-      syncToServer: async () => {
+    await writePlayRecords(
+      async () => {
         await waitForPlayRecordSaves(batch);
         await fetchWithAuth('/api/playrecords', {
           method: 'DELETE',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ keys: batch }),
         });
+        invalidatePlayRecordsReadFlights();
       },
-      onServerError: (err) =>
-        handleDatabaseOperationFailure(
-          'playRecords',
-          err,
-          offset
-            ? `已删除 ${offset} 条，${uniqueKeys.length - offset} 条未删除，请重试`
-            : '删除播放记录失败，请重试',
-        ),
-    });
+      offset
+        ? `已删除 ${offset} 条，${uniqueKeys.length - offset} 条未删除，请重试`
+        : '删除播放记录失败，请重试',
+    );
   }
   notifyMessagesUpdated();
 }
@@ -440,25 +339,8 @@ export async function deduplicatePlayRecords(
     getAuthInfoFromBrowserCookie()?.username !== username
   )
     return;
-
-  await _writePlayRecords({
-    affectedKeys: [...deletedKeys, keepKey],
-    mutateCached: (cached) => {
-      for (const key of deletedKeys) delete cached[key];
-      const kept = cached[keepKey];
-      if (kept && episodeProgress) {
-        cached[keepKey] = {
-          ...kept,
-          episode_progress: mergeEpisodeProgress([
-            kept.episode_progress,
-            episodeProgress,
-          ]),
-        };
-      }
-      return cached;
-    },
-    syncToServer: async () => {},
-  });
+  invalidatePlayRecordsReadFlights();
+  window.dispatchEvent(new Event('userLibraryUpdated'));
   notifyMessagesUpdated();
   return episodeProgress;
 }
@@ -477,17 +359,7 @@ async function patchPlayRecordState(
       body: JSON.stringify({ key, ...body }),
     });
     const record = (await response.json()) as PlayRecord;
-    const cachedRecords = cacheManager.getCachedPlayRecords();
-
-    if (cachedRecords?.[key]) {
-      const nextRecords = { ...cachedRecords, [key]: record };
-      cacheManager.cachePlayRecords(nextRecords);
-      window.dispatchEvent(
-        new CustomEvent('playRecordsUpdated', { detail: nextRecords }),
-      );
-    } else {
-      applyPlayRecordStateUpdates({ [key]: record });
-    }
+    applyPlayRecordStateUpdates({ [key]: record });
 
     return record;
   } catch (error) {
@@ -537,30 +409,17 @@ export async function setPlayRecordTracking(
 }
 
 export async function clearAllPlayRecords(): Promise<void> {
-  await _writePlayRecords({
-    affectedKeys: 'all',
-    mutateCached: () => ({}),
-    syncToServer: async () => {
-      await waitForPlayRecordSaves('all');
-      await fetchWithAuth('/api/playrecords', { method: 'DELETE' });
-    },
-    onServerError: (err) =>
-      handleDatabaseOperationFailure(
-        'playRecords',
-        err,
-        '删除播放记录失败，请重试',
-      ),
-  });
+  await writePlayRecords(async () => {
+    await waitForPlayRecordSaves('all');
+    await fetchWithAuth('/api/playrecords', { method: 'DELETE' });
+    invalidatePlayRecordsReadFlights();
+  }, '删除播放记录失败，请重试');
   notifyMessagesUpdated();
 }
 
 export function applyPlayRecordStateUpdates(
   updates: Record<string, PlayRecord>,
 ): void {
-  const cachedRecords = cacheManager.getCachedPlayRecords();
-  if (cachedRecords) {
-    cacheManager.cachePlayRecords({ ...cachedRecords, ...updates });
-  }
   window.dispatchEvent(
     new CustomEvent('playRecordStatesUpdated', { detail: updates }),
   );
@@ -839,9 +698,8 @@ export async function getSkipConfig(
   id: string,
 ): Promise<SkipConfig | null> {
   if (typeof window === 'undefined') return null;
-  const key = generateStorageKey(source, id);
-  const configs = await _getSkipConfig([key]);
-  return configs[key] || null;
+  if (!getAuthInfoFromBrowserCookie()?.username) return null;
+  return fetchSkipConfig(source, id);
 }
 
 // 换源迁移涉及删除旧副本，目标是否存在必须以服务端回应为准。
@@ -850,13 +708,7 @@ export async function getFreshSkipConfig(
   id: string,
   signal: AbortSignal,
 ): Promise<SkipConfig | null> {
-  const username = getAuthInfoFromBrowserCookie()?.username;
-  if (!username || signal.aborted)
-    throw new DOMException('Skip config read cancelled', 'AbortError');
-  const config = await fetchSkipConfig(source, id, signal);
-  if (signal.aborted || getAuthInfoFromBrowserCookie()?.username !== username)
-    throw new DOMException('Skip config read cancelled', 'AbortError');
-  return config;
+  return fetchSkipConfig(source, id, signal);
 }
 
 export async function saveSkipConfig(
@@ -865,22 +717,16 @@ export async function saveSkipConfig(
   config: SkipConfig,
 ): Promise<void> {
   const key = generateStorageKey(source, id);
-  return _writeSkipConfigs({
-    affectedKeys: [key],
-    mutateCached: (cached) => {
-      cached[key] = config;
-      return cached;
-    },
-    syncToServer: () =>
-      fetchWithAuth('/api/skipconfigs', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ key, config }),
-      }).then(() => {}),
-    onServerError: async (err) => {
-      console.error('保存跳过片头片尾配置失败:', err);
-    },
-  });
+  try {
+    await fetchWithAuth('/api/skipconfigs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, config }),
+    });
+  } catch (error) {
+    console.error('保存跳过片头片尾配置失败:', error);
+    throw error;
+  }
 }
 
 export async function deleteSkipConfig(
@@ -888,31 +734,22 @@ export async function deleteSkipConfig(
   id: string,
 ): Promise<void> {
   const key = generateStorageKey(source, id);
-  return _writeSkipConfigs({
-    affectedKeys: [key],
-    mutateCached: (cached) => {
-      delete cached[key];
-      return cached;
-    },
-    syncToServer: () =>
-      fetchWithAuth(`/api/skipconfigs?key=${encodeURIComponent(key)}`, {
-        method: 'DELETE',
-      }).then(() => {}),
-    onServerError: async (err) => {
-      console.error('删除跳过片头片尾配置失败:', err);
-    },
-  });
+  try {
+    await fetchWithAuth(`/api/skipconfigs?key=${encodeURIComponent(key)}`, {
+      method: 'DELETE',
+    });
+  } catch (error) {
+    console.error('删除跳过片头片尾配置失败:', error);
+    throw error;
+  }
 }
 
 // ---- React Hook 辅助类型 ----
 
 export type CacheUpdateEvent =
-  | 'playRecordsUpdated'
-  | 'recentPlayRecordsUpdated'
   | 'playRecordStatesUpdated'
   | 'favoritesUpdated'
-  | 'searchHistoryUpdated'
-  | 'skipConfigsUpdated';
+  | 'searchHistoryUpdated';
 
 export function subscribeToDataUpdates<T>(
   eventType: CacheUpdateEvent,

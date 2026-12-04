@@ -19,7 +19,6 @@ import {
   readDanmakuEpisodeSearchTitle,
 } from '@/lib/local-preferences';
 import { getRuntimeConfig } from '@/lib/runtime-config';
-import { findLocalPlaybackTargetByTitle } from '@/lib/video-prefetch';
 
 const WARMUP_TTL_MS = 60 * 1000;
 const WARMUP_MAX = 12;
@@ -256,13 +255,6 @@ export async function warmupDanmakuSearchForNavigation(
 ): Promise<void> {
   const title = searchTitle.trim();
   if (!title) return;
-  const target = findLocalPlaybackTargetByTitle(title);
-  if (
-    target &&
-    usesSiteDanmakuOnly(readDetailSnapshot(target.source, target.id))
-  ) {
-    return;
-  }
   if (!(await canWarmupForCurrentAccount())) return;
 
   try {

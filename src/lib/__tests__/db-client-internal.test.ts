@@ -16,12 +16,12 @@ describe('createOptimisticWriter', () => {
     const mutateCached = jest.fn((cached: Record<string, string>) => cached);
     const syncToServer = jest.fn().mockResolvedValue(undefined);
     const listener = jest.fn();
-    window.addEventListener('playRecordsUpdated', listener);
+    window.addEventListener('favoritesUpdated', listener);
 
     const write = createOptimisticWriter<Record<string, string>>({
       getCached: () => null,
       setCached,
-      eventName: 'playRecordsUpdated',
+      eventName: 'favoritesUpdated',
     });
 
     await write({
@@ -34,7 +34,7 @@ describe('createOptimisticWriter', () => {
     expect(listener).not.toHaveBeenCalled();
     expect(syncToServer).toHaveBeenCalledTimes(1);
 
-    window.removeEventListener('playRecordsUpdated', listener);
+    window.removeEventListener('favoritesUpdated', listener);
   });
 
   it('缓存存在时仍广播精确的乐观更新结果', async () => {
@@ -42,12 +42,12 @@ describe('createOptimisticWriter', () => {
     const setCached = jest.fn();
     const syncToServer = jest.fn().mockResolvedValue(undefined);
     const listener = jest.fn();
-    window.addEventListener('playRecordsUpdated', listener);
+    window.addEventListener('favoritesUpdated', listener);
 
     const write = createOptimisticWriter<Record<string, string>>({
       getCached: () => cached,
       setCached,
-      eventName: 'playRecordsUpdated',
+      eventName: 'favoritesUpdated',
     });
 
     await write({
@@ -65,7 +65,7 @@ describe('createOptimisticWriter', () => {
     });
     expect(syncToServer).toHaveBeenCalledTimes(1);
 
-    window.removeEventListener('playRecordsUpdated', listener);
+    window.removeEventListener('favoritesUpdated', listener);
   });
 
   it('缓存缺失时只在写入成功后全量重建，有缓存时不重建', async () => {

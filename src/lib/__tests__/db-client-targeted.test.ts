@@ -3,11 +3,14 @@ import { act, renderHook } from '@testing-library/react';
 import { useEpisodeProgress } from '@/features/play/hooks/useEpisodeProgress';
 import { getEpisodeProgressView } from '@/features/play/lib/episodeProgress';
 import {
+  clearAllPlayRecords,
+  deduplicatePlayRecords,
   deleteFavorite,
+  deletePlayRecord,
+  deletePlayRecords,
   getAllFavorites,
-  getAllPlayRecords,
   getFreshSkipConfig,
-  getPlayRecordPage,
+  getSearchHistory,
   getSkipConfig,
   isFavorited,
   readPlayRecordsForPlayback,
@@ -65,32 +68,30 @@ describe('readPlayRecordsForPlayback', () => {
       });
     const first = readPlayRecordsForPlayback(['s+1', 's+2']);
     const second = readPlayRecordsForPlayback(['s+2', 's+1']);
-    expect(first.cached).toBeNull();
-    expect(first.fresh).toBe(second.fresh);
-    await expect(first.fresh).rejects.toMatchObject({
+    expect(first).toBe(second);
+    await expect(first).rejects.toMatchObject({
       kind: 'network',
       cause: error,
     });
     expect(global.fetch).toHaveBeenCalledTimes(1);
-    await expect(readPlayRecordsForPlayback(['s+1']).fresh).resolves.toEqual({
+    await expect(readPlayRecordsForPlayback(['s+1'])).resolves.toEqual({
       's+1': record,
     });
-    expect(cacheManager.getCachedPlayRecords()).toBeNull();
     expect(showToast).not.toHaveBeenCalled();
   });
 
   it('服务端失败直接拒绝，不弹读取失败提示', async () => {
     global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 500 });
-    await expect(
-      readPlayRecordsForPlayback(['s+1']).fresh,
-    ).rejects.toMatchObject({ status: 500 });
+    await expect(readPlayRecordsForPlayback(['s+1'])).rejects.toMatchObject({
+      status: 500,
+    });
     expect(global.fetch).toHaveBeenCalledTimes(1);
     expect(showToast).not.toHaveBeenCalled();
   });
 
   it('读取持续失败由播放页上报时才提示一次', async () => {
     global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 503 });
-    const error = await readPlayRecordsForPlayback(['s+1']).fresh.catch(
+    const error = await readPlayRecordsForPlayback(['s+1']).catch(
       (reason: unknown) => reason,
     );
     expect(showToast).not.toHaveBeenCalled();
@@ -110,7 +111,7 @@ describe('readPlayRecordsForPlayback', () => {
       const read = readPlayRecordsForPlayback(['s+1'], { timeoutMs });
       const signal = (global.fetch as jest.Mock).mock.calls[0][1]
         .signal as AbortSignal;
-      const rejected = expect(read.fresh).rejects.toMatchObject({
+      const rejected = expect(read).rejects.toMatchObject({
         name: 'TimeoutError',
       });
       jest.advanceTimersByTime((timeoutMs ?? 8000) - 1);
@@ -122,127 +123,10 @@ describe('readPlayRecordsForPlayback', () => {
     },
   );
 
-  it('有完整逐集缓存时立即提供快照，fresh 返回网络结果、合并缓存并广播', async () => {
-    const complete = { ...record, episode_progress: [] };
-    cacheManager.cachePlayRecords({
-      's+1': complete,
-      's+2': complete,
-      's+3': record,
-    });
-    const pending = deferred();
-    const freshRecord = { ...record, play_time: 120 };
-    global.fetch = jest.fn().mockReturnValue(pending.response);
-    const listener = jest.fn();
-    window.addEventListener('playRecordsUpdated', listener);
-    try {
-      const read = readPlayRecordsForPlayback(['s+1', 's+2']);
-      expect(read.cached).toEqual({ 's+1': complete, 's+2': complete });
-      pending.resolve({ 's+1': freshRecord });
-      await expect(read.fresh).resolves.toEqual({ 's+1': freshRecord });
-      expect(cacheManager.getCachedPlayRecords()).toEqual({
-        's+1': freshRecord,
-        's+3': record,
-      });
-      expect(listener).toHaveBeenCalledWith(
-        expect.objectContaining({
-          detail: { 's+1': freshRecord, 's+3': record },
-        }),
-      );
-      await readPlayRecordsForPlayback(['s+1', 's+2']).fresh;
-      expect(global.fetch).toHaveBeenCalledTimes(2);
-    } finally {
-      window.removeEventListener('playRecordsUpdated', listener);
-    }
-  });
-
-  it('完整缓存缺键时 cached 省略该键，fresh 仍核对网络', async () => {
-    cacheManager.cachePlayRecords({ 's+2': record });
-    global.fetch = jest
-      .fn()
-      .mockResolvedValue({ ok: true, json: async () => ({ 's+1': record }) });
-    const read = readPlayRecordsForPlayback(['s+1']);
-    expect(read.cached).toEqual({});
-    await expect(read.fresh).resolves.toEqual({ 's+1': record });
-    expect(cacheManager.getCachedPlayRecords()).toEqual({
-      's+1': record,
-      's+2': record,
-    });
-  });
-
-  it('只有列表缓存时网络失败仍拒绝，保留摘要供列表使用', async () => {
-    cacheManager.cachePlayRecords({ 's+1': record });
-    const error = new Error('offline');
-    global.fetch = jest.fn().mockRejectedValue(error);
-    const read = readPlayRecordsForPlayback(['s+1']);
-    expect(read.cached).toBeNull();
-    await expect(read.fresh).rejects.toMatchObject({
-      kind: 'network',
-      cause: error,
-    });
-    expect(cacheManager.getCachedPlayRecords()).toEqual({ 's+1': record });
-    expect(showToast).not.toHaveBeenCalled();
-  });
-
-  it.each(['all', 'page'])(
-    '%s 列表缓存不能冒充完整进度，播放定向读取补回其他集',
-    async (format) => {
-      const complete = {
-        ...record,
-        episode_progress: [{ k: 'n:2', t: 600, d: 1200, at: 1 }],
-      };
-      if (format === 'page') {
-        cacheManager.cachePlayRecords({ 's+1': complete });
-      }
-      const summary = { 's+1': record };
-      const pending = deferred();
-      global.fetch = jest
-        .fn()
-        .mockResolvedValueOnce({
-          ok: true,
-          json: async () =>
-            format === 'all'
-              ? summary
-              : { items: summary, total: 1, nextCursor: null },
-        })
-        .mockReturnValue(pending.response);
-      if (format === 'all') await getAllPlayRecords();
-      else await getPlayRecordPage();
-      expect(cacheManager.getCachedPlayRecords()).toEqual(summary);
-      const read = readPlayRecordsForPlayback(['s+1']);
-      expect(read.cached).toBeNull();
-      const url = new URL(
-        (global.fetch as jest.Mock).mock.calls[1][0],
-        'http://localhost',
-      );
-      expect(url.searchParams.getAll('keys')).toEqual(['s+1']);
-      pending.resolve({ 's+1': complete });
-      await expect(read.fresh).resolves.toEqual({ 's+1': complete });
-      expect(cacheManager.getCachedPlayRecords()).toEqual({ 's+1': complete });
-    },
-  );
-
-  it('期间其他键写入改变修订号时返回当前缓存，不覆盖进度', async () => {
-    cacheManager.cachePlayRecords({ 's+1': record });
-    const pending = deferred();
-    global.fetch = jest
-      .fn()
-      .mockImplementation((_url, options) =>
-        options?.method === 'POST'
-          ? Promise.resolve({ ok: true })
-          : pending.response,
-      );
-    const read = readPlayRecordsForPlayback(['s+1']);
-    await savePlayRecord('s', '2', record);
-    pending.resolve({ 's+1': { ...record, play_time: 20 } });
-    await expect(read.fresh).resolves.toEqual({ 's+1': record });
-    expect(cacheManager.getCachedPlayRecords()?.['s+2']).toBeDefined();
-  });
-
   it('起播补读期间保存本集时保留本地位置，并补齐网络返回的其他集进度', async () => {
     const finished = { k: 'n:1', t: 1200, d: 1200, at: 1 };
     const oldCurrent = { k: 'n:2', t: 100, d: 1200, at: 1 };
     const localCurrent = { k: 'n:2', t: 200, d: 1200, at: 2 };
-    cacheManager.cachePlayRecords({ 's+1': record });
     const pending = deferred();
     global.fetch = jest
       .fn()
@@ -278,14 +162,14 @@ describe('readPlayRecordsForPlayback', () => {
       total_time: 1200,
       episode_key: 'n:2',
     });
-    const local = cacheManager.getCachedPlayRecords()?.['s+1'];
+    act(() => hook.result.current.mergeEpisodeProgress([localCurrent]));
     await act(async () => {
       pending.resolve({
         's+1': { ...record, episode_progress: [finished, oldCurrent] },
       });
-      await read.fresh;
+      await read;
     });
-    const result = (await read.fresh)['s+1'];
+    const result = (await read)['s+1'];
     expect(
       getEpisodeProgressView(hook.result.current.episodeEntries[0]),
     ).toEqual({
@@ -293,40 +177,8 @@ describe('readPlayRecordsForPlayback', () => {
       ratio: 1,
     });
     expect(hook.result.current.getEpisodeEntry(1)).toEqual(localCurrent);
-    expect(result).toEqual({
-      ...local,
-      episode_progress: expect.arrayContaining([finished, localCurrent]),
-    });
-    expect(result.episode_progress).toHaveLength(2);
-    // 仅提供给当前读取者合并，保持并发写入后的共享缓存原值。
-    expect(cacheManager.getCachedPlayRecords()?.['s+1']).toEqual(local);
-  });
-
-  it('补读期间已删除的记录保持缺失，不由迟到的每集进度复活', async () => {
-    cacheManager.cachePlayRecords({ 's+1': record });
-    const pending = deferred();
-    global.fetch = jest.fn().mockReturnValue(pending.response);
-    const read = readPlayRecordsForPlayback(['s+1']);
-    cacheManager.cachePlayRecords({});
-    pending.resolve({
-      's+1': {
-        ...record,
-        episode_progress: [{ k: 'n:1', t: 1200, d: 1200, at: 1 }],
-      },
-    });
-    await expect(read.fresh).resolves.toEqual({});
-    expect(cacheManager.getCachedPlayRecords()).toEqual({});
-  });
-
-  it('缓存基线变化时返回当前缓存', async () => {
-    cacheManager.cachePlayRecords({ 's+1': record });
-    const pending = deferred();
-    global.fetch = jest.fn().mockReturnValue(pending.response);
-    const read = readPlayRecordsForPlayback(['s+1']);
-    const updated = { ...record, play_time: 200 };
-    cacheManager.cachePlayRecords({ 's+1': updated });
-    pending.resolve({ 's+1': record });
-    await expect(read.fresh).resolves.toEqual({ 's+1': updated });
+    expect(result.episode_progress).toEqual([finished, oldCurrent]);
+    hook.unmount();
   });
 
   it.each(['success', 'failure'])(
@@ -341,23 +193,18 @@ describe('readPlayRecordsForPlayback', () => {
       );
       const read = readPlayRecordsForPlayback(['s+1']);
       mockUsername = 'other';
-      cacheManager.cachePlayRecords({ 's+2': record });
       pending.resolve({ 's+1': record });
-      await expect(read.fresh).resolves.toEqual({});
-      expect(cacheManager.getCachedPlayRecords()).toEqual({ 's+2': record });
+      await expect(read).resolves.toEqual({});
     },
   );
 
-  it('未登录或空键时返回 null 和空结果且不请求', async () => {
+  it('未登录或空键时返回空结果且不请求', async () => {
     global.fetch = jest.fn();
-    cacheManager.cachePlayRecords({ 's+1': record });
     const empty = readPlayRecordsForPlayback([]);
-    expect(empty.cached).toBeNull();
-    await expect(empty.fresh).resolves.toEqual({});
+    await expect(empty).resolves.toEqual({});
     mockUsername = null;
     const guest = readPlayRecordsForPlayback(['s+1']);
-    expect(guest.cached).toBeNull();
-    await expect(guest.fresh).resolves.toEqual({});
+    await expect(guest).resolves.toEqual({});
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
@@ -368,7 +215,7 @@ describe('readPlayRecordsForPlayback', () => {
     await readPlayRecordsForPlayback([
       ...Array.from({ length: 51 }, (_, index) => `s+${index}`),
       's+0',
-    ]).fresh;
+    ]);
     const calls = (global.fetch as jest.Mock).mock.calls;
     expect(
       calls.map(
@@ -377,7 +224,6 @@ describe('readPlayRecordsForPlayback', () => {
       ),
     ).toEqual([50, 1]);
     expect(calls[0][1].signal).toBe(calls[1][1].signal);
-    expect(cacheManager.getCachedPlayRecords()).toBeNull();
   });
 });
 
@@ -404,12 +250,9 @@ it('收藏按键存在判断、跳过配置按 source/id 读取，局部结果�
     undefined,
   );
   expect(cacheManager.getCachedFavorites()).toBeNull();
-  expect(cacheManager.getCachedSkipConfigs()).toBeNull();
 });
 
 it('换源确认等待服务端返回，不把过期跳过配置当成已保存', async () => {
-  const cached = { 's+1': { enable: true, intro_time: 12, outro_time: 0 } };
-  cacheManager.cacheSkipConfigs(cached);
   const pending = deferred();
   global.fetch = jest.fn().mockReturnValue(pending.response);
   const { signal } = new AbortController();
@@ -422,9 +265,6 @@ it('换源确认等待服务端返回，不把过期跳过配置当成已保存'
 });
 
 it('换源确认请求失败时拒绝，不回落到缓存或无配置', async () => {
-  cacheManager.cacheSkipConfigs({
-    's+1': { enable: true, intro_time: 12, outro_time: 0 },
-  });
   global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 500 });
   await expect(
     getFreshSkipConfig('s', '1', new AbortController().signal),
@@ -513,13 +353,15 @@ it('账号切换隔离在途与迟到结果，切回同账号也不复用旧请�
   expect(cacheManager.getCachedFavorites()).toBeNull();
 });
 
-it('失败返回空结果并释放在途，后续读取可重试', async () => {
+it('冷读取失败拒绝并释放在途，后续读取可重试', async () => {
   jest.spyOn(console, 'warn').mockImplementation(() => {});
   global.fetch = jest
     .fn()
     .mockRejectedValueOnce(new Error('offline'))
     .mockResolvedValueOnce({ ok: true, json: async () => favorite });
-  expect(await isFavorited('s', '1')).toBe(false);
+  await expect(isFavorited('s', '1')).rejects.toMatchObject({
+    kind: 'network',
+  });
   expect(await isFavorited('s', '1')).toBe(true);
 });
 
@@ -661,3 +503,113 @@ describe('起播后的每集进度补读', () => {
     },
   );
 });
+
+it.each([
+  {
+    name: '收藏全量',
+    read: getAllFavorites,
+    seed: () => cacheManager.cacheFavorites({ 's+1': favorite }),
+    cached: { 's+1': favorite },
+  },
+  {
+    name: '搜索历史',
+    read: getSearchHistory,
+    seed: () => cacheManager.cacheSearchHistory(['关键词']),
+    cached: ['关键词'],
+  },
+  {
+    name: '单键收藏',
+    read: () => isFavorited('s', '1'),
+    seed: () => cacheManager.cacheFavorites({ 's+1': favorite }),
+    cached: true,
+  },
+])(
+  '$name 冷读失败拒绝，有缓存时失败保留数据且只记日志',
+  async ({ read, seed, cached }) => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const error = new Error('offline');
+    global.fetch = jest.fn().mockRejectedValue(error);
+    await expect(read()).rejects.toMatchObject({
+      kind: 'network',
+      cause: error,
+    });
+    expect(showToast).toHaveBeenCalledTimes(1);
+    jest.mocked(showToast).mockClear();
+    seed();
+    await expect(read()).resolves.toEqual(cached);
+    for (let i = 0; i < 15; i++) await Promise.resolve();
+    expect(showToast).not.toHaveBeenCalled();
+  },
+);
+
+it('普通跳过配置读取失败拒绝，不当作无配置', async () => {
+  global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 500 });
+  await expect(getSkipConfig('s', '1')).rejects.toMatchObject({ status: 500 });
+});
+
+describe('播放记录删除与在途读取交错', () => {
+  it.each([
+    ['delete', () => deletePlayRecord('s', '1')],
+    ['batch', () => deletePlayRecords(['s+1'])],
+    ['clear', clearAllPlayRecords],
+    ['deduplicate', () => deduplicatePlayRecords('s+2')],
+  ] as const)('%s 成功后新读取独立于删除前的 GET', async (_name, remove) => {
+    const old = deferred();
+    global.fetch = jest
+      .fn()
+      .mockReturnValueOnce(old.response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ deletedKeys: ['s+1'] }),
+      })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({}) });
+    const previous = readPlayRecordsForPlayback(['s+1']);
+    await remove();
+    const current = readPlayRecordsForPlayback(['s+1']);
+    expect(current).not.toBe(previous);
+    await expect(current).resolves.toEqual({});
+    old.resolve({ 's+1': record });
+    await expect(previous).resolves.toEqual({ 's+1': record });
+    expect(global.fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it.each(['failure', 'empty'] as const)(
+    '删除结果 %s 保持原在途读取',
+    async (outcome) => {
+      jest.spyOn(console, 'error').mockImplementation(() => {});
+      const old = deferred();
+      global.fetch = jest
+        .fn()
+        .mockReturnValueOnce(old.response)
+        .mockResolvedValueOnce({
+          ok: outcome !== 'failure',
+          status: 400,
+          json: async () => ({ deletedKeys: [] }),
+        });
+      const previous = readPlayRecordsForPlayback(['s+1']);
+      if (outcome === 'failure')
+        await expect(deletePlayRecord('s', '1')).rejects.toThrow();
+      else await deduplicatePlayRecords('s+2');
+      expect(readPlayRecordsForPlayback(['s+1'])).toBe(previous);
+      old.resolve({ 's+1': record });
+      await previous;
+      expect(global.fetch).toHaveBeenCalledTimes(2);
+    },
+  );
+});
+
+it.each(['ordinary', 'migration'] as const)(
+  '%s 跳过配置账号变化后拒绝迟到结果',
+  async (kind) => {
+    const pending = deferred();
+    global.fetch = jest.fn().mockReturnValue(pending.response);
+    const request =
+      kind === 'ordinary'
+        ? getSkipConfig('s', '1')
+        : getFreshSkipConfig('s', '1', new AbortController().signal);
+    mockUsername = 'other';
+    pending.resolve({ enable: true, intro_time: 12, outro_time: -18 });
+    await expect(request).rejects.toMatchObject({ name: 'AbortError' });
+  },
+);

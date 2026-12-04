@@ -36,7 +36,7 @@ interface VideoCardPosterProps {
   hasUpdate?: boolean;
   availableEpisodes?: number;
   progress?: number;
-  visibleFavorited: boolean;
+  visibleFavorited: boolean | null;
   onToggleFavorite: React.MouseEventHandler<HTMLButtonElement>;
   onMarkUpdateRead?: React.MouseEventHandler<HTMLButtonElement>;
 }

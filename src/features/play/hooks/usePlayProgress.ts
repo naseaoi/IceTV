@@ -339,8 +339,6 @@ export interface HistoryRestoreGate {
   startDecision?: Promise<void>;
   detailRefresh?: { key: string; promise: Promise<SearchResult | null> };
   playRecords: Promise<Record<string, PlayRecord>> | null;
-  // playRecords 来自本地缓存时的网络核对结果；缓存可能落后于其他设备
-  playRecordsFresh?: Promise<Record<string, PlayRecord>> | null;
   settledKey: string;
   listeners: Set<(key: string) => void>;
   // 正在等权威播放记录的作品与集；起播等待超时后按默认集播放，这段进度不能覆盖还没读到的记录
@@ -365,13 +363,6 @@ function isProgressWriteBlocked(
     pending.episodeIndex === episodeIndex &&
     !hasExplicitPlaybackSeek(stableTime)
   );
-}
-
-function isNewerPlayRecord(
-  fresh: PlayRecord | undefined,
-  previous: PlayRecord | undefined,
-): fresh is PlayRecord {
-  return !!fresh && (!previous || fresh.save_time > previous.save_time);
 }
 
 function settleHistoryRestore(gate: HistoryRestoreGate, key: string) {
@@ -745,26 +736,19 @@ export function usePlayProgress({
           if (!record) {
             const key = generateStorageKey(requestedSource, requestedId);
             const read = readPlayRecordsForPlayback([key]);
-            // 缓存已足够决定起播时，后台核对失败仍需消费拒绝。
-            if (read.cached) void read.fresh.catch(() => undefined);
             let timer: ReturnType<typeof setTimeout> | undefined;
-            const waiting = read.cached
-              ? Promise.resolve(read.cached)
-              : Promise.race([
-                  read.fresh.catch(() => null),
-                  new Promise<null>((resolve) => {
-                    timer = setTimeout(
-                      () => resolve(null),
-                      START_DETAIL_WAIT_MS,
-                    );
-                  }),
-                ]);
+            const waiting = Promise.race([
+              read.catch(() => null),
+              new Promise<null>((resolve) => {
+                timer = setTimeout(() => resolve(null), START_DETAIL_WAIT_MS);
+              }),
+            ]);
             const records = await waiting;
             clearTimeout(timer);
             if (!isCurrent()) return;
             record = records?.[key];
             if (records) {
-              if (!read.cached) onPlayRecordLoadedRef.current?.(key, record);
+              onPlayRecordLoadedRef.current?.(key, record);
             } else {
               decision = {
                 kind: 'park',
@@ -859,17 +843,9 @@ export function usePlayProgress({
       );
 
       const key = generateStorageKey(currentSource, currentId);
-      let restoreEpisodeIndex = requestedEpisodeIndex;
-      let initialRead: Promise<Record<string, PlayRecord>>;
-      let freshRead: Promise<Record<string, PlayRecord>> | null;
-      if (historyRestoreGate.playRecords) {
-        initialRead = historyRestoreGate.playRecords;
-        freshRead = historyRestoreGate.playRecordsFresh ?? null;
-      } else {
-        const read = readPlayRecordsForPlayback([key]);
-        initialRead = read.cached ? Promise.resolve(read.cached) : read.fresh;
-        freshRead = read.cached ? read.fresh : null;
-      }
+      const restoreEpisodeIndex = requestedEpisodeIndex;
+      const initialRead =
+        historyRestoreGate.playRecords ?? readPlayRecordsForPlayback([key]);
 
       // 读取失败不能当作没有记录，否则默认集的进度会覆盖服务器上的记录；先放行起播，保存继续阻断并重试
       let readFailureReported = false;
@@ -893,15 +869,12 @@ export function usePlayProgress({
               setTimeout(resolve, getPlaybackRecordsRetryDelay(attempt)),
             );
             if (disposed) throw err;
-            request = readPlayRecordsForPlayback([key]).fresh;
+            request = readPlayRecordsForPlayback([key]);
           }
         }
       };
 
-      const applyRecords = async (
-        allRecords: Record<string, PlayRecord>,
-        historyOnly: boolean,
-      ) => {
+      const applyRecords = async (allRecords: Record<string, PlayRecord>) => {
         onPlayRecordLoadedRef.current?.(key, allRecords[key]);
         const record = isPlayRecordCompatibleWithDetail(
           allRecords[key],
@@ -922,10 +895,7 @@ export function usePlayProgress({
           episodeGroups: detailRef.current?.episode_groups,
         });
 
-        if (
-          !restoreCandidate ||
-          (historyOnly && restoreCandidate.source !== 'history')
-        ) {
+        if (!restoreCandidate) {
           return;
         }
 
@@ -987,22 +957,7 @@ export function usePlayProgress({
       try {
         const initialRecords = await readWithRetry(initialRead);
         if (disposed) return;
-        await applyRecords(initialRecords, false);
-
-        if (freshRead) {
-          // 起播先用本地缓存，网络结果比缓存新时按迟到记录再恢复一次
-          settleHistoryRestore(historyRestoreGate, restoreKey);
-          restoreEpisodeIndex = currentEpisodeIndexRef.current;
-          pendingRestore.episodeIndex = restoreEpisodeIndex;
-          const freshRecords = await readWithRetry(freshRead);
-          if (disposed) return;
-          if (isNewerPlayRecord(freshRecords[key], initialRecords[key])) {
-            await applyRecords(freshRecords, true);
-          } else {
-            // 保存时间相同的缓存可能缺服务端并入的他源每集进度，进度表仍要合并网络结果
-            onPlayRecordLoadedRef.current?.(key, freshRecords[key]);
-          }
-        }
+        await applyRecords(initialRecords);
       } catch (err) {
         if (!disposed) console.error('读取播放记录失败:', err);
       } finally {

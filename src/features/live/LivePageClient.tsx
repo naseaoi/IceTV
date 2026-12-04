@@ -382,6 +382,7 @@ function AuthenticatedLivePageClient() {
       searchQuery={searchQuery}
       onSearchChange={setSearchQuery}
       favoriteReady={favorites.ready}
+      favoriteLoading={favorites.loading}
       isGroupFavorited={favorites.isGroupFavorited}
       toggleGroupFavorite={favorites.toggleGroupFavorite}
       groupContainerRef={groupContainerRef}
@@ -435,6 +436,7 @@ function AuthenticatedLivePageClient() {
             onSelectLine={selection.selectLine}
             favorited={favorites.isGroupFavorited(selection.currentGroup)}
             favoriteReady={favorites.ready}
+            favoriteLoading={favorites.loading}
             onFavorite={() => {
               if (selection.currentGroup)
                 void favorites.toggleGroupFavorite(selection.currentGroup);

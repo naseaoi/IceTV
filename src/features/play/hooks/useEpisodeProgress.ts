@@ -111,9 +111,7 @@ export function useEpisodeProgress({
       getAuthInfoFromBrowserCookie()?.username === username;
     const load = (attempt: number) => {
       if (!isCurrent()) return;
-      const read = readPlayRecordsForPlayback([key]);
-      if (read.cached) merge(read.cached[key]?.episode_progress);
-      read.fresh
+      readPlayRecordsForPlayback([key])
         .then((records) => {
           // 集进度按作品沿用；同作品换源仍接收旧源迟到的整表。
           if (isCurrent()) merge(records[key]?.episode_progress);

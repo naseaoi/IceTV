@@ -17,13 +17,13 @@ import {
 } from '@/lib/db.client';
 import { showToast } from '@/lib/toast';
 import type { SearchResult } from '@/lib/types';
-import { findLocalPlaybackTargetByTitle } from '@/lib/video-prefetch';
 
 const mockPush = jest.fn();
 
 jest.mock('@/lib/video-prefetch', () => ({
   ...jest.requireActual('@/lib/video-prefetch'),
-  findLocalPlaybackTargetByTitle: jest.fn(() => null),
+  warmupForPlayback: jest.fn(),
+  warmupSearchForTitle: jest.fn(),
 }));
 
 jest.mock('@/lib/toast', () => ({
@@ -233,6 +233,7 @@ it('心形收藏按钮保持静默', async () => {
       <VideoCard from='playrecord' source='src' id='1' title='三体' />
     </CardInteractionProvider>,
   );
+  await openMenu();
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: '收藏' }));
   });
@@ -322,7 +323,6 @@ describe('点击播放交接竖版提示', () => {
   beforeEach(() => {
     window.matchMedia = jest.fn().mockReturnValue({ matches: true });
     mockPush.mockClear();
-    jest.mocked(findLocalPlaybackTargetByTitle).mockReturnValue(null);
   });
 
   it.each([true, false])('聚合卡片通过 URL 传递提示 %s', (portraitHint) => {
@@ -364,25 +364,17 @@ describe('点击播放交接竖版提示', () => {
     expect(url.searchParams.get('portrait')).toBe(portraitHint ? '1' : null);
   });
 
-  it.each([true, false])(
-    '标题入口命中本地播放目标=%s 时传递提示',
-    (localTarget) => {
-      if (localTarget) {
-        jest
-          .mocked(findLocalPlaybackTargetByTitle)
-          .mockReturnValue({ source: 'local', id: '9' });
-      }
-      render(
-        <CardInteractionProvider>
-          <VideoCard from='douban' title='三体' portraitHint />
-        </CardInteractionProvider>,
-      );
-      fireEvent.click(screen.getByText('三体'));
-      const url = new URL(mockPush.mock.calls[0][0], 'http://localhost');
-      expect(url.searchParams.get('portrait')).toBe('1');
-      expect(url.searchParams.get('source')).toBe(localTarget ? 'local' : null);
-    },
-  );
+  it('标题入口传递提示', () => {
+    render(
+      <CardInteractionProvider>
+        <VideoCard from='douban' title='三体' portraitHint />
+      </CardInteractionProvider>,
+    );
+    fireEvent.click(screen.getByText('三体'));
+    const url = new URL(mockPush.mock.calls[0][0], 'http://localhost');
+    expect(url.searchParams.get('portrait')).toBe('1');
+    expect(url.searchParams.get('source')).toBeNull();
+  });
 
   it('直播入口保持直播 URL', () => {
     render(
@@ -595,4 +587,22 @@ it('搜索卡片默认带入场动画，关闭入场动画时不加 animate-fade
     </CardInteractionProvider>,
   );
   expect(withoutAnim.firstElementChild).not.toHaveClass('animate-fade-in');
+});
+
+it('聚合卡片冷读收藏失败保留未知，重新打开菜单重读', async () => {
+  jest.clearAllMocks();
+  jest
+    .mocked(getFavoriteForWork)
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce(null);
+  renderAggregateCard();
+  await openMenu();
+  const action = screen.getByRole('menuitem', { name: '加入收藏' });
+  expect(action).toBeDisabled();
+  fireEvent.click(action);
+  expect(saveFavorite).not.toHaveBeenCalled();
+  expect(deleteFavorite).not.toHaveBeenCalled();
+  await openMenu();
+  expect(getFavoriteForWork).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole('menuitem', { name: '加入收藏' })).toBeEnabled();
 });

@@ -586,8 +586,8 @@ describe('usePlayProgress 历史恢复与起播握手', () => {
     readPlayRecordsForPlayback as jest.MockedFunction<
       typeof readPlayRecordsForPlayback
     >;
-  // 默认无本地缓存，网络结果由它决定
-  const mockedGetAllPlayRecords = jest.fn<
+  // 网络结果由它决定
+  const mockedNetworkRecords = jest.fn<
     Promise<Record<string, PlayRecord>>,
     [string[]]
   >();
@@ -717,12 +717,9 @@ describe('usePlayProgress 历史恢复与起播握手', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     jest.clearAllMocks();
-    mockedGetAllPlayRecords.mockReset();
-    mockedGetAllPlayRecords.mockResolvedValue({});
-    mockedReadPlayRecords.mockImplementation((keys) => ({
-      cached: null,
-      fresh: mockedGetAllPlayRecords(keys),
-    }));
+    mockedNetworkRecords.mockReset();
+    mockedNetworkRecords.mockResolvedValue({});
+    mockedReadPlayRecords.mockImplementation(mockedNetworkRecords);
     sessionStorage.clear();
   });
 
@@ -759,7 +756,7 @@ describe('usePlayProgress 历史恢复与起播握手', () => {
       resumeTime: 600,
       resumeMode: 'history',
     });
-    expect(mockedGetAllPlayRecords).not.toHaveBeenCalled();
+    expect(mockedNetworkRecords).not.toHaveBeenCalled();
   });
 
   it('历史等待超时后迟到换集，在更新集索引前开启新播放意图', async () => {
@@ -878,7 +875,7 @@ describe('usePlayProgress 历史恢复与起播握手', () => {
     jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     const gate = createHistoryRestoreGate();
     gate.playRecords = Promise.reject(new Error('network'));
-    mockedGetAllPlayRecords
+    mockedNetworkRecords
       .mockRejectedValueOnce(new Error('timeout'))
       .mockResolvedValue({ [recordKey]: recordAtEpisode9 });
     const { result, refs, setCurrentEpisodeIndex } = renderHistoryRestore(gate);
@@ -889,7 +886,7 @@ describe('usePlayProgress 历史恢复与起播握手', () => {
 
     expect(reportPlaybackRecordsReadFailure).not.toHaveBeenCalled();
     await advance(1_000);
-    expect(mockedGetAllPlayRecords).toHaveBeenCalledTimes(1);
+    expect(mockedNetworkRecords).toHaveBeenCalledTimes(1);
     expect(reportPlaybackRecordsReadFailure).toHaveBeenCalledTimes(1);
     await act(async () => {
       await result.current.saveCurrentPlayProgress(true);
@@ -900,7 +897,7 @@ describe('usePlayProgress 历史恢复与起播握手', () => {
     expect(setCurrentEpisodeIndex).not.toHaveBeenCalled();
 
     await advance(2_000);
-    expect(mockedGetAllPlayRecords).toHaveBeenCalledTimes(2);
+    expect(mockedNetworkRecords).toHaveBeenCalledTimes(2);
     expect(reportPlaybackRecordsReadFailure).toHaveBeenCalledTimes(1);
     expect(setCurrentEpisodeIndex).toHaveBeenCalledWith(8);
     expect(refs.resumeTimeRef.current).toBe(600);
@@ -931,104 +928,8 @@ describe('usePlayProgress 历史恢复与起播握手', () => {
     expect(setCurrentEpisodeIndex).not.toHaveBeenCalled();
   });
 
-  it('本地缓存先用于起播，网络记录更新时按迟到记录再恢复', async () => {
-    let resolveFresh!: (records: Record<string, PlayRecord>) => void;
-    mockedReadPlayRecords.mockReturnValue({
-      cached: { [recordKey]: recordAtEpisode9 },
-      fresh: new Promise((resolve) => {
-        resolveFresh = resolve;
-      }),
-    });
-    const gate = createHistoryRestoreGate();
-    const { result, refs, setCurrentEpisodeIndex } = renderHistoryRestore(gate);
-    const released = trackRelease(gate);
-    await flushMicrotasks();
-    expect(released).toHaveBeenCalledTimes(1);
-    expect(setCurrentEpisodeIndex).toHaveBeenLastCalledWith(8);
-    expect(refs.resumeTimeRef.current).toBe(600);
-
-    refs.clearTargetEpisodeProgressRef.current = false;
-    attachPlayingPlayer(refs, 650);
-    await act(async () => {
-      await result.current.saveCurrentPlayProgress(true);
-    });
-    expect(savePlayRecord).not.toHaveBeenCalled();
-
-    resolveFresh({
-      [recordKey]: {
-        ...recordAtEpisode9,
-        index: 11,
-        play_time: 300,
-        save_time: 3000,
-      },
-    });
-    await flushMicrotasks();
-    expect(setCurrentEpisodeIndex).toHaveBeenLastCalledWith(10);
-    expect(refs.resumeTimeRef.current).toBe(300);
-  });
-
-  it('起播复用的缓存记录与网络一致时不再跳转，保存随即恢复', async () => {
-    const gate = createHistoryRestoreGate();
-    gate.playRecords = Promise.resolve({ [recordKey]: recordAtEpisode9 });
-    let resolveFresh!: (records: Record<string, PlayRecord>) => void;
-    gate.playRecordsFresh = new Promise((resolve) => {
-      resolveFresh = resolve;
-    });
-    const { result, refs, setCurrentEpisodeIndex } = renderHistoryRestore(gate);
-    await flushMicrotasks();
-    expect(setCurrentEpisodeIndex).toHaveBeenCalledTimes(1);
-
-    refs.clearTargetEpisodeProgressRef.current = false;
-    const player = attachPlayingPlayer(refs, 650);
-    resolveFresh({ [recordKey]: recordAtEpisode9 });
-    await flushMicrotasks();
-    expect(setCurrentEpisodeIndex).toHaveBeenCalledTimes(1);
-    expect(player.currentTime).toBe(650);
-
-    await act(async () => {
-      await result.current.saveCurrentPlayProgress();
-    });
-    expect(savePlayRecord).toHaveBeenCalledWith(
-      detail.source,
-      detail.id,
-      expect.objectContaining({ index: 9, play_time: 650 }),
-    );
-  });
-
-  it('网络记录与缓存保存时间相同时仍交出网络记录，补齐缓存缺的每集进度', async () => {
-    const cachedRecord: PlayRecord = {
-      ...recordAtEpisode9,
-      episode_progress: [{ k: 'n:9', t: 600, d: 1200, at: 2000 }],
-    };
-    const freshRecord: PlayRecord = {
-      ...recordAtEpisode9,
-      episode_progress: [
-        { k: 'n:9', t: 600, d: 1200, at: 2000 },
-        { k: 'n:8', t: 1190, d: 1200, at: 1500 },
-      ],
-    };
-    const gate = createHistoryRestoreGate();
-    gate.playRecords = Promise.resolve({ [recordKey]: cachedRecord });
-    gate.playRecordsFresh = Promise.resolve({ [recordKey]: freshRecord });
-    const onPlayRecordLoaded = jest.fn();
-    const { setCurrentEpisodeIndex } = renderHistoryRestore(
-      gate,
-      0,
-      onPlayRecordLoaded,
-    );
-    await flushMicrotasks();
-
-    expect(onPlayRecordLoaded).toHaveBeenNthCalledWith(
-      1,
-      recordKey,
-      cachedRecord,
-    );
-    expect(onPlayRecordLoaded).toHaveBeenLastCalledWith(recordKey, freshRecord);
-    expect(setCurrentEpisodeIndex).toHaveBeenCalledTimes(1);
-  });
-
   it('当前集已是续播的集时不再换集，续播时间照样写入', async () => {
-    mockedGetAllPlayRecords.mockResolvedValue({
+    mockedNetworkRecords.mockResolvedValue({
       [recordKey]: recordAtEpisode9,
     });
     const gate = createHistoryRestoreGate();
@@ -1055,7 +956,7 @@ describe('usePlayProgress 历史恢复与起播握手', () => {
       { current: 240 },
       { current: false },
     );
-    mockedGetAllPlayRecords.mockResolvedValue({
+    mockedNetworkRecords.mockResolvedValue({
       [recordKey]: recordAtEpisode9,
     });
     const gate = createHistoryRestoreGate();
@@ -1132,12 +1033,12 @@ describe('usePlayProgress 历史恢复与起播握手', () => {
     expect(setCurrentEpisodeIndex).toHaveBeenCalledWith(4);
     expect(refs.resumeTimeRef.current).toBe(300);
     expect(refs.resumeModeRef.current).toBe('forced');
-    expect(mockedGetAllPlayRecords).not.toHaveBeenCalled();
+    expect(mockedNetworkRecords).not.toHaveBeenCalled();
   });
 
   it('读取记录期间详情刷新复用在途恢复，决策只提交一次', async () => {
     let resolveFirstRead!: (records: Record<string, PlayRecord>) => void;
-    mockedGetAllPlayRecords
+    mockedNetworkRecords
       .mockImplementationOnce(
         () =>
           new Promise((resolve) => {

@@ -27,6 +27,7 @@ import {
 } from '@/components/PlayerPanelTabBar';
 import { useRuntimeConfig } from '@/components/RuntimeConfigProvider';
 import SkeletonText from '@/components/SkeletonText';
+import Spinner from '@/components/Spinner';
 import {
   EpisodeProgressMark,
   getEpisodeProgressLabel,
@@ -250,6 +251,7 @@ interface EpisodeSelectorProps {
   detailLoading?: boolean;
   videoYear?: string;
   favorited?: boolean;
+  favoriteStatus?: 'loading' | 'error';
   onToggleFavorite?: () => void;
   videoCover?: string;
   videoDoubanId?: number;
@@ -320,6 +322,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   detailLoading = false,
   videoYear = '',
   favorited = false,
+  favoriteStatus,
   onToggleFavorite,
   videoCover = '',
   videoDoubanId = 0,
@@ -626,6 +629,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
           videoYear={videoYear}
           favorited={favorited}
           onToggleFavorite={onToggleFavorite || (() => {})}
+          favoriteStatus={favoriteStatus}
           videoCover={videoCover}
           videoDoubanId={resolvedDoubanId}
           layout={layout}
@@ -699,18 +703,36 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
           {onToggleFavorite && (
             <button
               type='button'
-              aria-label={favorited ? '取消收藏' : '添加收藏'}
+              aria-label={
+                favoriteStatus === 'loading'
+                  ? '正在读取收藏状态'
+                  : favoriteStatus === 'error'
+                    ? '重试收藏状态'
+                    : favorited
+                      ? '取消收藏'
+                      : '添加收藏'
+              }
+              disabled={favoriteStatus === 'loading'}
+              aria-busy={favoriteStatus === 'loading'}
               aria-pressed={favorited}
               className={mobileIconButtonClass}
               onClick={onToggleFavorite}
             >
-              <Heart
-                className={`h-4 w-4 ${
-                  favorited
-                    ? 'fill-red-500 text-red-500'
-                    : 'text-gray-500 dark:text-gray-400'
-                }`}
-              />
+              {favoriteStatus ? (
+                favoriteStatus === 'loading' ? (
+                  <Spinner className='h-4 w-4' />
+                ) : (
+                  <Heart className='h-4 w-4 text-gray-500 dark:text-gray-400' />
+                )
+              ) : (
+                <Heart
+                  className={`h-4 w-4 ${
+                    favorited
+                      ? 'fill-red-500 text-red-500'
+                      : 'text-gray-500 dark:text-gray-400'
+                  }`}
+                />
+              )}
             </button>
           )}
           {onEnterVertical && (

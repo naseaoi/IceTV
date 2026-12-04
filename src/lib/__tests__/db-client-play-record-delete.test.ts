@@ -5,12 +5,13 @@ import {
   deletePlayRecords,
   savePlayRecord,
 } from '@/lib/db.client';
-import { cacheManager } from '@/lib/db.client.cache';
 import type { PlayRecord } from '@/lib/types';
+
+let mockUsername = 'tester';
 
 jest.mock('@/lib/auth.client', () => ({
   AUTH_SESSION_LOST_EVENT: 'auth:lost',
-  getAuthInfoFromBrowserCookie: () => ({ username: 'tester' }),
+  getAuthInfoFromBrowserCookie: () => ({ username: mockUsername }),
 }));
 jest.mock('@/lib/toast', () => ({
   showToast: jest.fn(),
@@ -45,9 +46,9 @@ function deleteCalls(fetchMock: jest.Mock) {
 }
 
 beforeEach(() => {
+  mockUsername = 'tester';
   localStorage.clear();
   window.dispatchEvent(new Event('auth:lost'));
-  cacheManager.cachePlayRecords({ 's+1': record, 's+2': record });
 });
 afterEach(() => {
   global.fetch = originalFetch;
@@ -73,7 +74,6 @@ describe('删除播放记录等待本标签页的进度保存', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(deleteCalls(fetchMock)).toHaveLength(0);
-    expect(cacheManager.getCachedPlayRecords()?.['s+1']).toBeUndefined();
 
     retried.resolve();
     await save;
@@ -148,7 +148,7 @@ describe('删除播放记录等待本标签页的进度保存', () => {
   });
 });
 
-it('去重等待在途保存，成功后才移除服务端返回的键并同步列表', async () => {
+it('去重等待在途保存并在服务端写入完成后通知列表', async () => {
   const pending = deferredResponse();
   const fetchMock = jest
     .fn()
@@ -160,12 +160,11 @@ it('去重等待在途保存，成功后才移除服务端返回的键并同步�
   global.fetch = fetchMock;
   const save = savePlayRecord('s', '1', record);
   const listener = jest.fn();
-  window.addEventListener('playRecordsUpdated', listener);
+  window.addEventListener('userLibraryUpdated', listener);
   try {
     const dedupe = deduplicatePlayRecords('s+2', 's+3');
     await flush();
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(cacheManager.getCachedPlayRecords()).toHaveProperty('s+1');
     pending.resolve();
     await save;
     await dedupe;
@@ -180,39 +179,91 @@ it('去重等待在途保存，成功后才移除服务端返回的键并同步�
         }),
       }),
     );
-    expect(cacheManager.getCachedPlayRecords()).toEqual({ 's+2': record });
-    expect(listener).toHaveBeenCalledWith(
-      expect.objectContaining({ detail: { 's+2': record } }),
-    );
+    expect(listener).toHaveBeenCalledTimes(2);
   } finally {
-    window.removeEventListener('playRecordsUpdated', listener);
+    window.removeEventListener('userLibraryUpdated', listener);
   }
 });
 
-it('无本地缓存时保存不建单条缓存，随后删除也不派发残缺列表', async () => {
-  localStorage.clear();
-  global.fetch = jest.fn().mockResolvedValue(ok);
-  const listener = jest.fn();
-  window.addEventListener('playRecordsUpdated', listener);
-  try {
-    await savePlayRecord('s', '1', record);
-    expect(cacheManager.getCachedPlayRecords()).toBeNull();
-
-    await deletePlayRecord('s', '2');
-    expect(cacheManager.getCachedPlayRecords()).toBeNull();
-    expect(listener).not.toHaveBeenCalled();
-  } finally {
-    window.removeEventListener('playRecordsUpdated', listener);
-  }
-});
-
-it('去重请求失败不重试且保留缓存', async () => {
+it('去重请求失败不重试', async () => {
   const fetchMock = jest.fn().mockResolvedValue({ ok: false, status: 401 });
   global.fetch = fetchMock;
   await expect(deduplicatePlayRecords('s+2')).rejects.toThrow('401');
   expect(fetchMock).toHaveBeenCalledTimes(1);
-  expect(cacheManager.getCachedPlayRecords()).toEqual({
-    's+1': record,
-    's+2': record,
-  });
 });
+
+it.each([
+  ['save', () => savePlayRecord('s', '1', record)],
+  ['delete', () => deletePlayRecord('s', '1')],
+  ['batch', () => deletePlayRecords(['s+1', 's+2'])],
+  ['clear', clearAllPlayRecords],
+] as const)('%s 成功和失败都发出写入完成信号', async (_name, run) => {
+  const listener = jest.fn();
+  window.addEventListener('userLibraryUpdated', listener);
+  const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ deletedKeys: ['s+2'] }),
+    });
+    await run();
+    expect(listener).toHaveBeenCalledTimes(1);
+    global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 400 });
+    await expect(run()).rejects.toThrow();
+    expect(listener).toHaveBeenCalledTimes(2);
+  } finally {
+    window.removeEventListener('userLibraryUpdated', listener);
+    log.mockRestore();
+  }
+});
+
+it('保存请求保持无缓存时的基线规范化并省略逐集数组', async () => {
+  global.fetch = jest.fn().mockResolvedValue(ok);
+  await savePlayRecord('s', '1', {
+    ...record,
+    total_episodes: 12,
+    update_baseline_episodes: 3,
+    update_message_read_episodes: 3,
+    update_detected_at: 99,
+    episode_key: 'n:1',
+    episode_progress: [{ k: 'n:1', t: 20, d: 100, at: 1 }],
+  });
+  const body = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body);
+  expect(body.key).toBe('s+1');
+  expect(body.record).toMatchObject({
+    episode_key: 'n:1',
+    update_baseline_episodes: 12,
+  });
+  expect(body.record).not.toHaveProperty('episode_progress');
+  expect(body.record).not.toHaveProperty('update_message_read_episodes');
+  expect(body.record).not.toHaveProperty('update_detected_at');
+});
+
+it.each(['deleted', 'empty', 'failure', 'scope'] as const)(
+  '去重结果 %s 仅实际删除且账号未变时通知列表与消息',
+  async (outcome) => {
+    const library = jest.fn();
+    const messages = jest.fn();
+    window.addEventListener('userLibraryUpdated', library);
+    window.addEventListener('messagesUpdated', messages);
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: outcome !== 'failure',
+      status: 500,
+      json: async () => {
+        if (outcome === 'scope') mockUsername = 'other';
+        return { deletedKeys: outcome === 'empty' ? [] : ['s+2'] };
+      },
+    });
+    try {
+      const request = deduplicatePlayRecords('s+1');
+      if (outcome === 'failure') await expect(request).rejects.toThrow('500');
+      else await request;
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+      expect(library).toHaveBeenCalledTimes(outcome === 'deleted' ? 1 : 0);
+      expect(messages).toHaveBeenCalledTimes(outcome === 'deleted' ? 1 : 0);
+    } finally {
+      window.removeEventListener('userLibraryUpdated', library);
+      window.removeEventListener('messagesUpdated', messages);
+    }
+  },
+);

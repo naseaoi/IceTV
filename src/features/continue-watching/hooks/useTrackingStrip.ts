@@ -10,14 +10,8 @@ import { fetchTrackingCalendar } from '@/features/continue-watching/lib/tracking
 import { type CacheUpdateEvent, subscribeToDataUpdates } from '@/lib/db.client';
 import { isAbortError } from '@/lib/user-facing-error';
 
-// 状态 PATCH（标为已读、搁置等）在服务端写入完成后派发；playRecordsUpdated 也随乐观写入提前派发，
-// 那时读回的旧数据由随后的写入完成事件纠正
-const STATE_EVENTS: CacheUpdateEvent[] = [
-  'playRecordsUpdated',
-  'playRecordStatesUpdated',
-];
-// 播放记录与收藏的新增、删除先派发乐观事件再写服务端，写入结束（含失败回滚）后统一派发此事件；
-// 只听乐观事件会在写入落库前读回旧数据
+const STATE_EVENTS: CacheUpdateEvent[] = ['playRecordStatesUpdated'];
+// 写入结束后再回源，避免在落库前读回旧数据
 const LIBRARY_WRITTEN_EVENT = 'userLibraryUpdated';
 
 // 刚完成服务端查询时复用同次渲染的数据；后退恢复、预取的旧种子重新验证

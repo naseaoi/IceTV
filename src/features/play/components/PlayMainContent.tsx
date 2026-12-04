@@ -83,6 +83,7 @@ interface PlayMainContentProps {
   onDismissSourceRecommendation?: () => void;
   videoYear: string;
   favorited: boolean;
+  favoriteStatus?: 'loading' | 'error';
   onToggleFavorite: () => void;
   videoCover: string;
   videoDoubanId: number;
@@ -292,6 +293,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
     onDismissSourceRecommendation,
     videoYear,
     favorited,
+    favoriteStatus,
     onToggleFavorite,
     videoCover,
     videoDoubanId,
@@ -550,6 +552,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
           episodesTitles={detail?.episodes_titles || []}
           currentEpisodeIndex={currentEpisodeIndex}
           favorited={favorited}
+          favoriteStatus={favoriteStatus}
           onToggleFavorite={onToggleFavorite}
           danmakuEnabled={danmakuEnabled}
           onToggleDanmaku={onToggleDanmaku}
@@ -663,6 +666,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
           detailLoading={detailLoading}
           videoYear={videoYear}
           favorited={favorited}
+          favoriteStatus={favoriteStatus}
           onToggleFavorite={onToggleFavorite}
           videoCover={videoCover}
           videoDoubanId={videoDoubanId}

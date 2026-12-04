@@ -135,7 +135,11 @@ export default function SearchBox({
   const [historyDismissed, setHistoryDismissed] = useState(false);
   // 首次聚焦才读取历史，顶栏挂在每个页面上
   const [historyRequested, setHistoryRequested] = useState(false);
-  const { history } = useSearchHistory(showHistory && historyRequested);
+  const {
+    history,
+    failed: historyFailed,
+    retry: retryHistory,
+  } = useSearchHistory(showHistory && historyRequested);
   const styles = VARIANT_CLASS[variant];
 
   const historyOpen =
@@ -196,6 +200,7 @@ export default function SearchBox({
             setFocused(true);
             setHistoryDismissed(false);
             setHistoryRequested(true);
+            if (historyFailed) retryHistory();
             if (value.trim()) setShowSuggestions(true);
           }}
           onBlur={() => {

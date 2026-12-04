@@ -7,6 +7,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 
@@ -21,11 +22,7 @@ import {
 import { CONTINUE_WATCHING_LIMIT } from '@/features/continue-watching/lib/layout';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth.client';
 import type { PlayRecord } from '@/lib/db.client';
-import {
-  getCachedPlayRecordsSnapshot,
-  getPlayRecordPage,
-  subscribeToDataUpdates,
-} from '@/lib/db.client';
+import { getPlayRecordPage, subscribeToDataUpdates } from '@/lib/db.client';
 import {
   readContinueWatchingCount,
   writeContinueWatchingCount,
@@ -63,11 +60,7 @@ function sortPlayRecords(
     .sort((a, b) => b.save_time - a.save_time);
 }
 
-const PLAY_RECORD_EVENTS = [
-  'playRecordsUpdated',
-  'recentPlayRecordsUpdated',
-  'playRecordStatesUpdated',
-] as const;
+const PLAY_RECORD_EVENTS = ['playRecordStatesUpdated'] as const;
 const LIBRARY_WRITTEN_EVENT = 'userLibraryUpdated';
 
 // 本标签页最近一次展示的记录与更新数：首页路由回退（loading.tsx）没有服务端种子，靠它直接渲染卡片，
@@ -104,7 +97,6 @@ function rememberShown(shown: ShownContinueWatching) {
   const unsubscribers = PLAY_RECORD_EVENTS.map((event) =>
     subscribeToDataUpdates(event, forgetShown),
   );
-  // 无本地缓存时播放保存不派发乐观事件，只在写入完成后派发此事件
   window.addEventListener(LIBRARY_WRITTEN_EVENT, forgetShown);
   releaseShownMemory = () => {
     unsubscribers.forEach((unsubscribe) => unsubscribe());
@@ -125,15 +117,6 @@ function readInitialState(limit: number, fallbackSkeletonCount = 0) {
   if (!isAuthenticated) {
     return {
       playRecords: [] as PlayRecordWithKey[],
-      loading: false,
-      skeletonCount: 0,
-    };
-  }
-
-  const cachedRecords = getCachedPlayRecordsSnapshot();
-  if (cachedRecords) {
-    return {
-      playRecords: sortPlayRecords(cachedRecords).slice(0, limit),
       loading: false,
       skeletonCount: 0,
     };
@@ -187,6 +170,7 @@ export default function ContinueWatching({
   const [playRecords, setPlayRecords] = useState<PlayRecordWithKey[]>(
     startRecords ?? [],
   );
+  const [hasLoaded, setHasLoaded] = useState(!!startRecords);
   const [loading, setLoading] = useState(
     !startRecords && normalizedInitialSkeletonCount > 0,
   );
@@ -198,6 +182,7 @@ export default function ContinueWatching({
       ? (shown?.updateCount ?? 0)
       : Math.max(0, Math.floor(initialUpdateCount));
   const [updateCount, setUpdateCount] = useState(seededUpdateCount);
+  const refreshCountRef = useRef(() => {});
 
   useEffect(() => {
     setUpdateCount(seededUpdateCount);
@@ -209,15 +194,6 @@ export default function ContinueWatching({
     const refreshCount = () => {
       clearTimeout(timer);
       controller?.abort();
-      // 首页种子与 recent 事件只有最近几条，计数只接受完整缓存快照。
-      const snapshot = getCachedPlayRecordsSnapshot();
-      if (snapshot) {
-        setUpdateCount(
-          Object.values(snapshot).filter(hasPlayRecordUpdate).length,
-        );
-        return;
-      }
-
       timer = setTimeout(async () => {
         const request = new AbortController();
         controller = request;
@@ -235,10 +211,10 @@ export default function ContinueWatching({
       }, 100);
     };
 
+    refreshCountRef.current = refreshCount;
     if (
       !isFreshInitialData(initialFetchedAt) ||
-      initialUpdateCount === undefined ||
-      getCachedPlayRecordsSnapshot()
+      initialUpdateCount === undefined
     )
       refreshCount();
     const unsubscribers = PLAY_RECORD_EVENTS.map((event) =>
@@ -246,6 +222,7 @@ export default function ContinueWatching({
     );
 
     return () => {
+      refreshCountRef.current = () => {};
       clearTimeout(timer);
       controller?.abort();
       unsubscribers.forEach((unsubscribe) => unsubscribe());
@@ -265,14 +242,15 @@ export default function ContinueWatching({
   );
 
   useEffect(() => {
-    if (loading) return;
+    if (loading || !hasLoaded) return;
 
     writeContinueWatchingCount(playRecords.length);
     rememberShown({ records: playRecords, updateCount });
-  }, [loading, playRecords, updateCount]);
+  }, [hasLoaded, loading, playRecords, updateCount]);
 
   useIsomorphicLayoutEffect(() => {
     if (seededRecords) {
+      setHasLoaded(true);
       setPlayRecords(seededRecords);
       setLoading(false);
       setSkeletonCount(0);
@@ -298,11 +276,9 @@ export default function ContinueWatching({
       try {
         const page = await getPlayRecordPage(continueWatchingLimit);
         updatePlayRecords(page.items);
+        setHasLoaded(true);
       } catch (error) {
         console.error('获取播放记录失败:', error);
-        if (!seededRecords) {
-          setPlayRecords([]);
-        }
       } finally {
         setLoading(false);
       }
@@ -311,18 +287,6 @@ export default function ContinueWatching({
     if (!seededRecords || !isFreshInitialData(initialFetchedAt))
       void fetchPlayRecords();
 
-    const unsubscribe = subscribeToDataUpdates(
-      'playRecordsUpdated',
-      (newRecords: Record<string, PlayRecord>) => {
-        updatePlayRecords(newRecords);
-      },
-    );
-    const unsubscribeRecent = subscribeToDataUpdates(
-      'recentPlayRecordsUpdated',
-      (newRecords: Record<string, PlayRecord>) => {
-        updatePlayRecords(newRecords);
-      },
-    );
     const unsubscribeStates = subscribeToDataUpdates(
       'playRecordStatesUpdated',
       (updates: Record<string, PlayRecord>) => {
@@ -337,8 +301,6 @@ export default function ContinueWatching({
     );
 
     return () => {
-      unsubscribe();
-      unsubscribeRecent();
       unsubscribeStates();
     };
   }, [
@@ -417,11 +379,12 @@ export default function ContinueWatching({
                   recordDuration={record.total_time}
                   resumeTime={Math.max(0, Math.floor(record.play_time || 0))}
                   query={record.search_title}
-                  onDelete={() =>
+                  onDelete={() => {
                     setPlayRecords((prev) =>
                       prev.filter((r) => r.key !== record.key),
-                    )
-                  }
+                    );
+                    refreshCountRef.current();
+                  }}
                 />
               );
             })}
