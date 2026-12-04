@@ -84,6 +84,96 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
+it('首次读取失败显示错误和更多入口，重试成功显示卡片', async () => {
+  const consoleError = jest
+    .spyOn(console, 'error')
+    .mockImplementation(() => {});
+  mockPage.mockRejectedValueOnce(new Error('读取失败'));
+  const { container } = render(<ContinueWatching initialSkeletonCount={1} />);
+  const skeletonClass = container.querySelector(
+    '[data-continue-skeleton]',
+  )?.className;
+  await act(async () => {});
+
+  expect(screen.getByRole('alert')).toHaveTextContent('加载失败');
+  expect(screen.getByRole('link', { name: '更多' })).toHaveAttribute(
+    'href',
+    '/continue-watching',
+  );
+  expect(container.querySelector('[data-continue-skeleton]')).toHaveClass(
+    skeletonClass!,
+  );
+  expect(writeContinueWatchingCount).not.toHaveBeenCalled();
+
+  const pending = deferList();
+  fireEvent.click(screen.getByRole('button', { name: '重试' }));
+  expect(screen.getByRole('button', { name: '重试' })).toBeDisabled();
+  expect(screen.getByRole('alert')).toHaveAttribute('aria-busy', 'true');
+  await act(async () =>
+    pending.resolve({ items: records, total: 1, nextCursor: null }),
+  );
+  expect(screen.getByText('作品')).toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(writeContinueWatchingCount).toHaveBeenLastCalledWith(1);
+  consoleError.mockRestore();
+});
+
+it('首次失败不写零计数或展示记忆，重试确认空结果后隐藏', async () => {
+  const consoleError = jest
+    .spyOn(console, 'error')
+    .mockImplementation(() => {});
+  mockPage.mockRejectedValueOnce(new Error('读取失败'));
+  const { unmount } = render(<ContinueWatching />);
+  await act(async () => {});
+  expect(screen.getByRole('alert')).toBeInTheDocument();
+  expect(writeContinueWatchingCount).not.toHaveBeenCalledWith(0);
+  unmount();
+
+  mockPage.mockRejectedValueOnce(new Error('再次读取失败'));
+  render(<ContinueWatching />);
+  await act(async () => {});
+  expect(screen.getByRole('alert')).toBeInTheDocument();
+  expect(writeContinueWatchingCount).not.toHaveBeenCalled();
+  mockPage.mockResolvedValueOnce({ items: {}, total: 0, nextCursor: null });
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: '重试' })),
+  );
+  expect(screen.queryByText('继续观看')).not.toBeInTheDocument();
+  expect(writeContinueWatchingCount).toHaveBeenLastCalledWith(0);
+  consoleError.mockRestore();
+});
+
+it.each(['种子', '展示记忆'])('已有%s时刷新失败保留卡片', async (source) => {
+  const consoleError = jest
+    .spyOn(console, 'error')
+    .mockImplementation(() => {});
+  if (source === '展示记忆') {
+    const { unmount } = render(
+      <ContinueWatching initialRecords={records} refreshOnMount={false} />,
+    );
+    unmount();
+  }
+  mockPage.mockRejectedValue(new Error('刷新失败'));
+  render(
+    <ContinueWatching initialRecords={source === '种子' ? records : null} />,
+  );
+  await flushCount();
+  expect(screen.getByText('作品')).toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: '重试' }),
+  ).not.toBeInTheDocument();
+  expect(writeContinueWatchingCount).not.toHaveBeenCalledWith(0);
+  consoleError.mockRestore();
+});
+
+it('未登录时隐藏区块并跳过请求', () => {
+  mockAuth.username = '';
+  render(<ContinueWatching initialSkeletonCount={1} />);
+  expect(screen.queryByText('继续观看')).not.toBeInTheDocument();
+  expect(mockPage).not.toHaveBeenCalled();
+});
+
 it('刚查询的服务端种子省去重复请求，后续状态事件仍更新计数', async () => {
   render(
     <ContinueWatching

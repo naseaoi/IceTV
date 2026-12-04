@@ -114,6 +114,7 @@ export function usePagedQuery<TPage extends PagedData>({
             queryKey,
           );
         }
+        failedCursor.current = undefined;
       } catch (error) {
         if (
           generation.current !== current ||

@@ -1,6 +1,6 @@
 ﻿'use client';
 
-import { ChevronRight } from 'lucide-react';
+import { AlertCircle, ChevronRight } from 'lucide-react';
 import Link from 'next/link';
 import {
   useCallback,
@@ -13,6 +13,7 @@ import {
 
 import ContinueCard from '@/components/ContinueCard';
 import ContinueWatchingCardSkeleton from '@/components/ContinueWatchingCardSkeleton';
+import { ListEmptyState } from '@/components/ListState';
 import ScrollableRow from '@/components/ScrollableRow';
 import {
   SECTION_HEADER_CLASS,
@@ -171,6 +172,8 @@ export default function ContinueWatching({
     startRecords ?? [],
   );
   const [hasLoaded, setHasLoaded] = useState(!!startRecords);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [retryAttempt, setRetryAttempt] = useState(0);
   const [loading, setLoading] = useState(
     !startRecords && normalizedInitialSkeletonCount > 0,
   );
@@ -290,15 +293,22 @@ export default function ContinueWatching({
         if (controller.signal.aborted) return;
         updatePlayRecords(page.items);
         setHasLoaded(true);
+        setLoadFailed(false);
       } catch (error) {
-        if (!controller.signal.aborted)
+        if (!controller.signal.aborted) {
+          setLoadFailed(true);
           console.error('获取播放记录失败:', error);
+        }
       } finally {
         if (!controller.signal.aborted) setLoading(false);
       }
     };
 
-    if (!seededRecords || !isFreshInitialData(initialFetchedAt))
+    if (
+      retryAttempt > 0 ||
+      !seededRecords ||
+      !isFreshInitialData(initialFetchedAt)
+    )
       void fetchPlayRecords();
 
     const unsubscribeStates = subscribeToDataUpdates(
@@ -324,9 +334,11 @@ export default function ContinueWatching({
     seededRecords,
     updatePlayRecords,
     initialFetchedAt,
+    retryAttempt,
   ]);
 
-  if (!loading && playRecords.length === 0) {
+  const showError = loadFailed && !hasLoaded && playRecords.length === 0;
+  if (!loading && playRecords.length === 0 && !showError) {
     return null;
   }
 
@@ -343,7 +355,7 @@ export default function ContinueWatching({
         >
           继续观看
         </h2>
-        {(loading || playRecords.length > 0) && (
+        {(loading || playRecords.length > 0 || showError) && (
           <Link
             href={
               updateCount > 0
@@ -362,48 +374,70 @@ export default function ContinueWatching({
         )}
       </div>
       <ScrollableRow>
-        {loading
-          ? Array.from({ length: skeletonCount }).map((_, index) => (
-              <ContinueWatchingCardSkeleton key={index} />
-            ))
-          : playRecords.map((record) => {
-              const parsedKey = parseStorageKey(record.key);
-              if (!parsedKey) {
-                return null;
-              }
+        {showError ? (
+          <div role='alert' aria-busy={loading} className='relative shrink-0'>
+            <div className='invisible' aria-hidden='true'>
+              <ContinueWatchingCardSkeleton />
+            </div>
+            <div className='absolute inset-0 flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-gray-200 dark:border-white/10'>
+              <ListEmptyState label='加载失败' icon={<AlertCircle />} />
+              <button
+                type='button'
+                disabled={loading}
+                onClick={() => {
+                  setLoading(true);
+                  setRetryAttempt((attempt) => attempt + 1);
+                }}
+                className='rounded-lg px-3 py-1 text-sm text-brand-600 hover:bg-brand-500/10 disabled:opacity-50 dark:text-brand-400'
+              >
+                重试
+              </button>
+            </div>
+          </div>
+        ) : loading ? (
+          Array.from({ length: skeletonCount }).map((_, index) => (
+            <ContinueWatchingCardSkeleton key={index} />
+          ))
+        ) : (
+          playRecords.map((record) => {
+            const parsedKey = parseStorageKey(record.key);
+            if (!parsedKey) {
+              return null;
+            }
 
-              const { source, id } = parsedKey;
-              const episodeDisplay = getPlayRecordEpisodeDisplay(record);
-              return (
-                <ContinueCard
-                  key={record.key}
-                  source={source}
-                  id={id}
-                  title={record.title}
-                  poster={record.cover}
-                  year={record.year}
-                  sourceName={record.source_name}
-                  currentEpisode={episodeDisplay.currentEpisode}
-                  totalEpisodes={episodeDisplay.totalEpisodes}
-                  resumeEpisodeIndex={Math.max(0, record.index - 1)}
-                  resumeGroup={getPlayRecordResumeGroup(record)}
-                  progress={getProgress(record)}
-                  hasUpdate={hasPlayRecordUpdate(record)}
-                  trackingEnabled={isTrackingEnabled(record)}
-                  availableEpisodes={episodeDisplay.totalEpisodes}
-                  recordDuration={record.total_time}
-                  resumeTime={Math.max(0, Math.floor(record.play_time || 0))}
-                  query={record.search_title}
-                  onDelete={() => {
-                    deletedKeysRef.current.add(record.key);
-                    setPlayRecords((prev) =>
-                      prev.filter((r) => r.key !== record.key),
-                    );
-                    refreshCountRef.current();
-                  }}
-                />
-              );
-            })}
+            const { source, id } = parsedKey;
+            const episodeDisplay = getPlayRecordEpisodeDisplay(record);
+            return (
+              <ContinueCard
+                key={record.key}
+                source={source}
+                id={id}
+                title={record.title}
+                poster={record.cover}
+                year={record.year}
+                sourceName={record.source_name}
+                currentEpisode={episodeDisplay.currentEpisode}
+                totalEpisodes={episodeDisplay.totalEpisodes}
+                resumeEpisodeIndex={Math.max(0, record.index - 1)}
+                resumeGroup={getPlayRecordResumeGroup(record)}
+                progress={getProgress(record)}
+                hasUpdate={hasPlayRecordUpdate(record)}
+                trackingEnabled={isTrackingEnabled(record)}
+                availableEpisodes={episodeDisplay.totalEpisodes}
+                recordDuration={record.total_time}
+                resumeTime={Math.max(0, Math.floor(record.play_time || 0))}
+                query={record.search_title}
+                onDelete={() => {
+                  deletedKeysRef.current.add(record.key);
+                  setPlayRecords((prev) =>
+                    prev.filter((r) => r.key !== record.key),
+                  );
+                  refreshCountRef.current();
+                }}
+              />
+            );
+          })
+        )}
       </ScrollableRow>
     </section>
   );

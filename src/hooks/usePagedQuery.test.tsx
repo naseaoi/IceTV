@@ -303,6 +303,27 @@ it('loadMore failure keeps data and can be retried', async () => {
   expect(result.current.error).toBeNull();
 });
 
+it('续页失败重试成功后再次 retry 请求首页', async () => {
+  const { result, requests, resolve, reject } = setup();
+  await resolve(0, page(['a'], 'next'));
+  act(() => result.current.loadMore());
+  await reject(1);
+  expect(result.current.errorPhase).toBe('more');
+
+  act(() => result.current.retry());
+  expect(requests[2].cursor).toBe('next');
+  await resolve(2, page(['b']));
+  expect(result.current.data?.items).toEqual([{ id: 'a' }, { id: 'b' }]);
+  expect(result.current.error).toBeNull();
+  expect(result.current.errorPhase).toBeNull();
+
+  act(() => result.current.retry());
+  expect(requests).toHaveLength(4);
+  expect(requests[3].cursor).toBeUndefined();
+  await resolve(3, page(['fresh']));
+  expect(result.current.data?.items).toEqual([{ id: 'fresh' }]);
+});
+
 it('disabling aborts in-flight work and defers refresh until enabled', async () => {
   const { result, requests, rerender, resolve } = setup();
   rerender({ scopeKey: 'user', queryKey: 'a', enabled: false });
