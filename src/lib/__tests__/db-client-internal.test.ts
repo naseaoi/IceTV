@@ -22,13 +22,11 @@ describe('createOptimisticWriter', () => {
       getCached: () => null,
       setCached,
       eventName: 'playRecordsUpdated',
-      emptyCacheFactory: () => ({}),
     });
 
     await write({
       mutateCached,
       syncToServer,
-      requireExistingCacheForOptimisticUpdate: true,
     });
 
     expect(mutateCached).not.toHaveBeenCalled();
@@ -50,7 +48,6 @@ describe('createOptimisticWriter', () => {
       getCached: () => cached,
       setCached,
       eventName: 'playRecordsUpdated',
-      emptyCacheFactory: () => ({}),
     });
 
     await write({
@@ -59,7 +56,6 @@ describe('createOptimisticWriter', () => {
         return records;
       },
       syncToServer,
-      requireExistingCacheForOptimisticUpdate: true,
     });
 
     expect(setCached).toHaveBeenCalledWith({ first: '保留' });
@@ -70,6 +66,49 @@ describe('createOptimisticWriter', () => {
     expect(syncToServer).toHaveBeenCalledTimes(1);
 
     window.removeEventListener('playRecordsUpdated', listener);
+  });
+
+  it('缓存缺失时只在写入成功后全量重建，有缓存时不重建', async () => {
+    let cached: string[] | null = null;
+    const refreshAfterColdWrite = jest.fn().mockResolvedValue(undefined);
+    const write = createOptimisticWriter<string[]>({
+      getCached: () => cached,
+      setCached: jest.fn(),
+      eventName: 'searchHistoryUpdated',
+      refreshAfterColdWrite,
+    });
+    const mutation = { mutateCached: (value: string[]) => value };
+
+    await expect(
+      write({
+        ...mutation,
+        syncToServer: async () => {
+          throw new Error('failed');
+        },
+      }),
+    ).rejects.toThrow('failed');
+    expect(refreshAfterColdWrite).not.toHaveBeenCalled();
+
+    await write({ ...mutation, syncToServer: async () => {} });
+    expect(refreshAfterColdWrite).toHaveBeenCalledTimes(1);
+
+    cached = ['a'];
+    await write({ ...mutation, syncToServer: async () => {} });
+    expect(refreshAfterColdWrite).toHaveBeenCalledTimes(1);
+  });
+
+  it('写入后重建失败不把已成功的写入当作失败', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const write = createOptimisticWriter<string[]>({
+      getCached: () => null,
+      setCached: jest.fn(),
+      eventName: 'searchHistoryUpdated',
+      refreshAfterColdWrite: () => Promise.reject(new Error('offline')),
+    });
+
+    await expect(
+      write({ mutateCached: (value) => value, syncToServer: async () => {} }),
+    ).resolves.toBeUndefined();
   });
 });
 

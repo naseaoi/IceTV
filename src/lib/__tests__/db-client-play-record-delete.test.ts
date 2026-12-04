@@ -189,6 +189,23 @@ it('去重等待在途保存，成功后才移除服务端返回的键并同步�
   }
 });
 
+it('无本地缓存时保存不建单条缓存，随后删除也不派发残缺列表', async () => {
+  localStorage.clear();
+  global.fetch = jest.fn().mockResolvedValue(ok);
+  const listener = jest.fn();
+  window.addEventListener('playRecordsUpdated', listener);
+  try {
+    await savePlayRecord('s', '1', record);
+    expect(cacheManager.getCachedPlayRecords()).toBeNull();
+
+    await deletePlayRecord('s', '2');
+    expect(cacheManager.getCachedPlayRecords()).toBeNull();
+    expect(listener).not.toHaveBeenCalled();
+  } finally {
+    window.removeEventListener('playRecordsUpdated', listener);
+  }
+});
+
 it('去重请求失败不重试且保留缓存', async () => {
   const fetchMock = jest.fn().mockResolvedValue({ ok: false, status: 401 });
   global.fetch = fetchMock;

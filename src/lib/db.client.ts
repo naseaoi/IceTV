@@ -161,7 +161,6 @@ const _writePlayRecords = createOptimisticWriter<Record<string, PlayRecord>>({
   getCached: () => cacheManager.getCachedPlayRecords(),
   setCached: (data) => cacheManager.cachePlayRecords(data),
   eventName: 'playRecordsUpdated',
-  emptyCacheFactory: () => ({}),
 });
 
 const PLAY_RECORD_SAVE_DRAIN_TIMEOUT_MS = 5000;
@@ -196,21 +195,26 @@ const _writeFavorites = createOptimisticWriter<Record<string, Favorite>>({
   getCached: () => cacheManager.getCachedFavorites(),
   setCached: (data) => cacheManager.cacheFavorites(data),
   eventName: 'favoritesUpdated',
-  emptyCacheFactory: () => ({}),
+  refreshAfterColdWrite: () => refreshFavoritesCache().then(() => {}),
 });
 
 const _writeSearchHistory = createOptimisticWriter<string[]>({
   getCached: () => cacheManager.getCachedSearchHistory(),
   setCached: (data) => cacheManager.cacheSearchHistory(data),
   eventName: 'searchHistoryUpdated',
-  emptyCacheFactory: () => [],
+  refreshAfterColdWrite: async () => {
+    const history = await fetchFromApi<string[]>('/api/searchhistory');
+    cacheManager.cacheSearchHistory(history);
+    window.dispatchEvent(
+      new CustomEvent('searchHistoryUpdated', { detail: history }),
+    );
+  },
 });
 
 const _writeSkipConfigs = createOptimisticWriter<Record<string, SkipConfig>>({
   getCached: () => cacheManager.getCachedSkipConfigs(),
   setCached: (data) => cacheManager.cacheSkipConfigs(data),
   eventName: 'skipConfigsUpdated',
-  emptyCacheFactory: () => ({}),
 });
 
 // ================================================================
@@ -363,7 +367,6 @@ export async function deletePlayRecord(
         '删除播放记录失败，请重试',
       );
     },
-    requireExistingCacheForOptimisticUpdate: true,
   });
   notifyMessagesUpdated();
 }
@@ -402,7 +405,6 @@ export async function deletePlayRecords(keys: string[]): Promise<void> {
             ? `已删除 ${offset} 条，${uniqueKeys.length - offset} 条未删除，请重试`
             : '删除播放记录失败，请重试',
         ),
-      requireExistingCacheForOptimisticUpdate: true,
     });
   }
   notifyMessagesUpdated();
@@ -456,7 +458,6 @@ export async function deduplicatePlayRecords(
       return cached;
     },
     syncToServer: async () => {},
-    requireExistingCacheForOptimisticUpdate: true,
   });
   notifyMessagesUpdated();
   return episodeProgress;
@@ -650,21 +651,28 @@ export function getCachedFavoritesSnapshot(): Record<string, Favorite> | null {
   return cacheManager.getCachedFavorites();
 }
 
-async function refreshFavoritesAfterWrite(
+async function refreshFavoritesCache(
   expectedUsername?: string,
-): Promise<void> {
+): Promise<boolean> {
   const favorites =
     await fetchFromApi<Record<string, Favorite>>('/api/favorites');
   if (
     expectedUsername &&
     getAuthInfoFromBrowserCookie()?.username !== expectedUsername
   )
-    return;
+    return false;
   cacheManager.cacheFavorites(favorites);
   window.dispatchEvent(
     new CustomEvent('favoritesUpdated', { detail: favorites }),
   );
-  window.dispatchEvent(new Event('userLibraryUpdated'));
+  return true;
+}
+
+async function refreshFavoritesAfterWrite(
+  expectedUsername?: string,
+): Promise<void> {
+  if (await refreshFavoritesCache(expectedUsername))
+    window.dispatchEvent(new Event('userLibraryUpdated'));
 }
 
 export async function getFavoriteForWork(

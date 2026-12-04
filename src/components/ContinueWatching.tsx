@@ -68,6 +68,7 @@ const PLAY_RECORD_EVENTS = [
   'recentPlayRecordsUpdated',
   'playRecordStatesUpdated',
 ] as const;
+const LIBRARY_WRITTEN_EVENT = 'userLibraryUpdated';
 
 // 本标签页最近一次展示的记录与更新数：首页路由回退（loading.tsx）没有服务端种子，靠它直接渲染卡片，
 // 否则回首页时先闪一遍骨架再换成同样的卡片。播放记录一有写入即作废，回退改用骨架
@@ -103,8 +104,12 @@ function rememberShown(shown: ShownContinueWatching) {
   const unsubscribers = PLAY_RECORD_EVENTS.map((event) =>
     subscribeToDataUpdates(event, forgetShown),
   );
-  releaseShownMemory = () =>
+  // 无本地缓存时播放保存不派发乐观事件，只在写入完成后派发此事件
+  window.addEventListener(LIBRARY_WRITTEN_EVENT, forgetShown);
+  releaseShownMemory = () => {
     unsubscribers.forEach((unsubscribe) => unsubscribe());
+    window.removeEventListener(LIBRARY_WRITTEN_EVENT, forgetShown);
+  };
 }
 
 function readInitialState(limit: number, fallbackSkeletonCount = 0) {

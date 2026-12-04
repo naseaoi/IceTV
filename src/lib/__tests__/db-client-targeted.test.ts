@@ -457,20 +457,34 @@ it('定向后台刷新合并且保留其他作品缓存', async () => {
   expect(cacheManager.getCachedFavorites()).toEqual({ 's+2': favorite });
 });
 
-it('冷读取期间取消收藏，迟到结果不能覆盖乐观删除或返回旧状态', async () => {
+it('冷读取期间取消收藏，删除后以全量刷新为准，迟到结果不返回旧状态', async () => {
   const pending = deferred();
-  global.fetch = jest
-    .fn()
-    .mockImplementation((_url, options) =>
-      options?.method === 'DELETE'
-        ? Promise.resolve({ ok: true })
-        : pending.response,
-    );
+  global.fetch = jest.fn().mockImplementation((url, options) => {
+    if (options?.method === 'DELETE') return Promise.resolve({ ok: true });
+    if (url === '/api/favorites')
+      return Promise.resolve({ ok: true, json: async () => ({}) });
+    return pending.response;
+  });
   const read = isFavorited('s', '1');
   await deleteFavorite('s', '1');
   pending.resolve(favorite);
   expect(await read).toBe(false);
   expect(cacheManager.getCachedFavorites()).toEqual({});
+});
+
+it('冷读取期间取消收藏但刷新失败，不留下伪造的空缓存', async () => {
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  const pending = deferred();
+  global.fetch = jest.fn().mockImplementation((url, options) => {
+    if (options?.method === 'DELETE') return Promise.resolve({ ok: true });
+    if (url === '/api/favorites') return Promise.reject(new Error('offline'));
+    return pending.response;
+  });
+  const read = isFavorited('s', '1');
+  await deleteFavorite('s', '1');
+  pending.resolve(null);
+  expect(await read).toBe(false);
+  expect(cacheManager.getCachedFavorites()).toBeNull();
 });
 
 it('账号切换隔离在途与迟到结果，切回同账号也不复用旧请求', async () => {

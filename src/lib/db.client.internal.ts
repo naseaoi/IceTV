@@ -522,6 +522,8 @@ export function createKeyedNetworkReader<T>(options: {
             writeRevisions.get(eventName) !== revision ||
             JSON.stringify(select(current)) !== baseline
           ) {
+            // 无缓存时写入不留本地结果，网络结果是唯一可信来源
+            if (current === null) return result;
             const selected = select(current);
             // 并发写入后的主记录与删除结果优先；业务可单独保留网络补回的附属数据。
             if (options.mergeConcurrentRead) {
@@ -595,7 +597,8 @@ export function createKeyedCacheFirstReader<T>(options: {
             writeRevisions.get(eventName) !== revision ||
             JSON.stringify(select(current)) !== baseline
           )
-            return select(current);
+            // 无缓存时写入不留本地结果，网络结果是唯一可信来源
+            return current === null ? fresh : select(current);
           if (current) {
             const merged = { ...current };
             for (const key of keys) {
@@ -661,7 +664,8 @@ export function createCacheFirstReader<T>(options: {
           writeRevisions.get(eventName) !== revision ||
           JSON.stringify(getCached()) !== baseline
         )
-          return getCached() ?? fallback;
+          // 无缓存时写入不留本地结果，返回网络结果但不缓存，由写入完成后的刷新重建
+          return getCached() ?? freshData;
         setCached(freshData);
         if (cachedData !== null && baseline !== JSON.stringify(freshData)) {
           window.dispatchEvent(
@@ -694,24 +698,27 @@ export function createCacheFirstReader<T>(options: {
  * 流程：
  * 1. 未认证 → 抛出错误，阻止写操作
  * 2. 已认证 localdb 模式：
- *    a. 读缓存 → mutateCached → 写回缓存 → dispatch → syncToServer
- *    b. 主动操作失败按条目恢复；自动播放进度上报可保留最新值
+ *    a. 有缓存 → mutateCached → 写回缓存 → dispatch → syncToServer
+ *    b. 无缓存 → 只 syncToServer，成功后按需 refreshAfterColdWrite 全量重建
+ *    c. 主动操作失败按条目恢复；自动播放进度上报可保留最新值
+ *
+ * 缓存代表全量数据，单条写入不能从空集合起步新建，否则消费方会把部分条目当成全部。
  */
 export function createOptimisticWriter<TCache>(options: {
   getCached: () => TCache | null;
   setCached: (data: TCache) => void;
   eventName: CacheUpdateEvent;
-  emptyCacheFactory: () => TCache;
+  /** 无缓存时写入成功后重建全量缓存并派发事件；不提供则由调用方自行同步界面 */
+  refreshAfterColdWrite?: () => Promise<void>;
 }): (mutation: {
   mutateCached: (cached: TCache) => TCache;
   syncToServer: () => Promise<void>;
   eventDetail?: unknown;
   onServerError?: (err: unknown) => Promise<void>;
-  requireExistingCacheForOptimisticUpdate?: boolean;
   affectedKeys?: string[] | 'all';
   rollbackOnError?: boolean;
 }) => Promise<void> {
-  const { getCached, setCached, eventName, emptyCacheFactory } = options;
+  const { getCached, setCached, eventName, refreshAfterColdWrite } = options;
 
   const owners = new Map<string, symbol>();
 
@@ -721,7 +728,6 @@ export function createOptimisticWriter<TCache>(options: {
       syncToServer,
       eventDetail,
       onServerError,
-      requireExistingCacheForOptimisticUpdate = false,
       rollbackOnError = true,
     } = mutation;
 
@@ -730,8 +736,8 @@ export function createOptimisticWriter<TCache>(options: {
     const cached = getCached();
     const token = Symbol();
     let rollback: (() => void) | undefined;
-    if (cached !== null || !requireExistingCacheForOptimisticUpdate) {
-      const before = cached ?? emptyCacheFactory();
+    if (cached !== null) {
+      const before = cached;
       const updated = mutateCached(
         JSON.parse(JSON.stringify(before)) as TCache,
       );
@@ -793,6 +799,16 @@ export function createOptimisticWriter<TCache>(options: {
 
     try {
       await syncToServer();
+      if (
+        cached === null &&
+        refreshAfterColdWrite &&
+        getReaderScope() === scope
+      ) {
+        // 写入已成功，重建失败只影响本地展示，不当作写入失败
+        await refreshAfterColdWrite().catch((error) =>
+          console.warn(`写入后刷新${eventName}失败:`, error),
+        );
+      }
     } catch (err) {
       if (rollbackOnError) rollback?.();
       if (onServerError) {

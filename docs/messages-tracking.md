@@ -83,7 +83,7 @@
 - 播出星期仅由 Bangumi 共享日历的中文名或原名与作品归一化标题、精确年份共同命中决定；空年份不命中，同名同年多个播出星期视为未知。
 - 候选只保留有更新或命中播出星期的作品。更新发现时间是定时刷新察觉集数增长的时刻，不是播出时间，不据此推测星期；已完结但缺少完结元数据的老剧因此自然落选。
 - 页面首屏由服务端同次渲染，日历最多等 800 ms：超时先只给有更新的作品并标记未完成；日历回源失败视为完成，保留有更新的作品。客户端只在种子完整且查询完成不足 5 秒时直接复用，未完成、后退恢复或预取的旧种子挂载后重新请求（`src/features/continue-watching/hooks/useTrackingStrip.ts`）。
-- 刷新以写入完成后的 `userLibraryUpdated` 为准：播放记录与收藏的新增、删除先派发乐观的 `playRecordsUpdated` / `favoritesUpdated` 再写服务端，只听乐观事件会读回写入前的数据；无本地缓存时删除甚至不派发乐观事件。播放记录状态 PATCH 写入后派发 `playRecordsUpdated` 或 `playRecordStatesUpdated`，也一并监听；收藏追更开关 PATCH 写入后同样派发 `userLibraryUpdated`，缓存未命中时也派发。
+- 刷新以写入完成后的 `userLibraryUpdated` 为准：有本地缓存时，播放记录的保存与删除、收藏的删除先派发乐观的 `playRecordsUpdated` / `favoritesUpdated` 再写服务端，只听乐观事件会读回写入前的数据；无本地缓存时不派发乐观事件，收藏删除成功后全量刷新再派发 `favoritesUpdated`。收藏新增先写服务端，成功后全量刷新并派发两种事件。播放记录状态 PATCH 写入后派发 `playRecordsUpdated` 或 `playRecordStatesUpdated`，也一并监听；收藏追更开关 PATCH 写入后同样派发 `userLibraryUpdated`，缓存未命中时也派发。
 - 骨架与真实区块同条件占位：仅「全部」筛选且计数大于 0。首页「有更新」入口直达 `?filter=updated`，路由骨架若不判断筛选会画出追更区再整块消失。
 - 排序不依赖「今天」（有更新在前，其余按周一到周日），服务端与水合结果一致；「今天 / 明天更新」在水合后按浏览器本地时区改写文案，不重排。
 - 路由骨架的条数由 `getTrackingStripSkeletonCount()` 每次实时查库，只读本进程已缓存的日历、不等待上游。不用计数 cookie：追更会在播放页、卡片菜单开关与定时刷新发现更新时变化，cookie 只能在访问本页时写入，从无到有时骨架会漏掉整个区块。

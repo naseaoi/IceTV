@@ -1,5 +1,8 @@
+import type { CacheUpdateEvent } from '@/lib/db.client';
 import {
   createCacheFirstReader,
+  createKeyedCacheFirstReader,
+  createKeyedNetworkReader,
   createOptimisticWriter,
   fetchWithAuth,
 } from '@/lib/db.client.internal';
@@ -30,7 +33,6 @@ function setup() {
     setCached: (next) => {
       cache = next;
     },
-    emptyCacheFactory: () => ({}),
     eventName: 'favoritesUpdated',
   });
   const remove = (key: string, task: Promise<void>) =>
@@ -139,7 +141,6 @@ it('搜索历史以关键词恢复，不整份回滚', async () => {
     setCached: (next) => {
       cache = next;
     },
-    emptyCacheFactory: () => [] as string[],
     eventName: 'searchHistoryUpdated',
   });
   const pending = writer({
@@ -173,4 +174,69 @@ it.each([null, { a: 'cached' }])('只有无缓存首读失败提示', async (cac
   await read();
   await Promise.resolve();
   expect(showToast).toHaveBeenCalledTimes(cached ? 0 : 1);
+});
+
+describe('无缓存时读取与写入交错', () => {
+  function deferredValue<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((done) => {
+      resolve = done;
+    });
+    return { promise, resolve };
+  }
+  const writeDuring = (eventName: CacheUpdateEvent) =>
+    createOptimisticWriter<Record<string, string>>({
+      getCached: () => null,
+      setCached: jest.fn(),
+      eventName,
+    })({ mutateCached: (value) => value, syncToServer: async () => {} });
+
+  it('定向网络读取返回网络结果而非空结果', async () => {
+    const response = deferredValue<Record<string, string>>();
+    const read = createKeyedNetworkReader<string>({
+      getCached: () => null,
+      setCached: jest.fn(),
+      fetchApi: () => response.promise,
+      eventName: 'playRecordsUpdated',
+    });
+    const { cached, fresh } = read(['a']);
+    await writeDuring('playRecordsUpdated');
+    response.resolve({ a: 'server' });
+
+    expect(cached).toBeNull();
+    await expect(fresh).resolves.toEqual({ a: 'server' });
+  });
+
+  it('定向缓存优先读取返回网络结果而非空结果', async () => {
+    const response = deferredValue<Record<string, string>>();
+    const read = createKeyedCacheFirstReader<string>({
+      getCached: () => null,
+      setCached: jest.fn(),
+      fetchApi: () => response.promise,
+      eventName: 'favoritesUpdated',
+    });
+    const pending = read(['a']);
+    await writeDuring('favoritesUpdated');
+    response.resolve({ a: 'server' });
+
+    await expect(pending).resolves.toEqual({ a: 'server' });
+  });
+
+  it('全量读取返回网络结果但不缓存写入前的数据', async () => {
+    const response = deferredValue<Record<string, string>>();
+    const setCached = jest.fn();
+    const read = createCacheFirstReader<Record<string, string>>({
+      getCached: () => null,
+      setCached,
+      fetchApi: () => response.promise,
+      fallback: {},
+      eventName: 'skipConfigsUpdated',
+    });
+    const pending = read();
+    await writeDuring('skipConfigsUpdated');
+    response.resolve({ a: 'server' });
+
+    await expect(pending).resolves.toEqual({ a: 'server' });
+    expect(setCached).not.toHaveBeenCalled();
+  });
 });

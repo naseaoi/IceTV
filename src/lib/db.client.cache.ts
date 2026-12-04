@@ -23,7 +23,8 @@ interface UserCacheStore {
 
 const CACHE_PREFIX = 'icetv_cache_';
 const LEGACY_CACHE_PREFIX = 'moontv_cache_';
-const CACHE_VERSION = '1.0.0';
+// 1.0.1：作废旧版单条写入从空集合建出的残缺缓存
+const CACHE_VERSION = '1.0.1';
 const CACHE_EXPIRE_TIME = 60 * 60 * 1000;
 
 class HybridCacheManager {
