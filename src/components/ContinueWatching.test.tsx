@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 
 import ContinueWatching from '@/components/ContinueWatching';
 import { getPlayRecordPage, subscribeToDataUpdates } from '@/lib/db.client';
+import { writeContinueWatchingCount } from '@/lib/local-preferences';
 import type { PlayRecord, PlayRecordPage } from '@/lib/types';
 
 const mockAuth = { username: 'tester' };
@@ -248,6 +249,89 @@ it.each([
   render(<ContinueWatching initialSkeletonCount={3} refreshOnMount={false} />);
   expect(screen.queryByText('作品')).not.toBeInTheDocument();
   expect(screen.getByRole('link', { name: '更多' })).toBeInTheDocument();
+});
+
+function deferList() {
+  let resolve!: (page: PlayRecordPage) => void;
+  const promise = new Promise<PlayRecordPage>((res) => {
+    resolve = res;
+  });
+  mockPage.mockImplementation((_limit, _cursor, options) =>
+    options?.filter === 'updated'
+      ? Promise.resolve({ items: {}, total: 1, nextCursor: null })
+      : promise,
+  );
+  return {
+    resolve,
+    signal: () =>
+      mockPage.mock.calls.find(([, , options]) => !options?.filter)?.[2]
+        ?.signal,
+  };
+}
+
+it('挂载 GET 晚到时保留本地删除，并同步展示记忆和计数', async () => {
+  const pending = deferList();
+  const both = { ...records, 's+2': { ...updated, title: '保留作品' } };
+  const { unmount, rerender } = render(
+    <ContinueWatching initialRecords={both} initialUpdateCount={2} />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: '删除 作品' }));
+  await act(async () =>
+    pending.resolve({ items: both, total: 2, nextCursor: null }),
+  );
+  await flushCount();
+  expect(screen.queryByText('作品')).not.toBeInTheDocument();
+  expect(screen.getByText('保留作品')).toBeInTheDocument();
+  expect(writeContinueWatchingCount).toHaveBeenLastCalledWith(1);
+  expect(screen.getByRole('link', { name: '1 部有更新' })).toBeInTheDocument();
+
+  rerender(
+    <ContinueWatching
+      initialRecords={{ ...both }}
+      initialUpdateCount={1}
+      initialFetchedAt={Date.now()}
+    />,
+  );
+  expect(screen.queryByText('作品')).not.toBeInTheDocument();
+  unmount();
+  render(<ContinueWatching refreshOnMount={false} />);
+  expect(screen.queryByText('作品')).not.toBeInTheDocument();
+  expect(screen.getByText('保留作品')).toBeInTheDocument();
+});
+
+it('依赖变化取消旧列表请求，迟到结果不能覆盖新的服务端种子', async () => {
+  const pending = deferList();
+  const { rerender } = render(
+    <ContinueWatching initialRecords={records} initialUpdateCount={1} />,
+  );
+  const signal = pending.signal();
+  rerender(
+    <ContinueWatching
+      initialRecords={{ 's+2': { ...updated, title: '新种子' } }}
+      initialUpdateCount={1}
+      initialFetchedAt={Date.now()}
+    />,
+  );
+  expect(signal?.aborted).toBe(true);
+  await act(async () =>
+    pending.resolve({ items: records, total: 1, nextCursor: null }),
+  );
+  expect(screen.queryByText('作品')).not.toBeInTheDocument();
+  expect(screen.getByText('新种子')).toBeInTheDocument();
+});
+
+it('卸载取消列表请求，迟到结果不更新计数或展示记忆', async () => {
+  const pending = deferList();
+  const { unmount } = render(<ContinueWatching />);
+  const signal = pending.signal();
+  unmount();
+  expect(signal?.aborted).toBe(true);
+  await act(async () =>
+    pending.resolve({ items: records, total: 1, nextCursor: null }),
+  );
+  expect(writeContinueWatchingCount).not.toHaveBeenCalled();
+  render(<ContinueWatching refreshOnMount={false} />);
+  expect(screen.queryByText('作品')).not.toBeInTheDocument();
 });
 
 it('删除成功后只重新读取更新计数，不重新加载列表', async () => {

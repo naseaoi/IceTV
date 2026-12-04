@@ -2,10 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useAuthSession } from '@/components/AuthProvider';
 import {
   type ContinueWatchingFilter,
   CONTINUE_WATCHING_PAGE_SIZE,
 } from '@/features/continue-watching/lib/layout';
+import { usePagedQuery } from '@/hooks/usePagedQuery';
 import {
   clearAllPlayRecords,
   deletePlayRecords,
@@ -14,8 +16,8 @@ import {
 } from '@/lib/db.client';
 import { writeContinueWatchingPageCount } from '@/lib/local-preferences';
 import { hasPlayRecordUpdate, isPlayRecordShelved } from '@/lib/play-records';
-import type { PlayRecord, PlayRecordPage } from '@/lib/types';
-import { getErrorMessage, isAbortError } from '@/lib/user-facing-error';
+import type { PlayRecord } from '@/lib/types';
+import { getErrorMessage } from '@/lib/user-facing-error';
 
 export type ContinueWatchingItem = PlayRecord & { key: string };
 
@@ -25,18 +27,17 @@ export interface ContinueWatchingCounts {
   shelved: number | null;
 }
 
+const UNKNOWN_COUNTS: ContinueWatchingCounts = {
+  all: null,
+  updated: null,
+  shelved: null,
+};
+const EMPTY_ITEMS: ContinueWatchingItem[] = [];
+
 function toItems(records: Record<string, PlayRecord>): ContinueWatchingItem[] {
   return Object.entries(records)
     .map(([key, record]) => ({ ...record, key }))
     .sort((left, right) => right.save_time - left.save_time);
-}
-
-function fetchFirstPage(filter: ContinueWatchingFilter) {
-  return filter !== 'all'
-    ? getPlayRecordPage(CONTINUE_WATCHING_PAGE_SIZE, null, {
-        filter,
-      })
-    : getPlayRecordPage(CONTINUE_WATCHING_PAGE_SIZE);
 }
 
 export function useContinueWatchingItems({
@@ -48,212 +49,171 @@ export function useContinueWatchingItems({
   initialSkeletonCount?: number;
   initialCounts?: ContinueWatchingCounts;
 } = {}) {
-  const [items, setItems] = useState<ContinueWatchingItem[]>([]);
-  const [itemsFilter, setItemsFilter] = useState<ContinueWatchingFilter | null>(
-    null,
-  );
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [counts, setCounts] = useState<ContinueWatchingCounts>(
-    initialCounts ?? { all: null, updated: null, shelved: null },
-  );
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [hasLoaded, setHasLoaded] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
+  const { session } = useAuthSession();
+  const profileId =
+    session.status === 'authenticated' ? session.profileId : null;
+  const [counts, setCounts] = useState(initialCounts ?? UNKNOWN_COUNTS);
   const [skeletonCount, setSkeletonCount] = useState(
     Math.min(initialSkeletonCount, CONTINUE_WATCHING_PAGE_SIZE),
   );
-  const [error, setError] = useState<string | null>(null);
-  const [retryCount, setRetryCount] = useState(0);
-  const failedMore = useRef(false);
-  const morePending = useRef(false);
-  const itemsRef = useRef(items);
-  const generationRef = useRef(0);
-  const hasLoadedRef = useRef(false);
-
+  const [countsScope, setCountsScope] = useState(profileId);
+  const activeScope = useRef(profileId);
   useEffect(() => {
-    itemsRef.current = items;
-  }, [items]);
+    activeScope.current = profileId;
+  }, [profileId]);
+  if (countsScope !== profileId) {
+    setCountsScope(profileId);
+    setCounts(UNKNOWN_COUNTS);
+    setSkeletonCount(0);
+  }
 
-  const applyPage = useCallback(
-    (page: PlayRecordPage, activeFilter: ContinueWatchingFilter) => {
-      setItemsFilter(activeFilter);
-      setItems(toItems(page.items));
-      setNextCursor(page.nextCursor);
-      setCounts((current) => ({ ...current, [activeFilter]: page.total }));
-      setSkeletonCount(Math.min(page.total, CONTINUE_WATCHING_PAGE_SIZE));
-      setHasLoaded(true);
-      hasLoadedRef.current = true;
-      setLoading(false);
-      setRefreshing(false);
-    },
-    [],
-  );
-
-  useEffect(() => {
-    const generation = ++generationRef.current;
-    setError(null);
-    setLoading(!hasLoadedRef.current);
-    setLoadingMore(false);
-    morePending.current = false;
-    failedMore.current = false;
-    if (hasLoadedRef.current) setRefreshing(true);
-
-    const loadInitial = async () => {
-      try {
-        const page = await fetchFirstPage(filter);
-        if (generation !== generationRef.current) return;
-        applyPage(page, filter);
-      } catch (error) {
-        if (generation === generationRef.current && !isAbortError(error))
-          setError(getErrorMessage(error, '加载失败'));
-      } finally {
-        if (generation === generationRef.current) {
-          setLoading(false);
-          setRefreshing(false);
-        }
-      }
-    };
-
-    void loadInitial();
-
-    const unsubscribeStates = subscribeToDataUpdates(
-      'playRecordStatesUpdated',
-      (updates: Record<string, PlayRecord>) => {
-        let updatedDelta = 0;
-        let shelvedDelta = 0;
-        const merged = itemsRef.current.map((item) => {
-          const update = updates[item.key];
-          if (!update) return item;
-          updatedDelta +=
-            Number(hasPlayRecordUpdate(update)) -
-            Number(hasPlayRecordUpdate(item));
-          shelvedDelta +=
-            Number(isPlayRecordShelved(update)) -
-            Number(isPlayRecordShelved(item));
-          return { ...update, key: item.key };
-        });
-        const visible = merged.filter((item) =>
-          filter === 'updated'
-            ? hasPlayRecordUpdate(item)
-            : filter !== 'shelved' || isPlayRecordShelved(item),
-        );
-        itemsRef.current = visible;
-        setItems(visible);
-        setCounts((current) => ({
-          ...current,
-          updated:
-            current.updated === null
-              ? null
-              : Math.max(0, current.updated + updatedDelta),
-          shelved:
-            current.shelved === null
-              ? null
-              : Math.max(0, current.shelved + shelvedDelta),
-        }));
-      },
-    );
-
-    return () => {
-      generationRef.current += 1;
-      unsubscribeStates();
-    };
-  }, [filter, applyPage, retryCount]);
-
-  // 计数 cookie 记的是全部记录的首屏条数，筛选结果不写入
-  useEffect(() => {
-    if (
-      filter === 'all' &&
-      itemsFilter === filter &&
-      hasLoaded &&
-      !loading &&
-      !refreshing
-    )
-      writeContinueWatchingPageCount(
-        Math.min(items.length, CONTINUE_WATCHING_PAGE_SIZE),
-      );
-  }, [filter, itemsFilter, hasLoaded, items.length, loading, refreshing]);
-
-  const loadMore = useCallback(async () => {
-    if (
-      itemsFilter !== filter ||
-      !nextCursor ||
-      morePending.current ||
-      refreshing
-    )
-      return;
-    morePending.current = true;
-    setError(null);
-
-    const generation = generationRef.current;
-    setLoadingMore(true);
-    try {
+  const fetchPage = useCallback(
+    async (cursor: string | undefined, signal: AbortSignal) => {
       const page = await getPlayRecordPage(
         CONTINUE_WATCHING_PAGE_SIZE,
-        nextCursor,
-        filter !== 'all' ? { filter } : undefined,
+        cursor ?? null,
+        { filter: filter === 'all' ? undefined : filter, signal },
       );
-      if (generation !== generationRef.current) return;
-      setItems((current) => {
-        const merged = new Map(
-          [...current, ...toItems(page.items)].map((item) => [item.key, item]),
-        );
-        return Array.from(merged.values()).sort(
-          (left, right) => right.save_time - left.save_time,
-        );
+      return { ...page, items: toItems(page.items), filter };
+    },
+    [filter],
+  );
+  const {
+    data,
+    currentData,
+    initialLoading: loading,
+    refreshing,
+    loadingMore,
+    error,
+    errorPhase,
+    retry,
+    refresh,
+    loadMore,
+    updateData,
+  } = usePagedQuery({
+    scopeKey: profileId,
+    queryKey: filter,
+    fetchPage,
+    getItemKey: (item) => item.key,
+  });
+
+  useEffect(() => {
+    if (!currentData) return;
+    setCounts((current) => ({ ...current, [filter]: currentData.total }));
+    setSkeletonCount(Math.min(currentData.total, CONTINUE_WATCHING_PAGE_SIZE));
+  }, [currentData, filter]);
+
+  useEffect(
+    () =>
+      subscribeToDataUpdates(
+        'playRecordStatesUpdated',
+        (updates: Record<string, PlayRecord>) => {
+          updateData((page) => {
+            if (!page) return page;
+            let updatedDelta = 0;
+            let shelvedDelta = 0;
+            const merged = page.items.map((item) => {
+              const update = updates[item.key];
+              if (!update) return item;
+              updatedDelta +=
+                Number(hasPlayRecordUpdate(update)) -
+                Number(hasPlayRecordUpdate(item));
+              shelvedDelta +=
+                Number(isPlayRecordShelved(update)) -
+                Number(isPlayRecordShelved(item));
+              return { ...update, key: item.key };
+            });
+            const items = merged.filter((item) =>
+              page.filter === 'updated'
+                ? hasPlayRecordUpdate(item)
+                : page.filter !== 'shelved' || isPlayRecordShelved(item),
+            );
+            setCounts((current) => ({
+              ...current,
+              updated:
+                current.updated === null
+                  ? null
+                  : Math.max(0, current.updated + updatedDelta),
+              shelved:
+                current.shelved === null
+                  ? null
+                  : Math.max(0, current.shelved + shelvedDelta),
+            }));
+            const delta =
+              page.filter === 'updated'
+                ? updatedDelta
+                : page.filter === 'shelved'
+                  ? shelvedDelta
+                  : 0;
+            return { ...page, items, total: Math.max(0, page.total + delta) };
+          });
+        },
+      ),
+    [updateData],
+  );
+
+  // 计数 cookie 只记录已完成加载的全部记录，快照后台刷新期间保持原值。
+  useEffect(() => {
+    if (filter === 'all' && currentData && !loading && !refreshing && !error)
+      writeContinueWatchingPageCount(
+        Math.min(currentData.items.length, CONTINUE_WATCHING_PAGE_SIZE),
+      );
+  }, [filter, currentData, loading, refreshing, error]);
+
+  const forgetItems = useCallback(
+    (keys: Set<string>) => {
+      updateData((page) => {
+        if (!page) return page;
+        const removed = page.items.filter((item) => keys.has(item.key));
+        const removedUpdated = removed.filter(hasPlayRecordUpdate).length;
+        const removedShelved = removed.filter((item) =>
+          isPlayRecordShelved(item),
+        ).length;
+        setCounts((counts) => ({
+          all:
+            counts.all === null
+              ? null
+              : Math.max(0, counts.all - removed.length),
+          updated:
+            counts.updated === null
+              ? null
+              : Math.max(0, counts.updated - removedUpdated),
+          shelved:
+            counts.shelved === null
+              ? null
+              : Math.max(0, counts.shelved - removedShelved),
+        }));
+        return {
+          ...page,
+          items: page.items.filter((item) => !keys.has(item.key)),
+          total: Math.max(0, page.total - removed.length),
+        };
       });
-      setNextCursor(page.nextCursor);
-      setCounts((current) => ({ ...current, [filter]: page.total }));
-    } catch (error) {
-      if (generation === generationRef.current && !isAbortError(error)) {
-        failedMore.current = true;
-        setError(getErrorMessage(error, '加载失败'));
-      }
-    } finally {
-      if (generation === generationRef.current) {
-        morePending.current = false;
-        setLoadingMore(false);
-      }
-    }
-  }, [filter, itemsFilter, refreshing, nextCursor]);
+    },
+    [updateData],
+  );
 
-  const forgetItems = useCallback((keys: Set<string>) => {
-    const removed = itemsRef.current.filter((item) => keys.has(item.key));
-    if (removed.length === 0) return;
-    const removedUpdated = removed.filter(hasPlayRecordUpdate).length;
-    const removedShelved = removed.filter((record) =>
-      isPlayRecordShelved(record),
-    ).length;
-    setItems((current) => current.filter((item) => !keys.has(item.key)));
-    setCounts((counts) => ({
-      shelved:
-        counts.shelved === null
-          ? null
-          : Math.max(0, counts.shelved - removedShelved),
-      all:
-        counts.all === null ? null : Math.max(0, counts.all - removed.length),
-      updated:
-        counts.updated === null
-          ? null
-          : Math.max(0, counts.updated - removedUpdated),
-    }));
-  }, []);
-
-  // 全部记录都已加载且全选时一次清空，否则按 key 批量删除
   const removeItems = useCallback(
     async (keys: string[]) => {
       if (keys.length === 0) return;
+      const selected = new Set(keys);
+      // currentData 排除其他筛选的占位；refreshing 排除切回时的旧快照。
       const clearsEverything =
         filter === 'all' &&
-        itemsFilter === filter &&
+        currentData !== null &&
+        !loading &&
         !refreshing &&
-        !nextCursor &&
-        keys.length === items.length &&
-        keys.every((key) => itemsRef.current.some((item) => item.key === key));
+        !error &&
+        !currentData.nextCursor &&
+        keys.length === selected.size &&
+        selected.size === currentData.items.length &&
+        currentData.items.every((item) => selected.has(item.key));
       if (clearsEverything) {
         await clearAllPlayRecords();
-        setItems([]);
-        setNextCursor(null);
+        if (activeScope.current !== profileId) return;
+        updateData((page) =>
+          page ? { ...page, items: [], nextCursor: null, total: 0 } : page,
+        );
         setCounts({ all: 0, updated: 0, shelved: 0 });
         setSkeletonCount(0);
         return;
@@ -261,34 +221,41 @@ export function useContinueWatchingItems({
       try {
         await deletePlayRecords(keys);
       } catch (error) {
-        // 分批删除可能已落库，重新读取以移除成功批次，同时保留确认框的错误反馈。
-        setRetryCount((count) => count + 1);
+        // 分批删除可能已落库，重新读取成功批次，同时保留确认框的错误反馈。
+        if (activeScope.current === profileId) refresh();
         throw error;
       }
-      forgetItems(new Set(keys));
+      if (activeScope.current === profileId) forgetItems(selected);
     },
-    [filter, itemsFilter, refreshing, forgetItems, items.length, nextCursor],
+    [
+      filter,
+      currentData,
+      loading,
+      refreshing,
+      error,
+      profileId,
+      updateData,
+      refresh,
+      forgetItems,
+    ],
   );
 
-  // 卡片菜单已完成删除请求，这里只同步列表
+  // 卡片菜单已完成删除请求，这里只同步列表。
   const removeItem = useCallback(
     (key: string) => forgetItems(new Set([key])),
     [forgetItems],
   );
 
   return {
-    error,
-    retry: () =>
-      failedMore.current
-        ? void loadMore()
-        : setRetryCount((count) => count + 1),
-    items,
+    error: error ? getErrorMessage(error, '加载失败') : null,
+    retry: errorPhase === 'more' ? retry : refresh,
+    items: data?.items ?? EMPTY_ITEMS,
     counts,
     loading,
     refreshing,
     loadingMore,
     skeletonCount,
-    hasMore: itemsFilter === filter && !!nextCursor,
+    hasMore: Boolean(currentData?.nextCursor),
     loadMore,
     removeItems,
     removeItem,

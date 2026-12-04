@@ -183,6 +183,8 @@ export default function ContinueWatching({
       : Math.max(0, Math.floor(initialUpdateCount));
   const [updateCount, setUpdateCount] = useState(seededUpdateCount);
   const refreshCountRef = useRef(() => {});
+  // 删除成功后，本次挂载内的旧列表与服务端种子都不能把卡片带回来。
+  const deletedKeysRef = useRef(new Set<string>());
 
   useEffect(() => {
     setUpdateCount(seededUpdateCount);
@@ -231,10 +233,9 @@ export default function ContinueWatching({
 
   const updatePlayRecords = useCallback(
     (allRecords: Record<string, PlayRecord>) => {
-      const sortedRecords = sortPlayRecords(allRecords).slice(
-        0,
-        continueWatchingLimit,
-      );
+      const sortedRecords = sortPlayRecords(allRecords)
+        .filter((record) => !deletedKeysRef.current.has(record.key))
+        .slice(0, continueWatchingLimit);
 
       setPlayRecords(sortedRecords);
     },
@@ -251,7 +252,11 @@ export default function ContinueWatching({
   useIsomorphicLayoutEffect(() => {
     if (seededRecords) {
       setHasLoaded(true);
-      setPlayRecords(seededRecords);
+      setPlayRecords(
+        seededRecords.filter(
+          (record) => !deletedKeysRef.current.has(record.key),
+        ),
+      );
       setLoading(false);
       setSkeletonCount(0);
       return;
@@ -261,7 +266,11 @@ export default function ContinueWatching({
       continueWatchingLimit,
       normalizedInitialSkeletonCount,
     );
-    setPlayRecords(nextState.playRecords);
+    setPlayRecords(
+      nextState.playRecords.filter(
+        (record) => !deletedKeysRef.current.has(record.key),
+      ),
+    );
     setLoading(nextState.loading);
     setSkeletonCount(nextState.skeletonCount);
   }, [continueWatchingLimit, normalizedInitialSkeletonCount, seededRecords]);
@@ -272,15 +281,20 @@ export default function ContinueWatching({
     const isAuthenticated = !!getAuthInfoFromBrowserCookie()?.username;
     if (!isAuthenticated) return;
 
+    const controller = new AbortController();
     const fetchPlayRecords = async () => {
       try {
-        const page = await getPlayRecordPage(continueWatchingLimit);
+        const page = await getPlayRecordPage(continueWatchingLimit, null, {
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
         updatePlayRecords(page.items);
         setHasLoaded(true);
       } catch (error) {
-        console.error('获取播放记录失败:', error);
+        if (!controller.signal.aborted)
+          console.error('获取播放记录失败:', error);
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     };
 
@@ -301,6 +315,7 @@ export default function ContinueWatching({
     );
 
     return () => {
+      controller.abort();
       unsubscribeStates();
     };
   }, [
@@ -380,6 +395,7 @@ export default function ContinueWatching({
                   resumeTime={Math.max(0, Math.floor(record.play_time || 0))}
                   query={record.search_title}
                   onDelete={() => {
+                    deletedKeysRef.current.add(record.key);
                     setPlayRecords((prev) =>
                       prev.filter((r) => r.key !== record.key),
                     );

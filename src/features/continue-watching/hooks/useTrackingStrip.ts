@@ -41,10 +41,13 @@ export function useTrackingStrip(
       const current = new AbortController();
       controller = current;
       fetchTrackingCalendar(current.signal)
-        .then(setItems)
+        .then((nextItems) => {
+          if (!current.signal.aborted) setItems(nextItems);
+        })
         .catch((error) => {
           // 追更区是辅助区块，刷新失败保留当前内容
-          if (!isAbortError(error)) console.warn('追更列表刷新失败', error);
+          if (!current.signal.aborted && !isAbortError(error))
+            console.warn('追更列表刷新失败', error);
         });
     };
     if (needsRevalidation(complete, fetchedAt)) load();
