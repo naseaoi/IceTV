@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import MobileSheet from '@/components/mobile/MobileSheet';
+import { installCloseWatcherMock } from '@/test-utils/close-watcher';
 
 function restoreProperty(
   target: object,
@@ -111,4 +112,28 @@ describe('MobileSheet', () => {
       media.restore();
     }
   });
+});
+
+it('安卓返回关闭底部面板，退场期间释放监听', () => {
+  const back = installCloseWatcherMock();
+  const media = mockDesktopMediaQuery(false);
+  try {
+    const onClose = jest.fn();
+    const { rerender } = render(
+      <MobileSheet open title='选集' onClose={onClose}>
+        内容
+      </MobileSheet>,
+    );
+    act(() => back.back());
+    expect(onClose).toHaveBeenCalledTimes(1);
+    rerender(
+      <MobileSheet open={false} title='选集' onClose={onClose}>
+        内容
+      </MobileSheet>,
+    );
+    expect(back.instances.every((watcher) => watcher.destroyed)).toBe(true);
+  } finally {
+    media.restore();
+    back.restore();
+  }
 });

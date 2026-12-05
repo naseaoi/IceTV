@@ -78,10 +78,39 @@ export function validateLibraryVisibility(value: unknown): LibraryVisibility {
     typeof value !== 'number' ||
     !Number.isInteger(value) ||
     value < 0 ||
-    value > 3
+    value > 4
   )
     throw new ProfileValidationError('收藏公开等级无效');
   return value as LibraryVisibility;
+}
+
+// 观看状态与评分附着在公开收藏条目上，二者互相独立；4 为后加取值，0–3 保持原含义无需迁移
+export type LibraryVisibilityScope = {
+  favorites: boolean;
+  watchStatus: boolean;
+  rating: boolean;
+};
+
+export const FULL_LIBRARY_VISIBILITY: LibraryVisibility = 3;
+
+export function libraryVisibilityScope(
+  level: LibraryVisibility,
+): LibraryVisibilityScope {
+  return {
+    favorites: level > 0,
+    watchStatus: level === 2 || level === 3,
+    rating: level === 3 || level === 4,
+  };
+}
+
+export function toLibraryVisibility({
+  favorites,
+  watchStatus,
+  rating,
+}: LibraryVisibilityScope): LibraryVisibility {
+  if (!favorites) return 0;
+  if (watchStatus) return rating ? 3 : 2;
+  return rating ? 4 : 1;
 }
 
 export function validateBio(value: unknown): string | null {

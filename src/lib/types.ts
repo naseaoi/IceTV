@@ -124,7 +124,9 @@ export interface VideoReview {
   updated_at: number;
 }
 
-export type LibraryVisibility = 0 | 1 | 2 | 3;
+// 收藏公开等级：0 不公开、1 仅收藏、2 收藏+状态、3 收藏+状态+评分、4 收藏+评分；
+// 换算统一走 src/lib/user-profile.ts 的 libraryVisibilityScope / toLibraryVisibility
+export type LibraryVisibility = 0 | 1 | 2 | 3 | 4;
 
 // 用户资料：登录名只在服务端使用，对外一律用 profile_id + 昵称
 export interface UserProfile {

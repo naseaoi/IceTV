@@ -1,5 +1,6 @@
 import type HlsType from 'hls.js';
 
+import { createCloseOnBackWatcher } from '@/lib/close-watcher';
 import type { SourcePlaybackRoute } from '@/lib/proxy-modes';
 import { isServerRelayPausedHlsError } from '@/lib/server-relay';
 
@@ -36,6 +37,7 @@ type HoverControlsArtPlayer = {
 };
 
 type MobileControlsArtPlayer = HoverControlsArtPlayer & {
+  fullscreenWeb?: boolean;
   constructor?: {
     DBCLICK_TIME?: number;
     FAST_FORWARD_VALUE?: number;
@@ -568,6 +570,56 @@ export function bindPlayerHoverControls(artPlayer: unknown): () => void {
   return cleanup;
 }
 
+// setting / fullscreenWeb 的 setter 会同步发事件，监听随可见性和播放器销毁收尾。
+export function bindPlayerCloseOnBack(
+  art: MobileControlsArtPlayer,
+): () => void {
+  const cleanups = [
+    bind(
+      'fullscreenWeb',
+      () => Boolean(art.fullscreenWeb),
+      () => {
+        art.fullscreenWeb = false;
+      },
+    ),
+    bind(
+      'setting',
+      () => Boolean(art.setting?.show),
+      () => {
+        if (!art.setting) return;
+        art.setting.show = false;
+        art.setting.render?.();
+      },
+    ),
+  ];
+
+  function bind(event: string, isOpen: () => boolean, close: () => void) {
+    let watcher: ReturnType<typeof createCloseOnBackWatcher> = null;
+    const sync = () => {
+      if (isOpen()) {
+        watcher ??= createCloseOnBackWatcher(close);
+      } else {
+        watcher?.destroy();
+        watcher = null;
+      }
+    };
+    art.on?.(event, sync);
+    sync();
+    return () => {
+      art.off?.(event, sync);
+      watcher?.destroy();
+      watcher = null;
+    };
+  }
+
+  const cleanup = () => {
+    for (const dispose of cleanups) dispose();
+    art.off?.('destroy', cleanup);
+  };
+  art.on?.('destroy', cleanup);
+  return cleanup;
+}
+
 export function bindPlayerMobileControls(
   artPlayer: unknown,
   {
@@ -576,10 +628,11 @@ export function bindPlayerMobileControls(
   }: PlayerMobileControlsOptions = {},
 ): () => void {
   const art = artPlayer as MobileControlsArtPlayer;
+  const cleanupCloseOnBack = bindPlayerCloseOnBack(art);
   const player = art.template?.$player;
   const video = art.template?.$video;
   if (!player || !video || !art.controls || !isArtPlayerMobile(player)) {
-    return () => {};
+    return cleanupCloseOnBack;
   }
 
   let disposed = false;
@@ -763,6 +816,7 @@ export function bindPlayerMobileControls(
   const cleanup = () => {
     if (disposed) return;
     disposed = true;
+    cleanupCloseOnBack();
     clearPressTimer();
     removeSeekFeedback();
     unsubscribeFastForwardReset();

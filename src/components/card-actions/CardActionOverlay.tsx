@@ -7,6 +7,7 @@ import {
 } from '@/components/card-actions/actions';
 import CardActionMenu from '@/components/card-actions/CardActionMenu';
 import CardActionSheet from '@/components/card-actions/CardActionSheet';
+import { useCloseOnBack } from '@/hooks/useCloseOnBack';
 
 const CLOSE_ANIMATION_MS = 200;
 
@@ -33,6 +34,8 @@ export default function CardActionOverlay({
   onClose,
   ...content
 }: CardActionOverlayProps) {
+  useCloseOnBack(isOpen, onClose);
+
   // 关闭动画期间沿用打开时的内容，调用方此时已清空 payload
   const contentRef = useRef<CardActionContent>(content);
   if (isOpen) {

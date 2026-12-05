@@ -708,7 +708,7 @@ export class ReviewSocialStorage extends ReviewReplyStorage {
       recent: number;
     };
     const rows = await this.sql.rows<OpinionRow>(
-      `SELECT profile.*, wt.counted_ms, CASE WHEN profile.favorites_public >= 2 THEN (${workStatusSelection(this.sql.dialect, 'profile.username', '?', '?', true)}) ELSE NULL END AS status,
+      `SELECT profile.*, wt.counted_ms, CASE WHEN profile.favorites_public IN (2, 3) THEN (${workStatusSelection(this.sql.dialect, 'profile.username', '?', '?', true)}) ELSE NULL END AS status,
        (SELECT CASE WHEN r.is_public = 1 THEN r.review_json ELSE NULL END FROM video_reviews r WHERE r.username = profile.username AND r.title_norm = ? AND (? = '' OR r.year IN (?, '')) ORDER BY CASE WHEN r.year = ? THEN 0 ELSE 1 END, r.updated_at DESC, r.year DESC LIMIT 1) AS review_json,
        (${workStatusSelection(this.sql.dialect, 'profile.username', '?', '?', true, 'recent')}) AS recent
        FROM user_follows follow JOIN user_profiles profile ON profile.username = follow.followee LEFT JOIN user_watch_totals wt ON wt.username = profile.username WHERE follow.follower = ?`,

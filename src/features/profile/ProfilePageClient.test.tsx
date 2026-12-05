@@ -294,6 +294,67 @@ it('公开等级 3 按状态筛选并展示状态与评分', async () => {
     expect(screen.queryByRole('heading', { name: '另一部' })).toBeNull(),
   );
 });
+it.each([
+  { libraryVisibility: 2, watchStatus: 'completed', rating: undefined },
+  { libraryVisibility: 4, watchStatus: undefined, rating: 8.5 },
+] as const)(
+  '公开等级 $libraryVisibility 独立展示状态与评分',
+  async ({ libraryVisibility, watchStatus, rating }) => {
+    jest.mocked(getUserProfile).mockResolvedValue({
+      ...profile,
+      libraryVisibility,
+      favoriteCount: 1,
+    });
+    jest.mocked(getUserFavorites).mockResolvedValue({
+      hidden: false,
+      libraryVisibility,
+      items: [
+        {
+          key: 'douban+42',
+          title: '三体',
+          year: '2023',
+          cover: '',
+          source_name: '豆瓣',
+          total_episodes: 0,
+          save_time: 1,
+          watchStatus,
+          rating,
+        },
+      ],
+      nextCursor: null,
+    });
+    render(<ProfilePageClient profileId='profileAlice' />);
+    fireEvent.click(await screen.findByRole('tab', { name: '收藏' }));
+    await screen.findByRole('link', { name: /三体/ });
+    if (watchStatus) {
+      const filters = screen.getByRole('group', { name: '观看状态' });
+      expect(
+        screen.getByText('看过', { selector: 'a span' }),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole('img', { name: /评分/ })).toBeNull();
+      fireEvent.click(within(filters).getByRole('button', { name: '看过' }));
+      await waitFor(() =>
+        expect(getUserFavorites).toHaveBeenLastCalledWith(
+          'profileAlice',
+          null,
+          'completed',
+        ),
+      );
+    } else {
+      expect(screen.queryByRole('group', { name: '观看状态' })).toBeNull();
+      expect(screen.queryByText('看过', { selector: 'a span' })).toBeNull();
+      expect(
+        screen.getByRole('img', { name: '评分 8.5 分' }),
+      ).toBeInTheDocument();
+      expect(getUserFavorites).toHaveBeenLastCalledWith(
+        'profileAlice',
+        null,
+        'all',
+      );
+    }
+  },
+);
+
 it('收藏未返回时按资料中的公开等级与收藏数渲染筛选条与骨架，不叠加转圈', async () => {
   jest
     .mocked(getUserProfile)

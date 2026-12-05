@@ -11,6 +11,7 @@ import {
 
 import { hasOpenModalShell } from '@/components/modals/ModalShell';
 import { adminFloatingBarPrimaryButton } from '@/features/admin/components/AdminSaveBar';
+import { useCloseOnBack } from '@/hooks/useCloseOnBack';
 
 interface BatchUserMenuProps {
   disabled?: boolean;
@@ -39,6 +40,10 @@ export function BatchUserMenu({
   const listRef = useRef<HTMLDivElement | null>(null);
   const menuId = useId();
   const open = isOpen && !disabled;
+  useCloseOnBack(open, () => {
+    setIsOpen(false);
+    triggerRef.current?.focus();
+  });
 
   useEffect(() => {
     if (!open) return;

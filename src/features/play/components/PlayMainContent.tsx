@@ -535,6 +535,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
         ) : undefined
       }
       immersive={immersive}
+      onSwitchToNormal={exitManually}
       immersiveOverlay={
         <VerticalImmersiveOverlay
           artRef={artRef}

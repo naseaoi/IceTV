@@ -4,6 +4,7 @@ import { type LucideIcon, MoreHorizontal } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { useCloseOnBack } from '@/hooks/useCloseOnBack';
 import { usePresence } from '@/hooks/usePresence';
 import { snapToDevicePixel } from '@/lib/pixel-snap';
 
@@ -39,6 +40,10 @@ export default function MoreMenu({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
+  useCloseOnBack(open && items.length > 0, () => {
+    setOpen(false);
+    triggerRef.current?.focus();
+  });
 
   useLayoutEffect(() => {
     if (!open || !presence.mounted) return;

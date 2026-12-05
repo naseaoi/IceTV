@@ -4,6 +4,7 @@ import { KeyRound, RefreshCw, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { useAuthSession } from '@/components/AuthProvider';
+import { CornerCheck } from '@/components/CornerCheck';
 import {
   MODAL_CLOSE_BUTTON_CLASS,
   MODAL_INPUT_CLASS,
@@ -13,10 +14,8 @@ import {
   MODAL_TITLE_CLASS,
 } from '@/components/modals/modal-styles';
 import ModalShell, { useDeferredClose } from '@/components/modals/ModalShell';
-import { OptionSwitchRow } from '@/components/OptionSwitchRow';
 import ProfileAvatar from '@/components/ProfileAvatar';
 import { useRuntimeConfig } from '@/components/RuntimeConfigProvider';
-import Select from '@/components/Select';
 import UserRoleBadge from '@/components/UserRoleBadge';
 import { useNicknameAvailability } from '@/hooks/useNicknameAvailability';
 import { getMyProfile, updateProfile } from '@/lib/profile.client';
@@ -24,9 +23,12 @@ import { showToast } from '@/lib/toast';
 import type { LibraryVisibility } from '@/lib/types';
 import { getErrorMessage, isAbortError } from '@/lib/user-facing-error';
 import {
+  type LibraryVisibilityScope,
   BIO_MAX_LENGTH,
   createAvatarSeed,
+  libraryVisibilityScope,
   NICKNAME_MAX_LENGTH,
+  toLibraryVisibility,
   validateNickname,
 } from '@/lib/user-profile';
 
@@ -36,6 +38,57 @@ const AVATAR_CANDIDATE_COUNT = 5;
 
 function createCandidates() {
   return Array.from({ length: AVATAR_CANDIDATE_COUNT }, createAvatarSeed);
+}
+
+// 观看状态与评分附着在公开收藏上：勾选任一项带上收藏，取消收藏一并取消
+const LIBRARY_SCOPE_CHIPS: {
+  key: keyof LibraryVisibilityScope;
+  label: string;
+}[] = [
+  { key: 'favorites', label: '收藏' },
+  { key: 'watchStatus', label: '观看状态' },
+  { key: 'rating', label: '评分' },
+];
+
+function toggleLibraryScope(
+  level: LibraryVisibility,
+  key: keyof LibraryVisibilityScope,
+): LibraryVisibility {
+  const scope = libraryVisibilityScope(level);
+  if (key === 'favorites')
+    return scope.favorites
+      ? 0
+      : toLibraryVisibility({ ...scope, favorites: true });
+  return toLibraryVisibility({ ...scope, favorites: true, [key]: !scope[key] });
+}
+
+function PublicChip({
+  label,
+  active,
+  disabled,
+  onClick,
+}: {
+  label: string;
+  active: boolean;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type='button'
+      aria-pressed={active}
+      disabled={disabled}
+      onClick={onClick}
+      className={`relative flex h-9 items-center justify-center rounded-lg px-3 text-[13px] ring-1 ring-inset transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+        active
+          ? 'bg-brand-500/10 font-medium text-brand-600 ring-brand-500/50 dark:bg-brand-400/15 dark:text-brand-300 dark:ring-brand-400/40'
+          : 'bg-gray-900/[0.04] text-gray-600 ring-gray-900/[0.08] enabled:hover:text-gray-900 dark:bg-white/[0.06] dark:text-gray-300 dark:ring-white/[0.08] dark:enabled:hover:text-white'
+      }`}
+    >
+      {active && <CornerCheck className='text-brand-500 dark:text-brand-300' />}
+      {label}
+    </button>
+  );
 }
 
 type SavedProfile = {
@@ -92,6 +145,7 @@ export function ProfileForm({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
+  const libraryScope = libraryVisibilityScope(libraryVisibility);
   const trimmedNickname = nickname.normalize('NFKC').trim();
   const nicknameChanged = trimmedNickname !== saved.nickname;
   const availability = useNicknameAvailability(
@@ -332,33 +386,35 @@ export function ProfileForm({
 
       {!required && (
         <div className='mt-4'>
-          <label htmlFor='profile-visibility' className={MODAL_LABEL_CLASS}>
-            收藏公开范围
-          </label>
-          <Select
-            id='profile-visibility'
-            ariaLabel='收藏公开范围'
-            variant='field'
-            value={String(libraryVisibility)}
-            disabled={!loaded || saving}
-            onChange={(value) =>
-              setLibraryVisibility(Number(value) as LibraryVisibility)
-            }
-            options={[
-              { value: '0', label: '不公开' },
-              { value: '1', label: '仅收藏' },
-              { value: '2', label: '收藏与观看状态' },
-              { value: '3', label: '收藏、状态与评分' },
-            ]}
-          />
-          <OptionSwitchRow
-            label='在主页展示观影时长'
-            checked={watchTimePublic}
-            pending={!loaded}
-            disabled={saving}
-            onChange={setWatchTimePublic}
-            className='mt-2 w-full'
-          />
+          <p id='profile-public-label' className={MODAL_LABEL_CLASS}>
+            主页公开
+          </p>
+          <div
+            role='group'
+            aria-labelledby='profile-public-label'
+            aria-busy={!loaded || undefined}
+            className='grid grid-cols-2 gap-2'
+          >
+            {LIBRARY_SCOPE_CHIPS.map(({ key, label }) => (
+              <PublicChip
+                key={key}
+                label={label}
+                active={loaded && libraryScope[key]}
+                disabled={!loaded || saving}
+                onClick={() =>
+                  setLibraryVisibility(
+                    toggleLibraryScope(libraryVisibility, key),
+                  )
+                }
+              />
+            ))}
+            <PublicChip
+              label='观影时长'
+              active={loaded && watchTimePublic}
+              disabled={!loaded || saving}
+              onClick={() => setWatchTimePublic(!watchTimePublic)}
+            />
+          </div>
         </div>
       )}
 

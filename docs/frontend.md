@@ -92,6 +92,8 @@
 
 ## 通用组件
 
+- 安卓返回手势先关闭最上层浮层。`ModalShell`、`MobileSheet`、`Select`、`MoreMenu` 等通用浮层已内置；自绘的可关闭浮层须接入 `useCloseOnBack`，以打开状态而非退场期间的挂载状态启用；安卓返回行为与 Esc 一致，子视图先退回上一级，没有 Esc 的浮层沿用遮罩或外部点击关闭。命令式播放器通过共用的 CloseWatcher 工厂监听设置面板与网页全屏的开关事件。
+- 返回拦截使用原生 CloseWatcher：history 占位会与页面 `replaceState` 更新地址冲突，也会干扰 `PageScrollRestorer` 依赖的 `popstate`。仅安卓启用，避免桌面 Esc 同时触发 CloseWatcher 和现有键盘处理；浏览器不支持时保留原有返回行为。
 - 下拉统一用 `src/components/Select.tsx`（`field` 表单整宽、`pill` 工具栏胶囊），`AdminSelect` 只是 `field` 的包装。只认触发器本身的点击：关联 `<label>` 的点击会被浏览器转发给触发器，`Select` 在捕获阶段拦掉，整行 label 的设置行点空白处不会展开。下拉层挂到 `body` 上按触发器 `fixed` 定位，放在弹窗等滚动容器内不会被裁切，下方空间不足时向上展开；`field` 与触发器等宽，`pill` 随最长选项自适应。“更多”操作菜单统一用 `src/components/MoreMenu.tsx`，同样挂 `body`。
 - 操作结果、错误与提醒的轻提示统一调 `showToast()`（`src/lib/toast.ts`），由根布局的 `ToastViewport` 渲染；`triggerGlobalError()`、消息中心新消息提醒、站长的新版本提醒都走这条路径。结果告知使用轻提示，确认操作使用 `ConfirmModal`，其他居中弹窗使用 `ModalShell`。
   - 同一 `key` 的提示原地更新文案并重新计时，同时播放一次回弹，不叠加；默认 `key` 为语气加文案，所以连续重复同一操作只会回弹不会刷屏。轮询类提醒传固定 `key`，需要主动收起时调 `dismissToast(key)`。

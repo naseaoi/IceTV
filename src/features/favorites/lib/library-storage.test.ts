@@ -872,7 +872,7 @@ for (const backend of ['sqlite', 'mysql'] as const) {
     });
 
     it('资料各公开等级读写和导出保持数字', async () => {
-      for (const libraryVisibility of [0, 1, 2, 3] as const) {
+      for (const libraryVisibility of [0, 1, 2, 3, 4] as const) {
         const profile = await storage.updateUserProfile(username, {
           libraryVisibility,
         });

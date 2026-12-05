@@ -12,6 +12,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 
+import { useCloseOnBack } from '@/hooks/useCloseOnBack';
 import { usePresence } from '@/hooks/usePresence';
 import { snapToDevicePixel } from '@/lib/pixel-snap';
 
@@ -199,6 +200,8 @@ export default function Select({
     setIsOpen(false);
     if (restoreFocus) triggerRef.current?.focus();
   };
+
+  useCloseOnBack(isOpen && !disabled, () => close(true));
 
   const select = (option: SelectOption) => {
     if (option.disabled) return;

@@ -18,6 +18,7 @@ const FIRST_YEAR = 2025;
 const DATA_SOURCES = [
   { label: '豆瓣', url: 'https://movie.douban.com/' },
   { label: 'Bangumi', url: 'https://bgm.tv/' },
+  { label: 'TMDB', url: 'https://www.themoviedb.org/' },
 ];
 
 const FOOTER_LINK_CLASS =

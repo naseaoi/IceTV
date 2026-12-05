@@ -11,6 +11,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 
+import { useCloseOnBack } from '@/hooks/useCloseOnBack';
 import { usePresence } from '@/hooks/usePresence';
 
 type OpenMode = 'hover' | 'touch' | 'keyboard';
@@ -136,6 +137,8 @@ export function AdminHealthStatus({
     );
     panel.style.setProperty('--popover-shift', up ? '6px' : '-6px');
   }, [open, presence.mounted, children]);
+
+  useCloseOnBack(open, close);
 
   useEffect(() => {
     if (!open) return;

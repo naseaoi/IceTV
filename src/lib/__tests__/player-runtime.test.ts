@@ -11,6 +11,7 @@ import {
   restorePlayerPlaybackRate,
   subscribePlayerFastForwardReset,
 } from '@/lib/player-runtime';
+import { installCloseWatcherMock } from '@/test-utils/close-watcher';
 
 describe('播放器模块加载重试', () => {
   afterEach(() => {
@@ -152,12 +153,20 @@ function createHoverControlsHarness({
   const listeners = new Map<string, Set<Listener>>();
   let controlsVisible = false;
   let settingVisible = false;
+  let fullscreenWeb = false;
 
   const emit = (event: string, ...args: unknown[]) => {
     listeners.get(event)?.forEach((listener) => listener(...args));
   };
 
   const art = {
+    get fullscreenWeb() {
+      return fullscreenWeb;
+    },
+    set fullscreenWeb(value: boolean) {
+      fullscreenWeb = value;
+      emit('fullscreenWeb', value);
+    },
     controls: {
       get show() {
         return controlsVisible;
@@ -803,5 +812,54 @@ describe('player runtime mobile controls', () => {
     expect(video.playbackRate).toBe(3);
     expect(art.notice.show).toBe('');
     expect(isPlayerFastForwarding(art)).toBe(false);
+  });
+});
+
+describe('播放器安卓返回', () => {
+  it('设置面板先关闭，随后退出网页全屏；重复事件保持监听层级', () => {
+    const back = installCloseWatcherMock();
+    const harness = createHoverControlsHarness();
+    const cleanup = bindPlayerMobileControls(harness.art);
+    try {
+      expect(back.instances).toHaveLength(0);
+      harness.art.fullscreenWeb = true;
+      harness.art.setting.show = true;
+      harness.emit('fullscreenWeb', true);
+      expect(back.instances).toHaveLength(2);
+      back.back();
+      expect(harness.art.setting.show).toBe(false);
+      expect(harness.art.setting.render).toHaveBeenCalledTimes(1);
+      expect(harness.art.fullscreenWeb).toBe(true);
+      back.back();
+      expect(harness.art.fullscreenWeb).toBe(false);
+      expect(back.instances.every((watcher) => watcher.destroyed)).toBe(true);
+      harness.art.fullscreenWeb = true;
+      harness.art.setting.show = true;
+      harness.emit('destroy');
+      expect(back.instances.every((watcher) => watcher.destroyed)).toBe(true);
+      const count = back.instances.length;
+      harness.art.fullscreenWeb = true;
+      expect(back.instances).toHaveLength(count);
+    } finally {
+      cleanup();
+      harness.player.remove();
+      back.restore();
+    }
+  });
+
+  it('非安卓播放器与原生全屏不登记返回监听', () => {
+    const back = installCloseWatcherMock('Mozilla/5.0 Windows NT 10.0');
+    const harness = createHoverControlsHarness();
+    const cleanup = bindPlayerMobileControls(harness.art);
+    try {
+      harness.art.fullscreenWeb = true;
+      harness.art.setting.show = true;
+      harness.emit('fullscreen', true);
+      expect(back.instances).toHaveLength(0);
+    } finally {
+      cleanup();
+      harness.player.remove();
+      back.restore();
+    }
   });
 });

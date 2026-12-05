@@ -5,6 +5,7 @@ import { ReactNode, useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 
 import { useBodyScrollLock } from '@/components/user-menu/useBodyScrollLock';
+import { useCloseOnBack } from '@/hooks/useCloseOnBack';
 import { usePresence } from '@/hooks/usePresence';
 
 interface MobileSheetProps {
@@ -31,6 +32,7 @@ export default function MobileSheet({
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const onCloseRef = useRef(onClose);
   const titleId = useId();
+  useCloseOnBack(open, onClose);
   const { mounted, visible } = usePresence(open, SHEET_EXIT_MS);
   // 收起动画期间保留关闭前的内容，避免调用方清空数据后面板先变空再滑走
   const snapshot = useRef({ title, children, footer });

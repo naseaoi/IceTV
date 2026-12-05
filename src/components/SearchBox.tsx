@@ -6,6 +6,7 @@ import { type FormEvent, useCallback, useRef, useState } from 'react';
 
 import { useSearchHistory } from '@/features/search/hooks/useSearchHistory';
 import { normalizeSearchQueryInput } from '@/features/search/lib/searchQuery';
+import { useCloseOnBack } from '@/hooks/useCloseOnBack';
 import { useListLayoutMotion } from '@/hooks/useListLayoutMotion';
 import { deleteSearchHistory } from '@/lib/db.client';
 
@@ -149,6 +150,12 @@ export default function SearchBox({
     !value.trim() &&
     history.length > 0;
 
+  const dismissDropdowns = useCallback(() => {
+    setHistoryDismissed(true);
+    setShowSuggestions(false);
+  }, []);
+  useCloseOnBack(historyOpen, dismissDropdowns);
+
   const submitQuery = useCallback(
     (raw: string) => {
       const query = normalizeSearchQueryInput(raw);
@@ -209,8 +216,7 @@ export default function SearchBox({
           }}
           onKeyDown={(event) => {
             if (event.key === 'Escape') {
-              setHistoryDismissed(true);
-              setShowSuggestions(false);
+              dismissDropdowns();
             }
           }}
           onCompositionStart={() => setIsComposing(true)}
@@ -246,6 +252,7 @@ export default function SearchBox({
           isComposing={isComposing}
           onSelect={submitQuery}
           onClose={closeSuggestions}
+          onCloseOnBack={dismissDropdowns}
           onEnterKey={submitCurrent}
         />
       </div>

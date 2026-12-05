@@ -7,6 +7,7 @@ import PageLayout from '@/components/PageLayout';
 import PlayerShortcutsModal from '@/components/PlayerShortcutsModal';
 import { useBodyScrollLock } from '@/components/user-menu/useBodyScrollLock';
 import { useBackNavigation } from '@/hooks/useBackNavigation';
+import { useCloseOnBack } from '@/hooks/useCloseOnBack';
 import type { PlayerShortcutMode } from '@/lib/player-shortcuts';
 
 import { FLOATING_CONTROL_CLASS } from './floating-control';
@@ -24,6 +25,7 @@ interface PlayerPageLayoutProps {
   tags?: ReactNode[];
   playerOverlay?: ReactNode;
   immersive?: boolean;
+  onSwitchToNormal?: () => void;
   immersiveOverlay?: ReactNode;
   rightPanel: ReactNode;
   mobilePanelAlwaysVisible?: boolean;
@@ -92,12 +94,16 @@ export function PlayerPageLayout({
   tags = [],
   playerOverlay,
   immersive = false,
+  onSwitchToNormal,
   immersiveOverlay,
   rightPanel,
   mobilePanelAlwaysVisible = false,
   shortcutMode = 'vod',
 }: PlayerPageLayoutProps) {
   useBodyScrollLock(immersive);
+  useCloseOnBack(immersive && Boolean(onSwitchToNormal), () =>
+    onSwitchToNormal?.(),
+  );
 
   return (
     <PageLayout

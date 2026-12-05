@@ -1,10 +1,49 @@
 import {
   BIO_MAX_LENGTH,
+  FULL_LIBRARY_VISIBILITY,
+  libraryVisibilityScope,
   ProfileValidationError,
+  toLibraryVisibility,
   validateBio,
   validateShowcaseKeys,
   validateWatchTimePublic,
 } from '../user-profile';
+
+describe('收藏公开范围换算', () => {
+  it.each([
+    [0, false, false, false],
+    [1, true, false, false],
+    [2, true, true, false],
+    [3, true, true, true],
+    [4, true, false, true],
+  ] as const)(
+    '等级 %s 的范围与反向换算保持一致',
+    (level, favorites, watchStatus, rating) => {
+      const scope = { favorites, watchStatus, rating };
+      expect(libraryVisibilityScope(level)).toEqual(scope);
+      expect(toLibraryVisibility(scope)).toBe(level);
+    },
+  );
+
+  it.each([
+    [false, false],
+    [false, true],
+    [true, false],
+    [true, true],
+  ])('收藏关闭时状态 %s、评分 %s 均保持私密', (watchStatus, rating) => {
+    expect(toLibraryVisibility({ favorites: false, watchStatus, rating })).toBe(
+      0,
+    );
+  });
+
+  it('本人视角开放收藏、状态与评分', () => {
+    expect(libraryVisibilityScope(FULL_LIBRARY_VISIBILITY)).toEqual({
+      favorites: true,
+      watchStatus: true,
+      rating: true,
+    });
+  });
+});
 
 describe('个人主页资料校验', () => {
   it('简介规范化、移除控制字符并折叠换行空白', () => {

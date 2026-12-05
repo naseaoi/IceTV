@@ -20,6 +20,7 @@ import {
 } from '@/components/PlayerPanelTabBar';
 import Spinner from '@/components/Spinner';
 import { LiveLineHealthBadge } from '@/features/live/components/LiveLineHealthBadge';
+import { useHorizontalWheelScroll } from '@/features/live/hooks/useHorizontalWheelScroll';
 import { useLiveProgram } from '@/features/live/hooks/useLiveProgram';
 import {
   type LiveChannelGroup,
@@ -322,6 +323,7 @@ export function LiveChannelSidebar({
   toggleGroupFavorite,
 }: LiveChannelSidebarProps) {
   const groupButtonRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const groupWheelRef = useHorizontalWheelScroll(groupContainerRef);
   const channelScrollFade = useVerticalScrollEdgeFade({
     externalRef: channelListRef,
     refreshKey: `${selectedGroup}:${filteredChannels.length}`,
@@ -415,7 +417,7 @@ export function LiveChannelSidebar({
                   </div>
                 )}
                 <div
-                  ref={groupContainerRef}
+                  ref={groupWheelRef}
                   className='min-w-0 flex-1 overflow-x-auto'
                 >
                   <div className='flex min-w-max gap-1'>

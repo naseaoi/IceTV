@@ -21,6 +21,7 @@ import { OptionSwitchRow } from '@/components/OptionSwitchRow';
 import Spinner from '@/components/Spinner';
 import { RatingInput } from '@/features/reviews/components/RatingInput';
 import type { VideoReviewDraft } from '@/features/reviews/hooks/useVideoReviews';
+import { useCloseOnBack } from '@/hooks/useCloseOnBack';
 import { REVIEW_CONTENT_MAX_LENGTH } from '@/lib/video-reviews';
 
 export interface ReviewEditorProps {
@@ -57,6 +58,7 @@ export function ReviewOptionsMenu({
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
+  useCloseOnBack(open, () => setOpen(false));
 
   useEffect(() => {
     if (!open) return;

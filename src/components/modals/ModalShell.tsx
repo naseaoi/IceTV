@@ -12,6 +12,7 @@ import {
 import { createPortal } from 'react-dom';
 
 import { useBodyScrollLock } from '@/components/user-menu/useBodyScrollLock';
+import { useCloseOnBack } from '@/hooks/useCloseOnBack';
 import { usePresence } from '@/hooks/usePresence';
 
 interface ModalShellProps {
@@ -123,6 +124,8 @@ export default function ModalShell({
   useEffect(() => {
     onCloseRef.current = onClose;
   });
+
+  useCloseOnBack(isOpen, onClose);
 
   useEffect(() => {
     if (!isOpen) return;

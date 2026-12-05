@@ -107,7 +107,7 @@ function PlayerShellLoading({
   const artRef = useRef<HTMLDivElement | null>(null);
   const [isPanelCollapsed, setIsPanelCollapsed] = useState(false);
   // 与播放页同一判定：竖持打开竖版作品时外壳直接是全屏竖屏，不先闪普通布局
-  const { immersive } = useVerticalImmersive({
+  const { immersive, exitManually } = useVerticalImmersive({
     artRef,
     source,
     id,
@@ -126,6 +126,7 @@ function PlayerShellLoading({
       artRef={artRef}
       mobilePanelAlwaysVisible
       immersive={immersive}
+      onSwitchToNormal={exitManually}
       playerOverlay={
         <PlayerStateOverlay
           loading

@@ -133,6 +133,31 @@ it('关注看法按公开等级与评价隐私筛选并每人计一次', async (
   expect(JSON.stringify(result)).not.toContain('username');
 });
 
+it('关注看法在等级 4 仅展示公开评分，等级 2 同时允许状态', async () => {
+  await storage.ensureUserProfile('peer');
+  await storage.setUserFollow('viewer', 'peer', true);
+  await storage.setFavorite(
+    'peer',
+    'source+1',
+    favorite('作品', { watch_status: 'completed' }),
+  );
+  await storage.setVideoReview('peer', review());
+  for (const [libraryVisibility, status, watchedCount] of [
+    [4, null, 0],
+    [2, 'completed', 1],
+  ] as const) {
+    await storage.updateUserProfile('peer', { libraryVisibility });
+    const result = await storage.getFollowOpinions('viewer', '作品', '2026');
+    expect(result).toMatchObject({
+      watchedCount,
+      ratedCount: 1,
+      averageRating: 8,
+    });
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]).toMatchObject({ status, rating: 8 });
+  }
+});
+
 it('相合度只读取对方公开评分，推荐排除本人评价与已看状态，保留想看', async () => {
   await storage.ensureUserProfile('peer');
   for (let i = 0; i < 5; i++) {

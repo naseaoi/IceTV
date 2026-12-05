@@ -18,6 +18,7 @@ import {
   SEARCH_FILTER_GROUP_SHAPE_CLASS,
   SEARCH_FILTER_TRIGGER_SHAPE_CLASS,
 } from '@/features/search/lib/search-layout';
+import { useCloseOnBack } from '@/hooks/useCloseOnBack';
 import { subscribePageScroll } from '@/hooks/usePageScroll';
 
 type SearchFilterKey =
@@ -85,6 +86,7 @@ const SearchResultFilter: React.FC<SearchResultFilterProps> = ({
   }>({ x: 0, y: 0, width: 0 });
   const categoryRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const dropdownRef = useRef<HTMLDivElement>(null);
+  useCloseOnBack(activeCategory !== null, () => setActiveCategory(null));
 
   const mergedValues = useMemo(() => {
     return {
