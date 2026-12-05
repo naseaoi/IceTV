@@ -75,6 +75,9 @@ for (const backend of ['sqlite', 'mysql'] as const) {
   suite(`${backend} favorite library`, () => {
     let storage: IStorage;
     const username = `favorite-library-${backend}`;
+    // 这两个用例分别逐条写入 283 / 480 行，前者还遍历 87 次分页调用。
+    // Windows + Docker 实测约 5.5 / 6.2 秒，保留完整覆盖并为 MySQL 往返留出余量。
+    const bulkFixtureTimeout = backend === 'mysql' ? 15000 : 5000;
     // 首次读取触发建表与迁移，真实 MySQL 冷启动会超过单个用例的默认超时。
     beforeAll(async () => {
       storage =
@@ -306,182 +309,188 @@ for (const backend of ['sqlite', 'mysql'] as const) {
       ).toHaveLength(4);
     });
 
-    it('matches in-memory semantics for all sorts and filters over tied cursor pages', async () => {
-      const favorites: Record<string, Favorite> = {};
-      const records: Record<string, PlayRecord> = {};
-      const reviews: VideoReview[] = [];
-      for (let i = 0; i < 117; i++) {
-        const key = `source+${String(i).padStart(3, '0')}`;
-        favorites[key] = {
-          ...favorite,
-          title: `Ｄｅｍｏ ${i}`,
-          search_title: i % 3 ? '别名' : '其他',
-          year: i % 4 ? '2026' : 'unknown',
-          save_time: 1000 + (i % 5),
-        };
-        await storage.setFavorite(username, key, favorites[key]);
-        if (i % 3 !== 0) {
-          records[key] = {
-            ...favorites[key],
-            index: 2,
-            play_time: 20,
-            total_time: 100,
-            save_time: 2000 + (i % 7),
+    it(
+      'matches in-memory semantics for all sorts and filters over tied cursor pages',
+      async () => {
+        const favorites: Record<string, Favorite> = {};
+        const records: Record<string, PlayRecord> = {};
+        const reviews: VideoReview[] = [];
+        for (let i = 0; i < 117; i++) {
+          const key = `source+${String(i).padStart(3, '0')}`;
+          favorites[key] = {
+            ...favorite,
+            title: `Ｄｅｍｏ ${i}`,
+            search_title: i % 3 ? '别名' : '其他',
+            year: i % 4 ? '2026' : 'unknown',
+            save_time: 1000 + (i % 5),
           };
-          await storage.setPlayRecord(username, key, records[key]);
-        }
-        if (i % 2 === 0) {
-          const review = {
-            ...videoReview,
-            title_norm: `demo${i}`,
-            year: '',
-            rating: i % 6 ? 8 : null,
-            is_public: false,
-          };
-          reviews.push(review);
-          await storage.setVideoReview(username, review);
-          if (i % 4) {
-            const exact = { ...review, year: '2026', rating: null };
-            reviews.push(exact);
-            await storage.setVideoReview(username, exact);
+          await storage.setFavorite(username, key, favorites[key]);
+          if (i % 3 !== 0) {
+            records[key] = {
+              ...favorites[key],
+              index: 2,
+              play_time: 20,
+              total_time: 100,
+              save_time: 2000 + (i % 7),
+            };
+            await storage.setPlayRecord(username, key, records[key]);
           }
-        }
-      }
-      const ratingFor = (key: string) => {
-        const f = favorites[key];
-        const title = `demo${Number(key.split('+')[1])}`;
-        return (
-          (
-            reviews.find((r) => r.title_norm === title && r.year === f.year) ??
-            reviews.find((r) => r.title_norm === title && r.year === '')
-          )?.rating ?? null
-        );
-      };
-      const statusFor = (key: string) =>
-        ratingFor(key) !== null
-          ? 'completed'
-          : records[key]
-            ? 'watching'
-            : 'planned';
-      for (const sort of [
-        'saved',
-        'played',
-        'watched',
-        'rating',
-        'year',
-      ] as FavoriteSort[]) {
-        for (const filter of [
-          'all',
-          'planned',
-          'watching',
-          'completed',
-        ] as const) {
-          for (const review of ['all', 'reviewed', 'unreviewed'] as const) {
-            const options = { query: '', filter, review, sort };
-            const eligible = Object.keys(favorites).filter(
-              (key) =>
-                review === 'all' ||
-                (Number(key.split('+')[1]) % 2 === 0) ===
-                  (review === 'reviewed'),
-            );
-            const result: FavoriteLibraryPage['items'] = [];
-            let cursor: string | null = null;
-            do {
-              const page: FavoriteLibraryPage =
-                await storage.getFavoriteLibraryPage(username, {
-                  ...options,
-                  cursor,
-                });
-              expect(page.counts).toEqual({
-                all: eligible.length,
-                planned: eligible.filter((key) => statusFor(key) === 'planned')
-                  .length,
-                watching: eligible.filter(
-                  (key) => statusFor(key) === 'watching',
-                ).length,
-                completed: eligible.filter(
-                  (key) => statusFor(key) === 'completed',
-                ).length,
-              });
-              result.push(...page.items);
-              cursor = page.nextCursor;
-            } while (cursor);
-            const expected = eligible.filter(
-              (key) => filter === 'all' || statusFor(key) === filter,
-            );
-            // 旧内存排序没有唯一键兜底，比较各排序分组后显式加相同的二进制 key 次序。
-            const value = (key: string): number | null =>
-              sort === 'saved'
-                ? favorites[key].save_time
-                : sort === 'played'
-                  ? (records[key]?.save_time ?? null)
-                  : sort === 'watched'
-                    ? ratingFor(key) !== null
-                      ? (records[key]?.save_time ?? videoReview.updated_at)
-                      : null
-                    : sort === 'year'
-                      ? favorites[key].year === 'unknown'
-                        ? null
-                        : 2026
-                      : ratingFor(key);
-            const keys = expected.sort((a, b) => {
-              const av = value(a),
-                bv = value(b);
-              return (
-                (av === null
-                  ? bv === null
-                    ? 0
-                    : 1
-                  : bv === null
-                    ? -1
-                    : bv - av) ||
-                favorites[b].save_time - favorites[a].save_time ||
-                (a < b ? 1 : a > b ? -1 : 0)
-              );
-            });
-            expect(result.map((item) => item.key)).toEqual(keys);
-            expect(new Set(result.map((item) => item.key)).size).toBe(
-              keys.length,
-            );
-            for (const item of result) {
-              expect(item.myRating).toBe(ratingFor(item.key));
-              expect(item.playRecord).toEqual(records[item.key]);
+          if (i % 2 === 0) {
+            const review = {
+              ...videoReview,
+              title_norm: `demo${i}`,
+              year: '',
+              rating: i % 6 ? 8 : null,
+              is_public: false,
+            };
+            reviews.push(review);
+            await storage.setVideoReview(username, review);
+            if (i % 4) {
+              const exact = { ...review, year: '2026', rating: null };
+              reviews.push(exact);
+              await storage.setVideoReview(username, exact);
             }
           }
         }
-      }
-      const search = await storage.getFavoriteLibraryPage(username, {
-        ...query,
-        query: '别 名',
-        review: 'reviewed',
-      });
-      expect(search.counts).toEqual({
-        all: 39,
-        planned: 0,
-        watching: 19,
-        completed: 20,
-      });
-      expect(search.total).toBe(39);
-      expect(search.libraryTotal).toBe(117);
-      const first = await storage.getFavoriteLibraryPage(username, query);
-      for (const changed of [
-        { query: 'other' },
-        { sort: 'rating' as const },
-        { filter: 'watching' as const },
-        { review: 'unreviewed' as const },
-      ]) {
+        const ratingFor = (key: string) => {
+          const f = favorites[key];
+          const title = `demo${Number(key.split('+')[1])}`;
+          return (
+            (
+              reviews.find(
+                (r) => r.title_norm === title && r.year === f.year,
+              ) ?? reviews.find((r) => r.title_norm === title && r.year === '')
+            )?.rating ?? null
+          );
+        };
+        const statusFor = (key: string) =>
+          ratingFor(key) !== null
+            ? 'completed'
+            : records[key]
+              ? 'watching'
+              : 'planned';
+        for (const sort of [
+          'saved',
+          'played',
+          'watched',
+          'rating',
+          'year',
+        ] as FavoriteSort[]) {
+          for (const filter of [
+            'all',
+            'planned',
+            'watching',
+            'completed',
+          ] as const) {
+            for (const review of ['all', 'reviewed', 'unreviewed'] as const) {
+              const options = { query: '', filter, review, sort };
+              const eligible = Object.keys(favorites).filter(
+                (key) =>
+                  review === 'all' ||
+                  (Number(key.split('+')[1]) % 2 === 0) ===
+                    (review === 'reviewed'),
+              );
+              const result: FavoriteLibraryPage['items'] = [];
+              let cursor: string | null = null;
+              do {
+                const page: FavoriteLibraryPage =
+                  await storage.getFavoriteLibraryPage(username, {
+                    ...options,
+                    cursor,
+                  });
+                expect(page.counts).toEqual({
+                  all: eligible.length,
+                  planned: eligible.filter(
+                    (key) => statusFor(key) === 'planned',
+                  ).length,
+                  watching: eligible.filter(
+                    (key) => statusFor(key) === 'watching',
+                  ).length,
+                  completed: eligible.filter(
+                    (key) => statusFor(key) === 'completed',
+                  ).length,
+                });
+                result.push(...page.items);
+                cursor = page.nextCursor;
+              } while (cursor);
+              const expected = eligible.filter(
+                (key) => filter === 'all' || statusFor(key) === filter,
+              );
+              // 旧内存排序没有唯一键兜底，比较各排序分组后显式加相同的二进制 key 次序。
+              const value = (key: string): number | null =>
+                sort === 'saved'
+                  ? favorites[key].save_time
+                  : sort === 'played'
+                    ? (records[key]?.save_time ?? null)
+                    : sort === 'watched'
+                      ? ratingFor(key) !== null
+                        ? (records[key]?.save_time ?? videoReview.updated_at)
+                        : null
+                      : sort === 'year'
+                        ? favorites[key].year === 'unknown'
+                          ? null
+                          : 2026
+                        : ratingFor(key);
+              const keys = expected.sort((a, b) => {
+                const av = value(a),
+                  bv = value(b);
+                return (
+                  (av === null
+                    ? bv === null
+                      ? 0
+                      : 1
+                    : bv === null
+                      ? -1
+                      : bv - av) ||
+                  favorites[b].save_time - favorites[a].save_time ||
+                  (a < b ? 1 : a > b ? -1 : 0)
+                );
+              });
+              expect(result.map((item) => item.key)).toEqual(keys);
+              expect(new Set(result.map((item) => item.key)).size).toBe(
+                keys.length,
+              );
+              for (const item of result) {
+                expect(item.myRating).toBe(ratingFor(item.key));
+                expect(item.playRecord).toEqual(records[item.key]);
+              }
+            }
+          }
+        }
+        const search = await storage.getFavoriteLibraryPage(username, {
+          ...query,
+          query: '别 名',
+          review: 'reviewed',
+        });
+        expect(search.counts).toEqual({
+          all: 39,
+          planned: 0,
+          watching: 19,
+          completed: 20,
+        });
+        expect(search.total).toBe(39);
+        expect(search.libraryTotal).toBe(117);
+        const first = await storage.getFavoriteLibraryPage(username, query);
+        for (const changed of [
+          { query: 'other' },
+          { sort: 'rating' as const },
+          { filter: 'watching' as const },
+          { review: 'unreviewed' as const },
+        ]) {
+          await expect(
+            storage.getFavoriteLibraryPage(username, {
+              ...query,
+              ...changed,
+              cursor: first.nextCursor,
+            }),
+          ).rejects.toThrow('游标');
+        }
         await expect(
-          storage.getFavoriteLibraryPage(username, {
-            ...query,
-            ...changed,
-            cursor: first.nextCursor,
-          }),
+          storage.getFavoriteLibraryPage(username, { ...query, cursor: 'bad' }),
         ).rejects.toThrow('游标');
-      }
-      await expect(
-        storage.getFavoriteLibraryPage(username, { ...query, cursor: 'bad' }),
-      ).rejects.toThrow('游标');
-    });
+      },
+      bulkFixtureTimeout,
+    );
 
     it('preserves literal search, exact-null review priority, wildcard, and conditional projection writes', async () => {
       await storage.setFavorite(username, 'source+1', {
@@ -913,55 +922,70 @@ for (const backend of ['sqlite', 'mysql'] as const) {
       ).toBe(2);
     });
 
-    it('uses user and join indexes in the actual query plan', async () => {
-      for (let i = 0; i < 160; i++) {
-        const title = `Plan ${i}`;
-        await storage.setFavorite(username, `source+plan-${i}`, {
-          ...favorite,
-          title,
-        });
-        await storage.setPlayRecord(username, `source+plan-${i}`, {
-          ...favorite,
-          title,
-          index: 1,
-          play_time: 10,
-          total_time: 100,
-        });
-        await storage.setVideoReview(username, {
-          ...videoReview,
-          title_norm: `plan${i}`,
-        });
-      }
-      const sql = libraryStatements(backend, username, query);
-      if (backend === 'sqlite') {
-        const rows = (storage as unknown as InternalSqlite).db
-          .prepare(`EXPLAIN QUERY PLAN ${sql.page}`)
-          .all(...sql.pageParams);
-        const plan = JSON.stringify(rows);
-        expect(plan).toContain('INDEX');
-        expect(plan).toContain('username=?');
-        console.log('SQLite favorite library EXPLAIN', rows);
-      } else {
-        const [rows] = await (
-          storage as unknown as {
-            pool: {
-              query(
-                sql: string,
-                params: unknown[],
-              ): Promise<[unknown[], unknown]>;
-            };
-          }
-        ).pool.query(`EXPLAIN ${sql.page}`, sql.pageParams);
-        expect(rows).toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({
-              table: 'f',
-              possible_keys: expect.stringContaining('idx_favorites_saved'),
-            }),
-          ]),
-        );
-        console.log('MySQL favorite library EXPLAIN', rows);
-      }
-    });
+    it(
+      'uses user and join indexes in the actual query plan',
+      async () => {
+        for (let i = 0; i < 160; i++) {
+          const title = `Plan ${i}`;
+          await storage.setFavorite(username, `source+plan-${i}`, {
+            ...favorite,
+            title,
+          });
+          await storage.setPlayRecord(username, `source+plan-${i}`, {
+            ...favorite,
+            title,
+            index: 1,
+            play_time: 10,
+            total_time: 100,
+          });
+          await storage.setVideoReview(username, {
+            ...videoReview,
+            title_norm: `plan${i}`,
+          });
+        }
+        const sql = libraryStatements(backend, username, query);
+        if (backend === 'sqlite') {
+          const rows = (storage as unknown as InternalSqlite).db
+            .prepare(`EXPLAIN QUERY PLAN ${sql.page}`)
+            .all(...sql.pageParams);
+          const plan = JSON.stringify(rows);
+          expect(plan).toContain('INDEX');
+          expect(plan).toContain('username=?');
+          console.log('SQLite favorite library EXPLAIN', rows);
+        } else {
+          const [rows] = await (
+            storage as unknown as {
+              pool: {
+                query(
+                  sql: string,
+                  params: unknown[],
+                ): Promise<[unknown[], unknown]>;
+              };
+            }
+          ).pool.query(`EXPLAIN ${sql.page}`, sql.pageParams);
+          expect(rows).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                table: 'f',
+                type: 'ref',
+                key: expect.any(String),
+                ref: 'const',
+                possible_keys: expect.stringContaining('idx_favorites_saved'),
+              }),
+              ...['p', 'exact_review', 'fallback_review'].map((table) =>
+                expect.objectContaining({
+                  table,
+                  type: 'eq_ref',
+                  key: 'PRIMARY',
+                  rows: 1,
+                }),
+              ),
+            ]),
+          );
+          console.log('MySQL favorite library EXPLAIN', rows);
+        }
+      },
+      bulkFixtureTimeout,
+    );
   });
 }
