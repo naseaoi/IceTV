@@ -17,6 +17,7 @@ import {
   ListEmptyState,
   ListLoadingState,
 } from '@/components/ListState';
+import { LinkNavigationPendingOverlay } from '@/components/NavigationPendingOverlay';
 import { PAGE_CONTAINER_CLASS } from '@/components/page-container';
 import PageLayout from '@/components/PageLayout';
 import { SIDEBAR_POSTER_GRID_CLASS } from '@/components/poster-grid-layout';
@@ -121,6 +122,7 @@ function ProfileReviews({
             className='relative aspect-[2/3] w-16 shrink-0 self-start overflow-hidden rounded-lg bg-gray-100 dark:bg-gray-800 sm:w-20'
           >
             <CoverImage src={review.cover} alt={review.title} sizes='80px' />
+            <LinkNavigationPendingOverlay />
           </Link>
           <div className='min-w-0 flex-1'>
             <h2 className={`${REVIEW_TITLE_TEXT_CLASS} truncate`}>

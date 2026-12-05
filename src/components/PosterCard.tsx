@@ -9,6 +9,7 @@ import {
 import { useOptionalCardInteractionManager } from '@/components/CardInteractionProvider';
 import CoverImage from '@/components/CoverImage';
 import { useOpenListPicker } from '@/components/list-picker-context';
+import NavigationPendingOverlay from '@/components/NavigationPendingOverlay';
 import {
   POSTER_CARD_COVER_CLASS,
   POSTER_CARD_FIXED_TITLE_ROW_CLASS,
@@ -74,6 +75,7 @@ function PosterCard({
   const openListPicker = useOpenListPicker();
   const externalUrl = buildExternalSubjectUrl(doubanId, isBangumi);
   const {
+    pending,
     play: handlePlay,
     prefetch: handlePrefetch,
     cancelPrefetch,
@@ -152,6 +154,7 @@ function PosterCard({
   return (
     <div
       className={POSTER_CARD_INTERACTION_CLASS}
+      aria-busy={pending || undefined}
       onClick={handlePlay}
       onMouseEnter={handlePrefetch}
       onMouseLeave={cancelPrefetch}
@@ -197,6 +200,7 @@ function PosterCard({
             className='absolute right-2 top-2'
           />
         )}
+        <NavigationPendingOverlay pending={pending} />
       </div>
 
       <VideoCardTitle

@@ -19,6 +19,7 @@ import {
   type PlaybackHistoryResponse,
   PLAYBACK_HISTORY_PAGE_SIZE,
 } from '@/features/playback-stats/types';
+import { usePendingNavigation } from '@/hooks/usePendingNavigation';
 import { readListCountCookie } from '@/lib/list-count-cookies';
 import {
   getCurrentNavigationPath,
@@ -251,6 +252,8 @@ export function usePlaybackHistory() {
 
 export function usePlayHistorySession() {
   const router = useRouter();
+  const { pending, navigate } = usePendingNavigation();
+  const [openingId, setOpeningId] = useState<string | null>(null);
 
   const prefetchPlayPage = useCallback(() => {
     router.prefetch('/play');
@@ -265,7 +268,8 @@ export function usePlayHistorySession() {
 
   const playHistoryItem = useCallback(
     (item: WatchHistoryEntry) => {
-      if (!item.source || !item.video_id) return;
+      if (pending || !item.source || !item.video_id) return;
+      setOpeningId(item.id);
 
       router.prefetch('/play');
       warmupPlayback(item);
@@ -292,12 +296,16 @@ export function usePlayHistorySession() {
         title: item.title,
       });
       if (item.year) params.set('year', item.year);
-      router.push(
+      navigate(
         withReturnTo(`/play?${params.toString()}`, getCurrentNavigationPath()),
       );
     },
-    [router, warmupPlayback],
+    [navigate, pending, router, warmupPlayback],
   );
 
-  return { playHistoryItem, prefetchPlayPage };
+  return {
+    playHistoryItem,
+    prefetchPlayPage,
+    pendingEntryId: pending ? openingId : null,
+  };
 }

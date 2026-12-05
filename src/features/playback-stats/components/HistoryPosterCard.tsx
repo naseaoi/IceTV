@@ -9,6 +9,7 @@ import type { WatchHistoryEntry } from '@/lib/types';
 
 interface HistoryPosterCardProps {
   entry: WatchHistoryEntry;
+  pendingEntryId?: string | null;
   onActivate: (entry: WatchHistoryEntry) => void;
   onPrefetch?: () => void;
   onDelete?: (entry: WatchHistoryEntry) => void | Promise<void>;
@@ -18,6 +19,7 @@ interface HistoryPosterCardProps {
 
 export function HistoryPosterCard({
   entry,
+  pendingEntryId,
   onActivate,
   onPrefetch,
   onDelete,
@@ -37,6 +39,7 @@ export function HistoryPosterCard({
       subtitle={formatWatchHistoryProgress(entry)}
       ariaLabel={selectable ? `选择 ${entry.title}` : `继续播放 ${entry.title}`}
       onPlay={() => onActivate(entry)}
+      pending={pendingEntryId === entry.id}
       onPrefetch={onPrefetch}
       onDelete={onDelete ? () => onDelete(entry) : undefined}
       selectable={selectable}

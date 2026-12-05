@@ -41,6 +41,7 @@ import {
 } from '@/features/play/lib/danmaku/navigation-warmup';
 import { saveDetailSnapshot } from '@/features/play/lib/detailSnapshot';
 import { useLongPress } from '@/hooks/useLongPress';
+import { usePendingNavigation } from '@/hooks/usePendingNavigation';
 import { buildExternalSubjectUrl } from '@/hooks/usePosterPlay';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth.client';
 import { isCatalogFavoriteSource } from '@/lib/catalog-favorites';
@@ -115,6 +116,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
     ref,
   ) {
     const router = useRouter();
+    const { pending, navigate } = usePendingNavigation();
     const interactionId = useId();
     const openWatchRecord = useOpenWatchRecord();
     const openListPicker = useOpenListPicker();
@@ -552,6 +554,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
     ]);
 
     const handleClick = useCallback(() => {
+      if (pending) return;
       const url = buildPlayUrl();
       if (!url) return;
 
@@ -579,9 +582,10 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
         warmupOnNavigate();
       }
 
-      router.push(withReturnTo(url, getCurrentNavigationPath()));
+      navigate(withReturnTo(url, getCurrentNavigationPath()));
     }, [
-      router,
+      navigate,
+      pending,
       buildPlayUrl,
       from,
       actualSource,
@@ -967,6 +971,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
               ? `${POSTER_CARD_INTERACTION_CLASS} animate-fade-in`
               : POSTER_CARD_INTERACTION_CLASS
           }
+          aria-busy={pending || undefined}
           onClick={handleClick}
           onMouseEnter={handlePrefetch}
           onMouseLeave={cancelPrefetch}
@@ -1006,6 +1011,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
           }}
         >
           <VideoCardPoster
+            pending={pending}
             title={actualTitle}
             poster={actualPoster}
             posterAlternates={posterAlternates}

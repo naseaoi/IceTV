@@ -7,6 +7,7 @@ import {
   warmupDanmakuForNavigation,
   warmupDanmakuSearchForNavigation,
 } from '@/features/play/lib/danmaku/navigation-warmup';
+import { usePendingNavigation } from '@/hooks/usePendingNavigation';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth.client';
 import {
   getCurrentNavigationPath,
@@ -29,6 +30,7 @@ interface PosterPlayTarget {
 // 按标题起播的海报类入口（豆瓣/Bangumi 卡片、首页精选）共用的跳转与预热
 export function usePosterPlay({ title, year, type = '' }: PosterPlayTarget) {
   const router = useRouter();
+  const { pending, navigate } = usePendingNavigation();
   const prefetchTimerRef = useRef<number | null>(null);
 
   const buildPlayUrl = useCallback(() => {
@@ -48,6 +50,7 @@ export function usePosterPlay({ title, year, type = '' }: PosterPlayTarget) {
   }, [title, year]);
 
   const play = useCallback(() => {
+    if (pending) return;
     const playUrl = withReturnTo(buildPlayUrl(), getCurrentNavigationPath());
     const authInfo = getAuthInfoFromBrowserCookie();
     if (authInfo?.username) {
@@ -57,8 +60,8 @@ export function usePosterPlay({ title, year, type = '' }: PosterPlayTarget) {
         warmupSearchForTitle(title);
       }
     }
-    router.push(playUrl);
-  }, [buildPlayUrl, router, title, warmupDanmaku]);
+    navigate(playUrl);
+  }, [buildPlayUrl, navigate, pending, title, warmupDanmaku]);
 
   // hover / focus 预热：提前触发标题聚合搜索并预取播放页路由
   const prefetch = useCallback(() => {
@@ -83,7 +86,7 @@ export function usePosterPlay({ title, year, type = '' }: PosterPlayTarget) {
 
   useEffect(() => cancelPrefetch, [cancelPrefetch]);
 
-  return { play, prefetch, cancelPrefetch };
+  return { pending, play, prefetch, cancelPrefetch };
 }
 
 export function buildExternalSubjectUrl(

@@ -130,7 +130,8 @@ export function PlaybackHistoryLibrary({
     removeEntries,
   } = usePlaybackHistory();
   const placeholder = usePlaybackHistoryPlaceholder(initialSkeletonCount);
-  const { playHistoryItem, prefetchPlayPage } = usePlayHistorySession();
+  const { playHistoryItem, prefetchPlayPage, pendingEntryId } =
+    usePlayHistorySession();
   const [editing, setEditing] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -218,6 +219,7 @@ export function PlaybackHistoryLibrary({
               selectedIds={selectedIds}
               onActivate={editing ? toggleSelected : playHistoryItem}
               onPrefetch={prefetchPlayPage}
+              pendingEntryId={pendingEntryId}
               onDelete={async (item) => {
                 if ((await removeEntries([item.id])) === 0)
                   throw new Error('删除未完成');

@@ -14,6 +14,7 @@ import {
   MODAL_TITLE_CLASS,
 } from '@/components/modals/modal-styles';
 import ModalShell, { useDeferredClose } from '@/components/modals/ModalShell';
+import { LinkNavigationPendingOverlay } from '@/components/NavigationPendingOverlay';
 import {
   getAllFavorites,
   getCachedFavoritesSnapshot,
@@ -92,6 +93,7 @@ export function ProfileShowcase({
                   alt={item.title}
                   sizes='(max-width: 640px) 25vw, 200px'
                 />
+                <LinkNavigationPendingOverlay />
               </div>
               <p
                 className={`${SHOWCASE_TITLE_CLASS} truncate text-gray-700 group-hover:text-gray-900 dark:text-gray-300 dark:group-hover:text-white`}

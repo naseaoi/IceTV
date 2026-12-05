@@ -1,7 +1,6 @@
 'use client';
 
 import { Flame } from 'lucide-react';
-import { useRouter } from 'next/navigation';
 import {
   type CSSProperties,
   useEffect,
@@ -46,6 +45,7 @@ import type {
   PlaybackPeriodType,
   PlaybackTopWork,
 } from '@/features/playback-stats/types';
+import { usePendingNavigation } from '@/hooks/usePendingNavigation';
 import {
   INDICATOR_TARGET_ATTR,
   useSlidingIndicator,
@@ -276,15 +276,19 @@ function HourStrip({ hours }: { hours: number[] }) {
   );
 }
 
-function TopWorkCard({
-  work,
-  rank,
-  onOpen,
-}: {
-  work: PlaybackTopWork;
-  rank: number;
-  onOpen: (work: PlaybackTopWork) => void;
-}) {
+function TopWorkCard({ work, rank }: { work: PlaybackTopWork; rank: number }) {
+  const { pending, navigate } = usePendingNavigation();
+  const open = () => {
+    const params = new URLSearchParams({
+      source: work.source,
+      id: work.videoId,
+      title: work.title,
+    });
+    if (work.year) params.set('year', work.year);
+    navigate(
+      withReturnTo(`/play?${params.toString()}`, getCurrentNavigationPath()),
+    );
+  };
   return (
     <PlaybackPosterCard
       title={work.title}
@@ -296,7 +300,8 @@ function TopWorkCard({
       rank={rank}
       subtitle={formatTopWorkSubtitle(work)}
       ariaLabel={`播放 ${work.title}`}
-      onPlay={() => onOpen(work)}
+      onPlay={open}
+      pending={pending}
     />
   );
 }
@@ -306,7 +311,6 @@ function rangeOrder(value: PlaybackPeriodType) {
 }
 
 function TopWorks({ week }: { week: PlaybackPeriodStats }) {
-  const router = useRouter();
   const [range, setRange] = useState<PlaybackPeriodType>('week');
   const [byRange, setByRange] = useState<
     Partial<Record<PlaybackPeriodType, PlaybackTopWork[]>>
@@ -350,18 +354,6 @@ function TopWorks({ week }: { week: PlaybackPeriodStats }) {
       active = false;
     };
   }, [range]);
-
-  const open = (work: PlaybackTopWork) => {
-    const params = new URLSearchParams({
-      source: work.source,
-      id: work.videoId,
-      title: work.title,
-    });
-    if (work.year) params.set('year', work.year);
-    router.push(
-      withReturnTo(`/play?${params.toString()}`, getCurrentNavigationPath()),
-    );
-  };
 
   return (
     <section className={STATS_COLUMN_CLASS}>
@@ -434,7 +426,7 @@ function TopWorks({ week }: { week: PlaybackPeriodStats }) {
                 }`}
                 style={{ '--stagger-index': index } as CSSProperties}
               >
-                <TopWorkCard work={work} rank={index + 1} onOpen={open} />
+                <TopWorkCard work={work} rank={index + 1} />
               </div>
             ))}
           </ScrollableRow>

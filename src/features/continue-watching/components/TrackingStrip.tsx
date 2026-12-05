@@ -7,6 +7,7 @@ import { useSyncExternalStore } from 'react';
 import { useMediaCardMenu } from '@/components/card-actions/useMediaCardMenu';
 import { buildContinuePlayUrl } from '@/components/continue-card/play-url';
 import CoverImage from '@/components/CoverImage';
+import { LinkNavigationPendingOverlay } from '@/components/NavigationPendingOverlay';
 import SkeletonText from '@/components/SkeletonText';
 import { parseContinueWatchingFilter } from '@/features/continue-watching/lib/layout';
 import {
@@ -85,7 +86,7 @@ function TrackingStripEntry({
     year: item.year,
     query: item.searchTitle,
   });
-  const menuProps = useMediaCardMenu({
+  const { pending, ...menuProps } = useMediaCardMenu({
     target: {
       source: item.source,
       id: item.id,
@@ -111,6 +112,7 @@ function TrackingStripEntry({
           sizes='40px'
           fallbackLabel=''
         />
+        <LinkNavigationPendingOverlay pending={pending} />
       </div>
       <div className='min-w-0 flex-1'>
         <p

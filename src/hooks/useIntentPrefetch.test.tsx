@@ -13,7 +13,7 @@ describe('useIntentPrefetch', () => {
     mockPrefetch.mockReset();
   });
 
-  it('只为同一路由发起一次预取', () => {
+  it('每次意图都调用预取，包括相同路由', () => {
     const { result } = renderHook(() => useIntentPrefetch());
 
     act(() => {
@@ -22,8 +22,20 @@ describe('useIntentPrefetch', () => {
       result.current('/search');
     });
 
-    expect(mockPrefetch).toHaveBeenCalledTimes(2);
+    expect(mockPrefetch).toHaveBeenCalledTimes(3);
     expect(mockPrefetch).toHaveBeenNthCalledWith(1, '/douban?type=movie');
-    expect(mockPrefetch).toHaveBeenNthCalledWith(2, '/search');
+    expect(mockPrefetch).toHaveBeenNthCalledWith(2, '/douban?type=movie');
+    expect(mockPrefetch).toHaveBeenNthCalledWith(3, '/search');
+  });
+
+  it('空 href 跳过预取', () => {
+    const { result } = renderHook(() => useIntentPrefetch());
+
+    act(() => {
+      result.current('');
+      result.current('');
+    });
+
+    expect(mockPrefetch).not.toHaveBeenCalled();
   });
 });

@@ -10,6 +10,7 @@ import {
   MODAL_TITLE_CLASS,
 } from '@/components/modals/modal-styles';
 import ModalShell from '@/components/modals/ModalShell';
+import { LinkNavigationPendingOverlay } from '@/components/NavigationPendingOverlay';
 import { POSTER_BADGE_NEUTRAL_CLASS } from '@/components/poster-card-layout';
 import { useRetainedValue } from '@/hooks/useRetainedValue';
 import { formatRating } from '@/lib/rating';
@@ -154,11 +155,7 @@ function TasteMatchModal({
                 <ul className='grid grid-cols-3 gap-x-3 gap-y-4'>
                   {retained.picks.map((pick) => (
                     <li key={`${pick.title_norm}:${pick.year}`}>
-                      <Link
-                        href={playUrl(pick)}
-                        onClick={onClose}
-                        className='group block'
-                      >
+                      <Link href={playUrl(pick)} className='group block'>
                         <div className='relative aspect-[2/3] overflow-hidden rounded-lg bg-gray-100 dark:bg-gray-800'>
                           <CoverImage
                             src={pick.cover}
@@ -176,6 +173,7 @@ function TasteMatchModal({
                               {formatRating(pick.rating)}
                             </span>
                           )}
+                          <LinkNavigationPendingOverlay />
                         </div>
                         <p className='mt-1.5 truncate text-[13px] font-medium text-gray-900 transition-colors group-hover:text-brand-600 dark:text-gray-100 dark:group-hover:text-brand-400'>
                           {pick.title}

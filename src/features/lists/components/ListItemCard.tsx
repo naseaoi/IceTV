@@ -2,9 +2,11 @@
 
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import Link from 'next/link';
+import type { ReactNode } from 'react';
 
 import { useMediaCardMenu } from '@/components/card-actions/useMediaCardMenu';
 import CoverImage from '@/components/CoverImage';
+import { LinkNavigationPendingOverlay } from '@/components/NavigationPendingOverlay';
 import { POSTER_GRID_CLASS } from '@/components/poster-grid-layout';
 import SkeletonText from '@/components/SkeletonText';
 import { WATCH_STATUS_OPTIONS } from '@/components/watch-record-context';
@@ -46,12 +48,13 @@ function CardBody({ item }: { item: ListItem }) {
   );
 }
 
-function Cover({ item }: { item: ListItem }) {
+function Cover({ item, children }: { item: ListItem; children?: ReactNode }) {
   return (
     <div
       className={`relative overflow-hidden bg-gray-100 dark:bg-gray-800 ${COVER_CLASS}`}
     >
       <CoverImage src={item.cover} alt={item.title} sizes='180px' />
+      {children}
     </div>
   );
 }
@@ -69,7 +72,9 @@ export function ListItemCard({
   if (guest) {
     return (
       <Link href={listItemPlayUrl(item)} className='group block'>
-        <Cover item={item} />
+        <Cover item={item}>
+          <LinkNavigationPendingOverlay />
+        </Cover>
         <CardBody item={item} />
       </Link>
     );
@@ -85,7 +90,7 @@ function InteractiveListItemCard({
   onRemove?: () => Promise<void>;
 }) {
   const href = listItemPlayUrl(item);
-  const menuProps = useMediaCardMenu({
+  const { pending, ...menuProps } = useMediaCardMenu({
     target: {
       source: item.source,
       id: item.sourceId ?? '',
@@ -100,7 +105,9 @@ function InteractiveListItemCard({
 
   return (
     <Link href={href} className='group block' prefetch={false} {...menuProps}>
-      <Cover item={item} />
+      <Cover item={item}>
+        <LinkNavigationPendingOverlay pending={pending} />
+      </Cover>
       <CardBody item={item} />
     </Link>
   );

@@ -1,8 +1,7 @@
 'use client';
 
 import { Check, MoreVertical, Play } from 'lucide-react';
-import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useId, useState, useTransition } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 
 import {
   type CardActionAnchor,
@@ -24,10 +23,11 @@ import {
 import { buildContinuePlayUrl } from '@/components/continue-card/play-url';
 import CoverImage from '@/components/CoverImage';
 import { useOpenListPicker } from '@/components/list-picker-context';
-import Spinner from '@/components/Spinner';
+import NavigationPendingOverlay from '@/components/NavigationPendingOverlay';
 import { useOpenWatchRecord } from '@/components/watch-record-context';
 import { warmupDanmakuForNavigation } from '@/features/play/lib/danmaku/navigation-warmup';
 import { useLongPress } from '@/hooks/useLongPress';
+import { usePendingNavigation } from '@/hooks/usePendingNavigation';
 import { usePlaybackIntentPrefetch } from '@/hooks/usePlaybackIntentPrefetch';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth.client';
 import {
@@ -102,15 +102,13 @@ export default function ContinueCard({
   selected = false,
   onSelect,
 }: ContinueCardProps) {
-  const router = useRouter();
+  const { pending: navigating, navigate } = usePendingNavigation();
   const prefetchProps = usePlaybackIntentPrefetch({
     source,
     id,
     disabled: selectable,
   });
   const interactionId = useId();
-  // 播放页外壳未预取时导航要等一次往返，期间在封面上给出反馈并忽略重复点击
-  const [navigating, startNavigation] = useTransition();
   const openWatchRecord = useOpenWatchRecord();
   const openListPicker = useOpenListPicker();
   const { showActionSheet, showConfirm } = useCardInteractionManager();
@@ -158,10 +156,10 @@ export default function ContinueCard({
       }
     }
 
-    startNavigation(() => router.push(playUrl));
+    navigate(playUrl);
   }, [
     navigating,
-    router,
+    navigate,
     source,
     id,
     title,
@@ -388,12 +386,7 @@ export default function ContinueCard({
             </span>
           </div>
         )}
-        {/* 外壳已预取时导航当帧提交，延迟显示避免一闪而过 */}
-        {navigating && (
-          <div className='absolute inset-0 flex animate-[fadeIn_0.2s_ease-out_150ms_both] items-center justify-center bg-black/40'>
-            <Spinner className='h-7 w-7 text-white' label='正在打开' />
-          </div>
-        )}
+        <NavigationPendingOverlay pending={navigating} />
       </div>
       <div className={CONTINUE_CARD_BODY_CLASS}>
         <p

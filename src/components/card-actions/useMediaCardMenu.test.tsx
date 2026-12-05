@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 
 import type { CardAction } from '@/components/card-actions/actions';
 import {
@@ -40,9 +46,12 @@ jest.mock('@/lib/toast', () => ({ showToast: jest.fn() }));
 const CARD_HREF = '/play?x=1';
 
 function Card({ target }: { target: MediaCardMenuTarget }) {
-  const menuProps = useMediaCardMenu({ target, href: CARD_HREF });
+  const { pending, ...menuProps } = useMediaCardMenu({
+    target,
+    href: CARD_HREF,
+  });
   return (
-    <a href={CARD_HREF} {...menuProps}>
+    <a href={CARD_HREF} {...menuProps} aria-busy={pending}>
       {target.title}
     </a>
   );
@@ -94,7 +103,7 @@ test('右键在光标处展开播放外的作品操作，并反映当前收藏�
   expect(openListPicker).toHaveBeenCalledWith(
     expect.objectContaining({ source: 'src1', id: '42', title: '三体' }),
   );
-  payload.actions[0].onClick();
+  act(() => payload.actions[0].onClick());
   expect(push).toHaveBeenCalledWith('/play?x=1');
 });
 

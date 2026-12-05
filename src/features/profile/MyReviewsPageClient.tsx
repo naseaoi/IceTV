@@ -24,6 +24,7 @@ import {
 } from '@/components/LibraryPage';
 import { LibraryToolbar } from '@/components/LibraryToolbar';
 import ConfirmModal from '@/components/modals/ConfirmModal';
+import { LinkNavigationPendingOverlay } from '@/components/NavigationPendingOverlay';
 import RatingBadge from '@/components/RatingBadge';
 import Select from '@/components/Select';
 import SkeletonText from '@/components/SkeletonText';
@@ -273,7 +274,7 @@ function ReviewCard({
 }) {
   const target = parseStorageKey(review.source_key);
   const playUrl = reviewPlayUrl(review, target);
-  const menuProps = useMediaCardMenu({
+  const { pending, ...menuProps } = useMediaCardMenu({
     target: {
       source: target?.source,
       id: target?.id,
@@ -295,6 +296,7 @@ function ReviewCard({
         className='relative aspect-[2/3] w-16 shrink-0 self-start overflow-hidden rounded-lg bg-gray-100 dark:bg-gray-800 sm:w-20'
       >
         <CoverImage src={review.cover} alt={review.title} sizes='80px' />
+        <LinkNavigationPendingOverlay pending={pending} />
       </Link>
       <div className='min-w-0 flex-1'>
         <div className='flex items-start gap-2'>

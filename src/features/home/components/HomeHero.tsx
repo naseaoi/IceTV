@@ -12,6 +12,7 @@ import {
 import CoverImage from '@/components/CoverImage';
 import { PAGE_CONTAINER_CLASS } from '@/components/page-container';
 import SkeletonText, { SKELETON_TEXT_STRUT } from '@/components/SkeletonText';
+import Spinner from '@/components/Spinner';
 import {
   type WatchRecordTarget,
   useOpenWatchRecord,
@@ -143,7 +144,7 @@ function heroWatchRecordTarget(item: HomeHeroItem): WatchRecordTarget {
 }
 
 function HeroActions({ item }: { item: HomeHeroItem }) {
-  const { play, prefetch, cancelPrefetch } = usePosterPlay({
+  const { pending, play, prefetch, cancelPrefetch } = usePosterPlay({
     title: item.title,
     year: item.year,
     type: item.type,
@@ -156,13 +157,19 @@ function HeroActions({ item }: { item: HomeHeroItem }) {
       <button
         type='button'
         onClick={play}
+        disabled={pending}
+        aria-busy={pending || undefined}
         onMouseEnter={prefetch}
         onMouseLeave={cancelPrefetch}
         onFocus={prefetch}
         onBlur={cancelPrefetch}
         className={`${DESKTOP_HERO_TEXT.button} inline-flex items-center gap-2 bg-brand-500 pl-5 pr-6 text-[15px] font-medium text-white shadow-lg shadow-brand-500/25 transition-colors hover:bg-brand-600`}
       >
-        <Play className='h-4 w-4 fill-current' />
+        {pending ? (
+          <Spinner className='h-4 w-4' label='正在打开' />
+        ) : (
+          <Play className='h-4 w-4 fill-current' />
+        )}
         立即播放
       </button>
       {openWatchRecord && (
@@ -542,7 +549,7 @@ function MobileHeroSlide({
   item: HomeHeroItem;
   priority: boolean;
 }) {
-  const { play } = usePosterPlay({
+  const { pending, play } = usePosterPlay({
     title: item.title,
     year: item.year,
     type: item.type,
@@ -559,6 +566,8 @@ function MobileHeroSlide({
         tabIndex={-1}
         aria-hidden='true'
         onClick={play}
+        disabled={pending}
+        aria-busy={pending || undefined}
         className='absolute inset-0 isolate'
       >
         <CoverImage
@@ -595,9 +604,15 @@ function MobileHeroSlide({
           <button
             type='button'
             onClick={play}
+            disabled={pending}
+            aria-busy={pending || undefined}
             className={`${MOBILE_HERO_TEXT.button} pointer-events-auto gap-1.5 bg-brand-500 font-medium text-white shadow-lg shadow-brand-500/25 transition-transform active:scale-95`}
           >
-            <Play className='h-4 w-4 fill-current' />
+            {pending ? (
+              <Spinner className='h-4 w-4' label='正在打开' />
+            ) : (
+              <Play className='h-4 w-4 fill-current' />
+            )}
             立即播放
           </button>
           {openWatchRecord && (

@@ -14,6 +14,7 @@ import {
 } from '@/components/CardInteractionProvider';
 import CoverImage from '@/components/CoverImage';
 import { useOpenListPicker } from '@/components/list-picker-context';
+import NavigationPendingOverlay from '@/components/NavigationPendingOverlay';
 import {
   POSTER_CARD_COVER_CLASS,
   POSTER_CARD_INTERACTION_CLASS,
@@ -51,6 +52,7 @@ interface PlaybackPosterCardProps {
   rank?: number;
   coverSizes?: string;
   onPlay: () => void;
+  pending?: boolean;
   onPrefetch?: () => void;
   onDelete?: () => void | Promise<void>;
   selectable?: boolean;
@@ -71,6 +73,7 @@ export function PlaybackPosterCard({
   rank,
   coverSizes,
   onPlay,
+  pending = false,
   onPrefetch,
   onDelete,
   selectable = false,
@@ -239,6 +242,7 @@ export function PlaybackPosterCard({
       role='button'
       tabIndex={0}
       aria-label={ariaLabel}
+      aria-busy={pending || undefined}
       aria-pressed={selectable ? selected : undefined}
       className={`${POSTER_CARD_INTERACTION_CLASS} outline-none`}
       onClick={onPlay}
@@ -342,6 +346,7 @@ export function PlaybackPosterCard({
             />
           </div>
         )}
+        <NavigationPendingOverlay pending={pending} />
       </div>
 
       <VideoCardTitle title={title} />
