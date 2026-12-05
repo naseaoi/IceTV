@@ -34,6 +34,7 @@ import {
   resolvePendingResumeTime,
 } from '@/features/play/lib/resumePlayback';
 import { writeSourcePlaybackFailure } from '@/features/play/lib/sourceProbeStore';
+import { INITIAL_LOAD_SPEED_TEXT } from '@/features/play/lib/videoLoadingStage';
 import {
   BROWSER_ROUTE_FAILURE_THRESHOLD,
   buildVodFragLoadPolicy,
@@ -522,7 +523,7 @@ export function createVodM3u8Loader({
       );
     };
 
-    setRealtimeLoadSpeed('测速中...');
+    setRealtimeLoadSpeed(INITIAL_LOAD_SPEED_TEXT);
 
     const speedSamples: number[] = [];
     let sampledSpeed: string | undefined;
@@ -539,7 +540,7 @@ export function createVodM3u8Loader({
       }
       speedFallbackTimer = setTimeout(() => {
         setRealtimeLoadSpeed((prev) =>
-          prev === '测速中...' ? '0 KB/s' : prev,
+          prev === INITIAL_LOAD_SPEED_TEXT ? '0 KB/s' : prev,
         );
       }, 5000);
     };

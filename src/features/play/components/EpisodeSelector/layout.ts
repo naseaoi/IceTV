@@ -1,4 +1,7 @@
-import { PLAYER_PANEL_INSET_CLASS } from '@/components/PlayerPanelTabBar';
+import {
+  PLAYER_PANEL_INSET_CLASS,
+  PLAYER_PANEL_SURFACE_CLASS,
+} from '@/components/PlayerPanelTabBar';
 
 // 详情骨架与真实组件共用的布局尺寸
 // 顶部对齐，避免右侧内容变高时把封面拉伸变形
@@ -27,3 +30,16 @@ export const INFO_ACTION_BUTTON_CLASS =
 export const DESKTOP_DETAIL_SCROLL_CLASS =
   'relative min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden';
 export const DESKTOP_INFO_BODY_CLASS = `relative flex min-w-0 flex-col gap-4 pb-5 pt-5 ${PLAYER_PANEL_INSET_CLASS}`;
+
+// 面板外框与窄屏操作行：路由 loading 与真实面板共用，导航提交到页面首帧之间不跳动
+export const EPISODE_SELECTOR_ROOT_CLASS =
+  '-mx-4 flex h-full flex-col overflow-hidden px-4 md:mx-0 md:ml-1 md:px-0';
+export const MOBILE_PANEL_CLASS = 'flex min-h-0 flex-1 flex-col md:hidden';
+export const MOBILE_ACTION_ROW_CLASS =
+  'scrollbar-hide -mx-4 flex shrink-0 items-center gap-1.5 overflow-x-auto px-4 py-1';
+export const MOBILE_ICON_BUTTON_CLASS =
+  'flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800';
+export const MOBILE_ACTION_BUTTON_CLASS =
+  'flex h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-gray-900/[0.05] px-3 text-xs text-gray-700 transition-colors active:bg-gray-900/[0.09] dark:bg-white/[0.06] dark:text-gray-200 dark:active:bg-white/[0.1]';
+export const MOBILE_INFO_SURFACE_CLASS = `mt-3 flex min-h-0 flex-1 flex-col ${PLAYER_PANEL_SURFACE_CLASS}`;
+export const DESKTOP_PANEL_CLASS = `hidden min-h-0 flex-1 flex-col md:flex ${PLAYER_PANEL_SURFACE_CLASS}`;

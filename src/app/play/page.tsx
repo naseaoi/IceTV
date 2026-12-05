@@ -2,7 +2,7 @@ import { notFound } from 'next/navigation';
 import { connection } from 'next/server';
 import { Suspense } from 'react';
 
-import { PlayLoadingView } from '@/features/play/components/PlayStateViews';
+import PlayPageLoading from '@/features/play/components/PlayPageLoading';
 import { getInitialDanmakuEnabled } from '@/features/play/lib/danmaku/preference.server';
 import { PlayPageClient } from '@/features/play/PlayPageClient';
 import { getConfigForRead } from '@/lib/config';
@@ -29,14 +29,7 @@ export default async function PlayPage({
     : null;
 
   return (
-    <Suspense
-      fallback={
-        <PlayLoadingView
-          loadingStage='searching'
-          loadingMessage='正在搜索播放源...'
-        />
-      }
-    >
+    <Suspense fallback={<PlayPageLoading />}>
       <PlayPageClient initialDanmakuEnabled={initialDanmakuEnabled} />
     </Suspense>
   );

@@ -20,8 +20,9 @@ jest.mock('@/features/play/lib/danmaku/preference.server', () => ({
 jest.mock('@/features/play/PlayPageClient', () => ({
   PlayPageClient: () => null,
 }));
-jest.mock('@/features/play/components/PlayStateViews', () => ({
-  PlayLoadingView: () => null,
+jest.mock('@/features/play/components/PlayPageLoading', () => ({
+  __esModule: true,
+  default: () => null,
 }));
 
 beforeEach(() => jest.clearAllMocks());

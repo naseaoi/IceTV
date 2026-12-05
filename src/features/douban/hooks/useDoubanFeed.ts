@@ -1,6 +1,13 @@
 ﻿'use client';
 
-import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+} from 'react';
 
 import { useRuntimeConfig } from '@/components/RuntimeConfigProvider';
 import type { BangumiCalendarData } from '@/features/bangumi/lib/bangumi.client';
@@ -177,6 +184,15 @@ export function useDoubanFeed(
       state: createInitialFeedState(type, customCategories),
     });
   }
+
+  // 顶栏切换分类只改地址参数、不经过换页回顶，与新分类的首帧同次提交回到顶部
+  const channelKey = `${type}|${categoryId ?? ''}`;
+  const committedChannelKeyRef = useRef(channelKey);
+  useLayoutEffect(() => {
+    if (committedChannelKeyRef.current === channelKey) return;
+    committedChannelKeyRef.current = channelKey;
+    if (getPageScrollTop() > 0) scrollPageTo(0);
+  }, [channelKey]);
 
   const calendarRef = useRef<{
     data: BangumiCalendarData[];

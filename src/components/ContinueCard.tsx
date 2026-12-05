@@ -2,7 +2,7 @@
 
 import { Check, MoreVertical, Play } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useState, useTransition } from 'react';
 
 import {
   type CardActionAnchor,
@@ -24,6 +24,7 @@ import {
 import { buildContinuePlayUrl } from '@/components/continue-card/play-url';
 import CoverImage from '@/components/CoverImage';
 import { useOpenListPicker } from '@/components/list-picker-context';
+import Spinner from '@/components/Spinner';
 import { useOpenWatchRecord } from '@/components/watch-record-context';
 import { warmupDanmakuForNavigation } from '@/features/play/lib/danmaku/navigation-warmup';
 import { useLongPress } from '@/hooks/useLongPress';
@@ -108,6 +109,8 @@ export default function ContinueCard({
     disabled: selectable,
   });
   const interactionId = useId();
+  // 播放页外壳未预取时导航要等一次往返，期间在封面上给出反馈并忽略重复点击
+  const [navigating, startNavigation] = useTransition();
   const openWatchRecord = useOpenWatchRecord();
   const openListPicker = useOpenListPicker();
   const { showActionSheet, showConfirm } = useCardInteractionManager();
@@ -122,6 +125,7 @@ export default function ContinueCard({
   );
 
   const handlePlay = useCallback(() => {
+    if (navigating) return;
     const playUrl = withReturnTo(
       buildContinuePlayUrl({ source, id, title, year, query }),
       getCurrentNavigationPath(),
@@ -154,8 +158,9 @@ export default function ContinueCard({
       }
     }
 
-    router.push(playUrl);
+    startNavigation(() => router.push(playUrl));
   }, [
+    navigating,
     router,
     source,
     id,
@@ -319,6 +324,7 @@ export default function ContinueCard({
       tabIndex={0}
       aria-label={selectable ? `选择 ${title}` : `继续播放 ${title}`}
       aria-pressed={selectable ? selected : undefined}
+      aria-busy={navigating || undefined}
       className={`${fluid ? CONTINUE_CARD_FLUID_CLASS : CONTINUE_CARD_CLASS} group relative cursor-pointer select-none rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-4 focus-visible:ring-offset-white dark:focus-visible:ring-offset-gray-950`}
       onClick={handleActivate}
       onContextMenu={(event) => {
@@ -380,6 +386,12 @@ export default function ContinueCard({
                 className='ml-0.5 h-4 w-4 fill-current'
               />
             </span>
+          </div>
+        )}
+        {/* 外壳已预取时导航当帧提交，延迟显示避免一闪而过 */}
+        {navigating && (
+          <div className='absolute inset-0 flex animate-[fadeIn_0.2s_ease-out_150ms_both] items-center justify-center bg-black/40'>
+            <Spinner className='h-7 w-7 text-white' label='正在打开' />
           </div>
         )}
       </div>

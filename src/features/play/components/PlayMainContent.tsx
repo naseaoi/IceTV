@@ -30,6 +30,7 @@ import {
   getVodStartupProgress,
 } from '@/features/play/lib/playerLoading';
 import type { SourcePlaybackDisplay } from '@/features/play/lib/playTypes';
+import { VIDEO_LOADING_STAGE_CONFIG } from '@/features/play/lib/videoLoadingStage';
 import { isVodRuntimeWaitingForResource } from '@/features/play/lib/vodHlsRuntime';
 import type { VodPlaybackIntent } from '@/features/play/lib/vodPlaybackIntent';
 import {
@@ -108,15 +109,6 @@ export function buildLoadingTimeoutMessage(
     : `媒体加载已连续 ${timeoutSeconds} 秒无进展，源站响应超时`;
 }
 
-const LOADING_STAGE_CONFIG: Record<
-  VideoLoadingStage,
-  { title: string; timeoutTitle: string }
-> = {
-  initing: { title: '正在加载视频', timeoutTitle: '加载视频超时' },
-  sourceChanging: { title: '正在切换源站', timeoutTitle: '切换播放源超时' },
-  episodeChanging: { title: '正在切换剧集', timeoutTitle: '切换剧集超时' },
-};
-
 function RetryPlaybackButton({ onRetry }: { onRetry: () => void }) {
   return (
     <button
@@ -162,7 +154,7 @@ function PlayLoadingOverlay({
   onRetry: () => void;
   onOpenSources: () => void;
 }) {
-  const stageConfig = LOADING_STAGE_CONFIG[videoLoadingStage];
+  const stageConfig = VIDEO_LOADING_STAGE_CONFIG[videoLoadingStage];
 
   if (loadingTimedOut) {
     return (

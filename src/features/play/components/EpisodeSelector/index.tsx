@@ -22,11 +22,9 @@ import React, {
 import MobileSheet from '@/components/mobile/MobileSheet';
 import {
   PLAYER_PANEL_INSET_CLASS,
-  PLAYER_PANEL_SURFACE_CLASS,
   PlayerPanelContent,
 } from '@/components/PlayerPanelTabBar';
 import { useRuntimeConfig } from '@/components/RuntimeConfigProvider';
-import SkeletonText from '@/components/SkeletonText';
 import Spinner from '@/components/Spinner';
 import {
   EpisodeProgressMark,
@@ -37,16 +35,16 @@ import {
   EpisodesTab,
 } from '@/features/play/components/EpisodeSelector/EpisodesTab';
 import type { InfoRating } from '@/features/play/components/EpisodeSelector/InfoTab';
+import { InfoTabLoading } from '@/features/play/components/EpisodeSelector/InfoTabLoading';
 import {
   DESKTOP_DETAIL_SCROLL_CLASS,
-  DESKTOP_INFO_BODY_CLASS,
-  DESKTOP_INFO_COVER_LARGE_CLASS,
-  INFO_COVER_CLASS,
-  INFO_HEADER_ROW_CLASS,
-  INFO_HEADER_TEXT_CLASS,
-  INFO_META_LINE_CLASS,
-  INFO_RATING_LINE_CLASS,
-  INFO_RATING_TEXT_CLASS,
+  DESKTOP_PANEL_CLASS,
+  EPISODE_SELECTOR_ROOT_CLASS,
+  MOBILE_ACTION_BUTTON_CLASS,
+  MOBILE_ACTION_ROW_CLASS,
+  MOBILE_ICON_BUTTON_CLASS,
+  MOBILE_INFO_SURFACE_CLASS,
+  MOBILE_PANEL_CLASS,
 } from '@/features/play/components/EpisodeSelector/layout';
 import { SectionTitle } from '@/features/play/components/EpisodeSelector/SectionTitle';
 import { TabBar } from '@/features/play/components/EpisodeSelector/TabBar';
@@ -66,98 +64,10 @@ import {
 import { normalizeWorkTitle } from '@/lib/source-match';
 import { SearchResult } from '@/lib/types';
 
-const infoSkeletonLineWidths = [
-  'w-full',
-  'w-[96%]',
-  'w-[92%]',
-  'w-[98%]',
-  'w-[88%]',
-  'w-[94%]',
-  'w-[84%]',
-  'w-[90%]',
-  'w-[72%]',
-];
-
 function EpisodeTabLoading() {
   return (
     <div className='flex min-h-0 flex-1 items-center justify-center p-6 text-sm text-gray-500 dark:text-gray-400'>
       加载中...
-    </div>
-  );
-}
-
-function InfoTabLoading({
-  layout = 'mobile',
-  withEpisodes = false,
-}: {
-  layout?: 'mobile' | 'desktop';
-  withEpisodes?: boolean;
-}) {
-  const desktop = layout === 'desktop';
-  const coverClass = !desktop
-    ? INFO_COVER_CLASS
-    : withEpisodes
-      ? INFO_COVER_CLASS
-      : DESKTOP_INFO_COVER_LARGE_CLASS;
-  const headerRow = (
-    <div className={`flex-shrink-0 ${INFO_HEADER_ROW_CLASS}`}>
-      <div className={`skeleton flex-shrink-0 rounded-lg ${coverClass}`} />
-      <div className={INFO_HEADER_TEXT_CLASS}>
-        <div className='space-y-1.5'>
-          <SkeletonText
-            className='text-lg leading-snug'
-            barClassName='h-4 w-2/3 rounded-md'
-          />
-          <SkeletonText
-            className={INFO_META_LINE_CLASS}
-            barClassName='h-3 w-1/3 rounded'
-          />
-          <SkeletonText
-            className={INFO_META_LINE_CLASS}
-            barClassName='h-3 w-1/4 rounded'
-          />
-          <div className='skeleton h-5 w-1/2 rounded' />
-          <div className={INFO_RATING_LINE_CLASS}>
-            <SkeletonText
-              className={INFO_RATING_TEXT_CLASS}
-              barClassName='h-3.5 w-24 rounded'
-            />
-          </div>
-        </div>
-        <div className='flex h-7 items-center gap-5'>
-          {desktop && <div className='skeleton h-3.5 w-12 rounded' />}
-          <div className='skeleton h-3.5 w-14 rounded' />
-        </div>
-      </div>
-    </div>
-  );
-  const lineWidths =
-    desktop && withEpisodes
-      ? infoSkeletonLineWidths.slice(0, 3)
-      : infoSkeletonLineWidths;
-  const lines = (
-    <div className='flex min-h-0 flex-col overflow-hidden'>
-      {lineWidths.map((widthClass, index) => (
-        <SkeletonText
-          key={index}
-          className='shrink-0 text-[13px] leading-[1.8]'
-          barClassName={`h-3.5 rounded ${widthClass}`}
-        />
-      ))}
-    </div>
-  );
-
-  return (
-    <div
-      data-play-detail-skeleton
-      className={
-        desktop
-          ? DESKTOP_INFO_BODY_CLASS
-          : `flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-hidden py-5 ${PLAYER_PANEL_INSET_CLASS}`
-      }
-    >
-      {headerRow}
-      {lines}
     </div>
   );
 }
@@ -691,15 +601,10 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
     />
   );
 
-  const mobileIconButtonClass =
-    'flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800';
-  const mobileActionButtonClass =
-    'flex h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-gray-900/[0.05] px-3 text-xs text-gray-700 transition-colors active:bg-gray-900/[0.09] dark:bg-white/[0.06] dark:text-gray-200 dark:active:bg-white/[0.1]';
-
   return (
-    <div className='-mx-4 flex h-full flex-col overflow-hidden px-4 md:mx-0 md:ml-1 md:px-0'>
-      <div className='flex min-h-0 flex-1 flex-col md:hidden'>
-        <div className='scrollbar-hide -mx-4 flex shrink-0 items-center gap-1.5 overflow-x-auto px-4 py-1'>
+    <div className={EPISODE_SELECTOR_ROOT_CLASS}>
+      <div className={MOBILE_PANEL_CLASS}>
+        <div className={MOBILE_ACTION_ROW_CLASS}>
           {onToggleFavorite && (
             <button
               type='button'
@@ -715,7 +620,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
               disabled={favoriteStatus === 'loading'}
               aria-busy={favoriteStatus === 'loading'}
               aria-pressed={favorited}
-              className={mobileIconButtonClass}
+              className={MOBILE_ICON_BUTTON_CLASS}
               onClick={onToggleFavorite}
             >
               {favoriteStatus ? (
@@ -740,7 +645,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
               type='button'
               aria-label='竖屏播放'
               title='竖屏播放'
-              className={mobileIconButtonClass}
+              className={MOBILE_ICON_BUTTON_CLASS}
               onClick={onEnterVertical}
             >
               <Smartphone className='h-4 w-4 text-gray-500 dark:text-gray-400' />
@@ -749,7 +654,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
           {hasEpisodesTab && (
             <button
               type='button'
-              className={mobileActionButtonClass}
+              className={MOBILE_ACTION_BUTTON_CLASS}
               onClick={() => setMobileSheet('episodes')}
             >
               <LayoutGrid className='h-3.5 w-3.5' />
@@ -758,7 +663,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
           )}
           <button
             type='button'
-            className={mobileActionButtonClass}
+            className={MOBILE_ACTION_BUTTON_CLASS}
             onClick={() => setMobileSheet('sources')}
           >
             <ArrowLeftRight className='h-3.5 w-3.5' />
@@ -767,7 +672,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
           {danmakuEnabled && (
             <button
               type='button'
-              className={mobileActionButtonClass}
+              className={MOBILE_ACTION_BUTTON_CLASS}
               onClick={() => setMobileSheet('danmaku')}
             >
               <MessageSquare className='h-3.5 w-3.5' />
@@ -776,7 +681,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
           )}
           <button
             type='button'
-            className={mobileActionButtonClass}
+            className={MOBILE_ACTION_BUTTON_CLASS}
             onClick={() => setMobileSheet('reviews')}
           >
             <Star className='h-3.5 w-3.5' />
@@ -823,9 +728,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
           </div>
         )}
 
-        <div
-          className={`mt-3 flex min-h-0 flex-1 flex-col ${PLAYER_PANEL_SURFACE_CLASS}`}
-        >
+        <div className={MOBILE_INFO_SURFACE_CLASS}>
           {renderInfoTab('mobile', openMobileReviewEditor)}
         </div>
 
@@ -876,9 +779,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
         </MobileSheet>
       </div>
 
-      <div
-        className={`hidden min-h-0 flex-1 flex-col md:flex ${PLAYER_PANEL_SURFACE_CLASS}`}
-      >
+      <div className={DESKTOP_PANEL_CLASS}>
         <TabBar
           tabs={desktopTabs}
           active={desktopTab}

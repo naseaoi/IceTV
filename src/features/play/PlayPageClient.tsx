@@ -54,6 +54,7 @@ import {
 import { cancelNextEpisodePreload } from '@/features/play/lib/nextEpisodePreload';
 import { getVodStartupNow } from '@/features/play/lib/playerLoading';
 import { clearMatchingPlaybackCheckpoint } from '@/features/play/lib/playProgressRestore';
+import { startsInPlayerShell } from '@/features/play/lib/playStartup';
 import {
   holdBackgroundSourceProbes,
   releaseBackgroundSourceProbes,
@@ -82,19 +83,6 @@ import { destroyArtPlayer } from '@/lib/player-utils';
 import { preloadProxyModes } from '@/lib/proxy-modes';
 import { mergeSourceBundle } from '@/lib/source-bundle';
 import { SearchResult } from '@/lib/types';
-
-function readInitialAggregateGroupLength() {
-  if (typeof window === 'undefined') return 0;
-
-  try {
-    const raw = window.sessionStorage.getItem('aggregate_group');
-    if (!raw) return 0;
-    const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? parsed.length : 0;
-  } catch {
-    return 0;
-  }
-}
 
 function AuthenticatedPlayPageClient({
   initialDanmakuEnabled,
@@ -250,20 +238,9 @@ function AuthenticatedPlayPageClient({
   );
 
   const totalEpisodes = detail?.episodes?.length || 0;
-  const [isSingleAggregateStartup] = useState(
-    () =>
-      searchParams.get('singleSource') === 'true' ||
-      (needPreferRef.current && readInitialAggregateGroupLength() === 1),
-  );
-  const [isDirectStartup] = useState(
-    () => searchParams.get('directStart') === 'true',
-  );
   // 已知播放源的入口从第一帧起就渲染播放器外壳，由播放器内的加载态承接，避免整页加载与播放器之间切换
-  const [startupInPlayerShell] = useState(
-    () =>
-      isSingleAggregateStartup ||
-      isDirectStartup ||
-      (!!currentSource && !!currentId && !needPreferRef.current),
+  const [startupInPlayerShell] = useState(() =>
+    startsInPlayerShell(searchParams, pathname),
   );
   const dismissSourceRecommendation = useCallback(() => {
     setSourceRecommendation(null);
