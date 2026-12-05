@@ -4,21 +4,9 @@ interface ReadonlySearchParams {
   get(name: string): string | null;
 }
 
-function readInitialAggregateGroupLength() {
-  if (typeof window === 'undefined') return 0;
-
-  try {
-    const raw = window.sessionStorage.getItem('aggregate_group');
-    if (!raw) return 0;
-    const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? parsed.length : 0;
-  } catch {
-    return 0;
-  }
-}
-
 // 已知播放源的入口从第一帧起渲染播放器外壳，其余先显示整页搜索进度。
-// 播放页与路由 loading 共用同一判断，导航提交时的骨架才与页面首帧一致
+// 播放页与路由 loading 共用此判断；只读地址、不读会话存储，硬加载时服务端与水合首帧才一致。
+// 聚合组只有一条时由入口写成 singleSource，prefer 一律走搜索进度
 export function startsInPlayerShell(
   searchParams: ReadonlySearchParams,
   pathname: string | null,
@@ -26,8 +14,7 @@ export function startsInPlayerShell(
   if (searchParams.get('singleSource') === 'true') return true;
   if (searchParams.get('directStart') === 'true') return true;
 
-  const needPrefer = searchParams.get('prefer') === 'true';
-  if (needPrefer) return readInitialAggregateGroupLength() === 1;
+  if (searchParams.get('prefer') === 'true') return false;
 
   const { source, id } = readPlayTarget(searchParams, pathname);
   return Boolean(source && id);
