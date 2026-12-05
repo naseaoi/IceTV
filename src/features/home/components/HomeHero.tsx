@@ -559,7 +559,7 @@ function MobileHeroSlide({
         tabIndex={-1}
         aria-hidden='true'
         onClick={play}
-        className='absolute inset-0'
+        className='absolute inset-0 isolate'
       >
         <CoverImage
           src={item.poster}
