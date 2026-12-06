@@ -153,11 +153,16 @@ export function HealthPanelFooter<Status extends string>({
 }) {
   return (
     <HealthPanelSection>
-      <AdminHealthDailyStrip daily={daily} statuses={statuses} />
-      <p className='text-right text-xs'>
-        <span className={HEALTH_PANEL_MUTED_CLASS}>{label} </span>
-        <span>{value}</span>
-      </p>
+      <AdminHealthDailyStrip
+        daily={daily}
+        statuses={statuses}
+        aside={
+          <p className='text-xs'>
+            <span className={HEALTH_PANEL_MUTED_CLASS}>{label} </span>
+            <span>{value}</span>
+          </p>
+        }
+      />
     </HealthPanelSection>
   );
 }
