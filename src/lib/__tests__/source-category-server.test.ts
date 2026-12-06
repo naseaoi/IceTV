@@ -405,6 +405,30 @@ it('samples only real first-page loaders and attributes child content to the bin
   );
 });
 
+it('skips structural empty parent samples even when the child is already cached', async () => {
+  await getSourceCategory(params('&t=501'), user);
+  jest.mocked(db.recordCategoryHealth).mockClear();
+  jest.mocked(requestSourceJson).mockResolvedValueOnce({ code: 1, list: [] });
+  expect((await getSourceCategory(params(), user)).items).toEqual([]);
+  expect((await getSourceCategory(params('&t=501'), user)).items).toHaveLength(
+    1,
+  );
+  expect(db.recordCategoryHealth).not.toHaveBeenCalled();
+});
+
+it('records an empty leaf category as empty', async () => {
+  jest.mocked(requestSourceJson).mockResolvedValueOnce({
+    code: 1,
+    class: [{ type_id: 5, type_name: '短剧' }],
+  });
+  jest.mocked(requestSourceJson).mockResolvedValueOnce({ code: 1, list: [] });
+  await getSourceCategory(params(), user);
+  expect(db.recordCategoryHealth).toHaveBeenCalledTimes(1);
+  expect(db.recordCategoryHealth).toHaveBeenCalledWith(
+    expect.objectContaining({ emptyCount: 1, okCount: 0, errorCount: 0 }),
+  );
+});
+
 it.each(['ok', 'empty', 'error', 'classes-error', 'resource'])(
   'samples real %s outcomes without counting resource rejection',
   async (kind) => {
@@ -421,7 +445,10 @@ it.each(['ok', 'empty', 'error', 'classes-error', 'resource'])(
       jest
         .mocked(requestSourceJson)
         .mockResolvedValueOnce({ code: 1, list: null, total: 0 });
-    const pending = getSourceCategory(params(), user);
+    const pending = getSourceCategory(
+      params(kind === 'empty' ? '&t=501' : ''),
+      user,
+    );
     if (['error', 'classes-error', 'resource'].includes(kind))
       await expect(pending).rejects.toThrow();
     else await pending;
@@ -478,6 +505,61 @@ it('manual checks include disabled bindings, bypass warm caches and sample once'
     outcome: 'ok',
     itemCount: 1,
     latencyMs: expect.any(Number),
+  });
+  expect(requestSourceJson).toHaveBeenCalledTimes(2);
+  expect(db.recordCategoryHealth).toHaveBeenCalledTimes(1);
+});
+
+it.each(['ok', 'empty', 'error', 'resource'] as const)(
+  'manual checks sample only the first direct child outcome %s when the parent is empty',
+  async (outcome) => {
+    jest.mocked(requestSourceJson).mockImplementation(async (_label, url) => {
+      const params = new URL(url).searchParams;
+      if (params.get('ac') === 'list') return classPayload;
+      if (params.get('t') === '5') return { code: 1, list: [] };
+      if (outcome === 'error') throw new Error('upstream');
+      if (outcome === 'resource') throw new ResourceLimitError();
+      return outcome === 'ok' ? listPayload : { code: 1, list: null, total: 0 };
+    });
+    const pending = checkSourceCategory(`${site.key}:5`);
+    if (outcome === 'resource') {
+      await expect(pending).rejects.toBeInstanceOf(ResourceLimitError);
+      expect(db.recordCategoryHealth).not.toHaveBeenCalled();
+    } else {
+      expect(await pending).toMatchObject({
+        outcome,
+        itemCount: outcome === 'ok' ? 1 : 0,
+      });
+      expect(db.recordCategoryHealth).toHaveBeenCalledTimes(1);
+      expect(db.recordCategoryHealth).toHaveBeenCalledWith(
+        expect.objectContaining({
+          query: `${site.key}:5`,
+          okCount: outcome === 'ok' ? 1 : 0,
+          emptyCount: outcome === 'empty' ? 1 : 0,
+          errorCount: outcome === 'error' ? 1 : 0,
+        }),
+      );
+    }
+    expect(requestSourceJson).toHaveBeenCalledTimes(3);
+    const url = new URL(jest.mocked(requestSourceJson).mock.calls[2][1]);
+    expect(url.searchParams.get('t')).toBe('501');
+    expect(url.searchParams.has('pg')).toBe(false);
+    expect(url.searchParams.get('token')).toBe('secret');
+  },
+);
+
+it('manual checks keep empty leaf results without probing unrelated classes', async () => {
+  jest.mocked(requestSourceJson).mockResolvedValueOnce({
+    code: 1,
+    class: [
+      { type_id: 5, type_name: '短剧' },
+      { type_id: 6, type_pid: 1, type_name: '动作' },
+    ],
+  });
+  jest.mocked(requestSourceJson).mockResolvedValueOnce({ code: 1, list: [] });
+  expect(await checkSourceCategory(`${site.key}:5`)).toMatchObject({
+    outcome: 'empty',
+    itemCount: 0,
   });
   expect(requestSourceJson).toHaveBeenCalledTimes(2);
   expect(db.recordCategoryHealth).toHaveBeenCalledTimes(1);

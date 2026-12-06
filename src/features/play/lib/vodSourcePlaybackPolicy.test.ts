@@ -2,36 +2,65 @@ import {
   getVodHlsBufferOverrides,
   getVodHlsLoadingOverrides,
   resolveVodM3U8ProxyTimeoutMs,
+  resolveVodMediaRequestPolicy,
   resolveVodPlayerLoadingTimeoutSeconds,
-  resolveVodSegmentPrebufferPolicy,
   resolveVodSegmentProxyTimeoutMs,
   resolveVodSourceFragmentTimeoutMs,
   resolveVodStartupTimeouts,
+  shouldSkipVodSpeculativeMedia,
 } from '@/features/play/lib/vodSourcePlaybackPolicy';
 
 describe('VOD source playback policy', () => {
   it('uses the xigua forward buffer observed on the source player', () => {
     expect(getVodHlsBufferOverrides('xigua')).toEqual({
-      maxBufferLength: 120,
-      maxMaxBufferLength: 300,
-      maxBufferSize: 60 * 1000 * 1000,
+      maxBufferLength: 240,
+      maxMaxBufferLength: 600,
+      maxBufferSize: 120 * 1000 * 1000,
     });
   });
+
+  it.each([30, 60])(
+    'preserves constrained shared buffer target %s',
+    (maxBufferLength) => {
+      expect(getVodHlsBufferOverrides('xigua', { maxBufferLength })).toEqual(
+        {},
+      );
+    },
+  );
 
   it('keeps other sources on shared buffer defaults', () => {
     expect(getVodHlsBufferOverrides('other')).toEqual({});
   });
 
-  it('keeps xigua segment prebuffer thresholds in the source policy', () => {
-    expect(resolveVodSegmentPrebufferPolicy('xigua')).toEqual({
-      concurrency: 4,
-      durationSeconds: 70,
-      height: 720,
-      lookaheadSeconds: 12,
-      maxFragments: 18,
-      segmentHostname: 'xgct-video.bzcdn.net',
+  it('counts only xigua CDN media and keys, including proxy URLs, not playlists', () => {
+    const media = 'https://xgct-video.bzcdn.net/video.ts';
+    expect(resolveVodMediaRequestPolicy('xigua', media)).toEqual({
+      host: 'xgct-video.bzcdn.net',
     });
-    expect(resolveVodSegmentPrebufferPolicy('other')).toBeNull();
+    expect(
+      resolveVodMediaRequestPolicy(
+        'xigua',
+        '/api/proxy/segment?url=' + encodeURIComponent(media),
+      ),
+    ).not.toBeNull();
+    expect(
+      resolveVodMediaRequestPolicy(
+        'xigua',
+        'https://xgct-video.bzcdn.net/key.bin',
+      ),
+    ).not.toBeNull();
+    expect(
+      resolveVodMediaRequestPolicy(
+        'xigua',
+        'https://xgct-video.bzcdn.net/720.m3u8',
+      ),
+    ).toBeNull();
+    expect(resolveVodMediaRequestPolicy('other', media)).toBeNull();
+    expect(
+      resolveVodMediaRequestPolicy('xigua', 'https://other.example/video.ts'),
+    ).toBeNull();
+    expect(shouldSkipVodSpeculativeMedia('xigua')).toBe(true);
+    expect(shouldSkipVodSpeculativeMedia('other')).toBe(false);
   });
 
   it('raises only the xigua segment proxy timeout floor', () => {

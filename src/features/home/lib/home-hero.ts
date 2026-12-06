@@ -12,9 +12,13 @@ export interface HomeHeroItem extends DoubanItem, HomeHeroMeta {
   type?: string;
   episodesInfo?: string;
   intro?: string;
+  // TMDB 文件路径；服务端同组 Hero 保持全有或全无横图。
+  backdrop?: string;
 }
 
 export const HERO_ITEM_LIMIT = 5;
+export const HERO_BACKDROP_CANDIDATE_LIMIT = 10;
+export const HERO_MIN_BACKDROP_ITEMS = 3;
 const HERO_MIN_RATE = 7;
 
 function rateOf(item: DoubanItem): number {
@@ -25,6 +29,7 @@ function rateOf(item: DoubanItem): number {
 export function pickHomeHeroItems<T extends DoubanItem>(
   hotMovies: T[],
   hotTvShows: T[],
+  limit = HERO_ITEM_LIMIT,
 ): Array<T & Pick<HomeHeroItem, 'label' | 'type'>> {
   const movies = hotMovies
     .filter((item) => item.poster)
@@ -41,10 +46,10 @@ export function pickHomeHeroItems<T extends DoubanItem>(
 
   const picked = interleaved
     .filter((item) => rateOf(item) >= HERO_MIN_RATE)
-    .slice(0, HERO_ITEM_LIMIT);
+    .slice(0, limit);
   const pickedIds = new Set(picked.map((item) => item.id));
   for (const item of interleaved) {
-    if (picked.length >= HERO_ITEM_LIMIT) break;
+    if (picked.length >= limit) break;
     if (!pickedIds.has(item.id)) picked.push(item);
   }
 

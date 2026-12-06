@@ -53,6 +53,28 @@ it.each([
 ] as const)('scores %j', (values, level, expectedScore) => {
   expect(score([row(values)])).toMatchObject({ level, score: expectedScore });
 });
+it('recomputes empty after one content sample without erasing historical empty days', () => {
+  const rows = [
+    row({ bucketDate: '2026-12-01', emptyCount: 5 }),
+    row({ emptyCount: 1 }),
+  ];
+  expect(score(rows)).toMatchObject({ level: 'empty', total: 6, score: 88 });
+  rows[1].okCount = 1;
+  const report = score(rows);
+  expect(report).toMatchObject({
+    level: 'good',
+    total: 7,
+    emptyCount: 6,
+    okCount: 1,
+    score: 89,
+    lastContentDate: '2026-12-02',
+  });
+  expect(report.daily.slice(-2)).toEqual([
+    { date: '2026-12-01', status: 'empty' },
+    { date: '2026-12-02', status: 'none' },
+  ]);
+});
+
 it('requires five samples and two active UTC days for offline', () => {
   expect(
     score([

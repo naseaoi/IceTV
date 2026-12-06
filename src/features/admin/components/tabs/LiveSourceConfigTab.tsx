@@ -2,6 +2,7 @@
 
 import {
   type DragEndEvent,
+  type DragStartEvent,
   closestCenter,
   DndContext,
   PointerSensor,
@@ -14,7 +15,6 @@ import {
   restrictToVerticalAxis,
 } from '@dnd-kit/modifiers';
 import {
-  arrayMove,
   SortableContext,
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
@@ -24,23 +24,44 @@ import { useMemo, useState } from 'react';
 import { ListEmptyState } from '@/components/ListState';
 import ConfirmModal from '@/components/modals/ConfirmModal';
 import Select from '@/components/Select';
+import AdminBatchMenu from '@/features/admin/components/AdminBatchMenu';
 import AdminListToolbar from '@/features/admin/components/AdminListToolbar';
-import AdminSaveBar from '@/features/admin/components/AdminSaveBar';
+import {
+  AdminFloatingDock,
+  AdminSaveBarPanel,
+} from '@/features/admin/components/AdminSaveBar';
 import AdminSearchField from '@/features/admin/components/AdminSearchField';
+import AdminSelectionBar from '@/features/admin/components/AdminSelectionBar';
 import { LiveSourceAddForm } from '@/features/admin/components/tabs/live-source/LiveSourceAddForm';
 import { LiveSourceEditForm } from '@/features/admin/components/tabs/live-source/LiveSourceEditForm';
 import { SortableLiveSourceRow } from '@/features/admin/components/tabs/live-source/SortableLiveSourceRow';
 import { useAdminSourceActions } from '@/features/admin/hooks/useAdminSourceActions';
+import { useKeySelection } from '@/features/admin/hooks/useKeySelection';
 import { useLoadingState } from '@/features/admin/hooks/useLoadingState';
 import { useSortDraft } from '@/features/admin/hooks/useSortDraft';
 import { adminPost } from '@/features/admin/lib/api';
-import { buttonStyles } from '@/features/admin/lib/buttonStyles';
+import {
+  buttonStyles,
+  checkboxStyles,
+} from '@/features/admin/lib/buttonStyles';
 import { ADMIN_LIST_EMPTY_CLASS } from '@/features/admin/lib/list-layout';
-import { showError } from '@/features/admin/lib/notifications';
+import { sortByName, sortByValueDesc } from '@/features/admin/lib/list-sort';
+import { MAX_BATCH_LIVE_SOURCES } from '@/features/admin/lib/live-limits';
+import { moveSelectedKeys } from '@/features/admin/lib/move-selected-keys';
+import { showError, showSuccess } from '@/features/admin/lib/notifications';
 import { LiveDataSource } from '@/features/admin/types/internal';
 import { showToast } from '@/lib/toast';
 import { getErrorMessage } from '@/lib/user-facing-error';
 import { AdminConfig } from '@/types/admin';
+
+type BatchAction = 'batch_enable' | 'batch_disable' | 'batch_delete';
+const BATCH_LABELS: Record<BatchAction, string> = {
+  batch_enable: '启用',
+  batch_disable: '禁用',
+  batch_delete: '删除',
+};
+type LiveStatusFilter = 'all' | 'enabled' | 'disabled';
+type LiveSortMode = 'manual' | 'name' | 'channels';
 
 const NO_LIVE_SOURCES: LiveDataSource[] = [];
 const getLiveSourceKey = (source: LiveDataSource) => source.key;
@@ -72,23 +93,55 @@ const LiveSourceConfig = ({
     onOrderDirtyChange,
   );
   const [filterQuery, setFilterQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<
-    'all' | 'enabled' | 'disabled'
-  >('all');
+  const [statusFilter, setStatusFilter] = useState<LiveStatusFilter>('all');
+  const [sortMode, setSortMode] = useState<LiveSortMode>('manual');
   const normalizedQuery = filterQuery.trim().toLowerCase();
   const isFiltering = normalizedQuery.length > 0 || statusFilter !== 'all';
-  const visibleRows = useMemo(
-    () =>
-      liveSources.filter(
-        (item) =>
-          (statusFilter === 'all' ||
-            (statusFilter === 'disabled' ? item.disabled : !item.disabled)) &&
-          [item.name, item.key, item.url].some((value) =>
-            value?.toLowerCase().includes(normalizedQuery),
-          ),
-      ),
-    [liveSources, normalizedQuery, statusFilter],
+  const resetView = () => {
+    setFilterQuery('');
+    setStatusFilter('all');
+    setSortMode('manual');
+  };
+  const visibleRows = useMemo(() => {
+    const matched = liveSources.filter(
+      (item) =>
+        (statusFilter === 'all' ||
+          (statusFilter === 'disabled' ? item.disabled : !item.disabled)) &&
+        [item.name, item.key, item.url].some((value) =>
+          value?.toLowerCase().includes(normalizedQuery),
+        ),
+    );
+    switch (sortMode) {
+      case 'name':
+        return sortByName(matched, (item) => item.name);
+      case 'channels':
+        return sortByValueDesc(matched, (item) => item.channelNumber ?? 0);
+      default:
+        return matched;
+    }
+  }, [liveSources, normalizedQuery, statusFilter, sortMode]);
+  const visibleKeys = useMemo(
+    () => visibleRows.map(getLiveSourceKey),
+    [visibleRows],
   );
+  const {
+    selected: selectedLiveSources,
+    toggle: toggleLiveSource,
+    toggleAll: toggleAllLiveSources,
+    clear: clearSelection,
+    allVisibleSelected: selectAll,
+  } = useKeySelection(visibleKeys, config);
+  const [groupDragKey, setGroupDragKey] = useState<string | null>(null);
+  const [batchTarget, setBatchTarget] = useState<{
+    action: BatchAction;
+    keys: string[];
+  } | null>(null);
+  const batchPending = isLoading('batchLiveSource');
+  const isSortingLocked =
+    isFiltering ||
+    sortMode !== 'manual' ||
+    isLoading('saveLiveSourceOrder') ||
+    batchPending;
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingLiveSource, setEditingLiveSource] =
     useState<LiveDataSource | null>(null);
@@ -223,20 +276,57 @@ const LiveSourceConfig = ({
     setEditingLiveSource(null);
   };
 
-  const handleDragEnd = (event: DragEndEvent) => {
-    const { active, over } = event;
-    if (
-      isLoading('saveLiveSourceOrder') ||
-      isFiltering ||
-      !over ||
-      active.id === over.id
-    )
+  const requestBatchOperation = (action: BatchAction) => {
+    const keys = liveSources
+      .map(getLiveSourceKey)
+      .filter((key) => selectedLiveSources.has(key));
+    if (!keys.length || batchPending) return;
+    if (keys.length > MAX_BATCH_LIVE_SOURCES) {
+      showToast(
+        `一次最多操作 ${MAX_BATCH_LIVE_SOURCES} 个直播源，当前已选 ${keys.length} 个`,
+        'error',
+      );
       return;
-    const keys = liveSources.map(getLiveSourceKey);
-    const oldIndex = keys.indexOf(String(active.id));
-    const newIndex = keys.indexOf(String(over.id));
-    if (oldIndex < 0 || newIndex < 0) return;
-    setOrder(arrayMove(keys, oldIndex, newIndex));
+    }
+    setBatchTarget({ action, keys });
+  };
+
+  const handleConfirmBatch = async () => {
+    if (!batchTarget || batchPending) return;
+    try {
+      await withLoading('batchLiveSource', () =>
+        callLiveSourceApi({
+          action: batchTarget.action,
+          keys: batchTarget.keys,
+        }),
+      );
+      clearSelection();
+      showSuccess(`已批量${BATCH_LABELS[batchTarget.action]}直播源`);
+    } catch (error) {
+      showError(error, '批量操作失败');
+      throw error;
+    }
+  };
+
+  const handleDragStart = ({ active }: DragStartEvent) => {
+    const key = String(active.id);
+    setGroupDragKey(
+      selectedLiveSources.has(key) && selectedLiveSources.size > 1 ? key : null,
+    );
+  };
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    setGroupDragKey(null);
+    const { active, over } = event;
+    if (isSortingLocked || !over || active.id === over.id) return;
+    setOrder(
+      moveSelectedKeys(
+        liveSources.map(getLiveSourceKey),
+        String(active.id),
+        String(over.id),
+        selectedLiveSources,
+      ),
+    );
   };
 
   const handleSaveOrder = () => {
@@ -264,6 +354,7 @@ const LiveSourceConfig = ({
         </p>
       )}
       <AdminListToolbar
+        onReset={isFiltering || sortMode !== 'manual' ? resetView : undefined}
         search={
           <AdminSearchField
             value={filterQuery}
@@ -277,9 +368,7 @@ const LiveSourceConfig = ({
               variant='pill'
               align='end'
               value={statusFilter}
-              onChange={(value) =>
-                setStatusFilter(value as 'all' | 'enabled' | 'disabled')
-              }
+              onChange={(value) => setStatusFilter(value as LiveStatusFilter)}
               options={[
                 { value: 'all', label: '全部状态' },
                 { value: 'enabled', label: '已启用' },
@@ -287,6 +376,19 @@ const LiveSourceConfig = ({
               ]}
               showSelectedIcon={false}
               ariaLabel='筛选直播源状态'
+            />
+            <Select
+              variant='pill'
+              align='end'
+              value={sortMode}
+              onChange={(value) => setSortMode(value as LiveSortMode)}
+              options={[
+                { value: 'manual', label: '手动排序' },
+                { value: 'channels', label: '频道最多' },
+                { value: 'name', label: '按名称' },
+              ]}
+              showSelectedIcon={false}
+              ariaLabel='直播源排序方式'
             />
           </>
         }
@@ -329,6 +431,14 @@ const LiveSourceConfig = ({
         data-list='live-source-list'
       >
         <div className='flex h-10 items-center gap-3 rounded-t-xl bg-gray-50 px-3 text-xs text-gray-500 dark:bg-white/[0.03] dark:text-gray-400'>
+          <input
+            type='checkbox'
+            aria-label='全选当前直播源'
+            disabled={visibleRows.length === 0 || batchPending}
+            checked={selectAll}
+            onChange={(event) => toggleAllLiveSources(event.target.checked)}
+            className={checkboxStyles}
+          />
           <span className='tabular-nums'>{`共 ${visibleRows.length} 个`}</span>
           <button
             onClick={handleRefreshLiveSources}
@@ -343,6 +453,8 @@ const LiveSourceConfig = ({
         <DndContext
           sensors={sensors}
           collisionDetection={closestCenter}
+          onDragStart={handleDragStart}
+          onDragCancel={() => setGroupDragKey(null)}
           onDragEnd={handleDragEnd}
           autoScroll={true}
           modifiers={[restrictToVerticalAxis, restrictToParentElement]}
@@ -366,11 +478,19 @@ const LiveSourceConfig = ({
               )}
               {visibleRows.map((liveSource) => (
                 <SortableLiveSourceRow
-                  isSortingDisabled={
-                    isFiltering || isLoading('saveLiveSourceOrder')
-                  }
+                  isSortingDisabled={isSortingLocked}
                   key={liveSource.key}
                   liveSource={liveSource}
+                  isSelected={selectedLiveSources.has(liveSource.key)}
+                  isSelectionDisabled={batchPending}
+                  isFollowingGroupDrag={
+                    groupDragKey !== null &&
+                    groupDragKey !== liveSource.key &&
+                    selectedLiveSources.has(liveSource.key)
+                  }
+                  onSelect={(checked, range) =>
+                    toggleLiveSource(liveSource.key, checked, range)
+                  }
                   isToggleLoading={isLoading(
                     `toggleLiveSource_${liveSource.key}`,
                   )}
@@ -388,15 +508,63 @@ const LiveSourceConfig = ({
         </DndContext>
       </div>
 
-      {orderChanged && (
-        <AdminSaveBar
-          message='排序已更改'
-          saveLabel='保存排序'
-          saving={isLoading('saveLiveSourceOrder')}
-          onSave={handleSaveOrder}
-          onDiscard={resetOrder}
-        />
+      {(selectedLiveSources.size > 0 || orderChanged) && (
+        <AdminFloatingDock>
+          {selectedLiveSources.size > 0 && (
+            <AdminSelectionBar
+              message={`已选 ${selectedLiveSources.size} 个直播源`}
+              onClear={() => {
+                if (!batchPending) clearSelection();
+              }}
+            >
+              <AdminBatchMenu
+                disabled={batchPending}
+                groups={[
+                  {
+                    items: (['batch_enable', 'batch_disable'] as const).map(
+                      (action) => ({
+                        label: BATCH_LABELS[action],
+                        onSelect: () => requestBatchOperation(action),
+                      }),
+                    ),
+                  },
+                  {
+                    items: [
+                      {
+                        label: '删除',
+                        danger: true,
+                        onSelect: () => requestBatchOperation('batch_delete'),
+                      },
+                    ],
+                  },
+                ]}
+              />
+            </AdminSelectionBar>
+          )}
+          {orderChanged && (
+            <AdminSaveBarPanel
+              message='排序已更改'
+              saveLabel='保存排序'
+              saving={isLoading('saveLiveSourceOrder')}
+              onSave={handleSaveOrder}
+              onDiscard={resetOrder}
+            />
+          )}
+        </AdminFloatingDock>
       )}
+
+      <ConfirmModal
+        isOpen={!!batchTarget}
+        title='确认操作'
+        message={
+          batchTarget
+            ? `确定要${BATCH_LABELS[batchTarget.action]}选中的 ${batchTarget.keys.length} 个直播源吗？${batchTarget.action === 'batch_delete' ? '此操作不可恢复！' : ''}`
+            : undefined
+        }
+        onClose={() => setBatchTarget(null)}
+        onConfirm={handleConfirmBatch}
+        danger={batchTarget?.action === 'batch_delete'}
+      />
 
       <ConfirmModal
         isOpen={!!deleteTarget}

@@ -5,10 +5,12 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react';
+import { StrictMode } from 'react';
 import type { Root } from 'react-dom/client';
 import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 
+import { CoverLoadingImmediateContext } from '@/components/cover-image-context';
 import CoverImage from '@/components/CoverImage';
 import {
   clearCoverImageCacheForTests,
@@ -444,6 +446,24 @@ describe('CoverImage', () => {
     expect(
       document.querySelector('[data-cover-loading-backdrop] .skeleton-sweep'),
     ).not.toBeInTheDocument();
+  });
+
+  it('接在骨架后挂载时立即显示扫光，严格模式重复执行副作用也不重置', () => {
+    render(
+      <StrictMode>
+        <CoverLoadingImmediateContext.Provider value>
+          <CoverImage
+            src='https://covers.example.com/after-skeleton.jpg'
+            alt='接在骨架后的封面'
+            priority
+          />
+        </CoverLoadingImmediateContext.Provider>
+      </StrictMode>,
+    );
+
+    expect(
+      document.querySelector('[data-cover-loading-backdrop] .skeleton-sweep'),
+    ).toBeInTheDocument();
   });
 
   it('有显示记录但图片仍需下载时回到普通加载流程', () => {

@@ -3,6 +3,8 @@
 import { Search, X } from 'lucide-react';
 import { useRef } from 'react';
 
+import { ADMIN_CONTROL_HEIGHT_CLASS } from '@/features/admin/lib/buttonStyles';
+
 interface AdminSearchFieldProps {
   value: string;
   onChange: (value: string) => void;
@@ -20,7 +22,7 @@ export default function AdminSearchField({
 
   return (
     <label
-      className={`group relative flex h-9 items-center rounded-lg bg-white ring-1 ring-inset ring-gray-200 transition focus-within:ring-2 focus-within:ring-brand-500 dark:bg-gray-900 dark:ring-gray-700 ${className}`}
+      className={`group relative flex ${ADMIN_CONTROL_HEIGHT_CLASS} items-center rounded-lg bg-white ring-1 ring-inset ring-gray-200 transition focus-within:ring-2 focus-within:ring-brand-500 dark:bg-gray-900 dark:ring-gray-700 ${className}`}
     >
       <Search
         aria-hidden='true'

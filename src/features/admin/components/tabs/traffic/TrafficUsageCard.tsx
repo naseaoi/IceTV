@@ -6,6 +6,7 @@ import {
   AdminSettingRow,
   AdminSettingsGroup,
 } from '@/features/admin/components/AdminSettings';
+import { ADMIN_CONTROL_HEIGHT_CLASS } from '@/features/admin/lib/buttonStyles';
 import {
   type HostTrafficStatus,
   formatTrafficBytes,
@@ -215,7 +216,9 @@ export function TrafficTabSkeleton() {
       >
         {['月流量额度', '重置日'].map((label) => (
           <AdminSettingRow key={label} label={label}>
-            <div className='skeleton h-9 w-40 rounded-lg' />
+            <div
+              className={`skeleton ${ADMIN_CONTROL_HEIGHT_CLASS} w-40 rounded-lg`}
+            />
           </AdminSettingRow>
         ))}
       </AdminSettingsGroup>

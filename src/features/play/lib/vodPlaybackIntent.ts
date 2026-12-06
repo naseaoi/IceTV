@@ -3,6 +3,7 @@ import {
   recordSourceWorkFailure,
   recordSourceWorkSuccess,
 } from '@/lib/source-work-failures';
+import type { SourcePlayFailure } from '@/lib/types';
 
 export type VodSourceAttempt = {
   source: string;
@@ -68,6 +69,7 @@ export function reportVodPlaybackOutcome(
   source: string,
   success: boolean,
   id: string,
+  failure?: SourcePlayFailure,
 ): void {
   if (
     !source ||
@@ -78,7 +80,7 @@ export function reportVodPlaybackOutcome(
   intent.reportedSources.add(source);
   if (success) recordSourceWorkSuccess(source, id);
   else recordSourceWorkFailure(source, id);
-  reportSourcePlayOutcome(source, success);
+  reportSourcePlayOutcome(source, success, failure && { failure });
 }
 
 export function isVodRouteNetworkError(data: {

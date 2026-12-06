@@ -325,6 +325,45 @@ describe('image proxy resize cache', () => {
     );
   });
 
+  it('源站把封面标成 octet-stream 时缩放路径仍转码输出 webp', async () => {
+    mockFetchWithUrlGuard.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/octet-stream' }),
+      body: { cancel: jest.fn().mockResolvedValue(undefined) },
+    });
+
+    const response = await GET({
+      signal: new AbortController().signal,
+      url: RESIZE_URL,
+    } as NextRequest);
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('image/webp');
+    expect(mockResizeCoverImage).toHaveBeenCalledTimes(1);
+  });
+
+  it('octet-stream 正文不是图片时转码失败且不写入缓存', async () => {
+    const octetResponse = {
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/octet-stream' }),
+      body: { cancel: jest.fn().mockResolvedValue(undefined) },
+    };
+    mockFetchWithUrlGuard.mockResolvedValue(octetResponse);
+    mockResizeCoverImage.mockRejectedValueOnce(
+      new Error('Input buffer contains unsupported image format'),
+    );
+    const request = {
+      signal: new AbortController().signal,
+      url: RESIZE_URL,
+    } as NextRequest;
+
+    expect((await GET(request)).status).not.toBe(200);
+    expect((await GET(request)).status).toBe(200);
+    expect(mockFetchWithUrlGuard).toHaveBeenCalledTimes(2);
+  });
+
   it('回源失败不写入缓存', async () => {
     mockFetchWithUrlGuard.mockResolvedValueOnce({
       ok: false,
@@ -434,6 +473,17 @@ describe('图片代理上游错误与 Referer', () => {
       body: null,
     });
     expect((await GET(request)).status).toBe(502);
+  });
+
+  it('不缩放的直出路径不放行 octet-stream', async () => {
+    const cancel = jest.fn().mockResolvedValue(undefined);
+    mockFetchWithUrlGuard.mockResolvedValueOnce({
+      ok: true,
+      headers: new Headers({ 'content-type': 'application/octet-stream' }),
+      body: { cancel },
+    });
+    expect((await GET(request)).status).toBe(502);
+    expect(cancel).toHaveBeenCalled();
   });
 
   it('初始 URL 校验拒绝仍返回 403', async () => {

@@ -73,6 +73,8 @@ export function MinePageClient({
     total: favoriteTotal,
     loading: favoritesLoading,
     skeletonCount: favoriteLoadingSkeletonCount,
+    error: favoritesError,
+    retry: retryFavorites,
   } = useFavoriteItems(favoriteSkeletonCount);
 
   return (
@@ -86,6 +88,8 @@ export function MinePageClient({
           total={favoriteTotal}
           loading={favoritesLoading}
           skeletonCount={favoriteLoadingSkeletonCount}
+          error={favoritesError}
+          onRetry={retryFavorites}
         />
       </MineSection>
       <CapsuleSection

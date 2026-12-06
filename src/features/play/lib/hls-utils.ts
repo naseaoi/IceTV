@@ -16,6 +16,7 @@ import {
 } from '@/features/play/lib/sourceProbeRequestPolicy';
 import {
   computeProbeLoadSpeed,
+  HLS_PROBE_SPEED_MIN_BYTES,
   isInvalidMediaContentType,
   mapDimensionsToQuality,
 } from '@/features/play/lib/vodProbeMetrics';
@@ -65,14 +66,15 @@ type SegmentProbeResult = {
   loadSpeed: string;
   firstByteAt: number;
   dimensions: VideoDimensions | null;
+  videoCodec: TsVideoCodec | null;
   sample: FragmentMemoryEntry | null;
 };
 
 class ProbeError extends Error {
   partial?: PartialProbeResult;
 
-  constructor(message: string, partial?: PartialProbeResult) {
-    super(message);
+  constructor(message: string, partial?: PartialProbeResult, cause?: unknown) {
+    super(message, { cause });
     this.name = 'ProbeError';
     this.partial = partial;
   }
@@ -92,7 +94,9 @@ async function loadProbePlaylist(
     });
     if (!response.ok) {
       await response.body?.cancel();
-      throw new SourceProbeNetworkError('Failed to load playlist');
+      throw new SourceProbeNetworkError(
+        `Failed to load playlist: ${response.status}`,
+      );
     }
     const content = await readSourceProbeBody(() => response.text());
     if (!content.includes('#EXTM3U')) {
@@ -296,6 +300,70 @@ function ensureCodecsPlayable(playlistContent: string): void {
 
   if (!anyPlayable) {
     throw new Error(`Unsupported codec: ${codecsList.join(' | ')}`);
+  }
+}
+
+type TsVideoCodec = 'avc' | 'hevc';
+
+/** 从 TS 首片的 PAT / PMT 读取首个视频流类型；加密或非 TS 分片返回 null。 */
+export function detectTsVideoCodec(sample: Uint8Array): TsVideoCodec | null {
+  let pmtPid = -1;
+  for (let offset = 0; offset + 188 <= sample.byteLength; offset += 188) {
+    if (sample[offset] !== 0x47) continue;
+    const pid = ((sample[offset + 1] & 0x1f) << 8) | sample[offset + 2];
+    const payloadStart = (sample[offset + 1] & 0x40) !== 0;
+    if (!payloadStart || (pid !== 0 && pid !== pmtPid)) continue;
+    const adaptationControl = (sample[offset + 3] >> 4) & 0x03;
+    if (adaptationControl === 0 || adaptationControl === 2) continue;
+    const packetEnd = offset + 188;
+    let pos = offset + 4;
+    if (adaptationControl === 3) pos += 1 + sample[pos];
+    if (pos >= packetEnd) continue;
+    pos += 1 + sample[pos];
+    if (pos + 12 > packetEnd) continue;
+    const sectionLength = ((sample[pos + 1] & 0x0f) << 8) | sample[pos + 2];
+    // 段长含末尾 4 字节 CRC；只解析落在本包内的部分。
+    const sectionEnd = Math.min(packetEnd, pos + 3 + sectionLength - 4);
+    if (pid === 0) {
+      if (sample[pos] !== 0x00) continue;
+      for (let entry = pos + 8; entry + 4 <= sectionEnd; entry += 4) {
+        const programNumber = (sample[entry] << 8) | sample[entry + 1];
+        if (programNumber === 0) continue;
+        pmtPid = ((sample[entry + 2] & 0x1f) << 8) | sample[entry + 3];
+        break;
+      }
+      continue;
+    }
+    if (sample[pos] !== 0x02) continue;
+    const programInfoLength =
+      ((sample[pos + 10] & 0x0f) << 8) | sample[pos + 11];
+    for (
+      let entry = pos + 12 + programInfoLength;
+      entry + 5 <= sectionEnd;
+      entry += 5 + (((sample[entry + 3] & 0x0f) << 8) | sample[entry + 4])
+    ) {
+      if (sample[entry] === 0x1b) return 'avc';
+      if (sample[entry] === 0x24) return 'hevc';
+    }
+    return null;
+  }
+  return null;
+}
+
+// HEVC Main 3.1 是最低常见档；连它都不支持的设备无法播放任何 HEVC 分片。
+const HEVC_BASELINE_TYPE = 'video/mp4; codecs="hvc1.1.6.L93.B0"';
+
+function canDecodeHevc(): boolean {
+  if (typeof window === 'undefined') return true;
+  const mediaSource =
+    window.MediaSource ??
+    (window as { ManagedMediaSource?: typeof MediaSource }).ManagedMediaSource;
+  // 无 MSE 时由浏览器原生播放 HLS，是否支持交给播放器判断。
+  if (typeof mediaSource?.isTypeSupported !== 'function') return true;
+  try {
+    return mediaSource.isTypeSupported(HEVC_BASELINE_TYPE);
+  } catch {
+    return true;
   }
 }
 
@@ -619,8 +687,6 @@ const BANDWIDTH_SAMPLE_TARGET_BYTES = 512 * 1024;
 const BANDWIDTH_SAMPLE_MAX_BYTES = 1024 * 1024;
 /** 带宽测量整体超时（毫秒），超时视为失败。 */
 const BANDWIDTH_PROBE_TIMEOUT_MS = 12_000;
-/** 低于该样本量的测速视为可信度不足，统一返回"未知"。 */
-const BANDWIDTH_MIN_VALID_BYTES = 64 * 1024;
 const PROBE_SAMPLE_REGISTRY_LIMIT = 4;
 const PROBE_SAMPLE_TTL_MS = 60_000;
 
@@ -687,7 +753,9 @@ async function measureSegmentBandwidth(
     const responseAt = performance.now();
     if (!response.ok && response.status !== 206) {
       await response.body?.cancel().catch(() => {});
-      throw new SourceProbeNetworkError('Failed to load first segment');
+      throw new SourceProbeNetworkError(
+        `Failed to load first segment: ${response.status}`,
+      );
     }
     if (isInvalidMediaContentType(response.headers?.get('content-type'))) {
       await response.body?.cancel().catch(() => {});
@@ -718,12 +786,13 @@ async function measureSegmentBandwidth(
       const loadSpeed = computeProbeLoadSpeed({
         bytes: buf.byteLength,
         elapsedMs: transferEndAt - responseAt,
-        minBytes: BANDWIDTH_MIN_VALID_BYTES,
+        minBytes: HLS_PROBE_SPEED_MIN_BYTES,
       });
       return {
         loadSpeed,
         firstByteAt: responseAt,
         dimensions: detectSegmentDimensions(sample),
+        videoCodec: detectTsVideoCodec(sample),
         sample: sampleEntry,
       };
     }
@@ -774,13 +843,14 @@ async function measureSegmentBandwidth(
     const loadSpeed = computeProbeLoadSpeed({
       bytes: measuredBytes,
       elapsedMs,
-      minBytes: BANDWIDTH_MIN_VALID_BYTES,
+      minBytes: HLS_PROBE_SPEED_MIN_BYTES,
     });
 
     return {
       loadSpeed,
       firstByteAt: firstChunkAt || responseAt,
       dimensions,
+      videoCodec: detectTsVideoCodec(sample),
       sample: sampleEntry,
     };
   } catch (err) {
@@ -817,7 +887,7 @@ function normalizeProbeError(
     return error;
   }
   const message = error instanceof Error ? error.message : String(error);
-  return new ProbeError(message, partial);
+  return new ProbeError(message, partial, error);
 }
 
 async function probeWithMode(
@@ -892,6 +962,9 @@ async function probeWithMode(
     // 下载首个分片样本做带宽估算。
     const segmentProbe = await measureSegmentBandwidth(firstSegmentUrl, signal);
     throwIfPlaybackCancelled(signal);
+    if (segmentProbe.videoCodec === 'hevc' && !canDecodeHevc()) {
+      throw new ProbeError('Unsupported codec: hevc segment');
+    }
     const loadSpeed = segmentProbe.loadSpeed;
     const pingTime = Math.max(
       0,
@@ -1038,7 +1111,7 @@ export async function getVideoResolutionFromM3u8(
             pingTime: partial.pingTime,
           };
         }
-        throw new Error(normalizedFallbackError.message);
+        throw normalizedFallbackError;
       }
     }
 
@@ -1050,10 +1123,8 @@ export async function getVideoResolutionFromM3u8(
       };
     }
 
-    throw new Error(
-      `Error getting video resolution: ${
-        firstError instanceof Error ? firstError.message : String(firstError)
-      }`,
-    );
+    throw new Error(`Error getting video resolution: ${firstError.message}`, {
+      cause: firstError,
+    });
   }
 }

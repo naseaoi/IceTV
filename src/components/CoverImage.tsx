@@ -4,6 +4,7 @@ import Image from 'next/image';
 import React, {
   memo,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -11,6 +12,7 @@ import React, {
   useState,
 } from 'react';
 
+import { CoverLoadingImmediateContext } from '@/components/cover-image-context';
 import { ImageLoadingBackdrop } from '@/components/ImagePlaceholder';
 import NoImageCover from '@/components/NoImageCover';
 import { useRuntimeConfig } from '@/components/RuntimeConfigProvider';
@@ -43,6 +45,8 @@ function needsImageUnoptimized(
 ): boolean {
   // 台标代理需要登录会话，由浏览器直接请求；Image 优化器既不携带会话，也不允许该查询地址。
   if (url.startsWith('/api/proxy/logo?')) return true;
+  // TMDB 横图已按尺寸档位出图，优化器的设备宽度上限会把全宽背景压到 1080 以下
+  if (url.startsWith('/api/tmdb-image/')) return true;
   if (
     usesCoverVariants ||
     !url ||
@@ -118,12 +122,14 @@ const CoverImage: React.FC<CoverImageProps> = memo(function CoverImage({
   const imageRef = useRef<HTMLImageElement>(null);
   const runtimeConfig = useRuntimeConfig();
   const clientHydrated = useClientHydrated();
+  const loadingImmediate = useContext(CoverLoadingImmediateContext);
   // 服务端输出与首屏水合时图片还没开始加载，直接显示扫光；客户端换页挂载时先等一小段时间
   const [showLoadingIndicator, setShowLoadingIndicator] = useState(
-    () => !clientHydrated,
+    () => !clientHydrated || loadingImmediate,
   );
-  const shouldAnimateRevealRef = useRef(!clientHydrated);
-  const resetMountedRef = useRef(false);
+  const shouldAnimateRevealRef = useRef(!clientHydrated || loadingImmediate);
+  // 记住上次重置时的地址，严格模式重复执行副作用时不把同一张图当成换图
+  const resetKeyRef = useRef<string | null>(null);
   // 只在水合后挂载时读取，避免首屏地址与服务端输出不一致
   const [preferredDoubanRoute] = useState(() =>
     clientHydrated ? readDoubanFallbackRoute('image') : null,
@@ -169,11 +175,15 @@ const CoverImage: React.FC<CoverImageProps> = memo(function CoverImage({
   onUnavailableRef.current = onUnavailable;
 
   useIsomorphicLayoutEffect(() => {
-    if (resetMountedRef.current) {
+    const resetKey = JSON.stringify([
+      runtimeConfig.SOURCE_COVER_PROXY_MODE,
+      src,
+    ]);
+    if (resetKeyRef.current !== null && resetKeyRef.current !== resetKey) {
       shouldAnimateRevealRef.current = false;
       setShowLoadingIndicator(false);
     }
-    resetMountedRef.current = true;
+    resetKeyRef.current = resetKey;
     setHasError(false);
     setAttempt(0);
     setLoaded(false);

@@ -37,6 +37,19 @@ const liveUrl = process.env.MYSQL_TEST_URL?.trim();
     expect(
       await storage.getFollowOpinions('viewer', videoReview.title_norm, '2026'),
     ).toMatchObject({ watchedCount: 1, ratedCount: 1, averageRating: 8 });
+    await storage.updateUserProfile('peer', { libraryVisibility: 4 });
+    const ratingOnly = await storage.getFollowOpinions(
+      'viewer',
+      videoReview.title_norm,
+      '2026',
+    );
+    expect(ratingOnly).toMatchObject({
+      watchedCount: 0,
+      ratedCount: 1,
+      averageRating: 8,
+    });
+    expect(ratingOnly.items).toHaveLength(1);
+    expect(ratingOnly.items[0]).toMatchObject({ status: null, rating: 8 });
     expect((await storage.getTasteMatch('viewer', 'peer')).picks).toHaveLength(
       1,
     );

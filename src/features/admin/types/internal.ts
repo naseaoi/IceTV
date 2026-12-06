@@ -30,6 +30,9 @@ export interface SiteConfig {
   DoubanImageProxyType: string;
   DisableYellowFilter: boolean;
   FluidSearch: boolean;
+  // 后台响应恒为空字符串，密钥只写不读
+  TmdbApiKey?: string;
+  TmdbKeySource?: 'admin' | 'env' | 'none';
 }
 
 // 视频源数据类型

@@ -122,6 +122,10 @@ const config: Config = {
             opacity: '0',
           },
         },
+        heroProgress: {
+          '0%': { transform: 'scaleX(0)' },
+          '100%': { transform: 'scaleX(1)' },
+        },
       },
       animation: {
         flicker: 'flicker 3s linear infinite',
@@ -137,6 +141,8 @@ const config: Config = {
           'heroSlideIn 0.65s cubic-bezier(0.22, 1, 0.36, 1) both',
         'hero-slide-out':
           'heroSlideOut 0.65s cubic-bezier(0.22, 1, 0.36, 1) both',
+        // 时长由组件按轮播间隔内联覆盖
+        'hero-progress': 'heroProgress 8s linear both',
       },
       backgroundImage: {
         'gradient-radial': 'radial-gradient(var(--tw-gradient-stops))',

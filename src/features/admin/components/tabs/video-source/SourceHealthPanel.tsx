@@ -28,15 +28,22 @@ import {
   SOURCE_SMOOTH_MEDIA_LABEL,
   SOURCE_SMOOTH_ROUTE_LABEL,
 } from './sourceHealthView';
+import {
+  type PlayFailureRow,
+  PLAY_FAILURE_KIND_LABEL,
+  PLAY_FAILURE_STAGE_LABEL,
+} from './sourceRouteView';
 
 export function SourceHealthPanel({
   item,
   alert,
   days,
+  playFailures,
 }: {
   item: SourceHealthReportItem | null;
   alert: AdminSourceAlertDetail | null;
   days: number;
+  playFailures?: readonly PlayFailureRow[];
 }) {
   const tier = item?.tier ?? 'insufficient';
   return (
@@ -78,6 +85,36 @@ export function SourceHealthPanel({
               ))}
             </div>
           </HealthPanelSection>
+          {!!playFailures?.length && (
+            <HealthPanelSection label='播放失败'>
+              <h3 className='text-xs font-medium'>播放失败</h3>
+              <table className='w-full text-xs'>
+                <thead className={`text-xs ${MUTED_CLASS}`}>
+                  <tr>
+                    <th className='pb-1 text-left font-normal'>阶段 / 原因</th>
+                    <th className='pb-1 text-right font-normal'>播放</th>
+                    <th className='pb-1 text-right font-normal'>测速</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {playFailures.map((row) => (
+                    <tr key={`${row.stage}-${row.kind}`}>
+                      <th scope='row' className='py-1 text-left font-normal'>
+                        {PLAY_FAILURE_STAGE_LABEL[row.stage]}{' '}
+                        {PLAY_FAILURE_KIND_LABEL[row.kind]}
+                      </th>
+                      <td className='text-right tabular-nums'>
+                        {row.playCount}
+                      </td>
+                      <td className='text-right tabular-nums'>
+                        {row.probeCount}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </HealthPanelSection>
+          )}
           {(item.smoothWatchMs > 0 || item.smoothBreakdown.length > 0) && (
             <HealthPanelSection label='卡顿'>
               <h3 className='text-xs font-medium'>卡顿</h3>

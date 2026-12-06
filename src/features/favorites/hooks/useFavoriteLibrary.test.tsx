@@ -213,9 +213,13 @@ it('invalidates on favorite, playback and review updates and exposes recoverable
   mockFetch.mockResolvedValue(response(page('1')));
   const { result } = renderHook(() => useFavoriteLibrary());
   await waitFor(() => expect(result.current.loading).toBe(false));
-  for (const event of ['favoritesUpdated', 'playRecordsUpdated']) {
+  for (const event of ['favoritesUpdated', 'userLibraryUpdated']) {
     const calls = mockFetch.mock.calls.length;
-    act(() => mockListeners.get(event)?.());
+    act(() =>
+      event === 'userLibraryUpdated'
+        ? window.dispatchEvent(new Event(event))
+        : mockListeners.get(event)?.(),
+    );
     await waitFor(() => expect(mockFetch.mock.calls.length).toBe(calls + 1));
   }
   mockFetch.mockRejectedValueOnce(new Error('network failure'));

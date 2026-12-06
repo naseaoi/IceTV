@@ -16,6 +16,7 @@ const LOADER_CONFIG = {
 };
 
 type Stats = {
+  fragmentMemoryCacheHit?: 'complete' | 'prefix';
   aborted: boolean;
   loaded: number;
   total: number;
@@ -320,6 +321,21 @@ describe('createFragmentEntryFromResponse', () => {
 });
 
 describe('withFragmentMemoryCache', () => {
+  it('delegates old xigua prefixes instead of fetching an unthrottled range', () => {
+    const url = 'https://xgct-video.bzcdn.net/segment.ts';
+    const cache = createFragmentMemoryCache();
+    cache.put(
+      url,
+      entryOf(createBytes(8), { complete: false, totalBytes: 16 }),
+    );
+    const { BaseLoader, loads } = createBaseLoaderHarness();
+    const fetcher = jest.fn();
+    const Loader = withFragmentMemoryCache(BaseLoader, { cache, fetcher });
+    new Loader({}).load(fragmentContext(url), LOADER_CONFIG, createCallbacks());
+    expect(loads).toHaveLength(1);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
   it('delegates misses, non-fragment and bitrate test requests', () => {
     const cache = createFragmentMemoryCache();
     cache.put(SEGMENT_URL, entryOf(createBytes(8)));
@@ -389,6 +405,8 @@ describe('withFragmentMemoryCache', () => {
     expect(callbacks.onSuccess).toHaveBeenCalledTimes(1);
     expect(receivedBytes(callbacks)).toEqual(Array.from(data));
     const { stats } = loader;
+    expect(stats.fragmentMemoryCacheHit).toBe('complete');
+    expect(callbacks.onSuccess.mock.calls[0][1]).toBe(stats);
     expect(stats.loaded).toBe(4_000);
     expect(stats.total).toBe(4_000);
     expect(stats.loading.first - stats.loading.start).toBeCloseTo(120, 5);
@@ -437,6 +455,8 @@ describe('withFragmentMemoryCache', () => {
     expect(loads).toHaveLength(0);
     expect(receivedBytes(callbacks)).toEqual(Array.from(full));
     const { stats } = loader;
+    expect(stats.fragmentMemoryCacheHit).toBe('prefix');
+    expect(callbacks.onSuccess.mock.calls[0][1]).toBe(stats);
     expect(stats.loaded).toBe(1_000);
     expect(stats.total).toBe(1_000);
     expect(stats.loading.first).toBeGreaterThanOrEqual(stats.loading.start);
@@ -460,6 +480,9 @@ describe('withFragmentMemoryCache', () => {
 
     expect(loads).toHaveLength(0);
     expect(receivedBytes(callbacks)).toEqual(Array.from(full));
+    expect(callbacks.onSuccess.mock.calls[0][1].fragmentMemoryCacheHit).toBe(
+      'prefix',
+    );
   });
 
   it.each([
@@ -499,8 +522,14 @@ describe('withFragmentMemoryCache', () => {
     const callbacks = createCallbacks();
     const context = fragmentContext();
 
-    new Loader({}).load(context, LOADER_CONFIG, callbacks);
+    const loader = new Loader({}) as unknown as {
+      stats: Stats;
+      load: (...args: unknown[]) => void;
+    };
+    loader.load(context, LOADER_CONFIG, callbacks);
+    expect(loader.stats.fragmentMemoryCacheHit).toBe('prefix');
     await flush();
+    expect(loader.stats.fragmentMemoryCacheHit).toBeUndefined();
 
     expect(loads).toHaveLength(1);
     expect(loads[0].context).toBe(context);

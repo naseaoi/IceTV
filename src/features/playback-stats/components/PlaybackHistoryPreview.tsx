@@ -49,7 +49,8 @@ export function PlaybackHistoryPreview({
 }) {
   const { items, loading, pageSize, removeEntries, error, retry } =
     usePlaybackHistory();
-  const { playHistoryItem, prefetchPlayPage } = usePlayHistorySession();
+  const { playHistoryItem, prefetchPlayPage, pendingEntryId } =
+    usePlayHistorySession();
 
   if (loading) {
     return (
@@ -70,6 +71,7 @@ export function PlaybackHistoryPreview({
             entry={entry}
             onActivate={playHistoryItem}
             onPrefetch={prefetchPlayPage}
+            pendingEntryId={pendingEntryId}
             onDelete={async (item) => {
               if ((await removeEntries([item.id])) === 0)
                 throw new Error('删除未完成');

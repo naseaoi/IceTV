@@ -7,9 +7,12 @@ jest.mock('@/lib/category-health.server', () => ({
 const mockPurgeUserNotices = jest.fn();
 const mockPurgeSourceRouteStatsBefore = jest.fn();
 const mockPurgeSourceProxyFailuresBefore = jest.fn();
+const mockPurgeSourcePlayFailuresBefore = jest.fn();
 
 jest.mock('@/lib/db', () => ({
   db: {
+    purgeSourcePlayFailuresBefore: (...args: unknown[]) =>
+      mockPurgeSourcePlayFailuresBefore(...args),
     purgeSourceProxyFailuresBefore: (...args: unknown[]) =>
       mockPurgeSourceProxyFailuresBefore(...args),
     purgeUserNotices: (...args: unknown[]) => mockPurgeUserNotices(...args),
@@ -108,6 +111,9 @@ describe('cron task dispatcher', () => {
       Date.now() - 30 * 86400000,
     );
     expect(mockPurgeSourceRouteStatsBefore).toHaveBeenCalledWith('2026-10-02');
+    expect(mockPurgeSourcePlayFailuresBefore).toHaveBeenCalledWith(
+      '2026-10-02',
+    );
     expect(mockPurgeSourceProxyFailuresBefore).toHaveBeenCalledWith(
       '2026-10-02',
     );

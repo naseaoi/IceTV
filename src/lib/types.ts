@@ -124,7 +124,9 @@ export interface VideoReview {
   updated_at: number;
 }
 
-export type LibraryVisibility = 0 | 1 | 2 | 3;
+// 收藏公开等级：0 不公开、1 仅收藏、2 收藏+状态、3 收藏+状态+评分、4 收藏+评分；
+// 换算统一走 src/lib/user-profile.ts 的 libraryVisibilityScope / toLibraryVisibility
+export type LibraryVisibility = 0 | 1 | 2 | 3 | 4;
 
 // 用户资料：登录名只在服务端使用，对外一律用 profile_id + 昵称
 export interface UserProfile {
@@ -524,6 +526,41 @@ export interface SourceProxyFailureDelta {
 export interface SourceProxyFailureItem {
   source: string;
   reason: SourceProxyFailureReason;
+  failureCount: number;
+}
+
+// 播放失败类别：客户端换源列表展示与服务端按源统计共用同一取值。
+export const SOURCE_PLAY_FAILURE_KINDS = [
+  'timeout',
+  'forbidden',
+  'notFound',
+  'serverError',
+  'network',
+  'decode',
+  'invalid',
+  'unknown',
+] as const;
+export type SourcePlayFailureKind = (typeof SOURCE_PLAY_FAILURE_KINDS)[number];
+// detail：详情、剧集列表或逐集取址失败；media：清单、分片或解码失败。
+export const SOURCE_PLAY_FAILURE_STAGES = ['detail', 'media'] as const;
+export type SourcePlayFailureStage =
+  (typeof SOURCE_PLAY_FAILURE_STAGES)[number];
+
+export interface SourcePlayFailure {
+  stage: SourcePlayFailureStage;
+  kind: SourcePlayFailureKind;
+}
+
+export interface SourcePlayFailureDelta extends SourcePlayFailure {
+  source: string;
+  bucketDate: string;
+  probe: boolean;
+  failureCount: number;
+}
+
+export interface SourcePlayFailureItem extends SourcePlayFailure {
+  source: string;
+  probe: boolean;
   failureCount: number;
 }
 
@@ -1223,6 +1260,9 @@ export interface IStorage extends ListStore, ViewingHappinessStore {
   recordSourceProxyFailureBatch(rows: SourceProxyFailureDelta[]): Promise<void>;
   getSourceProxyFailures(sinceDate: string): Promise<SourceProxyFailureItem[]>;
   purgeSourceProxyFailuresBefore(beforeDate: string): Promise<void>;
+  recordSourcePlayFailureBatch(rows: SourcePlayFailureDelta[]): Promise<void>;
+  getSourcePlayFailures(sinceDate: string): Promise<SourcePlayFailureItem[]>;
+  purgeSourcePlayFailuresBefore(beforeDate: string): Promise<void>;
   recordSourceRouteStat(input: SourceRouteStatInput): Promise<void>;
   getSourceRouteStats(sinceDate: string): Promise<SourceRouteStatsItem[]>;
   getAllSourceRouteStatBuckets(): Promise<SourceRouteStatsBucket[]>;

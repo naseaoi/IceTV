@@ -126,6 +126,7 @@ it('通过统一搜索入口读取游客 API 并区分空结果与错误响应',
     'https://api.xifanacg.com/rest/v1/rpc/search_animes',
     expect.objectContaining({
       method: 'POST',
+      retrySafeReadOnlyBody: true,
       body: JSON.stringify({
         search_term: '葬送',
         page_number: 1,
@@ -158,6 +159,10 @@ it('详情优先备用线路并生成带集号的懒地址，不提前取播放�
   expect(detail.episodes).toEqual([`icetv-lazy://xifan${lazyPath}`]);
   expect(detail.episodes_titles).toEqual(['第1集']);
   expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(fetchMock).toHaveBeenCalledWith(
+    'https://api.xifanacg.com/rest/v1/rpc/get_anime_detail',
+    expect.objectContaining({ retrySafeReadOnlyBody: true }),
+  );
   expect(parseLazyEpisodeUrl(detail.episodes[0])).toEqual({
     kind: 'xifan',
     path: lazyPath,
@@ -243,6 +248,7 @@ it('解析选择同一备用线路，拒绝上游自动回落到主线的地址'
   expect(fetchMock).toHaveBeenCalledWith(
     'https://api.xifanacg.com/functions/v1/issue-web-playback',
     expect.objectContaining({
+      retrySafeReadOnlyBody: true,
       body: JSON.stringify({
         action: 'fallback',
         episode_id: 329,

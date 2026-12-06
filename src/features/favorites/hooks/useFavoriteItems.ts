@@ -1,46 +1,22 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 
 import {
   fetchFavoriteLibraryPage,
   toFavoriteItem,
 } from '@/features/favorites/lib/library-client';
 import type { FavoriteItem } from '@/features/favorites/types';
-import {
-  getCachedFavoritesSnapshot,
-  getCachedPlayRecordsSnapshot,
-  subscribeToDataUpdates,
-} from '@/lib/db.client';
+import { subscribeToDataUpdates } from '@/lib/db.client';
 import { FAVORITE_PREVIEW_LIMIT } from '@/lib/favorites-count';
 import {
   readFavoriteItemsCount,
   writeFavoriteItemsCount,
 } from '@/lib/local-preferences';
+import { getErrorMessage } from '@/lib/user-facing-error';
 
 const useIsomorphicLayoutEffect =
   typeof window !== 'undefined' ? useLayoutEffect : useEffect;
-
-// 本标签页已有全量收藏缓存时先用它渲染，避免返回页面时闪骨架；随后仍以收藏库接口结果为准
-function readCachedFavoriteItems(): FavoriteItem[] | null {
-  const cachedFavorites = getCachedFavoritesSnapshot();
-  if (!cachedFavorites) return null;
-  const cachedPlayRecords = getCachedPlayRecordsSnapshot() || {};
-  return Object.entries(cachedFavorites)
-    .sort(
-      ([leftKey, left], [rightKey, right]) =>
-        right.save_time - left.save_time || rightKey.localeCompare(leftKey),
-    )
-    .slice(0, FAVORITE_PREVIEW_LIMIT)
-    .flatMap(([key, favorite]) => {
-      const item = toFavoriteItem({
-        key,
-        favorite,
-        playRecord: cachedPlayRecords[key],
-      });
-      return item ? [item] : [];
-    });
-}
 
 // 「我的」页收藏栏：与收藏库同一查询，只取最近收藏的前几条
 export function useFavoriteItems(initialSkeletonCount = 0) {
@@ -48,6 +24,9 @@ export function useFavoriteItems(initialSkeletonCount = 0) {
   const [total, setTotal] = useState(0);
   // 首次请求返回前一律视为加载中，避免先闪出空态
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [retryVersion, setRetryVersion] = useState(0);
+  const retry = useCallback(() => setRetryVersion((value) => value + 1), []);
   const [skeletonCount, setSkeletonCount] = useState(
     Math.min(
       Math.max(0, Math.floor(initialSkeletonCount)),
@@ -56,14 +35,6 @@ export function useFavoriteItems(initialSkeletonCount = 0) {
   );
 
   useIsomorphicLayoutEffect(() => {
-    const cached = readCachedFavoriteItems();
-    if (cached) {
-      setFavoriteItems(cached);
-      setTotal(Math.max(readFavoriteItemsCount(), cached.length));
-      setSkeletonCount(cached.length);
-      setLoading(false);
-      return;
-    }
     setSkeletonCount((current) =>
       Math.min(
         Math.max(current, readFavoriteItemsCount()),
@@ -78,6 +49,8 @@ export function useFavoriteItems(initialSkeletonCount = 0) {
       controller?.abort();
       const current = new AbortController();
       controller = current;
+      setLoading(true);
+      setError(null);
       try {
         const page = await fetchFavoriteLibraryPage(
           {
@@ -100,6 +73,7 @@ export function useFavoriteItems(initialSkeletonCount = 0) {
       } catch (error) {
         if (current.signal.aborted) return;
         console.error('获取收藏失败:', error);
+        setError(getErrorMessage(error, '收藏加载失败'));
       } finally {
         if (!current.signal.aborted) setLoading(false);
       }
@@ -113,12 +87,14 @@ export function useFavoriteItems(initialSkeletonCount = 0) {
       controller?.abort();
       unsubscribe();
     };
-  }, []);
+  }, [retryVersion]);
 
   return {
     favoriteItems,
     total,
     loading,
     skeletonCount,
+    error,
+    retry,
   };
 }

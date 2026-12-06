@@ -7,11 +7,17 @@ import type { CSSProperties } from 'react';
 
 import MoreMenu from '@/components/MoreMenu';
 import { AdminStatusSwitch } from '@/features/admin/components/AdminStatusSwitch';
+import { isRangeSelectEvent } from '@/features/admin/hooks/useKeySelection';
+import { checkboxStyles } from '@/features/admin/lib/buttonStyles';
 import { LiveDataSource } from '@/features/admin/types/internal';
 
 interface SortableLiveSourceRowProps {
   liveSource: LiveDataSource;
   isSortingDisabled?: boolean;
+  isSelected: boolean;
+  isSelectionDisabled?: boolean;
+  isFollowingGroupDrag?: boolean;
+  onSelect: (checked: boolean, range: boolean) => void;
   isToggleLoading: boolean;
   isEditLoading: boolean;
   isDeleteLoading: boolean;
@@ -23,6 +29,10 @@ interface SortableLiveSourceRowProps {
 export function SortableLiveSourceRow({
   liveSource,
   isSortingDisabled = false,
+  isSelected,
+  isSelectionDisabled = false,
+  isFollowingGroupDrag = false,
+  onSelect,
   isToggleLoading,
   isEditLoading,
   isDeleteLoading,
@@ -52,7 +62,7 @@ export function SortableLiveSourceRow({
     <li
       ref={setNodeRef}
       style={style}
-      className='flex flex-wrap items-center gap-3 bg-white px-3 py-3 transition-colors last:rounded-b-xl hover:bg-gray-50 dark:bg-gray-900 dark:hover:bg-white/[0.02]'
+      className={`flex flex-wrap items-center gap-3 bg-white px-3 py-3 transition-colors last:rounded-b-xl hover:bg-gray-50 dark:bg-gray-900 dark:hover:bg-white/[0.02] ${isFollowingGroupDrag ? 'opacity-40' : ''}`}
     >
       <button
         type='button'
@@ -69,6 +79,16 @@ export function SortableLiveSourceRow({
       >
         <GripVertical size={16} />
       </button>
+      <input
+        type='checkbox'
+        aria-label={`选择 ${liveSource.name}`}
+        checked={isSelected}
+        disabled={isSelectionDisabled}
+        onChange={(event) =>
+          onSelect(event.target.checked, isRangeSelectEvent(event))
+        }
+        className={`shrink-0 ${checkboxStyles}`}
+      />
       <div
         className={`min-w-0 flex-1 ${liveSource.disabled ? 'opacity-50' : ''}`}
       >

@@ -79,7 +79,7 @@ it('写入完成事件与状态更新事件触发刷新', async () => {
   await waitFor(() =>
     expect(result.current.map((entry) => entry.key)).toEqual(['fresh']),
   );
-  act(() => {
+  await act(async () => {
     window.dispatchEvent(new CustomEvent('playRecordStatesUpdated'));
   });
   expect(fetchTrackingCalendar).toHaveBeenCalledTimes(2);
@@ -104,13 +104,62 @@ it('连续刷新时取消旧请求，卸载后不再监听', () => {
   expect(fetchTrackingCalendar).toHaveBeenCalledTimes(2);
 });
 
+function deferLoads() {
+  const pending: {
+    signal?: AbortSignal;
+    resolve: (items: TrackingCalendarItem[]) => void;
+  }[] = [];
+  jest.mocked(fetchTrackingCalendar).mockImplementation(
+    (signal) =>
+      new Promise((resolve) => {
+        pending.push({ signal, resolve });
+      }),
+  );
+  return pending;
+}
+
+it('删除后的刷新结果优先于删除前晚到的 GET', async () => {
+  const pending = deferLoads();
+  const { result } = renderHook(() => useTrackingStrip(seed({ fetchedAt: 0 })));
+  act(() => window.dispatchEvent(new Event('userLibraryUpdated')));
+  expect(pending[0].signal?.aborted).toBe(true);
+  await act(async () => pending[1].resolve([]));
+  expect(result.current).toEqual([]);
+  await act(async () => pending[0].resolve([item('a')]));
+  expect(result.current).toEqual([]);
+});
+
+it('种子变化后丢弃旧请求的迟到结果', async () => {
+  const pending = deferLoads();
+  const { result, rerender } = renderHook(
+    ({ value }) => useTrackingStrip(value),
+    {
+      initialProps: { value: seed({ fetchedAt: 0 }) },
+    },
+  );
+  rerender({ value: seed({ items: [item('b')] }) });
+  expect(pending[0].signal?.aborted).toBe(true);
+  await act(async () => pending[0].resolve([item('a')]));
+  expect(result.current.map((entry) => entry.key)).toEqual(['b']);
+});
+
+it('卸载后忽略未遵循取消信号的请求结果', async () => {
+  const pending = deferLoads();
+  const value = seed({ fetchedAt: 0 });
+  const { result, unmount } = renderHook(() => useTrackingStrip(value));
+  unmount();
+  expect(pending[0].signal?.aborted).toBe(true);
+  await act(async () => pending[0].resolve([item('late')]));
+  expect(result.current.map((entry) => entry.key)).toEqual(['a']);
+});
+
 it('服务端给出新种子时以新种子为准', () => {
   const { result, rerender } = renderHook(
     ({ value }) => useTrackingStrip(value),
-    { initialProps: { value: seed() } },
+    { initialProps: { value: seed({ fetchedAt: Date.now() - 1 }) } },
   );
   rerender({
-    value: seed({ items: [item('b'), item('c')], fetchedAt: Date.now() + 1 }),
+    value: seed({ items: [item('b'), item('c')] }),
   });
   expect(result.current.map((entry) => entry.key)).toEqual(['b', 'c']);
 });

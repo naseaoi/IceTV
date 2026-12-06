@@ -12,6 +12,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 
+import { useCloseOnBack } from '@/hooks/useCloseOnBack';
 import { usePresence } from '@/hooks/usePresence';
 import { snapToDevicePixel } from '@/lib/pixel-snap';
 
@@ -36,15 +37,22 @@ interface SelectProps {
   showSelectedIcon?: boolean;
   // field：表单内整宽输入框；pill：工具栏里的紧凑胶囊
   variant?: 'field' | 'pill';
+  // 仅作用于 field：md 为默认高度（42px）；sm 为 36px 紧凑高度（与后台单行输入框对齐）
+  size?: 'md' | 'sm';
   // 菜单对齐触发器的哪一侧，靠右的工具栏用 end 防止溢出
   align?: 'start' | 'end';
 }
 
-const TRIGGER_CLASS = {
-  field:
-    'w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 pr-10 text-left text-sm text-gray-900 shadow-sm transition-all duration-200 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100',
-  pill: 'inline-flex h-8 items-center gap-1.5 rounded-full pl-2.5 pr-2 text-[13px] font-medium text-gray-600 transition-colors hover:bg-white/75 hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 aria-expanded:bg-white/75 aria-expanded:text-gray-900 dark:text-gray-300 dark:hover:bg-white/[0.06] dark:hover:text-white dark:aria-expanded:bg-white/[0.06] dark:aria-expanded:text-white',
+const FIELD_TRIGGER_BASE_CLASS =
+  'w-full rounded-lg border border-gray-300 bg-white px-3 pr-10 text-left text-sm text-gray-900 shadow-sm transition-all duration-200 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100';
+
+const FIELD_TRIGGER_SIZE_CLASS = {
+  md: 'py-2.5',
+  sm: 'flex h-9 items-center py-0',
 } as const;
+
+const PILL_TRIGGER_CLASS =
+  'inline-flex h-8 items-center gap-1.5 rounded-full pl-2.5 pr-2 text-[13px] font-medium text-gray-600 transition-colors hover:bg-white/75 hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 aria-expanded:bg-white/75 aria-expanded:text-gray-900 dark:text-gray-300 dark:hover:bg-white/[0.06] dark:hover:text-white dark:aria-expanded:bg-white/[0.06] dark:aria-expanded:text-white';
 
 const TRIGGER_STATE_CLASS = {
   field: {
@@ -75,6 +83,7 @@ export default function Select({
   disabled = false,
   showSelectedIcon = true,
   variant = 'field',
+  size = 'md',
   align = 'start',
 }: SelectProps) {
   const [isOpen, setIsOpen] = useState(false);
@@ -87,6 +96,21 @@ export default function Select({
 
   const selectedIndex = options.findIndex((opt) => opt.value === value);
   const selectedOption = options[selectedIndex];
+
+  // 关联 label 的点击会被浏览器转发成触发器点击；设置行的 label 占满整行，点空白处也会展开，这里只认触发器本身
+  useEffect(() => {
+    const handleLabelClick = (event: MouseEvent) => {
+      const trigger = triggerRef.current;
+      const target = event.target;
+      if (!trigger || !(target instanceof Element)) return;
+      const label = target.closest('label');
+      if (label?.control === trigger && !trigger.contains(target)) {
+        event.preventDefault();
+      }
+    };
+    document.addEventListener('click', handleLabelClick, true);
+    return () => document.removeEventListener('click', handleLabelClick, true);
+  }, []);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -177,6 +201,8 @@ export default function Select({
     if (restoreFocus) triggerRef.current?.focus();
   };
 
+  useCloseOnBack(isOpen && !disabled, () => close(true));
+
   const select = (option: SelectOption) => {
     if (option.disabled) return;
     onChange(option.value);
@@ -226,8 +252,18 @@ export default function Select({
     }
   };
 
+  const triggerClass =
+    variant === 'field'
+      ? `${FIELD_TRIGGER_BASE_CLASS} ${FIELD_TRIGGER_SIZE_CLASS[size]}`
+      : PILL_TRIGGER_CLASS;
   const stateClass =
     TRIGGER_STATE_CLASS[variant][disabled ? 'disabled' : 'enabled'];
+  const labelClassName = [
+    variant === 'field' && size === 'sm' ? 'truncate' : '',
+    selectedOption ? '' : 'text-gray-400 dark:text-gray-500',
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   return (
     <div
@@ -250,11 +286,9 @@ export default function Select({
             setIsOpen(true);
           }
         }}
-        className={`${TRIGGER_CLASS[variant]} ${stateClass} ${triggerClassName}`}
+        className={`${triggerClass} ${stateClass} ${triggerClassName}`}
       >
-        <span
-          className={selectedOption ? '' : 'text-gray-400 dark:text-gray-500'}
-        >
+        <span className={labelClassName || undefined}>
           {selectedOption
             ? (renderOptionLabel?.(selectedOption) ??
               (selectedOption.label || placeholder))

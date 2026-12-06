@@ -11,9 +11,9 @@ import { resolveSourceSwitchCurrentPlayTime } from '@/features/play/lib/episodeR
 import { FragmentMemoryCacheLoader } from '@/features/play/lib/fragmentMemoryCache';
 import {
   getHlsErrorStatus,
+  getHlsPlaybackFailureKind,
   getHlsResourceRetryDelay,
 } from '@/features/play/lib/hlsSourceFailure';
-import { getForwardBufferSeconds } from '@/features/play/lib/nextEpisodePreload';
 import {
   PLAYBACK_STALL_CONFIRMATION_DELAY_MS,
   resolvePlaybackStallDecision,
@@ -33,6 +33,8 @@ import {
   type ResumeMode,
   resolvePendingResumeTime,
 } from '@/features/play/lib/resumePlayback';
+import { writeSourcePlaybackFailure } from '@/features/play/lib/sourceProbeStore';
+import { INITIAL_LOAD_SPEED_TEXT } from '@/features/play/lib/videoLoadingStage';
 import {
   BROWSER_ROUTE_FAILURE_THRESHOLD,
   buildVodFragLoadPolicy,
@@ -50,15 +52,19 @@ import {
   type HlsLevelFailure,
   createVodHlsQualityController,
 } from '@/features/play/lib/vodHlsQualityController';
+import { createVodHlsRateLimitLoader } from '@/features/play/lib/vodHlsRateLimitLoader';
 import {
   type VodPlaybackIntent,
   createVodPlaybackIntent,
   getVodSourceAttempt,
   isVodRouteNetworkError,
 } from '@/features/play/lib/vodPlaybackIntent';
-import { mapDimensionsToQuality } from '@/features/play/lib/vodProbeMetrics';
+import {
+  computeProbeBytesPerSecond,
+  HLS_PROBE_SPEED_MIN_BYTES,
+  mapDimensionsToQuality,
+} from '@/features/play/lib/vodProbeMetrics';
 import { buildVodProxyUrl } from '@/features/play/lib/vodProxyUrl';
-import { createVodSegmentPrebufferController } from '@/features/play/lib/vodSegmentPrebuffer';
 import {
   getVodHlsBufferOverrides,
   getVodHlsLoadingOverrides,
@@ -88,7 +94,7 @@ import {
 } from '@/lib/proxy-modes';
 import { getRuntimeConfig } from '@/lib/runtime-config';
 import { reportSourceRouteStat } from '@/lib/source-route-stats.client';
-import type { SearchResult } from '@/lib/types';
+import type { SearchResult, SourcePlayFailureKind } from '@/lib/types';
 
 type HlsLoaderConstructor = new (config: unknown) => {
   load: (...args: unknown[]) => void;
@@ -114,7 +120,11 @@ type CreateVodM3u8LoaderOptions = {
   setRealtimeLoadSpeed: Dispatch<SetStateAction<string>>;
   onSourceProxyFallbackStarted?: () => void;
   // 返回 true 表示外层已接手（如自动换源），不再展示当前源失败
-  onPlaybackRecoveryExhausted?: (reason: string) => boolean;
+  onPlaybackRecoveryExhausted?: (
+    reason: string,
+    failureKind: SourcePlayFailureKind,
+  ) => boolean;
+  onPlaybackResourceDeferred?: UseArtPlayerParams['onPlaybackResourceDeferred'];
   onPlaybackUrlForbidden?: UseArtPlayerParams['onPlaybackUrlForbidden'];
   onCurrentSourceVideoInfo?: (
     info: CurrentSourceVideoInfo,
@@ -132,8 +142,8 @@ const HLS_LOAD_IN_PROGRESS_STATES: ReadonlySet<string | undefined> = new Set([
   'WAITING_LEVEL',
 ]);
 
-// 运行时释放时同步移除；页面层据此确认挂在 video 上的运行时仍属于当前播放地址
-const CACHED_FRAGMENT_MAX_LOAD_MS = 50;
+// 列表只采集起播阶段的有限样本，避免持续测速回写触发整表更新。
+const PLAYER_SPEED_SAMPLE_LIMIT = 3;
 
 export const VOD_ROUTE_CHANGING_EVENT = 'icetv:vod-route-changing';
 export const VOD_ROUTE_STARTED_EVENT = 'icetv:vod-route-started';
@@ -164,9 +174,11 @@ export function registerVodNativeRuntime(
   getManagedVideo(video).__icetvSwitchToServerProxy = null;
   vodRuntimeSourceUrls.set(video, url);
   const attempt = intent?.activeSource;
+  let playbackStarted = false;
   const beginProgress = () => {
     const next = beginVodStartupProgress(video, '');
-    if (attempt) {
+    next.playbackStarted = playbackStarted;
+    if (attempt && !playbackStarted) {
       attempt.startedAt ??= next.startedAt;
       next.startedAt = attempt.startedAt;
     }
@@ -191,6 +203,8 @@ export function registerVodNativeRuntime(
     progress.lastProgressAt = getVodStartupNow();
   };
   const onPlaying = () => {
+    playbackStarted = true;
+    progress.playbackStarted = true;
     if (attempt) attempt.startedAt = null;
   };
   video.addEventListener('playing', onPlaying);
@@ -235,6 +249,7 @@ export function createVodM3u8Loader({
   setRealtimeLoadSpeed,
   onSourceProxyFallbackStarted,
   onPlaybackRecoveryExhausted,
+  onPlaybackResourceDeferred,
   onPlaybackUrlForbidden,
   onCurrentSourceVideoInfo,
 }: CreateVodM3u8LoaderOptions) {
@@ -276,7 +291,10 @@ export function createVodM3u8Loader({
     const sharedHlsConfig = createHlsConfig({
       preserveManualLevelOnError: true,
     });
-    const sourceBufferOverrides = getVodHlsBufferOverrides(sourceKey);
+    const sourceBufferOverrides = getVodHlsBufferOverrides(
+      sourceKey,
+      sharedHlsConfig,
+    );
     const sourceLoadingOverrides = getVodHlsLoadingOverrides(sourceKey);
     const hlsConfig = {
       ...sharedHlsConfig,
@@ -288,10 +306,11 @@ export function createVodM3u8Loader({
     const baseLoader = useClientAdFilter
       ? adBlockingHlsLoader
       : (Hls.DefaultConfig.loader as HlsLoaderConstructor);
-    const sourceLoader = createVodFragmentCacheRecoveryLoader(
-      baseLoader,
-      sourceKey,
+    const rateLimitLoader = createVodHlsRateLimitLoader(
+      createVodFragmentCacheRecoveryLoader(baseLoader, sourceKey),
+      { sourceKey, onWaitingChange: onRateLimitWaitingChange },
     );
+    const sourceLoader = rateLimitLoader.Loader;
     const existingHls = managedVideo.hls;
     const canReuseHls =
       !!existingHls &&
@@ -350,6 +369,37 @@ export function createVodM3u8Loader({
     managedVideo.__icetvFragmentHttpCacheRecovery = fragmentHttpCacheRecovery;
 
     let resourceWaitAt: number | null = null;
+    let rateLimitWaitAt: number | null = null;
+    const accountRateLimitWait = () => {
+      if (rateLimitWaitAt === null) return;
+      const now = getVodStartupNow();
+      const elapsed = now - rateLimitWaitAt;
+      rateLimitWaitAt = now;
+      if (attempt.startedAt !== null) attempt.startedAt += elapsed;
+      if (startupProgress) {
+        startupProgress.startedAt += elapsed;
+        startupProgress.lastProgressAt += elapsed;
+      }
+    };
+    function onRateLimitWaitingChange(waiting: boolean) {
+      if (videoRuntimeCleaned) return;
+      if (waiting) {
+        if (
+          attempt.startedAt === null &&
+          !loadingSessionRef.current.playbackStartNotified
+        )
+          startupProgress = beginMediaLoad();
+        rateLimitWaitAt = getVodStartupNow();
+        vodRuntimeResourceWaits.add(video);
+        clearStallConfirmation();
+        setIsVideoLoading(true);
+        setRealtimeLoadSpeed('源站限流，稍后自动重试');
+      } else {
+        accountRateLimitWait();
+        rateLimitWaitAt = null;
+        if (resourceWaitAt === null) vodRuntimeResourceWaits.delete(video);
+      }
+    }
     let cancelForbiddenRefresh: (() => void) | null = null;
     const accountResourceWait = () => {
       if (resourceWaitAt === null) return;
@@ -375,7 +425,10 @@ export function createVodM3u8Loader({
       const observedBytes = new WeakMap<object, number>();
       const progress = beginVodStartupProgress(video, sourceKey, () => {
         if (videoRuntimeCleaned || managedVideo.hls !== hls) return;
-        if (resourceWaitAt !== null) {
+        progress.playbackStarted =
+          loadingSessionRef.current.playbackStartNotified;
+        if (isVodRuntimeWaitingForResource(video)) {
+          accountRateLimitWait();
           accountResourceWait();
           return;
         }
@@ -392,8 +445,12 @@ export function createVodM3u8Loader({
           }
         }
       });
-      attempt.startedAt ??= progress.startedAt;
-      progress.startedAt = attempt.startedAt;
+      progress.playbackStarted =
+        loadingSessionRef.current.playbackStartNotified;
+      if (!progress.playbackStarted) {
+        attempt.startedAt ??= progress.startedAt;
+        progress.startedAt = attempt.startedAt;
+      }
       return progress;
     };
     let startupProgress: ReturnType<typeof beginMediaLoad> | null = null;
@@ -428,12 +485,6 @@ export function createVodM3u8Loader({
       currentUseServerProxy = false;
     let targetUrl = buildTargetUrl(url, currentUseServerProxy);
     managedVideo.__icetvUsingServerProxy = currentUseServerProxy;
-    const segmentPrebufferController = createVodSegmentPrebufferController({
-      getCurrentTime: () => video.currentTime || 0,
-      getForwardBufferSeconds: () => getForwardBufferSeconds(video),
-      isServerProxy: () => currentUseServerProxy,
-      sourceKey,
-    });
     const failureWindowMs = resolveAutoRouteFailureWindowMs(fragmentTimeoutMs);
     const browserFailureTracker = new ConsecutiveRouteFailureTracker(
       BROWSER_ROUTE_FAILURE_THRESHOLD,
@@ -472,12 +523,14 @@ export function createVodM3u8Loader({
       );
     };
 
-    setRealtimeLoadSpeed('测速中...');
+    setRealtimeLoadSpeed(INITIAL_LOAD_SPEED_TEXT);
 
-    let firstFragSpeed = '';
-    let firstFragPing = 0;
+    const speedSamples: number[] = [];
+    let sampledSpeed: string | undefined;
+    let firstFragPing: number | undefined;
     let reportedQuality = '';
-    let skippedCachedFirstFrag = false;
+    let reportedSpeed: string | undefined;
+    let skippedFirstFrag = false;
     let fragLoadStart = performance.now();
 
     let speedFallbackTimer: ReturnType<typeof setTimeout> | null = null;
@@ -487,7 +540,7 @@ export function createVodM3u8Loader({
       }
       speedFallbackTimer = setTimeout(() => {
         setRealtimeLoadSpeed((prev) =>
-          prev === '测速中...' ? '0 KB/s' : prev,
+          prev === INITIAL_LOAD_SPEED_TEXT ? '0 KB/s' : prev,
         );
       }, 5000);
     };
@@ -507,8 +560,14 @@ export function createVodM3u8Loader({
       video,
       bufferFullErrorDetail: Hls.ErrorDetails?.BUFFER_FULL_ERROR,
     });
-    const failCurrentSource = (reason: string) => {
-      if (onPlaybackRecoveryExhausted?.(reason)) {
+    const failCurrentSource = (reason: string, error?: unknown) => {
+      const failureKind = getHlsPlaybackFailureKind(error);
+      writeSourcePlaybackFailure(
+        playbackInfoContext.source,
+        playbackInfoContext.id,
+        failureKind,
+      );
+      if (onPlaybackRecoveryExhausted?.(reason, failureKind)) {
         return;
       }
       // 自动换源接手时由换源流程释放；否则先取消恢复，再停止加载，保留实例供手动重试。
@@ -586,12 +645,13 @@ export function createVodM3u8Loader({
       fallbackAwaitingProgress = true;
       targetUrl = buildTargetUrl(url, nextServer);
       managedVideo.__icetvUsingServerProxy = nextServer;
-      segmentPrebufferController.dispose();
       recoveryController.cancelPendingRetry();
-      firstFragSpeed = '';
-      firstFragPing = 0;
+      speedSamples.length = 0;
+      sampledSpeed = undefined;
+      firstFragPing = undefined;
       reportedQuality = '';
-      skippedCachedFirstFrag = false;
+      reportedSpeed = undefined;
+      skippedFirstFrag = false;
       setRealtimeLoadSpeed(
         nextServer ? '直连失败，切换代理...' : '代理失败，切换直连...',
       );
@@ -635,7 +695,7 @@ export function createVodM3u8Loader({
 
     // 清单从未加载成功时 hls 没有 level，startLoad 不会重新请求清单，只能按当前线路重新 loadSource
     const resumeLoading = () => {
-      if (resourceWaitAt !== null) return;
+      if (isVodRuntimeWaitingForResource(video)) return;
       if (hls.levels?.length) {
         hls.startLoad();
         return;
@@ -681,7 +741,7 @@ export function createVodM3u8Loader({
 
     const tryRecoverPlaybackStall = (reason: 'waiting' | 'stalled') => {
       if (
-        resourceWaitAt !== null ||
+        isVodRuntimeWaitingForResource(video) ||
         video.paused ||
         video.ended ||
         stallConfirmationTimer
@@ -693,7 +753,12 @@ export function createVodM3u8Loader({
       const observedBufferedEnd = getBufferedEnd(observedTime);
       stallConfirmationTimer = setTimeout(() => {
         stallConfirmationTimer = null;
-        if (video.paused || video.ended) return;
+        if (
+          video.paused ||
+          video.ended ||
+          isVodRuntimeWaitingForResource(video)
+        )
+          return;
 
         const currentTime = video.currentTime || 0;
         if (currentTime - observedTime >= 0.05) return;
@@ -748,18 +813,18 @@ export function createVodM3u8Loader({
     };
     const onPlaying = () => {
       if (
-        resourceWaitAt !== null ||
+        isVodRuntimeWaitingForResource(video) ||
         videoRuntimeCleaned ||
         (playbackIntentRef && playbackIntentRef.current !== intent)
       )
         return;
-      // 起播完成关闭本轮预算，后续故障开启恢复预算；线路与换源尝试仍属于同一意图。
+      // 起播完成关闭本轮预算；后续故障只计停滞窗口，线路与换源尝试仍属于同一意图。
       attempt.startedAt = null;
       clearStallConfirmation();
     };
     const onRouteStarted = () => {
       if (
-        resourceWaitAt !== null ||
+        isVodRuntimeWaitingForResource(video) ||
         videoRuntimeCleaned ||
         (playbackIntentRef && playbackIntentRef.current !== intent)
       )
@@ -767,17 +832,18 @@ export function createVodM3u8Loader({
       reportRouteStat(true);
     };
     const onTimeUpdate = () => {
-      if (resourceWaitAt !== null) return;
+      if (isVodRuntimeWaitingForResource(video)) return;
       recoveryController.handlePlaybackProgress(video.currentTime);
     };
     const reportVideoInfo = (quality: string) => {
-      if (!firstFragSpeed || !quality || quality === '未知') return;
-      if (reportedQuality === quality) return;
+      if (!quality || quality === '未知') return;
+      if (reportedQuality === quality && reportedSpeed === sampledSpeed) return;
       reportedQuality = quality;
+      reportedSpeed = sampledSpeed;
       onCurrentSourceVideoInfo?.(
         {
           quality,
-          loadSpeed: firstFragSpeed,
+          loadSpeed: sampledSpeed,
           pingTime: firstFragPing,
         },
         playbackInfoContext,
@@ -794,7 +860,7 @@ export function createVodM3u8Loader({
     const onOnline = () => {
       if (
         !offlineFatalPending ||
-        resourceWaitAt !== null ||
+        isVodRuntimeWaitingForResource(video) ||
         navigator.onLine === false ||
         videoRuntimeCleaned ||
         managedVideo.hls !== hls ||
@@ -820,8 +886,8 @@ export function createVodM3u8Loader({
       vodRuntimeSourceUrls.delete(video);
       vodRuntimeResourceWaits.delete(video);
       clearVodStartupProgress(video);
+      rateLimitLoader.dispose();
       qualityController.dispose();
-      segmentPrebufferController.dispose();
       recoveryController.dispose();
       cancelForbiddenRefresh?.();
       clearStallConfirmation();
@@ -850,6 +916,15 @@ export function createVodM3u8Loader({
     video.addEventListener(VOD_ROUTE_STARTED_EVENT, onRouteStarted);
     video.addEventListener('timeupdate', onTimeUpdate);
 
+    const deferCurrentSource = () => {
+      if (onPlaybackResourceDeferred?.()) return;
+      runManagedVideoCleanup(video);
+      video.pause();
+      setIsVideoLoading(false);
+      setRealtimeLoadSpeed('');
+      setError('服务器繁忙，请稍后重试');
+    };
+
     const tryRefreshForbiddenUrl = (
       reason: string,
       rememberHostFailure: () => boolean,
@@ -859,7 +934,11 @@ export function createVodM3u8Loader({
       const pending = onPlaybackUrlForbidden(url, controller.signal);
       if (!pending) return false;
 
-      if (attempt.startedAt === null) startupProgress = beginMediaLoad();
+      if (
+        attempt.startedAt === null &&
+        !loadingSessionRef.current.playbackStartNotified
+      )
+        startupProgress = beginMediaLoad();
       resourceWaitAt = getVodStartupNow();
       vodRuntimeResourceWaits.add(video);
       recoveryController.cancelPendingRetry();
@@ -868,7 +947,7 @@ export function createVodM3u8Loader({
       setRealtimeLoadSpeed('正在重新解析播放地址...');
       hls.stopLoad?.();
 
-      const finish = (handled: boolean) => {
+      const finish = (handled: boolean | 'deferred') => {
         if (!cancelForbiddenRefresh) return;
         cancelForbiddenRefresh();
         cancelForbiddenRefresh = null;
@@ -882,13 +961,15 @@ export function createVodM3u8Loader({
         accountResourceWait();
         resourceWaitAt = null;
         vodRuntimeResourceWaits.delete(video);
-        if (handled) {
+        if (handled === 'deferred') {
+          deferCurrentSource();
+        } else if (handled) {
           runManagedVideoCleanup(video);
         } else {
           if (rememberHostFailure()) reportRouteStat(false);
           if (!switchRoute(reason)) {
             reportRouteStat(false);
-            failCurrentSource(reason);
+            failCurrentSource(reason, { response: { code: 403 } });
           }
         }
       };
@@ -943,7 +1024,11 @@ export function createVodM3u8Loader({
         setRealtimeLoadSpeed('服务器繁忙，稍后自动重试');
         clearStallConfirmation();
         hls.stopLoad?.();
-        if (attempt.startedAt === null) startupProgress = beginMediaLoad();
+        if (
+          attempt.startedAt === null &&
+          !loadingSessionRef.current.playbackStartNotified
+        )
+          startupProgress = beginMediaLoad();
         const result = recoveryController.recover(
           {
             startLoad: () => {
@@ -960,15 +1045,22 @@ export function createVodM3u8Loader({
           resourceDelay ?? 1000,
         );
         if (result === 'exhausted') {
-          runManagedVideoCleanup(video);
-          video.pause();
-          setIsVideoLoading(false);
-          setRealtimeLoadSpeed('');
-          setError('服务器繁忙，请稍后重试');
+          deferCurrentSource();
         }
         return;
       }
       const isRouteNetworkError = isVodRouteNetworkError(data);
+      // loader 内的 429 重试不会发出 ERROR；到这里已耗尽，整轮仅记一次失败并结束当前线路。
+      if (isRouteNetworkError && getHlsErrorStatus(data) === 429) {
+        recoveryController.recordNetworkFailure(data.frag);
+        (currentUseServerProxy
+          ? serverFailureTracker
+          : browserFailureTracker
+        ).record();
+        reportRouteStat(false);
+        if (!switchRoute(errorReason)) failCurrentSource(errorReason, data);
+        return;
+      }
       const rememberHostFailure = () =>
         currentUseServerProxy &&
         isRouteNetworkError &&
@@ -993,7 +1085,7 @@ export function createVodM3u8Loader({
       if (rememberHostFailure()) {
         reportRouteStat(false);
         if (switchRoute(errorReason)) return;
-        failCurrentSource(errorReason);
+        failCurrentSource(errorReason, data);
         return;
       }
       const isFragNetworkError =
@@ -1019,7 +1111,7 @@ export function createVodM3u8Loader({
             allowAutoFallback &&
             !loadingSessionRef.current.playbackStartNotified
           ) {
-            failCurrentSource(errorReason);
+            failCurrentSource(errorReason, data);
             return;
           }
         }
@@ -1039,7 +1131,7 @@ export function createVodM3u8Loader({
           currentUseServerProxy &&
           !allowAutoFallback
         ) {
-          failCurrentSource(errorReason);
+          failCurrentSource(errorReason, data);
           return;
         }
 
@@ -1067,11 +1159,16 @@ export function createVodM3u8Loader({
         if (recovery === 'exhausted') {
           if (!(isRouteNetworkError && switchRoute(errorReason))) {
             if (isRouteNetworkError) reportRouteStat(false);
-            failCurrentSource(errorReason);
+            failCurrentSource(errorReason, data);
           }
           return;
         }
 
+        writeSourcePlaybackFailure(
+          playbackInfoContext.source,
+          playbackInfoContext.id,
+          getHlsPlaybackFailureKind(data),
+        );
         cleanupVideoRuntime();
         hls.destroy();
         if (managedVideo.hls === hls) {
@@ -1093,10 +1190,9 @@ export function createVodM3u8Loader({
       markStartupProgress();
       bufferBudgetController.handleFragmentLoaded(data?.frag);
       qualityController.handleFragmentLoaded(data?.frag);
-      segmentPrebufferController.handlePlaybackProgress();
       // 恢复时重下的失败位置之前的分片可能命中浏览器缓存，不能当作线路恢复，否则直连失败永远凑不满回退阈值
       if (
-        resourceWaitAt === null &&
+        !isVodRuntimeWaitingForResource(video) &&
         recoveryController.handleFragmentLoaded(data?.frag)
       ) {
         // 下载完成只确认网络恢复；线路成功由播放器共用的起播门禁确认。
@@ -1115,49 +1211,54 @@ export function createVodM3u8Loader({
         speedFallbackTimer = null;
       }
       const stats = data.frag.stats;
-      const loadedBytes = stats.loaded ?? stats.total ?? 0;
       const requestStart = stats.loading.start ?? 0;
       const startTime = stats.loading.first ?? 0;
-      const endTime = stats.loading.end ?? 0;
-      const elapsedMs = endTime > startTime ? endTime - startTime : 0;
-      // 命中浏览器 HTTP 缓存的分片几毫秒内完成，算出的速度远超线路真实能力，
-      // 不参与首片测速与延迟写回，且标记避免后续分片继续从加载起点顺延计时
-      if (
-        requestStart > 0 &&
-        endTime - requestStart < CACHED_FRAGMENT_MAX_LOAD_MS
-      ) {
-        if (!firstFragSpeed) {
-          skippedCachedFirstFrag = true;
+      const bytesPerSecond = stats.fragmentMemoryCacheHit
+        ? undefined
+        : computeProbeBytesPerSecond({
+            bytes: stats.loaded ?? 0,
+            elapsedMs: (stats.loading.end ?? 0) - startTime,
+            minBytes: HLS_PROBE_SPEED_MIN_BYTES,
+          });
+      if (bytesPerSecond === undefined) {
+        if (speedSamples.length === 0) {
+          skippedFirstFrag = true;
+          setRealtimeLoadSpeed('未知');
         }
-        return;
-      }
-      if (loadedBytes > 0 && elapsedMs > 0) {
-        const bytesPerSecond = loadedBytes / (elapsedMs / 1000);
-        const speedStr = formatBytesPerSecond(bytesPerSecond);
-        setRealtimeLoadSpeed(speedStr);
-        if (!firstFragSpeed) {
-          firstFragSpeed = speedStr;
-          // 统一按「到首个媒体字节」计算延迟：未跳过缓存首片时从本次加载开始算到 stats.loading.first，
-          // 若首片因缓存被跳过则改取当前非缓存分片自身的首字节耗时，避免起点错位
-          if (
-            !skippedCachedFirstFrag &&
-            startTime > 0 &&
-            startTime >= fragLoadStart
-          ) {
-            firstFragPing = Math.round(startTime - fragLoadStart);
-          } else if (
-            startTime > 0 &&
-            requestStart > 0 &&
-            startTime >= requestStart
-          ) {
-            firstFragPing = Math.round(startTime - requestStart);
-          } else {
-            firstFragPing = 0;
+      } else {
+        setRealtimeLoadSpeed(formatBytesPerSecond(bytesPerSecond));
+        if (speedSamples.length < PLAYER_SPEED_SAMPLE_LIMIT) {
+          if (speedSamples.length === 0) {
+            // 首个有效样本沿用加载起点；跳过早期样本后只取当前请求的首字节耗时。
+            if (
+              !skippedFirstFrag &&
+              startTime > 0 &&
+              startTime >= fragLoadStart
+            ) {
+              firstFragPing = Math.round(startTime - fragLoadStart);
+            } else if (
+              startTime > 0 &&
+              requestStart > 0 &&
+              startTime >= requestStart
+            ) {
+              firstFragPing = Math.round(startTime - requestStart);
+            }
           }
-          reportVideoElementQuality();
+          speedSamples.push(bytesPerSecond);
+          const sorted = [...speedSamples].sort((a, b) => a - b);
+          const middle = Math.floor(sorted.length / 2);
+          const median =
+            sorted.length % 2
+              ? sorted[middle]
+              : (sorted[middle - 1] + sorted[middle]) / 2;
+          sampledSpeed = formatBytesPerSecond(median);
         }
-      } else if (loadedBytes > 0) {
-        setRealtimeLoadSpeed('0 KB/s');
+      }
+      // 画质独立于测速；档位已知而 video 元数据未到时也可补报速度。
+      if (video.videoWidth > 0 || video.videoHeight > 0) {
+        reportVideoElementQuality();
+      } else {
+        reportVideoInfo(reportedQuality);
       }
     };
 
@@ -1174,16 +1275,8 @@ export function createVodM3u8Loader({
       video.dispatchEvent(new Event(VOD_BUFFER_UPDATED_EVENT));
     };
 
-    const onHlsLevelLoaded = function (_: unknown, data: any) {
+    const onHlsLevelLoaded = function () {
       markStartupProgress();
-      const levelIndex = Number.isInteger(data?.level)
-        ? Number(data.level)
-        : -1;
-      const levelHeight = Number(hls.levels?.[levelIndex]?.height);
-      segmentPrebufferController.handleLevelLoaded({
-        fragments: data?.details?.fragments,
-        levelHeight: Number.isFinite(levelHeight) ? levelHeight : undefined,
-      });
     };
 
     const onHlsLevelSwitched = function (_: unknown, data: any) {

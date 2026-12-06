@@ -1,12 +1,6 @@
 import { saveDetailSnapshot } from '@/features/play/lib/detailSnapshot';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth.client';
-import {
-  generateStorageKey,
-  getCachedPlayRecordsSnapshot,
-} from '@/lib/db.client';
-import { normalizeWorkTitle, normalizeWorkYear } from '@/lib/source-match';
 import { SearchResult } from '@/lib/types';
-import { parseStorageKey } from '@/lib/utils';
 
 export const PREFETCH_INTENT_DELAY_MS = 180;
 
@@ -76,7 +70,9 @@ export function fetchSharedPlaybackDetail(
         ) {
           throw new PlaybackDetailResourceLimitedError();
         }
-        throw new Error('获取视频详情失败');
+        throw Object.assign(new Error('获取视频详情失败'), {
+          status: response.status,
+        });
       }
       const detail = (await response.json()) as SearchResult;
       if (!Array.isArray(detail?.episodes) || !detail.episodes.length)
@@ -131,11 +127,6 @@ interface SearchWarmupEntry {
   query: string;
   savedAt: number;
   results: SearchResult[];
-}
-
-interface LocalPlaybackTarget {
-  source: string;
-  id: string;
 }
 
 export function canUseNetworkPrefetch(): boolean {
@@ -373,40 +364,4 @@ export function transferWarmedSearchToAggregateGroup(
   } catch {
     return false;
   }
-}
-
-function normalizeTitle(value: string | undefined): string {
-  return normalizeWorkTitle(value || '');
-}
-
-export function findLocalPlaybackTargetByTitle(
-  title: string | undefined,
-  year?: string,
-): LocalPlaybackTarget | null {
-  const normalizedTitle = normalizeTitle(title);
-  if (!normalizedTitle) return null;
-
-  const records = getCachedPlayRecordsSnapshot();
-  if (!records) return null;
-
-  const matched = Object.entries(records)
-    .map(([key, record]) => ({ key, record }))
-    .filter(({ record }) => {
-      if (normalizeTitle(record.title) !== normalizedTitle) return false;
-      return (
-        !normalizeWorkYear(year) ||
-        normalizeWorkYear(record.year) === normalizeWorkYear(year)
-      );
-    })
-    .sort((a, b) => b.record.save_time - a.record.save_time)[0];
-
-  if (!matched) return null;
-
-  const parsedKey = parseStorageKey(matched.key);
-  if (!parsedKey) return null;
-  if (generateStorageKey(parsedKey.source, parsedKey.id) !== matched.key) {
-    return null;
-  }
-
-  return parsedKey;
 }

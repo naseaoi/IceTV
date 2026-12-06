@@ -40,6 +40,47 @@ describe('buildSourceRouteViews', () => {
   });
 });
 
+it('播放失败按阶段与原因合并，真实播放与测速分列并按合计降序', () => {
+  const views = buildSourceRouteViews(
+    [],
+    [],
+    [
+      {
+        source: 's',
+        stage: 'media',
+        kind: 'timeout',
+        probe: true,
+        failureCount: 2,
+      },
+      {
+        source: 's',
+        stage: 'media',
+        kind: 'decode',
+        probe: false,
+        failureCount: 4,
+      },
+      {
+        source: 's',
+        stage: 'media',
+        kind: 'timeout',
+        probe: false,
+        failureCount: 1,
+      },
+      {
+        source: 's',
+        stage: 'detail',
+        kind: 'serverError',
+        probe: false,
+        failureCount: 0,
+      },
+    ],
+  );
+  expect(views.s.playFailures).toEqual([
+    { stage: 'media', kind: 'decode', playCount: 4, probeCount: 0 },
+    { stage: 'media', kind: 'timeout', playCount: 1, probeCount: 2 },
+  ]);
+});
+
 describe('getSourceRouteAdvice', () => {
   const view = (
     items: ReturnType<typeof stat>[],

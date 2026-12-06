@@ -1,6 +1,6 @@
 'use client';
 
-import { X } from 'lucide-react';
+import { ChevronRight, X } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 
@@ -53,12 +53,9 @@ export function useFollowedOpinions(title: string, year: string) {
 }
 
 function summaryText(data: Opinions) {
-  const rating =
-    data.averageRating !== null ? ` · ${formatRating(data.averageRating)}` : '';
-  if (data.watchedCount > 0)
-    return `关注的 ${data.watchedCount} 人看过${rating}`;
+  if (data.watchedCount > 0) return `关注的 ${data.watchedCount} 人看过`;
   const action = data.ratedCount === data.items.length ? '评过' : '标记过';
-  return `关注的 ${data.items.length} 人${action}${rating}`;
+  return `关注的 ${data.items.length} 人${action}`;
 }
 
 export function FollowedOpinionsButton({
@@ -71,14 +68,13 @@ export function FollowedOpinionsButton({
   const data = useFollowedOpinions(title, year);
   const [open, setOpen] = useState(false);
   if (!data || data.items.length === 0) return null;
-  const text = summaryText(data);
   return (
     <>
+      {/* 独占一行放在作品头部下方，与演职员同属作品信息，不与收藏、评价挤在操作行 */}
       <button
         type='button'
-        title={text}
         onClick={() => setOpen(true)}
-        className='inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-full py-0 pl-1 pr-3 text-xs text-gray-600 transition-colors hover:bg-gray-900/[0.05] hover:text-gray-900 dark:text-gray-300 dark:hover:bg-white/[0.07] dark:hover:text-white'
+        className='-mx-2 flex w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] leading-5 text-gray-600 transition-colors hover:bg-gray-900/[0.04] hover:text-gray-900 dark:text-gray-300 dark:hover:bg-white/[0.05] dark:hover:text-white'
       >
         <span className='flex shrink-0 -space-x-1.5'>
           {data.items.slice(0, STACK_LIMIT).map((item) => (
@@ -89,19 +85,19 @@ export function FollowedOpinionsButton({
             />
           ))}
         </span>
-        {data.averageRating !== null ? (
-          <>
-            <span className='truncate'>关注的 {data.items.length} 人</span>
-            <span className='-ml-1 shrink-0 tabular-nums'>
-              ·{' '}
-              <span className='font-medium text-amber-600 dark:text-amber-400'>
-                {formatRating(data.averageRating)}
-              </span>
+        <span className='min-w-0 truncate'>{summaryText(data)}</span>
+        {data.averageRating !== null && (
+          <span className='-ml-1 shrink-0 tabular-nums'>
+            ·{' '}
+            <span className='font-medium text-amber-600 dark:text-amber-400'>
+              {formatRating(data.averageRating)}
             </span>
-          </>
-        ) : (
-          <span className='truncate tabular-nums'>{text}</span>
+          </span>
         )}
+        <ChevronRight
+          aria-hidden='true'
+          className='ml-auto h-4 w-4 shrink-0 text-gray-400 dark:text-gray-500'
+        />
       </button>
       <FollowedOpinionsModal
         open={open}

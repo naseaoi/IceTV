@@ -1,10 +1,12 @@
 'use client';
 
-import { LibraryBig } from 'lucide-react';
+import { AlertCircle, LibraryBig } from 'lucide-react';
 import Link from 'next/link';
 
+import { ListEmptyState } from '@/components/ListState';
 import {
   HOME_POSTER_CARD_CLASS,
+  POSTER_CARD_TITLE_ROW_CLASS,
   POSTER_DASHED_SLOT_CLASS,
 } from '@/components/poster-card-layout';
 import ScrollableRow from '@/components/ScrollableRow';
@@ -38,25 +40,63 @@ function FavoriteShelfEnd({ total }: { total: number }) {
   );
 }
 
+function FavoriteShelfError({
+  message,
+  onRetry,
+}: {
+  message: string;
+  onRetry: () => void;
+}) {
+  return (
+    <div
+      role='alert'
+      aria-label={message}
+      title={message}
+      className={HOME_POSTER_CARD_CLASS}
+    >
+      <div
+        className={`${POSTER_DASHED_SLOT_CLASS} flex flex-col items-center justify-center gap-2 px-2 text-center`}
+      >
+        <ListEmptyState label='加载失败' icon={<AlertCircle />} />
+        <button
+          type='button'
+          onClick={onRetry}
+          className='rounded-lg px-3 py-1 text-sm text-brand-600 hover:bg-brand-500/10 dark:text-brand-400'
+        >
+          重试
+        </button>
+      </div>
+      <p aria-hidden='true' className={POSTER_CARD_TITLE_ROW_CLASS}>
+        &nbsp;
+      </p>
+    </div>
+  );
+}
+
 export function FavoritePreviewSection({
   items,
   total,
   loading,
   skeletonCount = 0,
+  error,
+  onRetry,
 }: {
   items: FavoriteItem[];
   total: number;
   loading: boolean;
   skeletonCount?: number;
+  error: string | null;
+  onRetry: () => void;
 }) {
   if (loading && items.length === 0) {
     return <FavoritePreviewSkeleton count={skeletonCount} />;
   }
 
-  if (items.length === 0) return <FavoriteShelfEmpty />;
+  if (!error && items.length === 0) return <FavoriteShelfEmpty />;
 
   return (
     <ScrollableRow>
+      {error && <FavoriteShelfError message={error} onRetry={onRetry} />}
       {items.slice(0, FAVORITE_PREVIEW_LIMIT).map((item, index) => (
         <div key={item.id + item.source} className={HOME_POSTER_CARD_CLASS}>
           <VideoCard
@@ -68,7 +108,7 @@ export function FavoritePreviewSection({
           />
         </div>
       ))}
-      <FavoriteShelfEnd total={total} />
+      {items.length > 0 && <FavoriteShelfEnd total={total} />}
     </ScrollableRow>
   );
 }

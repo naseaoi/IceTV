@@ -253,3 +253,30 @@ it('读消息后继续展示更新角标，卡片确认更新后清除角标', (
   );
   expect(screen.queryByText('更新至 14 集')).not.toBeInTheDocument();
 });
+
+it('收藏读取失败保留未知并禁用切换，重新打开菜单重试', async () => {
+  jest.clearAllMocks();
+  jest
+    .mocked(isFavorited)
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce(true);
+  render(<ContinueCard {...baseProps} />);
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: '更多操作' })),
+  );
+  const action: CardAction = showActionSheet.mock.calls[0][1].actions.find(
+    (action: CardAction) => action.id === 'favorite',
+  );
+  expect(action.disabled).toBe(true);
+  await act(async () => action.onClick());
+  expect(saveFavorite).not.toHaveBeenCalled();
+  expect(showToast).not.toHaveBeenCalled();
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: '更多操作' })),
+  );
+  const retry: CardAction = showActionSheet.mock.calls[1][1].actions.find(
+    (action: CardAction) => action.id === 'favorite',
+  );
+  expect(retry.label).toBe('取消收藏');
+  expect(retry.disabled).not.toBe(true);
+});

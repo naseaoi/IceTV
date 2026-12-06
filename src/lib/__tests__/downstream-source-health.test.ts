@@ -34,6 +34,14 @@ jest.mock('@/lib/config', () => ({
     .fn()
     .mockResolvedValue({ SiteConfig: { SearchRequestTimeoutSeconds: 8 } }),
 }));
+jest.mock('@/lib/downstream-sources/jinpai', () => ({
+  ...jest.requireActual('@/lib/downstream-sources/jinpai'),
+  searchFromJinpai: jest.fn(),
+}));
+jest.mock('@/lib/downstream-sources/ganfan', () => ({
+  ...jest.requireActual('@/lib/downstream-sources/ganfan'),
+  searchFromGanfan: jest.fn(),
+}));
 jest.mock('@/lib/downstream-sources/giri', () => ({
   ...jest.requireActual('@/lib/downstream-sources/giri'),
   searchFromGirigiri: jest.fn(),
@@ -91,6 +99,9 @@ jest.mock('@/lib/upstream-fetch.server', () => ({
 installStreamPolyfills();
 
 const specialSourceApis: Record<keyof typeof specialSourceAdapters, string> = {
+  ganfan:
+    'https://xpgandroid03-1372779881.cos.ap-beijing.myqcloud.com/app_xpg_android.txt',
+  jinpai: 'https://y2s52n7.com',
   giri: 'https://www.girigirilove.com',
   xgcartoon: 'https://www.xgcartoon.com',
   xifan: 'https://next.xifanacg.com',

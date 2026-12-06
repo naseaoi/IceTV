@@ -6,6 +6,7 @@ import { type FormEvent, useCallback, useRef, useState } from 'react';
 
 import { useSearchHistory } from '@/features/search/hooks/useSearchHistory';
 import { normalizeSearchQueryInput } from '@/features/search/lib/searchQuery';
+import { useCloseOnBack } from '@/hooks/useCloseOnBack';
 import { useListLayoutMotion } from '@/hooks/useListLayoutMotion';
 import { deleteSearchHistory } from '@/lib/db.client';
 
@@ -135,7 +136,11 @@ export default function SearchBox({
   const [historyDismissed, setHistoryDismissed] = useState(false);
   // 首次聚焦才读取历史，顶栏挂在每个页面上
   const [historyRequested, setHistoryRequested] = useState(false);
-  const { history } = useSearchHistory(showHistory && historyRequested);
+  const {
+    history,
+    failed: historyFailed,
+    retry: retryHistory,
+  } = useSearchHistory(showHistory && historyRequested);
   const styles = VARIANT_CLASS[variant];
 
   const historyOpen =
@@ -144,6 +149,12 @@ export default function SearchBox({
     !historyDismissed &&
     !value.trim() &&
     history.length > 0;
+
+  const dismissDropdowns = useCallback(() => {
+    setHistoryDismissed(true);
+    setShowSuggestions(false);
+  }, []);
+  useCloseOnBack(historyOpen, dismissDropdowns);
 
   const submitQuery = useCallback(
     (raw: string) => {
@@ -196,6 +207,7 @@ export default function SearchBox({
             setFocused(true);
             setHistoryDismissed(false);
             setHistoryRequested(true);
+            if (historyFailed) retryHistory();
             if (value.trim()) setShowSuggestions(true);
           }}
           onBlur={() => {
@@ -204,8 +216,7 @@ export default function SearchBox({
           }}
           onKeyDown={(event) => {
             if (event.key === 'Escape') {
-              setHistoryDismissed(true);
-              setShowSuggestions(false);
+              dismissDropdowns();
             }
           }}
           onCompositionStart={() => setIsComposing(true)}
@@ -241,6 +252,7 @@ export default function SearchBox({
           isComposing={isComposing}
           onSelect={submitQuery}
           onClose={closeSuggestions}
+          onCloseOnBack={dismissDropdowns}
           onEnterKey={submitCurrent}
         />
       </div>

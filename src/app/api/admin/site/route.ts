@@ -13,6 +13,7 @@ import {
   removeSiteIcon,
 } from '@/lib/site-icon-storage.server';
 import { normalizeSourceCoverProxyMode } from '@/lib/source-cover-proxy';
+import { validateTmdbApiKey } from '@/lib/tmdb.server';
 
 export const runtime = 'nodejs';
 
@@ -45,6 +46,8 @@ export async function POST(request: NextRequest) {
       FluidSearch,
       SiteIconStagingToken,
       RemoveSiteIcon,
+      TmdbApiKey,
+      ClearTmdbApiKey,
     } = body as {
       SiteName: string;
       SiteIcon: string;
@@ -67,6 +70,8 @@ export async function POST(request: NextRequest) {
       FluidSearch: boolean;
       SiteIconStagingToken?: string;
       RemoveSiteIcon?: boolean;
+      TmdbApiKey?: string;
+      ClearTmdbApiKey?: boolean;
     };
 
     // 参数校验
@@ -141,12 +146,32 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (
+      (TmdbApiKey !== undefined && typeof TmdbApiKey !== 'string') ||
+      (ClearTmdbApiKey !== undefined && typeof ClearTmdbApiKey !== 'boolean')
+    ) {
+      return NextResponse.json({ error: '参数格式错误' }, { status: 400 });
+    }
+    const tmdbKey = TmdbApiKey?.trim() || '';
+    if (tmdbKey.length > 512 || /[\s\p{Cc}]/u.test(tmdbKey)) {
+      return NextResponse.json({ error: 'TMDB 密钥格式错误' }, { status: 400 });
+    }
+    if (ClearTmdbApiKey && tmdbKey) {
+      return NextResponse.json({ error: 'TMDB 密钥操作冲突' }, { status: 400 });
+    }
+    if (tmdbKey && !(await validateTmdbApiKey(tmdbKey))) {
+      return NextResponse.json({ error: 'TMDB 密钥无效' }, { status: 400 });
+    }
+
     invalidateConfigCache();
     const adminConfig = await getConfig();
 
     // 更新缓存中的站点设置
     adminConfig.SiteConfig = {
       ...adminConfig.SiteConfig,
+      TmdbApiKey: ClearTmdbApiKey
+        ? ''
+        : tmdbKey || adminConfig.SiteConfig.TmdbApiKey,
       SiteName,
       SiteIcon:
         typeof SiteIcon === 'string'

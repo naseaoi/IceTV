@@ -17,6 +17,7 @@ import {
   ListEmptyState,
   ListLoadingState,
 } from '@/components/ListState';
+import { LinkNavigationPendingOverlay } from '@/components/NavigationPendingOverlay';
 import { PAGE_CONTAINER_CLASS } from '@/components/page-container';
 import PageLayout from '@/components/PageLayout';
 import { SIDEBAR_POSTER_GRID_CLASS } from '@/components/poster-grid-layout';
@@ -61,6 +62,10 @@ import type {
 } from '@/lib/types';
 import { replaceSearchParamInUrl } from '@/lib/url-search-param';
 import { getErrorMessage, isAbortError } from '@/lib/user-facing-error';
+import {
+  FULL_LIBRARY_VISIBILITY,
+  libraryVisibilityScope,
+} from '@/lib/user-profile';
 import { parseStorageKey } from '@/lib/utils';
 
 const PROFILE_REVIEWS_STATE_CLASS = 'py-16 text-center';
@@ -121,6 +126,7 @@ function ProfileReviews({
             className='relative aspect-[2/3] w-16 shrink-0 self-start overflow-hidden rounded-lg bg-gray-100 dark:bg-gray-800 sm:w-20'
           >
             <CoverImage src={review.cover} alt={review.title} sizes='80px' />
+            <LinkNavigationPendingOverlay />
           </Link>
           <div className='min-w-0 flex-1'>
             <h2 className={`${REVIEW_TITLE_TEXT_CLASS} truncate`}>
@@ -166,7 +172,9 @@ function ProfileFavorites({
   favoriteCount: number;
 }) {
   // 资料已带公开等级，首屏即按它渲染筛选条，避免数据返回后内容下移
-  const [hidden, setHidden] = useState(initialVisibility === 0);
+  const [hidden, setHidden] = useState(
+    !libraryVisibilityScope(initialVisibility).favorites,
+  );
   const [visibility, setVisibility] = useState(initialVisibility);
   const [filter, setFilter] = useState<'all' | FavoriteWatchStatus>('all');
   const load = useCallback(
@@ -190,7 +198,7 @@ function ProfileFavorites({
   }
   return (
     <>
-      {visibility >= 2 && (
+      {libraryVisibilityScope(visibility).watchStatus && (
         <div
           role='group'
           aria-label='观看状态'
@@ -544,7 +552,9 @@ export default function ProfilePageClient({
                 key={`${profileId}:${version}`}
                 profileId={profileId}
                 initialVisibility={
-                  profile.isSelf ? 3 : profile.libraryVisibility
+                  profile.isSelf
+                    ? FULL_LIBRARY_VISIBILITY
+                    : profile.libraryVisibility
                 }
                 favoriteCount={profile.favoriteCount}
               />

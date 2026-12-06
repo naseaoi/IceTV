@@ -2,7 +2,14 @@ import type { PlaybackRequestMode } from '@/features/play/hooks/usePlayPageState
 
 function pathMatchesExtension(rawUrl: string, extension: string): boolean {
   try {
-    return new URL(rawUrl).pathname.toLowerCase().endsWith(extension);
+    const url = new URL(rawUrl);
+    const search = url.search.toLowerCase();
+    // 部分源以末尾独立查询参数标注格式，如 `/m3u8/1?auth_key=…&.m3u8`。
+    return (
+      url.pathname.toLowerCase().endsWith(extension) ||
+      search === `?${extension}` ||
+      search.endsWith(`&${extension}`)
+    );
   } catch {
     return new RegExp(`\\${extension}(?:$|[?#])`, 'i').test(rawUrl);
   }

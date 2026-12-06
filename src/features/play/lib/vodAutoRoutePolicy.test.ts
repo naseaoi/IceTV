@@ -4,6 +4,7 @@ import {
   ConsecutiveRouteFailureTracker,
   resolveAutoRouteFailureWindowMs,
   resolveVodFragmentTimeoutMs,
+  resolveVodRateLimitDelay,
   VOD_FRAGMENT_MAX_LOAD_TIME_MS,
   VOD_FRAGMENT_MAX_RETRY_DELAY_MS,
 } from '@/features/play/lib/vodAutoRoutePolicy';
@@ -43,6 +44,16 @@ describe('VOD automatic route policy', () => {
 });
 
 describe('VOD fragment load policy', () => {
+  it('separates the Retry-After ceiling from exponential backoff', () => {
+    expect(resolveVodRateLimitDelay(0, '40')).toBe(40_000);
+    expect(resolveVodRateLimitDelay(0, '45')).toBe(45_000);
+    expect(resolveVodRateLimitDelay(0, '120')).toBe(60_000);
+    for (const [count, ceiling] of [2000, 4000, 8000, 16000, 16000].entries()) {
+      const delay = resolveVodRateLimitDelay(count, null);
+      expect(delay).toBeGreaterThanOrEqual(ceiling * 0.8);
+      expect(delay).toBeLessThanOrEqual(ceiling);
+    }
+  });
   it('normalizes the configured fragment timeout into milliseconds', () => {
     expect(resolveVodFragmentTimeoutMs(12)).toBe(12_000);
     expect(resolveVodFragmentTimeoutMs(undefined)).toBe(10_000);

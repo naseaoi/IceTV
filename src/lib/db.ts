@@ -17,6 +17,8 @@ import {
   SkipConfig,
   SourceHealthSearchDaily,
   SourceHealthSearchDelta,
+  SourcePlayFailureDelta,
+  SourcePlayFailureItem,
   SourcePlayReporterDaily,
   SourcePlayReporterSummary,
   SourcePlayReportInput,
@@ -1350,6 +1352,25 @@ class DbManager {
   async purgeSourceProxyFailuresBefore(beforeDate: string): Promise<void> {
     const storage = await this.getStorage();
     await storage.purgeSourceProxyFailuresBefore(beforeDate);
+  }
+
+  async recordSourcePlayFailureBatch(
+    rows: SourcePlayFailureDelta[],
+  ): Promise<void> {
+    const storage = await this.getStorage();
+    await storage.recordSourcePlayFailureBatch(rows);
+  }
+
+  async getSourcePlayFailures(
+    sinceDate: string,
+  ): Promise<SourcePlayFailureItem[]> {
+    const storage = await this.getStorage();
+    return storage.getSourcePlayFailures(sinceDate);
+  }
+
+  async purgeSourcePlayFailuresBefore(beforeDate: string): Promise<void> {
+    const storage = await this.getStorage();
+    await storage.purgeSourcePlayFailuresBefore(beforeDate);
   }
 
   async recordSourceRouteStat(input: SourceRouteStatInput): Promise<void> {

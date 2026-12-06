@@ -7,6 +7,7 @@ import {
   warmupDanmakuForNavigation,
   warmupDanmakuSearchForNavigation,
 } from '@/features/play/lib/danmaku/navigation-warmup';
+import { usePendingNavigation } from '@/hooks/usePendingNavigation';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth.client';
 import {
   getCurrentNavigationPath,
@@ -15,7 +16,6 @@ import {
 import {
   canUseHoverPrefetch,
   canUseNetworkPrefetch,
-  findLocalPlaybackTargetByTitle,
   PREFETCH_INTENT_DELAY_MS,
   transferWarmedSearchToAggregateGroup,
   warmupSearchForTitle,
@@ -30,28 +30,19 @@ interface PosterPlayTarget {
 // 按标题起播的海报类入口（豆瓣/Bangumi 卡片、首页精选）共用的跳转与预热
 export function usePosterPlay({ title, year, type = '' }: PosterPlayTarget) {
   const router = useRouter();
+  const { pending, navigate } = usePendingNavigation();
   const prefetchTimerRef = useRef<number | null>(null);
 
   const buildPlayUrl = useCallback(() => {
-    const localTarget = findLocalPlaybackTargetByTitle(title, year);
-    if (localTarget) {
-      return `/play?source=${encodeURIComponent(localTarget.source)}&id=${encodeURIComponent(
-        localTarget.id,
-      )}&title=${encodeURIComponent(title.trim())}${
-        year ? `&year=${year}` : ''
-      }${type ? `&stype=${type}` : ''}`;
-    }
-
     return `/play?title=${encodeURIComponent(title.trim())}${
       year ? `&year=${year}` : ''
     }${type ? `&stype=${type}` : ''}`;
   }, [title, type, year]);
 
   const warmupDanmaku = useCallback(() => {
-    const localTarget = findLocalPlaybackTargetByTitle(title, year);
     void warmupDanmakuForNavigation({
-      source: localTarget?.source ?? '',
-      videoId: localTarget?.id ?? '',
+      source: '',
+      videoId: '',
       episodeIndex: 0,
       searchTitle: title,
       searchYear: year || '',
@@ -59,20 +50,18 @@ export function usePosterPlay({ title, year, type = '' }: PosterPlayTarget) {
   }, [title, year]);
 
   const play = useCallback(() => {
+    if (pending) return;
     const playUrl = withReturnTo(buildPlayUrl(), getCurrentNavigationPath());
     const authInfo = getAuthInfoFromBrowserCookie();
     if (authInfo?.username) {
-      const hasLocalTarget = !!findLocalPlaybackTargetByTitle(title, year);
       if (canUseNetworkPrefetch()) {
         warmupDanmaku();
-        if (!hasLocalTarget) {
-          transferWarmedSearchToAggregateGroup(title);
-          warmupSearchForTitle(title);
-        }
+        transferWarmedSearchToAggregateGroup(title);
+        warmupSearchForTitle(title);
       }
     }
-    router.push(playUrl);
-  }, [buildPlayUrl, router, title, warmupDanmaku, year]);
+    navigate(playUrl);
+  }, [buildPlayUrl, navigate, pending, title, warmupDanmaku]);
 
   // hover / focus 预热：提前触发标题聚合搜索并预取播放页路由
   const prefetch = useCallback(() => {
@@ -97,7 +86,7 @@ export function usePosterPlay({ title, year, type = '' }: PosterPlayTarget) {
 
   useEffect(() => cancelPrefetch, [cancelPrefetch]);
 
-  return { play, prefetch, cancelPrefetch };
+  return { pending, play, prefetch, cancelPrefetch };
 }
 
 export function buildExternalSubjectUrl(

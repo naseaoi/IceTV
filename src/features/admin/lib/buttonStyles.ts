@@ -66,7 +66,19 @@ export const buttonStyles = {
     'px-3 py-1.5 text-xs font-medium text-gray-600 dark:text-gray-400 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700 rounded-md transition-colors',
 };
 
-/** Admin 表单通用输入框样式 */
+/** 后台设置行与表单里的单行控件高度（36px），输入框、紧凑下拉、行内按钮与骨架共用 */
+export const ADMIN_CONTROL_HEIGHT_CLASS = 'h-9';
+
+/** 与单行控件等高的方形控件尺寸（36×36），如站点图标预览与行内图标按钮 */
+export const ADMIN_CONTROL_SQUARE_CLASS = `${ADMIN_CONTROL_HEIGHT_CLASS} w-9`;
+
+/** 后台表单内 Select 的紧凑尺寸，与 ADMIN_CONTROL_HEIGHT_CLASS 同高（36px） */
+export const ADMIN_SELECT_SIZE = 'sm' as const;
+
+/** 后台开关尺寸，AdminStatusSwitch 与骨架共用 */
+export const ADMIN_SWITCH_SIZE_CLASS = 'h-6 w-11';
+
+/** Admin 表单通用输入框样式（单行高度与 ADMIN_CONTROL_HEIGHT_CLASS 同为 36px，保留 py-2 兼容可缩放 textarea） */
 export const inputStyles = {
   base: 'rounded-lg border-0 bg-white px-3 py-2 text-sm text-gray-900 ring-1 ring-inset ring-gray-200 placeholder:text-gray-400 dark:bg-gray-900 dark:text-gray-100 dark:ring-gray-700 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-brand-500 disabled:cursor-not-allowed disabled:opacity-60',
   /** 带 focus 效果 */

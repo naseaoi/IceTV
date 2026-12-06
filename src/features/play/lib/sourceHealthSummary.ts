@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import { withAbortableTimeout } from '@/lib/concurrency';
 import type {
@@ -30,7 +30,7 @@ const DAILY_STATUSES: ReadonlySet<string> = new Set<SourceHealthDailyStatus>([
 ]);
 
 let cached: { value: SourceHealthSummary; expiresAt: number } | null = null;
-let inflight: Promise<SourceHealthSummary> | null = null;
+let inflight: Promise<SourceHealthSummary | null> | null = null;
 
 function readRate(value: unknown): number | null | undefined {
   if (value === null) return null;
@@ -119,15 +119,15 @@ export function peekSourceHealthSummary(): SourceHealthSummary {
   return cached?.value ?? {};
 }
 
-// 失败不缓存：徽标只是参考信息，下次打开面板再取
-export function loadSourceHealthSummary(): Promise<SourceHealthSummary> {
+// 失败不缓存，旧摘要继续由 peek 提供；null 与成功的空摘要区分。
+export function loadSourceHealthSummary(): Promise<SourceHealthSummary | null> {
   if (cached && cached.expiresAt > Date.now()) {
     return Promise.resolve(cached.value);
   }
   if (!inflight) {
     inflight = requestSummary()
       .then((value) => {
-        if (!value) return peekSourceHealthSummary();
+        if (!value) return null;
         cached = { value, expiresAt: Date.now() + SUMMARY_TTL_MS };
         return value;
       })
@@ -138,19 +138,36 @@ export function loadSourceHealthSummary(): Promise<SourceHealthSummary> {
   return inflight;
 }
 
-export function useSourceHealthSummary(enabled: boolean): SourceHealthSummary {
-  const [summary, setSummary] = useState(peekSourceHealthSummary);
+export type SourceHealthSummaryStatus = 'loading' | 'ready' | 'error';
+
+export function useSourceHealthSummary(enabled: boolean) {
+  const [state, setState] = useState(() => ({
+    summary: peekSourceHealthSummary(),
+    status: (cached ? 'ready' : 'loading') as SourceHealthSummaryStatus,
+  }));
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((value) => value + 1), []);
   useEffect(() => {
     if (!enabled) return;
     let active = true;
+    setState((previous) => ({
+      ...previous,
+      status: Object.keys(previous.summary).length ? 'ready' : 'loading',
+    }));
     void loadSourceHealthSummary().then((value) => {
-      if (active) setSummary(value);
+      if (!active) return;
+      const summary = value ?? peekSourceHealthSummary();
+      setState({
+        summary,
+        status:
+          value !== null || Object.keys(summary).length ? 'ready' : 'error',
+      });
     });
     return () => {
       active = false;
     };
-  }, [enabled]);
-  return summary;
+  }, [enabled, attempt]);
+  return { ...state, retry };
 }
 
 export function resetSourceHealthSummaryForTests(): void {

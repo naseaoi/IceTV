@@ -5,7 +5,7 @@ export function moveSelectedKeys(
   keys: string[],
   activeKey: string,
   overKey: string,
-  selected: Set<string>,
+  selected: ReadonlySet<string>,
 ): string[] {
   const from = keys.indexOf(activeKey);
   const to = keys.indexOf(overKey);

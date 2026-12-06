@@ -4,6 +4,7 @@ import {
   AdminSettingRow,
   AdminSettingsGroup,
 } from '@/features/admin/components/AdminSettings';
+import { ADMIN_CONTROL_HEIGHT_CLASS } from '@/features/admin/lib/buttonStyles';
 import type { RuntimeParamGroup } from '@/features/admin/lib/runtime-param-fields';
 import {
   type RuntimeParamSettings,
@@ -47,7 +48,9 @@ export function RuntimeParamSection({
             htmlFor={inputId}
             description={field.hint && <span id={hintId}>{field.hint}</span>}
           >
-            <div className='flex h-9 w-32 items-center rounded-lg bg-white ring-1 ring-inset ring-gray-200 transition focus-within:ring-2 focus-within:ring-brand-500 has-[:invalid]:ring-red-400 dark:bg-gray-900 dark:ring-gray-700 dark:has-[:invalid]:ring-red-500/70'>
+            <div
+              className={`flex ${ADMIN_CONTROL_HEIGHT_CLASS} w-32 items-center rounded-lg bg-white ring-1 ring-inset ring-gray-200 transition focus-within:ring-2 focus-within:ring-brand-500 has-[:invalid]:ring-red-400 dark:bg-gray-900 dark:ring-gray-700 dark:has-[:invalid]:ring-red-500/70`}
+            >
               <input
                 id={inputId}
                 name={field.key}

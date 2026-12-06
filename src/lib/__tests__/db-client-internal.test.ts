@@ -16,19 +16,17 @@ describe('createOptimisticWriter', () => {
     const mutateCached = jest.fn((cached: Record<string, string>) => cached);
     const syncToServer = jest.fn().mockResolvedValue(undefined);
     const listener = jest.fn();
-    window.addEventListener('playRecordsUpdated', listener);
+    window.addEventListener('favoritesUpdated', listener);
 
     const write = createOptimisticWriter<Record<string, string>>({
       getCached: () => null,
       setCached,
-      eventName: 'playRecordsUpdated',
-      emptyCacheFactory: () => ({}),
+      eventName: 'favoritesUpdated',
     });
 
     await write({
       mutateCached,
       syncToServer,
-      requireExistingCacheForOptimisticUpdate: true,
     });
 
     expect(mutateCached).not.toHaveBeenCalled();
@@ -36,7 +34,7 @@ describe('createOptimisticWriter', () => {
     expect(listener).not.toHaveBeenCalled();
     expect(syncToServer).toHaveBeenCalledTimes(1);
 
-    window.removeEventListener('playRecordsUpdated', listener);
+    window.removeEventListener('favoritesUpdated', listener);
   });
 
   it('缓存存在时仍广播精确的乐观更新结果', async () => {
@@ -44,13 +42,12 @@ describe('createOptimisticWriter', () => {
     const setCached = jest.fn();
     const syncToServer = jest.fn().mockResolvedValue(undefined);
     const listener = jest.fn();
-    window.addEventListener('playRecordsUpdated', listener);
+    window.addEventListener('favoritesUpdated', listener);
 
     const write = createOptimisticWriter<Record<string, string>>({
       getCached: () => cached,
       setCached,
-      eventName: 'playRecordsUpdated',
-      emptyCacheFactory: () => ({}),
+      eventName: 'favoritesUpdated',
     });
 
     await write({
@@ -59,7 +56,6 @@ describe('createOptimisticWriter', () => {
         return records;
       },
       syncToServer,
-      requireExistingCacheForOptimisticUpdate: true,
     });
 
     expect(setCached).toHaveBeenCalledWith({ first: '保留' });
@@ -69,7 +65,50 @@ describe('createOptimisticWriter', () => {
     });
     expect(syncToServer).toHaveBeenCalledTimes(1);
 
-    window.removeEventListener('playRecordsUpdated', listener);
+    window.removeEventListener('favoritesUpdated', listener);
+  });
+
+  it('缓存缺失时只在写入成功后全量重建，有缓存时不重建', async () => {
+    let cached: string[] | null = null;
+    const refreshAfterColdWrite = jest.fn().mockResolvedValue(undefined);
+    const write = createOptimisticWriter<string[]>({
+      getCached: () => cached,
+      setCached: jest.fn(),
+      eventName: 'searchHistoryUpdated',
+      refreshAfterColdWrite,
+    });
+    const mutation = { mutateCached: (value: string[]) => value };
+
+    await expect(
+      write({
+        ...mutation,
+        syncToServer: async () => {
+          throw new Error('failed');
+        },
+      }),
+    ).rejects.toThrow('failed');
+    expect(refreshAfterColdWrite).not.toHaveBeenCalled();
+
+    await write({ ...mutation, syncToServer: async () => {} });
+    expect(refreshAfterColdWrite).toHaveBeenCalledTimes(1);
+
+    cached = ['a'];
+    await write({ ...mutation, syncToServer: async () => {} });
+    expect(refreshAfterColdWrite).toHaveBeenCalledTimes(1);
+  });
+
+  it('写入后重建失败不把已成功的写入当作失败', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const write = createOptimisticWriter<string[]>({
+      getCached: () => null,
+      setCached: jest.fn(),
+      eventName: 'searchHistoryUpdated',
+      refreshAfterColdWrite: () => Promise.reject(new Error('offline')),
+    });
+
+    await expect(
+      write({ mutateCached: (value) => value, syncToServer: async () => {} }),
+    ).resolves.toBeUndefined();
   });
 });
 

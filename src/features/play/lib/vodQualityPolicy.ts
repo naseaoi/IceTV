@@ -18,10 +18,8 @@ const VOD_QUALITY_POLICIES: Readonly<Record<string, VodQualityPolicy>> = {
   xigua: {
     defaultHeight: 720,
     autoStartHeight: 720,
-    autoMinHeight: 480,
+    autoMinHeight: 360,
     autoMaxHeight: 720,
-    emergencyBufferSeconds: 6,
-    recoveryBufferSeconds: 25,
     allowFailureDowngrade: true,
     preserveManualSelectionOnFailure: true,
   },

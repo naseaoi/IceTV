@@ -12,7 +12,11 @@ import { useLoadingState } from '@/features/admin/hooks/useLoadingState';
 import { useReportDirty } from '@/features/admin/hooks/useReportDirty';
 import { CONFIG_FILE_FORM_ID } from '@/features/admin/lib/admin-form-ids';
 import { adminPost } from '@/features/admin/lib/api';
-import { buttonStyles, inputStyles } from '@/features/admin/lib/buttonStyles';
+import {
+  ADMIN_CONTROL_HEIGHT_CLASS,
+  buttonStyles,
+  inputStyles,
+} from '@/features/admin/lib/buttonStyles';
 import { buildConfigFileFromAdminConfig } from '@/lib/config-file-json';
 import { CONFIG_SUBSCRIPTION_MAX_BYTES } from '@/lib/config-state';
 import { DisplayableError } from '@/lib/user-facing-error';
@@ -256,13 +260,13 @@ const ConfigFileComponent = ({
               value={subscriptionUrl}
               onChange={(e) => setSubscriptionUrl(e.target.value)}
               placeholder='https://example.com/config.json'
-              className={`h-9 min-w-0 flex-1 ${inputStyles.withFocus}`}
+              className={`${ADMIN_CONTROL_HEIGHT_CLASS} min-w-0 flex-1 ${inputStyles.withFocus}`}
             />
             <button
               type='button'
               onClick={handleFetchConfig}
               disabled={fetching || !subscriptionUrl.trim()}
-              className={`inline-flex h-9 shrink-0 items-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-50 ${buttonStyles.outline}`}
+              className={`inline-flex ${ADMIN_CONTROL_HEIGHT_CLASS} shrink-0 items-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-50 ${buttonStyles.outline}`}
             >
               {fetching ? (
                 <Spinner className='h-3.5 w-3.5' />
@@ -326,7 +330,7 @@ const ConfigFileComponent = ({
           placeholder='{ "api_site": {}, "custom_category": [] }'
           spellCheck={false}
           data-gramm={false}
-          className='block min-h-[32rem] w-full resize-y rounded-xl border-0 bg-transparent px-4 py-3 font-mono text-[13px] leading-relaxed text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-brand-500 dark:text-gray-100'
+          className='scrollbar-visible block min-h-[32rem] w-full resize-y rounded-xl border-0 bg-transparent px-4 py-3 font-mono text-[13px] leading-relaxed text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-brand-500 dark:text-gray-100'
         />
       </AdminSettingsGroup>
     </form>

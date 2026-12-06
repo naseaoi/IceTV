@@ -68,4 +68,25 @@ describe('useDoubanFeed scroll on query change', () => {
     expect(screen.getByTestId('ids')).toBeEmptyDOMElement();
     expect(screen.getByTestId('loading')).toHaveTextContent('true');
   });
+
+  it('returns to the top in the same commit when the channel in the URL changes', async () => {
+    (getDoubanCategories as jest.Mock).mockReturnValue(
+      new Promise(() => undefined),
+    );
+    (getPageScrollTop as jest.Mock).mockReturnValue(900);
+
+    function ChannelProbe({ type }: { type: string }) {
+      const { loading } = useDoubanFeed(type);
+      return <span data-testid='loading'>{String(loading)}</span>;
+    }
+
+    const view = render(<ChannelProbe type='movie' />);
+    expect(scrollPageTo).not.toHaveBeenCalled();
+
+    view.rerender(<ChannelProbe type='tv' />);
+
+    expect(scrollPageTo).toHaveBeenCalledTimes(1);
+    expect(scrollPageTo).toHaveBeenCalledWith(0);
+    expect(screen.getByTestId('loading')).toHaveTextContent('true');
+  });
 });

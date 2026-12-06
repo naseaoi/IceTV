@@ -1,5 +1,8 @@
 import type { SourceProxyMode } from '@/lib/proxy-modes';
 import type {
+  SourcePlayFailureItem,
+  SourcePlayFailureKind,
+  SourcePlayFailureStage,
   SourceProxyFailureItem,
   SourceProxyFailureReason,
   SourceRouteStatsItem,
@@ -18,6 +21,13 @@ export type ProxyFailureShare = {
   share: number;
 };
 
+export type PlayFailureRow = {
+  stage: SourcePlayFailureStage;
+  kind: SourcePlayFailureKind;
+  playCount: number;
+  probeCount: number;
+};
+
 export type SourceRouteStatsView = {
   /** 首选直连 */
   browser?: RouteModeStats;
@@ -30,6 +40,8 @@ export type SourceRouteStatsView = {
   /** 服务端记录的代理失败原因，按次数降序 */
   proxyFailures?: ProxyFailureShare[];
   proxyFailureTotal?: number;
+  /** 客户端上报的播放失败类别，按真实播放与测速合计降序 */
+  playFailures?: PlayFailureRow[];
 };
 
 export type SourceRouteAdvice =
@@ -57,6 +69,20 @@ export const PROXY_FAILURE_REASON_LABEL: Record<
   'invalid-response': '响应异常',
 };
 
+export const PLAY_FAILURE_STAGE_LABEL: Record<SourcePlayFailureStage, string> =
+  { detail: '详情', media: '媒体' };
+
+export const PLAY_FAILURE_KIND_LABEL: Record<SourcePlayFailureKind, string> = {
+  timeout: '超时',
+  forbidden: '拒绝访问',
+  notFound: '资源不存在',
+  serverError: '源站出错',
+  network: '无法连接',
+  decode: '无法解码',
+  invalid: '无法解析',
+  unknown: '未归类',
+};
+
 function toRouteModeStats(
   successCount: number,
   failureCount: number,
@@ -73,6 +99,7 @@ function toRouteModeStats(
 export function buildSourceRouteViews(
   items: readonly SourceRouteStatsItem[],
   failures: readonly SourceProxyFailureItem[],
+  playFailures: readonly SourcePlayFailureItem[] = [],
 ): Record<string, SourceRouteStatsView> {
   const views: Record<string, SourceRouteStatsView> = {};
   for (const item of items) {
@@ -102,6 +129,27 @@ export function buildSourceRouteViews(
     view.proxyFailures = [...bySource]
       .map(([reason, count]) => ({ reason, count, share: count / total }))
       .sort((a, b) => b.count - a.count);
+  }
+  for (const item of playFailures) {
+    if (item.failureCount <= 0) continue;
+    const rows = ((views[item.source] ??= {}).playFailures ??= []);
+    let row = rows.find(
+      (candidate) =>
+        candidate.stage === item.stage && candidate.kind === item.kind,
+    );
+    if (!row) {
+      row = { stage: item.stage, kind: item.kind, playCount: 0, probeCount: 0 };
+      rows.push(row);
+    }
+    if (item.probe) row.probeCount += item.failureCount;
+    else row.playCount += item.failureCount;
+  }
+  for (const view of Object.values(views)) {
+    view.playFailures?.sort(
+      (a, b) =>
+        b.playCount + b.probeCount - (a.playCount + a.probeCount) ||
+        b.playCount - a.playCount,
+    );
   }
   return views;
 }

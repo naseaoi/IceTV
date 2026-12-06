@@ -21,6 +21,8 @@ import type {
   UserProfileView,
 } from '@/lib/types';
 import {
+  FULL_LIBRARY_VISIBILITY,
+  libraryVisibilityScope,
   NICKNAME_MAX_LENGTH,
   ProfileValidationError,
   validateAvatarSeed,
@@ -266,13 +268,16 @@ export async function handlePublicUser(
       );
     }
     const isSelf = profile.username === normalizeUsername(guard.username);
-    const libraryVisibility = isSelf ? 3 : profile.favorites_public;
-    if (libraryVisibility === 0)
+    const libraryVisibility = isSelf
+      ? FULL_LIBRARY_VISIBILITY
+      : profile.favorites_public;
+    const scope = libraryVisibilityScope(libraryVisibility);
+    if (!scope.favorites)
       return socialJson({ hidden: true, libraryVisibility });
     const filter = request.nextUrl.searchParams.get('filter') ?? 'all';
     if (
       filter !== 'all' &&
-      (!isFavoriteWatchStatus(filter) || libraryVisibility < 2)
+      (!isFavoriteWatchStatus(filter) || !scope.watchStatus)
     )
       throw new ReviewValidationError('当前公开范围不支持此筛选');
     const page = await db.getFavoriteLibraryPage(profile.username, {
@@ -292,8 +297,8 @@ export async function handlePublicUser(
         total_episodes: f.total_episodes,
         search_title: f.search_title,
         save_time: f.save_time,
-        ...(libraryVisibility >= 2 ? { watchStatus } : {}),
-        ...(libraryVisibility >= 3 ? { rating: myRating } : {}),
+        ...(scope.watchStatus ? { watchStatus } : {}),
+        ...(scope.rating ? { rating: myRating } : {}),
       }),
     );
     return socialJson({

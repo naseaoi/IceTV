@@ -44,7 +44,7 @@
 - 根布局经 `src/lib/auth-session.server.ts` 校验后把初始会话注入 `AuthProvider`，客户端统一用 `useAuthSession()` 消费。`/api/auth/session` 只用于显式重新验证，首次渲染与普通路由切换不调用。登录态失效派发 `AUTH_SESSION_LOST_EVENT`，由 `AuthProvider` 统一处理。
 - 受保护路由在对应 `layout.tsx` 挂 `AuthenticatedRoute`，确保门禁先于 `loading.tsx` 和页面内 `Suspense`。
 - 游客点受保护入口时先进目标页展示统一登录提示，**不在入口组件直接跳 `/login`**。
-- 前端拦截不算防线，服务端仍需对应 Guard。代理模式、播放路由统计等辅助接口同属登录后能力。公开能力仅限：首页、分类、版本信息、登录注册、受限封面缓存、Bangumi 日历（固定地址的共享缓存）、设为游客可见的片单详情与片单广场（仅游客可见等级，见 [评价与收藏](docs/reviews-favorites.md#片单)）。
+- 前端拦截不算防线，服务端仍需对应 Guard。代理模式、播放路由统计等辅助接口同属登录后能力。公开能力仅限：首页、分类、版本信息、登录注册、受限封面缓存、TMDB 横图中转（固定图床、尺寸与文件名白名单）、Bangumi 日历（固定地址的共享缓存）、设为游客可见的片单详情与片单广场（仅游客可见等级，见 [评价与收藏](docs/reviews-favorites.md#片单)）。
 
 ## 外部请求与客户端 IP
 
@@ -98,17 +98,20 @@
 
 ## 验证
 
-按**完整改动单元和风险**验证，不在每次编辑后重复全量执行。CI（`.github/workflows/quality.yml`）跑 `lint:strict`、`typecheck`、`test --runInBand`，本地以同一口径为准。
+按**完整改动单元和风险**验证，不在每次编辑后重复全量执行。CI（`.github/workflows/quality.yml`）跑 `lint:strict`、`typecheck`、`test:ci`（串行）；本地全量用并行的 `pnpm test`，用例与 CI 相同，耗时约为串行的五分之一。
 
-| 改动范围                                               | 验证要求                                                                                                                                         |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 纯文档                                                 | 检查链接、命令与当前实现；无需跑应用测试或构建                                                                                                   |
-| 界面、组件与业务逻辑（含跨模块共享组件）               | 改动文件 ESLint（跨模块用 `pnpm lint:strict`）、`pnpm typecheck`、`pnpm test --runInBand --findRelatedTests <改动文件>`；UI 交互加浏览器实际操作 |
-| 鉴权、数据写入、共享缓存、并发，或 Jest 配置与测试工具 | `pnpm lint:strict` → `pnpm typecheck` → `pnpm test --runInBand`                                                                                  |
-| 发布、依赖或构建配置                                   | 上述全量检查，加 `pnpm build`                                                                                                                    |
+| 改动范围                                                        | 验证要求                                                                                                                             |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| 纯文档                                                          | 检查链接、命令与当前实现；无需跑应用测试或构建                                                                                       |
+| 界面、组件与业务逻辑（含跨模块共享组件）                        | 改动文件 ESLint（跨模块用 `pnpm lint:strict`）、`pnpm typecheck`、`pnpm test --findRelatedTests <改动文件>`；UI 交互加浏览器实际操作 |
+| 鉴权、数据写入、共享缓存、并发，或 Jest 配置与测试工具          | `pnpm lint:strict` → `pnpm typecheck` → `pnpm test`                                                                                  |
+| 依赖，或影响编译与测试的配置（`next.config.js`、`tsconfig` 等） | 上述全量检查，加 `pnpm build`（`next/jest` 读取 `next.config.js`）                                                                   |
+| 只影响样式产物的构建配置（如 `tailwind.config.ts`）             | `pnpm lint:strict`、`pnpm build`；Jest 不读取这类配置                                                                                |
+| 发布                                                            | 复用该提交的 CI 结果，见[发布前提](docs/release.md#发布前提)                                                                         |
 
 - `--findRelatedTests` 按导入关系选出所有直接或间接依赖改动文件的测试，共享组件改动不必为覆盖使用方而跑全量；删除或重命名文件时把引用方一并列入。影响范围不明确时按全量处理。仅后续文档变化时可复用代码验证结果。
 - 中文变更加 `pnpm check:encoding`；MySQL 查询、事务或共享存储变更加 `pnpm test:mysql`；性能改动按 [性能验证](docs/performance-baseline.md) 选择场景。
+- 测试输出完整保存（重定向到文件，或加 `--json --outputFile=<文件>`），从失败汇总定位用例，不只看末尾几行。失败时只重跑失败的测试文件；同一文件重跑 3 次仍不复现的按偶发失败处理，报告用例名与报错，不为确认而重跑全量。
 - 提交钩子只检查暂存文件的 lint / 格式，CI 不跑 `check:encoding` 与 `test:mysql`。说明实际检查及未覆盖项，不把 skip 当通过。
 
 ## 文档

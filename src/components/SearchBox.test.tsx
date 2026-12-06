@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 
+import { installCloseWatcherMock } from '@/test-utils/close-watcher';
+
 import SearchBox from './SearchBox';
 
 const push = jest.fn();
@@ -88,4 +90,69 @@ describe('SearchBox history dropdown', () => {
     expect(getSearchHistory).toHaveBeenCalledTimes(1);
     expect(screen.queryByText('历史1')).not.toBeInTheDocument();
   });
+});
+
+it('历史冷读失败后区块隐藏，下次聚焦重新读取', async () => {
+  const log = jest.spyOn(console, 'error').mockImplementation();
+  getSearchHistory
+    .mockReset()
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce(['重试后的历史']);
+  render(<Harness />);
+  await focusInput();
+  expect(screen.queryByText('重试后的历史')).not.toBeInTheDocument();
+  fireEvent.blur(screen.getByRole('searchbox'));
+  await focusInput();
+  expect(getSearchHistory).toHaveBeenCalledTimes(2);
+  expect(screen.getByText('重试后的历史')).toBeInTheDocument();
+  log.mockRestore();
+});
+
+it('安卓返回收起历史，不触发页面导航', async () => {
+  const back = installCloseWatcherMock();
+  try {
+    push.mockClear();
+    getSearchHistory.mockReset().mockResolvedValue(HISTORY);
+    render(<Harness />);
+    expect(back.instances).toHaveLength(0);
+    await focusInput();
+    act(() => back.back());
+    expect(screen.queryByText('历史1')).not.toBeInTheDocument();
+    expect(push).not.toHaveBeenCalled();
+    expect(back.instances.every((watcher) => watcher.destroyed)).toBe(true);
+  } finally {
+    back.restore();
+  }
+});
+
+it('仅实际展示建议时监听安卓返回，关闭后保留输入', async () => {
+  const back = installCloseWatcherMock();
+  const originalFetch = global.fetch;
+  jest.useFakeTimers();
+  global.fetch = jest.fn().mockResolvedValue({
+    ok: true,
+    json: async () => ({ suggestions: [{ text: '测试建议' }] }),
+  });
+  try {
+    push.mockClear();
+    render(<Harness showHistory={false} />);
+    await focusInput();
+    fireEvent.change(screen.getByRole('searchbox'), {
+      target: { value: '测试' },
+    });
+    expect(back.instances).toHaveLength(0);
+    await act(async () => {
+      jest.advanceTimersByTime(300);
+    });
+    expect(screen.getByText('测试建议')).toBeInTheDocument();
+    act(() => back.back());
+    expect(screen.queryByText('测试建议')).not.toBeInTheDocument();
+    expect(screen.getByRole('searchbox')).toHaveValue('测试');
+    expect(push).not.toHaveBeenCalled();
+    expect(back.instances.every((watcher) => watcher.destroyed)).toBe(true);
+  } finally {
+    global.fetch = originalFetch;
+    jest.useRealTimers();
+    back.restore();
+  }
 });

@@ -15,6 +15,7 @@ import {
   shouldBypassCrossOriginImageCache,
   shouldHandleBangumiCoverCache,
   shouldHandleImageProxyCache,
+  shouldHandleTmdbImageCache,
   shouldHandleVodSegmentCache,
 } from './lib/sw-cache-rules';
 
@@ -198,6 +199,22 @@ const serwist = new Serwist({
             new CacheableResponsePlugin({ statuses: [200] }),
             new ExpirationPlugin({
               maxEntries: 1024,
+              maxAgeSeconds: 30 * 24 * 60 * 60,
+              purgeOnQuotaError: true,
+            }),
+          ],
+        }),
+      },
+      // TMDB 横图只缓存本站固定图床中转的成功响应。
+      {
+        matcher: ({ url, sameOrigin }) =>
+          sameOrigin && shouldHandleTmdbImageCache({ pathname: url.pathname }),
+        handler: new CacheFirst({
+          cacheName: 'tmdb-image-cache',
+          plugins: [
+            new CacheableResponsePlugin({ statuses: [200] }),
+            new ExpirationPlugin({
+              maxEntries: 120,
               maxAgeSeconds: 30 * 24 * 60 * 60,
               purgeOnQuotaError: true,
             }),

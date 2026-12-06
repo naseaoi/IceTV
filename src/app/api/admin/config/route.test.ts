@@ -38,7 +38,7 @@ describe('后台配置凭证脱敏', () => {
         RedirectUri: '',
       });
       const config = Object.freeze({
-        SiteConfig: Object.freeze({}),
+        SiteConfig: Object.freeze({ TmdbApiKey: 'tmdb-stored-secret' }),
         UserConfig: Object.freeze({ LinuxDo: linuxDo }),
       });
       (requireAdmin as jest.Mock).mockResolvedValue({
@@ -55,6 +55,9 @@ describe('后台配置凭证脱敏', () => {
         ClientSecret: '',
       });
       expect(data.Config.UserConfig.LinuxDoConfigured).toBe(true);
+      expect(data.Config.SiteConfig.TmdbApiKey).toBe('');
+      expect(data.Config.SiteConfig.TmdbKeySource).toBe('admin');
+      expect(config.SiteConfig.TmdbApiKey).toBe('tmdb-stored-secret');
       expect(JSON.stringify(data)).not.toContain('stored-secret');
       expect(config.UserConfig.LinuxDo.ClientSecret).toBe('stored-secret');
       expect(response.headers.get('cache-control')).toBe('no-store');

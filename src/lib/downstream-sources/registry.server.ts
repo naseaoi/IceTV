@@ -6,11 +6,23 @@ import type { SourceCategoryPage, SourceClass } from '@/lib/source-category';
 import type { SearchResult } from '@/lib/types';
 
 import {
+  getDetailFromGanfan,
+  isGanfanSource,
+  resolveGanfanEpisodeUrlByPath,
+  searchFromGanfan,
+} from './ganfan';
+import {
   getDetailFromGirigiri,
   isGirigiriSource,
   resolveGirigiriEpisodePlayUrlByPath,
   searchFromGirigiri,
 } from './giri';
+import {
+  getDetailFromJinpai,
+  isJinpaiSource,
+  resolveJinpaiEpisodeUrlByPath,
+  searchFromJinpai,
+} from './jinpai';
 import {
   getDetailFromOlevod,
   isOlevodSource,
@@ -79,6 +91,20 @@ type SpecialSourceRegistry = Record<string, SpecialSourceAdapter> & {
 };
 
 export const specialSourceAdapters = {
+  ganfan: {
+    matches: isGanfanSource,
+    search: searchFromGanfan,
+    detail: getDetailFromGanfan,
+    episode: { kind: 'ganfan', resolve: resolveGanfanEpisodeUrlByPath },
+    canStartFromSearch: false,
+  },
+  jinpai: {
+    matches: isJinpaiSource,
+    search: searchFromJinpai,
+    detail: getDetailFromJinpai,
+    episode: { kind: 'jinpai', resolve: resolveJinpaiEpisodeUrlByPath },
+    canStartFromSearch: false,
+  },
   giri: {
     matches: isGirigiriSource,
     search: searchFromGirigiri,

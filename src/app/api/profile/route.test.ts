@@ -516,7 +516,7 @@ it('传递绑定筛选的收藏库游标并返回失效提示', async () => {
   ).toBe(400);
 });
 
-it.each([0, 1, 2, 3])(
+it.each([0, 1, 2, 3, 4])(
   '资料 API 保存数字公开等级 %s',
   async (libraryVisibility) => {
     db.updateUserProfile.mockResolvedValue({
@@ -534,7 +534,7 @@ it.each([0, 1, 2, 3])(
   },
 );
 
-it.each([-1, 4, 1.5, '2', null, true])(
+it.each([-1, 5, 1.5, '2', null, true])(
   '拒绝非法公开等级 %j',
   async (libraryVisibility) => {
     expect(
@@ -544,9 +544,14 @@ it.each([-1, 4, 1.5, '2', null, true])(
   },
 );
 
-it.each([1, 2, 3])(
-  '公开收藏按等级 %s 裁剪状态与评分',
-  async (libraryVisibility) => {
+it.each([
+  { libraryVisibility: 1, watchStatus: undefined, rating: undefined },
+  { libraryVisibility: 2, watchStatus: 'completed', rating: undefined },
+  { libraryVisibility: 3, watchStatus: 'completed', rating: 8 },
+  { libraryVisibility: 4, watchStatus: undefined, rating: 8 },
+])(
+  '公开收藏按等级 $libraryVisibility 裁剪状态与评分',
+  async ({ libraryVisibility, watchStatus, rating }) => {
     db.getUserProfileById.mockResolvedValue({
       username: 'author',
       favorites_public: libraryVisibility,
@@ -564,19 +569,15 @@ it.each([1, 2, 3])(
     });
     const body = await (await favorites.GET(request(), context)).json();
     expect(body.libraryVisibility).toBe(libraryVisibility);
-    expect(body.items[0].watchStatus).toBe(
-      libraryVisibility >= 2 ? 'completed' : undefined,
+    expect(body.items[0].watchStatus).toBe(watchStatus);
+    expect(body.items[0].rating).toBe(rating);
+    db.getFavoriteLibraryPage.mockClear();
+    const filtered = await favorites.GET(
+      request('GET', undefined, '?filter=completed'),
+      context,
     );
-    expect(body.items[0].rating).toBe(libraryVisibility >= 3 ? 8 : undefined);
-    if (libraryVisibility === 1)
-      expect(
-        (
-          await favorites.GET(
-            request('GET', undefined, '?filter=completed'),
-            context,
-          )
-        ).status,
-      ).toBe(400);
+    expect(filtered.status).toBe(watchStatus ? 200 : 400);
+    if (!watchStatus) expect(db.getFavoriteLibraryPage).not.toHaveBeenCalled();
   },
 );
 

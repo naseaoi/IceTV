@@ -144,3 +144,21 @@ it('仅有诊断分层时仍显示卡顿区，未知等待独立展示且不进�
   const table = collectedDuration.closest('table')!;
   expect(within(table).getByText('0.2 小时')).toBeInTheDocument();
 });
+
+it('播放失败按阶段与原因列出真实播放和测速次数', () => {
+  render(
+    <SourceHealthPanel
+      item={item()}
+      alert={null}
+      days={7}
+      playFailures={[
+        { stage: 'media', kind: 'decode', playCount: 4, probeCount: 1 },
+      ]}
+    />,
+  );
+  const row = within(
+    screen.getByRole('region', { name: '播放失败' }),
+  ).getByRole('row', { name: /媒体 无法解码/ });
+  expect(within(row).getByText('4')).toBeInTheDocument();
+  expect(within(row).getByText('1')).toBeInTheDocument();
+});

@@ -187,6 +187,17 @@ describe('EpisodeSelector', () => {
     expect(
       container.querySelectorAll('[data-play-detail-skeleton]'),
     ).not.toHaveLength(0);
+    // 集数未知时不画选集骨架，避免电影加载完后选集区闪现又消失
+    expect(
+      container.querySelectorAll('[data-play-episodes-skeleton]'),
+    ).toHaveLength(0);
+    expect(container.querySelectorAll('[data-dynamic-component]')).toHaveLength(
+      0,
+    );
+
+    rerender(
+      <EpisodeSelector totalEpisodes={12} episodes_titles={[]} detailLoading />,
+    );
     expect(
       container.querySelectorAll('[data-play-episodes-skeleton]'),
     ).not.toHaveLength(0);

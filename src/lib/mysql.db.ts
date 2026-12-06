@@ -210,6 +210,8 @@ import {
   SOURCE_ROUTE_STAT_STORAGE_MODES,
   SourceHealthSearchDaily,
   SourceHealthSearchDelta,
+  SourcePlayFailureDelta,
+  SourcePlayFailureItem,
   SourcePlayReporterDaily,
   SourcePlayReporterSummary,
   SourcePlayReportInput,
@@ -677,6 +679,17 @@ export class MySqlStorage implements IStorage {
         PRIMARY KEY (source, bucket_date, reason),
         KEY idx_source_proxy_failures_bucket (bucket_date)
       ) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin`,
+      `CREATE TABLE IF NOT EXISTS source_play_failures (
+        source VARCHAR(191) NOT NULL,
+        bucket_date CHAR(10) NOT NULL,
+        stage VARCHAR(16) NOT NULL,
+        kind VARCHAR(32) NOT NULL,
+        probe TINYINT NOT NULL,
+        failure_count BIGINT NOT NULL DEFAULT 0,
+        updated_at BIGINT NOT NULL,
+        PRIMARY KEY (source, bucket_date, stage, kind, probe),
+        KEY idx_source_play_failures_bucket (bucket_date)
+      ) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin`,
       `CREATE TABLE IF NOT EXISTS category_health (
         category_query VARCHAR(191) NOT NULL,
         bucket_date CHAR(10) NOT NULL,
@@ -779,6 +792,12 @@ export class MySqlStorage implements IStorage {
         source: 'VARCHAR(191)',
         bucket_date: 'CHAR(10)',
         reason: 'VARCHAR(32)',
+      },
+      source_play_failures: {
+        source: 'VARCHAR(191)',
+        bucket_date: 'CHAR(10)',
+        stage: 'VARCHAR(16)',
+        kind: 'VARCHAR(32)',
       },
       source_health_search: {
         source: 'VARCHAR(191)',
@@ -4385,6 +4404,60 @@ export class MySqlStorage implements IStorage {
     await this.ensureInitialized();
     await this.pool.execute(
       'DELETE FROM source_proxy_failures WHERE bucket_date < ?',
+      [beforeDate],
+    );
+  }
+
+  async recordSourcePlayFailureBatch(
+    rows: SourcePlayFailureDelta[],
+  ): Promise<void> {
+    if (!rows.length) return;
+    await this.withTransaction(async (connection) => {
+      const now = Date.now();
+      for (const row of rows) {
+        await connection.execute(
+          `INSERT INTO source_play_failures (source, bucket_date, stage, kind, probe, failure_count, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE failure_count = failure_count + VALUES(failure_count),
+             updated_at = VALUES(updated_at)`,
+          [
+            row.source,
+            row.bucketDate,
+            row.stage,
+            row.kind,
+            Number(row.probe),
+            row.failureCount,
+            now,
+          ],
+        );
+      }
+    });
+  }
+
+  async getSourcePlayFailures(
+    sinceDate: string,
+  ): Promise<SourcePlayFailureItem[]> {
+    await this.ensureInitialized();
+    const [rows] = await this.pool.query<
+      (RowDataPacket &
+        Omit<SourcePlayFailureItem, 'probe'> & { probe: number })[]
+    >(
+      `SELECT source, stage, kind, probe, SUM(failure_count) AS failureCount
+       FROM source_play_failures WHERE bucket_date >= ?
+       GROUP BY source, stage, kind, probe ORDER BY source ASC, stage ASC, kind ASC, probe ASC`,
+      [sinceDate],
+    );
+    return rows.map((row) => ({
+      ...row,
+      probe: Boolean(Number(row.probe)),
+      failureCount: Number(row.failureCount),
+    }));
+  }
+
+  async purgeSourcePlayFailuresBefore(beforeDate: string): Promise<void> {
+    await this.ensureInitialized();
+    await this.pool.execute(
+      'DELETE FROM source_play_failures WHERE bucket_date < ?',
       [beforeDate],
     );
   }

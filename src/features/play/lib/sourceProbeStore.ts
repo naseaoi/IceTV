@@ -5,11 +5,17 @@ import {
 } from '@/features/play/lib/sharedPlaybackTask';
 import { fetchSourceProbe } from '@/features/play/lib/sourceProbeRequest';
 import {
+  type SourceProbeFailureKind,
+  classifySourceProbeFailure,
   SOURCE_PROBE_CONCURRENCY,
   SOURCE_PROBE_STARTUP_HOLD_MS,
   SourceProbeDeferredError,
 } from '@/features/play/lib/sourceProbeRequestPolicy';
-import { probeVodEpisodeUrl } from '@/features/play/lib/vodProbe';
+import {
+  isEpisodeResolveFailure,
+  probeVodEpisodeUrl,
+} from '@/features/play/lib/vodProbe';
+import { shouldSkipVodSpeculativeMedia } from '@/features/play/lib/vodSourcePlaybackPolicy';
 import { isLazyEpisodeUrl } from '@/lib/lazy-episodes';
 import { getProxyModes, getSourcePlaybackRoute } from '@/lib/proxy-modes';
 import { reportSourcePlayOutcome } from '@/lib/source-route-stats.client';
@@ -20,6 +26,7 @@ export interface VideoInfo {
   loadSpeed: string;
   pingTime: number;
   hasError?: boolean;
+  failureKind?: SourceProbeFailureKind;
   missingEpisode?: boolean;
 }
 
@@ -131,8 +138,52 @@ function deleteEntry(key: string) {
   if (state.entries.delete(key)) emit();
 }
 
-export function writePlayerInfo(key: string, info: VideoInfo) {
-  setEntry(key, { info, ts: Date.now(), source: 'player' });
+export function writePlayerInfo(
+  key: string,
+  info: Omit<VideoInfo, 'loadSpeed' | 'pingTime'> &
+    Partial<Pick<VideoInfo, 'loadSpeed' | 'pingTime'>>,
+): VideoInfo {
+  const entry = state.entries.get(key);
+  const previous =
+    entry?.source === 'queued' ||
+    entry?.source === 'pending' ||
+    entry?.source === 'deferred'
+      ? entry.previousInfo
+      : entry?.info;
+  const usable =
+    previous && !previous.hasError && !previous.missingEpisode
+      ? previous
+      : undefined;
+  const merged: VideoInfo = {
+    ...info,
+    loadSpeed: info.loadSpeed ?? usable?.loadSpeed ?? '未知',
+    // 列表与排序通过 Number.isFinite 判定延迟；未知值保持非有限数，避免显示为 0s。
+    pingTime: info.pingTime ?? usable?.pingTime ?? Number.NaN,
+    ...(info.hasError ? { failureKind: info.failureKind ?? 'unknown' } : {}),
+  };
+  setEntry(key, {
+    info: merged,
+    ts: Date.now(),
+    source: 'player',
+  });
+  return merged;
+}
+
+// 仅在源级恢复用尽后调用；调用方先排除取消、资源等待和可恢复的线路错误。
+export function writeSourcePlaybackFailure(
+  source: string,
+  id: string,
+  failureKind: SourceProbeFailureKind,
+): void {
+  if (!source || !id || (typeof navigator !== 'undefined' && !navigator.onLine))
+    return;
+  writePlayerInfo(`${source}-${id}`, {
+    quality: '错误',
+    loadSpeed: '未知',
+    pingTime: 0,
+    hasError: true,
+    failureKind,
+  });
 }
 
 export function clearMissingEpisodeEntry(key: string) {
@@ -302,6 +353,8 @@ export async function getOrProbe(
       return entry.info;
     }
   }
+
+  if (shouldSkipVodSpeculativeMedia(sourceInput.source)) return;
 
   const taskOptions: ProbeOptions = { ...options };
   const consumers = new Set<ProbeConsumer>();
@@ -492,12 +545,14 @@ async function runProbe(
           loadSpeed: '未知',
           pingTime: 0,
           hasError: true,
+          failureKind: classifySourceProbeFailure(error),
         };
         writeProbeEntry(info, { episodeIndex: options.episodeIndex });
         return info;
       }
     }
     let resolved = sourceInput;
+    let detailFailure: SourceProbeFailureKind = 'invalid';
     if (!resolved.episodes || resolved.episodes.length === 0) {
       try {
         const res = await fetchSourceProbe(
@@ -511,6 +566,9 @@ async function runProbe(
             resolved = full;
             options.onDetailFetched?.(full);
           }
+        } else {
+          detailFailure = classifySourceProbeFailure({ status: res.status });
+          await res.body?.cancel();
         }
       } catch (error) {
         if (
@@ -518,6 +576,7 @@ async function runProbe(
           (error as Error)?.name === 'AbortError'
         )
           throw error;
+        detailFailure = classifySourceProbeFailure(error);
       }
     }
 
@@ -525,13 +584,17 @@ async function runProbe(
     throwIfPlaybackCancelled(options.signal);
     let route = getSourcePlaybackRoute(resolved.source, undefined, proxyModes);
     if (!resolved.episodes || resolved.episodes.length === 0) {
-      reportSourcePlayOutcome(resolved.source, false, { probe: true });
+      reportSourcePlayOutcome(resolved.source, false, {
+        probe: true,
+        failure: { stage: 'detail', kind: detailFailure },
+      });
       return writeProbeEntry(
         {
           quality: '未知',
           loadSpeed: '未知',
           pingTime: 0,
           hasError: true,
+          failureKind: detailFailure,
         },
         { episodeIndex: null },
       );
@@ -590,13 +653,21 @@ async function runProbe(
       if (error instanceof SourceProbeDeferredError) throw error;
       throwIfPlaybackCancelled(options.signal);
       if ((error as Error)?.name === 'AbortError') throw error;
-      reportSourcePlayOutcome(resolved.source, false, { probe: true });
+      const failureKind = classifySourceProbeFailure(error);
+      reportSourcePlayOutcome(resolved.source, false, {
+        probe: true,
+        failure: {
+          stage: isEpisodeResolveFailure(error) ? 'detail' : 'media',
+          kind: failureKind,
+        },
+      });
       return writeProbeEntry(
         {
           quality: '错误',
           loadSpeed: '未知',
           pingTime: 0,
           hasError: true,
+          failureKind,
         },
         { episodeIndex: probedEpisodeIndex, isLazySource },
       );

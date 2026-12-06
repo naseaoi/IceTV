@@ -2,7 +2,10 @@
 
 import AdminSelect from '@/components/admin/AdminSelect';
 import AdminDialog from '@/features/admin/components/AdminDialog';
-import { buttonStyles } from '@/features/admin/lib/buttonStyles';
+import {
+  ADMIN_SELECT_SIZE,
+  buttonStyles,
+} from '@/features/admin/lib/buttonStyles';
 
 interface UserGroupOption {
   name: string;
@@ -47,6 +50,7 @@ export function BatchUserGroupDialog({
           用户组
         </label>
         <AdminSelect
+          size={ADMIN_SELECT_SIZE}
           value={selectedGroup}
           onChange={onSelectedGroupChange}
           options={[

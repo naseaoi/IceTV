@@ -28,12 +28,20 @@ export function usePlayFavorite({
   setFavorited,
 }: UsePlayFavoriteParams) {
   // 复用通用的"检查+订阅"逻辑
-  useFavoriteSync(currentSource, currentId, setFavorited);
+  const { ready, loading, retry } = useFavoriteSync(
+    currentSource,
+    currentId,
+    setFavorited,
+  );
 
   const pendingRef = useRef(false);
 
   // 切换收藏
   const handleToggleFavorite = async () => {
+    if (!ready) {
+      if (!loading) retry();
+      return;
+    }
     if (pendingRef.current) return;
     if (
       !videoTitleRef.current ||
@@ -71,5 +79,12 @@ export function usePlayFavorite({
     }
   };
 
-  return { handleToggleFavorite };
+  return {
+    handleToggleFavorite,
+    favoriteStatus: ready
+      ? undefined
+      : loading
+        ? ('loading' as const)
+        : ('error' as const),
+  };
 }

@@ -1,5 +1,3 @@
-import { cacheManager } from '@/lib/db.client.cache';
-
 jest.mock('@/lib/toast', () => ({
   showToast: jest.fn(),
   dismissToast: jest.fn(),
@@ -36,19 +34,6 @@ describe('messagesUpdated 派发点', () => {
     fetchMock = jest.fn().mockResolvedValue(okResponse());
     global.fetch = fetchMock as unknown as typeof fetch;
     window.addEventListener('messagesUpdated', listener);
-    cacheManager.cachePlayRecords({
-      'src+1': {
-        title: '剧集',
-        source_name: '源',
-        year: '2026',
-        cover: '',
-        index: 1,
-        total_episodes: 12,
-        play_time: 0,
-        total_time: 0,
-        save_time: 1,
-      },
-    });
   });
 
   afterEach(() => {
@@ -69,10 +54,9 @@ describe('messagesUpdated 派发点', () => {
   });
 
   it('批量删除按 200 条分批请求和广播', async () => {
-    const { deletePlayRecords, getCachedPlayRecordsSnapshot } =
-      await import('@/lib/db.client');
+    const { deletePlayRecords } = await import('@/lib/db.client');
     const updated = jest.fn();
-    window.addEventListener('playRecordsUpdated', updated);
+    window.addEventListener('userLibraryUpdated', updated);
     try {
       await deletePlayRecords([
         ...Array.from({ length: 401 }, (_, i) => `src+${i}`),
@@ -85,10 +69,9 @@ describe('messagesUpdated 派发点', () => {
         ),
       ).toEqual([200, 200, 1]);
       expect(updated).toHaveBeenCalledTimes(3);
-      expect(getCachedPlayRecordsSnapshot()).toEqual({});
       expect(listener).toHaveBeenCalledTimes(1);
     } finally {
-      window.removeEventListener('playRecordsUpdated', updated);
+      window.removeEventListener('userLibraryUpdated', updated);
     }
   });
 
@@ -112,10 +95,9 @@ describe('messagesUpdated 派发点', () => {
     expect(listener).not.toHaveBeenCalled();
   });
 
-  it('筛选分页仅合并缓存并携带筛选与游标', async () => {
-    const { getPlayRecordPage, getCachedPlayRecordsSnapshot } =
-      await import('@/lib/db.client');
-    const record = getCachedPlayRecordsSnapshot()?.['src+1'];
+  it('筛选分页返回服务端结果并携带筛选与游标', async () => {
+    const { getPlayRecordPage } = await import('@/lib/db.client');
+    const record = { title: '剧集', index: 1, total_episodes: 12 };
     fetchMock.mockResolvedValue({
       ok: true,
       status: 200,
@@ -126,7 +108,7 @@ describe('messagesUpdated 派发点', () => {
       }),
     });
     const controller = new AbortController();
-    await getPlayRecordPage(2, '100|src+3', {
+    const page = await getPlayRecordPage(2, '100|src+3', {
       filter: 'updated',
       signal: controller.signal,
     });
@@ -134,10 +116,7 @@ describe('messagesUpdated 派发点', () => {
     const url = new URL(fetchMock.mock.calls[0][0], 'http://localhost');
     expect(url.searchParams.get('filter')).toBe('updated');
     expect(url.searchParams.get('cursor')).toBe('100|src+3');
-    expect(Object.keys(getCachedPlayRecordsSnapshot() ?? {})).toEqual([
-      'src+1',
-      'src+2',
-    ]);
+    expect(page.items).toEqual({ 'src+2': record });
   });
 
   it('标记追更已读后派发', async () => {
@@ -148,9 +127,8 @@ describe('messagesUpdated 派发点', () => {
     expect(listener).toHaveBeenCalledTimes(1);
   });
 
-  it('没有全量缓存时卡片已读也广播状态，保留分页缓存边界', async () => {
-    const { markPlayRecordUpdateRead, getCachedPlayRecordsSnapshot } =
-      await import('@/lib/db.client');
+  it('卡片已读广播单键状态', async () => {
+    const { markPlayRecordUpdateRead } = await import('@/lib/db.client');
     const { cacheManager: currentCache } =
       await import('@/lib/db.client.cache');
     currentCache.clearUserCache();
@@ -170,7 +148,6 @@ describe('messagesUpdated 派发点', () => {
       await markPlayRecordUpdateRead('src', '1');
       expect(updated).toHaveBeenCalledTimes(1);
       expect(updated.mock.calls[0][0].detail).toEqual({ 'src+1': record });
-      expect(getCachedPlayRecordsSnapshot()).toBeNull();
     } finally {
       window.removeEventListener('playRecordStatesUpdated', updated);
     }
@@ -202,10 +179,10 @@ describe('messagesUpdated 派发点', () => {
     expect(listener).not.toHaveBeenCalled();
   });
 
-  it('删除播放记录服务端失败时不派发，但乐观删除已广播', async () => {
+  it('删除播放记录失败只派发写入完成信号，不派发消息更新', async () => {
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
     const playRecordsListener = jest.fn();
-    window.addEventListener('playRecordsUpdated', playRecordsListener);
+    window.addEventListener('userLibraryUpdated', playRecordsListener);
     fetchMock.mockResolvedValue(errorResponse());
     const { deletePlayRecord } = await import('@/lib/db.client');
 
@@ -214,7 +191,7 @@ describe('messagesUpdated 派发点', () => {
     expect(playRecordsListener).toHaveBeenCalled();
     expect(listener).not.toHaveBeenCalled();
 
-    window.removeEventListener('playRecordsUpdated', playRecordsListener);
+    window.removeEventListener('userLibraryUpdated', playRecordsListener);
   });
 });
 

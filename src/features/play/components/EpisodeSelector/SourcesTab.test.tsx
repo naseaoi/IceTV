@@ -52,7 +52,11 @@ jest.mock('@/features/play/lib/sourceSelectionContext', () => ({
 
 const mockEmptyHealthSummary = {};
 jest.mock('@/features/play/lib/sourceHealthSummary', () => ({
-  useSourceHealthSummary: () => mockEmptyHealthSummary,
+  useSourceHealthSummary: () => ({
+    summary: mockEmptyHealthSummary,
+    status: 'ready',
+    retry: jest.fn(),
+  }),
 }));
 
 function createSource(partial: Partial<SearchResult>): SearchResult {

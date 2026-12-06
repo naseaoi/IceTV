@@ -7,7 +7,7 @@ import {
 } from '@/lib/db.client';
 import { cacheManager } from '@/lib/db.client.cache';
 import { showToast } from '@/lib/toast';
-import type { Favorite, PlayRecord } from '@/lib/types';
+import type { Favorite } from '@/lib/types';
 
 jest.mock('@/lib/auth.client', () => ({
   AUTH_SESSION_LOST_EVENT: 'auth:lost',
@@ -47,21 +47,14 @@ it.each([deleteSearchHistory.bind(null, 'a'), clearSearchHistory])(
     expect(cacheManager.getCachedSearchHistory()).toEqual(['a', 'b']);
   },
 );
-it('批量删除后续批失败仅恢复失败批，成功批保持删除并报告数量', async () => {
+it('批量删除后续批失败停止提交并报告成功与失败数量', async () => {
   const keys = Array.from({ length: 201 }, (_, index) => `s+${index}`);
-  cacheManager.cachePlayRecords(
-    Object.fromEntries(
-      keys.map((key) => [key, { title: key, save_time: 1 } as PlayRecord]),
-    ),
-  );
   global.fetch = jest
     .fn()
     .mockResolvedValueOnce({ ok: true })
     .mockResolvedValueOnce({ ok: false, status: 503 });
   await expect(deletePlayRecords(keys)).rejects.toThrow();
-  expect(Object.keys(cacheManager.getCachedPlayRecords() ?? {})).toEqual([
-    's+200',
-  ]);
+  expect(global.fetch).toHaveBeenCalledTimes(2);
   expect(showToast).toHaveBeenCalledWith(
     '已删除 200 条，1 条未删除，请重试',
     'error',
@@ -90,4 +83,33 @@ it('用户缓存只读取当前前缀，过期清理同时回收旧前缀键', (
   expect(localStorage.getItem('moontv_cache_tester')).toBeNull();
   expect(localStorage.getItem('moontv_cache_other')).toBeNull();
   expect(localStorage.getItem('unrelated')).toBe('keep');
+});
+
+it('旧版本残留播放记录与跳过配置读写时丢弃，保留收藏和搜索历史', () => {
+  const entry = (data: unknown) => ({
+    data,
+    timestamp: Date.now(),
+    version: '1.0.1',
+  });
+  localStorage.setItem(
+    'icetv_cache_tester',
+    JSON.stringify({
+      playRecords: entry({ 's+old': { title: '旧记录' } }),
+      skipConfigs: entry({ 's+old': { enable: true } }),
+      favorites: entry({ 's+1': favorite }),
+      searchHistory: entry(['旧搜索']),
+    }),
+  );
+  expect(cacheManager.getCachedFavorites()).toEqual({ 's+1': favorite });
+  expect(cacheManager.getCachedSearchHistory()).toEqual(['旧搜索']);
+  cacheManager.cacheSearchHistory(['新搜索']);
+  expect(
+    Object.keys(JSON.parse(localStorage.getItem('icetv_cache_tester')!)),
+  ).toEqual(['favorites', 'searchHistory']);
+  localStorage.setItem(
+    'icetv_cache_legacy',
+    JSON.stringify({ playRecords: entry({}), skipConfigs: entry({}) }),
+  );
+  cacheManager.clearExpiredCaches();
+  expect(localStorage.getItem('icetv_cache_legacy')).toBeNull();
 });

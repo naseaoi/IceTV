@@ -14,7 +14,12 @@ import {
   MODAL_TITLE_CLASS,
 } from '@/components/modals/modal-styles';
 import ModalShell, { useDeferredClose } from '@/components/modals/ModalShell';
-import { getAllFavorites, getCachedFavoritesSnapshot } from '@/lib/db.client';
+import { LinkNavigationPendingOverlay } from '@/components/NavigationPendingOverlay';
+import {
+  getAllFavorites,
+  getCachedFavoritesSnapshot,
+  subscribeToDataUpdates,
+} from '@/lib/db.client';
 import { updateProfile } from '@/lib/profile.client';
 import type { Favorite, ProfileShowcaseItem } from '@/lib/types';
 import { getErrorMessage, isAbortError } from '@/lib/user-facing-error';
@@ -88,6 +93,7 @@ export function ProfileShowcase({
                   alt={item.title}
                   sizes='(max-width: 640px) 25vw, 200px'
                 />
+                <LinkNavigationPendingOverlay />
               </div>
               <p
                 className={`${SHOWCASE_TITLE_CLASS} truncate text-gray-700 group-hover:text-gray-900 dark:text-gray-300 dark:group-hover:text-white`}
@@ -170,11 +176,19 @@ function ShowcasePicker({
   useEffect(() => {
     let active = true;
     setLoadFailed(false);
+    const unsubscribe = subscribeToDataUpdates<Record<string, Favorite>>(
+      'favoritesUpdated',
+      (favorites) => {
+        setEntries(toEntries(favorites));
+        setLoadFailed(false);
+      },
+    );
     getAllFavorites()
       .then((favorites) => active && setEntries(toEntries(favorites)))
       .catch(() => active && setLoadFailed(true));
     return () => {
       active = false;
+      unsubscribe();
     };
   }, [version]);
 

@@ -1,7 +1,6 @@
 'use client';
 
 import { Check, MoreVertical, Play } from 'lucide-react';
-import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useId, useState } from 'react';
 
 import {
@@ -24,9 +23,11 @@ import {
 import { buildContinuePlayUrl } from '@/components/continue-card/play-url';
 import CoverImage from '@/components/CoverImage';
 import { useOpenListPicker } from '@/components/list-picker-context';
+import NavigationPendingOverlay from '@/components/NavigationPendingOverlay';
 import { useOpenWatchRecord } from '@/components/watch-record-context';
 import { warmupDanmakuForNavigation } from '@/features/play/lib/danmaku/navigation-warmup';
 import { useLongPress } from '@/hooks/useLongPress';
+import { usePendingNavigation } from '@/hooks/usePendingNavigation';
 import { usePlaybackIntentPrefetch } from '@/hooks/usePlaybackIntentPrefetch';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth.client';
 import {
@@ -101,7 +102,7 @@ export default function ContinueCard({
   selected = false,
   onSelect,
 }: ContinueCardProps) {
-  const router = useRouter();
+  const { pending: navigating, navigate } = usePendingNavigation();
   const prefetchProps = usePlaybackIntentPrefetch({
     source,
     id,
@@ -122,6 +123,7 @@ export default function ContinueCard({
   );
 
   const handlePlay = useCallback(() => {
+    if (navigating) return;
     const playUrl = withReturnTo(
       buildContinuePlayUrl({ source, id, title, year, query }),
       getCurrentNavigationPath(),
@@ -154,9 +156,10 @@ export default function ContinueCard({
       }
     }
 
-    router.push(playUrl);
+    navigate(playUrl);
   }, [
-    router,
+    navigating,
+    navigate,
     source,
     id,
     title,
@@ -205,11 +208,11 @@ export default function ContinueCard({
 
   const openActions = useCallback(
     async (anchorRect?: CardActionAnchor) => {
-      let favorited = false;
+      let favorited: boolean | null = null;
       try {
         favorited = await isFavorited(source, id);
       } catch {
-        favorited = false;
+        // 数据层已提示失败，收藏项保持未知并禁用，重新打开菜单时重试。
       }
 
       showActionSheet(interactionId, {
@@ -221,6 +224,7 @@ export default function ContinueCard({
           favorite: {
             favorited,
             onToggle: async () => {
+              if (favorited === null) return;
               if (favorited) {
                 await deleteFavorite(source, id);
                 showToast('已取消收藏', 'success');
@@ -318,6 +322,7 @@ export default function ContinueCard({
       tabIndex={0}
       aria-label={selectable ? `选择 ${title}` : `继续播放 ${title}`}
       aria-pressed={selectable ? selected : undefined}
+      aria-busy={navigating || undefined}
       className={`${fluid ? CONTINUE_CARD_FLUID_CLASS : CONTINUE_CARD_CLASS} group relative cursor-pointer select-none rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-4 focus-visible:ring-offset-white dark:focus-visible:ring-offset-gray-950`}
       onClick={handleActivate}
       onContextMenu={(event) => {
@@ -381,6 +386,7 @@ export default function ContinueCard({
             </span>
           </div>
         )}
+        <NavigationPendingOverlay pending={navigating} />
       </div>
       <div className={CONTINUE_CARD_BODY_CLASS}>
         <p

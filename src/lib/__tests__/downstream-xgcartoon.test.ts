@@ -1,3 +1,5 @@
+/** @jest-environment node */
+
 import { installStreamPolyfills } from '@/app/api/test-utils/stream-polyfills';
 import type { ApiSite } from '@/lib/config';
 import { getDetailFromApi, searchFirstPageFromApi } from '@/lib/downstream';
@@ -146,13 +148,16 @@ describe('西瓜卡通搜索失败诊断', () => {
     expect(global.fetch).toHaveBeenCalledTimes(1);
   });
 
-  it('非搜索播放页继续回退入口，全部失败仍返回 null', async () => {
-    (global.fetch as jest.Mock).mockRejectedValue(
-      new TypeError('fetch failed'),
-    );
+  it('播放页全部入口失败时保留逐入口阶段与原因', async () => {
+    (global.fetch as jest.Mock)
+      .mockResolvedValueOnce({ ok: false, status: 503, body: null })
+      .mockResolvedValueOnce({ ok: false, status: 429, body: null })
+      .mockRejectedValueOnce(new TypeError('fetch failed'));
     await expect(
       resolveXgcartoonEpisodeUrlByPath(site, '/video/test/c1.html'),
-    ).resolves.toBeNull();
+    ).rejects.toThrow(
+      '入口1: 西瓜播放页请求失败 (503); 入口2: 西瓜播放页请求失败 (429); 入口3: 西瓜播放页请求失败 (TypeError)',
+    );
     expect(global.fetch).toHaveBeenCalledTimes(3);
   });
 
@@ -164,6 +169,150 @@ describe('西瓜卡通搜索失败诊断', () => {
       '详情页请求失败',
     );
     expect(global.fetch).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('西瓜逐集解析预算与取消', () => {
+  const site = createXgcartoonSite();
+  const playPath = '/video/test/c1.html';
+  const iframe = '<iframe id="xgct_player_iframe"></iframe>';
+  const realSetImmediate = jest.requireActual('node:timers').setImmediate;
+
+  // 预算测试只需正文，避开 Response 实现自身的后台计时器。
+  function createPlayResponse(): Response {
+    return {
+      ok: true,
+      headers: new Headers(),
+      body: null,
+      arrayBuffer: async () => new TextEncoder().encode(iframe).buffer,
+    } as Response;
+  }
+
+  async function advanceTime(ms: number) {
+    jest.advanceTimersByTime(ms);
+    await new Promise<void>((resolve) => realSetImmediate(resolve));
+  }
+
+  function waitForAbort(_url: string, init: RequestInit): Promise<Response> {
+    return new Promise((_resolve, reject) => {
+      init.signal?.addEventListener(
+        'abort',
+        () => reject(init.signal?.reason),
+        {
+          once: true,
+        },
+      );
+    });
+  }
+
+  beforeEach(() => {
+    global.fetch = jest.fn();
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+    jest.useRealTimers();
+    jest.clearAllMocks();
+  });
+
+  it('全部域名挂起时总预算在 20 秒中止播放页回退和后续取址', async () => {
+    const fetchMock = global.fetch as jest.Mock;
+    fetchMock.mockImplementation(waitForAbort);
+    const assertion = expect(
+      resolveXgcartoonEpisodeUrlByPath(site, playPath),
+    ).rejects.toThrow('西瓜播放页请求失败 (总预算超时，20 秒)');
+
+    await advanceTime(10_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await advanceTime(10_000);
+    await assertion;
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls.every(([, init]) => init.signal.aborted)).toBe(
+      true,
+    );
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('回退播放页与访客取址共享总预算，取址只使用剩余时间', async () => {
+    const fetchMock = global.fetch as jest.Mock;
+    fetchMock
+      .mockImplementationOnce(waitForAbort)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) =>
+            setTimeout(() => resolve(createPlayResponse()), 9_000),
+          ),
+      )
+      .mockImplementationOnce(waitForAbort);
+    const assertion = expect(
+      resolveXgcartoonEpisodeUrlByPath(site, playPath),
+    ).rejects.toThrow('西瓜取址请求失败 (总预算超时，20 秒)');
+
+    await advanceTime(10_000);
+    await advanceTime(9_000);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(String(fetchMock.mock.calls[2][0])).toContain(
+      '/user/amp/content_pframe_url',
+    );
+    expect(fetchMock.mock.calls[2][1].signal.aborted).toBe(false);
+    await advanceTime(1_000);
+    await assertion;
+    expect(fetchMock.mock.calls[2][1].signal.aborted).toBe(true);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('总预算未耗尽时仍保留取址请求的单步 10 秒超时', async () => {
+    (global.fetch as jest.Mock)
+      .mockResolvedValueOnce(createPlayResponse())
+      .mockImplementationOnce(waitForAbort);
+    const assertion = expect(
+      resolveXgcartoonEpisodeUrlByPath(site, playPath),
+    ).rejects.toThrow('西瓜取址请求超时');
+    await advanceTime(0);
+    await advanceTime(10_000);
+    await assertion;
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it.each(['预先取消', '播放页', '取址'])(
+    '%s 时调用方取消原样传播并停止后续请求',
+    async (stage) => {
+      const controller = new AbortController();
+      const reason = new Error('caller cancelled');
+      const fetchMock = global.fetch as jest.Mock;
+      if (stage === '预先取消') controller.abort(reason);
+      if (stage === '取址')
+        fetchMock.mockResolvedValueOnce(createPlayResponse());
+      fetchMock.mockImplementation(waitForAbort);
+      const assertion = expect(
+        resolveXgcartoonEpisodeUrlByPath(site, playPath, controller.signal),
+      ).rejects.toBe(reason);
+      await advanceTime(0);
+      controller.abort(reason);
+      await assertion;
+      expect(fetchMock).toHaveBeenCalledTimes(
+        stage === '预先取消' ? 0 : stage === '播放页' ? 1 : 2,
+      );
+      if (stage !== '预先取消') {
+        const activeRequest =
+          fetchMock.mock.calls[fetchMock.mock.calls.length - 1];
+        expect(activeRequest[1].signal.aborted).toBe(true);
+      }
+      expect(jest.getTimerCount()).toBe(0);
+    },
+  );
+
+  it.each(['播放页', '取址'])('%s 的资源限额错误原样传播', async (stage) => {
+    const error = new ResourceLimitError();
+    const fetchMock = global.fetch as jest.Mock;
+    if (stage === '取址') fetchMock.mockResolvedValueOnce(createPlayResponse());
+    fetchMock.mockRejectedValue(error);
+    await expect(resolveXgcartoonEpisodeUrlByPath(site, playPath)).rejects.toBe(
+      error,
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(stage === '播放页' ? 1 : 2);
+    expect(jest.getTimerCount()).toBe(0);
   });
 });
 
@@ -296,15 +445,24 @@ describe('downstream xgcartoon source', () => {
   });
 
   it.each([
-    '<html>request blocked</html>',
-    'null',
-    '{}',
-    '{"result":false,"data":"https://pframe.xgcartoon.com/player.htm?vid=ffc8786e-5da3-46a9-8014-d640a75265b0"}',
-    '{"result":true,"data":null}',
-    '{"result":true,"data":{"url":"unexpected"}}',
-    '{"result":true,"data":""}',
-    '{"result":true,"data":"https://pframe.xgcartoon.com/player.htm?vid=invalid"}',
-  ])('访客接口返回无效内容时解析失败：%s', async (payload) => {
+    ['<html>request blocked</html>', '西瓜取址请求失败 (SyntaxError)'],
+    ['null', '西瓜取址解析失败：result 或 data 无效'],
+    ['{}', '西瓜取址解析失败：result 或 data 无效'],
+    [
+      '{"result":false,"data":"ignored"}',
+      '西瓜取址解析失败：result 或 data 无效',
+    ],
+    ['{"result":true,"data":null}', '西瓜取址解析失败：result 或 data 无效'],
+    [
+      '{"result":true,"data":{"url":"unexpected"}}',
+      '西瓜取址解析失败：result 或 data 无效',
+    ],
+    ['{"result":true,"data":""}', '西瓜取址解析失败：缺少有效视频 ID'],
+    [
+      '{"result":true,"data":"https://pframe.xgcartoon.com/player.htm?vid=invalid"}',
+      '西瓜取址解析失败：缺少有效视频 ID',
+    ],
+  ])('访客接口返回无效内容时解析失败：%s', async (payload, message) => {
     const fetchMock = global.fetch as jest.Mock;
     fetchMock
       .mockResolvedValueOnce(
@@ -317,11 +475,11 @@ describe('downstream xgcartoon source', () => {
         createXgcartoonSite(),
         '/video/test-cartoon/c1.html',
       ),
-    ).resolves.toBeNull();
+    ).rejects.toThrow(message);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it('访客接口 HTTP 失败时取消响应体并返回解析失败', async () => {
+  it('访客接口 HTTP 失败时取消响应体并保留状态码', async () => {
     const cancel = jest.fn().mockResolvedValue(undefined);
     const fetchMock = global.fetch as jest.Mock;
     fetchMock
@@ -339,7 +497,7 @@ describe('downstream xgcartoon source', () => {
         createXgcartoonSite(),
         '/video/test-cartoon/c1.html',
       ),
-    ).resolves.toBeNull();
+    ).rejects.toThrow('西瓜取址请求失败 (500)');
     expect(cancel).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
@@ -355,7 +513,7 @@ describe('downstream xgcartoon source', () => {
         createXgcartoonSite(),
         '/video/test-cartoon/c1.html',
       ),
-    ).resolves.toBeNull();
+    ).rejects.toThrow('西瓜播放页解析失败：缺少视频 ID 或 xgct_player_iframe');
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 

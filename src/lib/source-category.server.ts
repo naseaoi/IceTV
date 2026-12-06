@@ -179,6 +179,7 @@ function loadSourceCategoryPage(
   typeId: number,
   page: number,
   sample?: CategoryHealthSampleContext,
+  skipEmptySample = false,
 ): Promise<SourceCategoryPage> {
   const key = JSON.stringify([getSourceCacheKey(site), typeId, page]);
   return pagesCache.getOrLoad(key, async () => {
@@ -186,7 +187,8 @@ function loadSourceCategoryPage(
     // 缓存键可被多个绑定分类共享，样本归触发真实 loader 的请求，缓存命中与等待者不重复计数。
     try {
       const result = await fetchSourceCategoryPage(site, typeId, page);
-      if (sample)
+      // 有子分类的空父页只是前台回退的中间结果，由实际子分类请求采样。
+      if (sample && (result.items.length > 0 || !skipEmptySample))
         await recordCategoryHealthSample(
           sample,
           result.items.length ? 'ok' : 'empty',
@@ -240,15 +242,26 @@ export async function checkSourceCategory(
   try {
     // DNS 前置校验不消费 AbortSignal，竞速保证检测槽按时释放；迟到流程不接触采样。
     const load = async () => {
-      await fetchSourceClasses(site, budget.signal);
+      const classes = await fetchSourceClasses(site, budget.signal);
       assertWithinBudget();
-      const page = await fetchSourceCategoryPage(
+      let page = await fetchSourceCategoryPage(
         site,
         binding.typeId,
         1,
         budget.signal,
       );
       assertWithinBudget();
+      const firstChild = classes.find((entry) => entry.pid === binding.typeId);
+      // 与前台默认入口一致：父页为空时只回退首个直属子分类，不遍历片库。
+      if (page.items.length === 0 && firstChild) {
+        page = await fetchSourceCategoryPage(
+          site,
+          firstChild.id,
+          1,
+          budget.signal,
+        );
+        assertWithinBudget();
+      }
       return page;
     };
     const page = await Promise.race([load(), aborted]);
@@ -319,6 +332,12 @@ export async function getSourceCategory(
     !children.some((entry) => entry.id === typeId)
   )
     throw new SourceCategoryError(400, '分类不属于当前频道');
-  const result = await loadSourceCategoryPage(site, typeId, page, sample);
+  const result = await loadSourceCategoryPage(
+    site,
+    typeId,
+    page,
+    sample,
+    typeId === binding.typeId && children.length > 0,
+  );
   return { classes: children.map(({ id, name }) => ({ id, name })), ...result };
 }

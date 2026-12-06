@@ -62,7 +62,10 @@ import {
   resolveResumeTimeTarget,
   shouldForcePlaybackStartFromHead,
 } from '@/features/play/lib/resumePlayback';
-import { getFreshProbeInfo } from '@/features/play/lib/sourceProbeStore';
+import {
+  getFreshProbeInfo,
+  writeSourcePlaybackFailure,
+} from '@/features/play/lib/sourceProbeStore';
 import {
   createVodM3u8Loader,
   getVodRuntimeSourceUrl,
@@ -113,6 +116,7 @@ import {
   resolveSourcePlaybackRoute,
 } from '@/lib/proxy-modes';
 import { reportSourceRouteStat } from '@/lib/source-route-stats.client';
+import type { SourcePlayFailureKind } from '@/lib/types';
 
 // 暂停、切后台、关页、换集都会立即保存，定时保存只兜底异常退出
 const PERIODIC_PROGRESS_SAVE_INTERVAL_MS = 60_000;
@@ -180,6 +184,7 @@ export async function initializeArtPlayer(
     onSourceProxyFallbackStarted,
     playbackIntentRef,
     onPlaybackRecoveryExhausted,
+    onPlaybackResourceDeferred,
     onPlaybackUrlForbidden,
     onCurrentSourceVideoInfo,
     onLastEpisodeNearEnd,
@@ -412,6 +417,7 @@ export async function initializeArtPlayer(
       onSourceProxyFallbackStarted,
       playbackIntentRef,
       onPlaybackRecoveryExhausted,
+      onPlaybackResourceDeferred,
       onPlaybackUrlForbidden,
       onCurrentSourceVideoInfo,
     });
@@ -448,7 +454,8 @@ export async function initializeArtPlayer(
       }),
       // 首次播放只由前向缓冲达标后的 requestInitialPlayback 发起。
       autoplay: false,
-      type: mediaKind === 'native' && isVodMp4Url(videoUrl) ? 'mp4' : '',
+      // Artplayer 只按 `?` 前的路径推断类型，`/m3u8/1?…&.m3u8` 这类地址须显式指定。
+      type: mediaKind === 'hls' ? 'm3u8' : isVodMp4Url(videoUrl) ? 'mp4' : '',
       customType: {
         m3u8: m3u8Loader,
       },
@@ -1577,10 +1584,10 @@ export async function initializeArtPlayer(
       nativeMetadataLoaded = true;
       if (mediaKind !== 'native' || isStalePlayerSession()) return;
       const activeVideo = player.video as HTMLVideoElement | undefined;
-      if (
-        !activeVideo ||
-        (activeVideo.videoWidth <= 0 && activeVideo.videoHeight <= 0)
-      ) {
+      if (!activeVideo) return;
+      if (activeVideo.videoWidth <= 0 && activeVideo.videoHeight <= 0) {
+        // 元数据就绪却没有画面尺寸：视频轨编码不受支持，Chrome 会只放声音不报错。
+        failNativePlayback('native-video-unsupported', 'decode');
         return;
       }
       const quality = mapDimensionsToQuality(
@@ -1613,8 +1620,19 @@ export async function initializeArtPlayer(
         playbackInfoContext,
       );
     });
-    const failNativePlayback = (reason: string) => {
-      if (onPlaybackRecoveryExhausted?.(reason)) return;
+    const failNativePlayback = (
+      reason: string,
+      kind?: SourcePlayFailureKind,
+    ) => {
+      const code = player.video?.error?.code;
+      const failureKind =
+        kind ?? (code === 2 ? 'network' : code === 3 ? 'decode' : 'unknown');
+      writeSourcePlaybackFailure(
+        playbackInfoContext.source,
+        playbackInfoContext.id,
+        failureKind,
+      );
+      if (onPlaybackRecoveryExhausted?.(reason, failureKind)) return;
       runManagedVideoCleanup(player.video as HTMLVideoElement);
       player.pause();
       setIsVideoLoading(false);

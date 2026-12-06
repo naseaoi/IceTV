@@ -29,6 +29,7 @@ import { assertPlaybackPeriodRange } from '@/lib/__tests__/__fixtures__/playback
 import { assertReviewReplies } from '@/lib/__tests__/__fixtures__/review-reply-contract';
 import { assertSocialNotifications } from '@/lib/__tests__/__fixtures__/social-notification-contract';
 import {
+  assertSourcePlayFailures,
   assertSourcePlayProbePrecedence,
   assertSourceProxyFailures,
   assertSourceRoutePhases,
@@ -196,6 +197,7 @@ describeLive('MySQL 追更查询（真实实例）', () => {
       const tables = [
         'source_route_stats',
         'source_proxy_failures',
+        'source_play_failures',
         'source_health_search',
         'source_health_play',
         'source_health_smooth',
@@ -206,11 +208,11 @@ describeLive('MySQL 追更查询（真实实例）', () => {
         >(
           `SELECT TABLE_NAME, COLUMN_NAME, COLLATION_NAME
            FROM information_schema.COLUMNS
-           WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (?, ?, ?, ?, ?)
+           WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (?, ?, ?, ?, ?, ?)
              AND COLLATION_NAME IS NOT NULL`,
           tables,
         );
-        expect(rows).toHaveLength(16);
+        expect(rows).toHaveLength(20);
         return rows;
       };
       const report = {
@@ -219,6 +221,15 @@ describeLive('MySQL 追更查询（真实实例）', () => {
         reporter: 'Reporter',
         success: true,
       };
+      const playFailure = {
+        source: 'ABC',
+        bucketDate: '2026-01-02',
+        stage: 'media' as const,
+        kind: 'network' as const,
+        probe: false,
+        failureCount: 2,
+      };
+      await storage.recordSourcePlayFailureBatch([playFailure]);
       await storage.recordSourcePlayReport(report);
       if (schema === 'migrated') {
         for (const table of tables) {
@@ -249,6 +260,36 @@ describeLive('MySQL 追更查询（真实实例）', () => {
       } finally {
         execute.mockRestore();
       }
+      await storage.recordSourcePlayFailureBatch([
+        playFailure,
+        { ...playFailure, source: 'abc' },
+      ]);
+      expect(
+        await storage.getSourcePlayFailures(playFailure.bucketDate),
+      ).toEqual([
+        {
+          source: 'ABC',
+          stage: 'media',
+          kind: 'network',
+          probe: false,
+          failureCount: 4,
+        },
+        {
+          source: 'abc',
+          stage: 'media',
+          kind: 'network',
+          probe: false,
+          failureCount: 2,
+        },
+      ]);
+      const [failureIndexes] = await impl.pool.query<
+        import('mysql2/promise').RowDataPacket[]
+      >(
+        "SHOW INDEX FROM source_play_failures WHERE Key_name = 'idx_source_play_failures_bucket'",
+      );
+      expect(failureIndexes).toEqual([
+        expect.objectContaining({ Column_name: 'bucket_date' }),
+      ]);
       await storage.recordSourcePlayReport(report);
       await storage.recordSourcePlayReport({
         ...report,
@@ -569,6 +610,10 @@ describeLive('MySQL 追更查询（真实实例）', () => {
 
   it('aggregates and purges source proxy failures', async () => {
     await assertSourceProxyFailures(storage);
+  });
+
+  it('aggregates and purges source play failures', async () => {
+    await assertSourcePlayFailures(storage);
   });
 
   it('isolates current route semantics while retaining and purging both versions', async () => {

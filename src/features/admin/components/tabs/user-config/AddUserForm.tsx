@@ -10,7 +10,11 @@ import {
 import ModalShell from '@/components/modals/ModalShell';
 import { PasswordInput } from '@/components/PasswordInput';
 import { RandomPasswordButton } from '@/features/admin/components/RandomPasswordButton';
-import { buttonStyles, inputStyles } from '@/features/admin/lib/buttonStyles';
+import {
+  ADMIN_SELECT_SIZE,
+  buttonStyles,
+  inputStyles,
+} from '@/features/admin/lib/buttonStyles';
 
 interface UserGroupOption {
   name: string;
@@ -104,6 +108,7 @@ export function AddUserForm({
             用户组（可选）
           </label>
           <AdminSelect
+            size={ADMIN_SELECT_SIZE}
             value={value.userGroup}
             onChange={(next) => onChange({ ...value, userGroup: next })}
             options={[

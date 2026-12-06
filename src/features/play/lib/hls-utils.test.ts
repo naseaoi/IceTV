@@ -1,5 +1,6 @@
 ﻿import {
   checkM3u8PlaylistAvailable,
+  detectTsVideoCodec,
   getVideoResolutionFromM3u8,
   takeProbeSegmentSample,
 } from '@/features/play/lib/hls-utils';
@@ -1155,5 +1156,159 @@ describe('HLS 测速准确性（D4-D7 / D9 / D23）', () => {
         'demo',
       ),
     ).rejects.toThrow('Empty segment response');
+  });
+});
+
+describe('HLS 测速错误包装保留失败类别', () => {
+  const originalFetch = global.fetch;
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(Date.now() + 61_000);
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+    global.fetch = originalFetch;
+  });
+  it.each([408, 504])(
+    'HTTP %s 经过真实测速错误包装后显示超时',
+    async (status) => {
+      const { classifySourceProbeFailure, getSourceProbeFailureLabel } =
+        await import('@/features/play/lib/sourceProbeRequestPolicy');
+      global.fetch = jest.fn().mockResolvedValue({ ok: false, status });
+      const error = await getVideoResolutionFromM3u8(
+        'https://cause.example/timeout.m3u8',
+        {
+          useServerProxy: false,
+          directManifest: true,
+          allowAutoFallback: false,
+        },
+        'http-timeout',
+      ).catch((error: unknown) => error);
+      expect(error).toBeInstanceOf(Error);
+      const kind = classifySourceProbeFailure(error);
+      expect(kind).toBe('timeout');
+      expect(getSourceProbeFailureLabel(kind)).toBe('超时');
+      expect(fetch).toHaveBeenCalledTimes(1);
+    },
+  );
+  it.each([false, true])(
+    '自动回落 %s 时 socket 错误经过真实包装仍为 network',
+    async (allowAutoFallback) => {
+      const { classifySourceProbeFailure } =
+        await import('@/features/play/lib/sourceProbeRequestPolicy');
+      global.fetch = jest
+        .fn()
+        .mockRejectedValue(new TypeError('socket closed'));
+      const error = await getVideoResolutionFromM3u8(
+        'https://cause.example/test.m3u8',
+        {
+          useServerProxy: false,
+          directManifest: true,
+          allowAutoFallback,
+        },
+        'cause-chain',
+      ).catch((error: unknown) => error);
+      expect(error).toBeInstanceOf(Error);
+      expect(classifySourceProbeFailure(error)).toBe('network');
+      expect(fetch).toHaveBeenCalledTimes(allowAutoFallback ? 2 : 1);
+    },
+  );
+});
+
+function tsPacket(pid: number, section: number[]): Uint8Array {
+  const packet = new Uint8Array(188).fill(0xff);
+  packet.set([0x47, 0x40 | (pid >> 8), pid & 0xff, 0x10, 0x00, ...section]);
+  return packet;
+}
+
+// PAT 指向 PMT PID 0x100，PMT 声明一个视频流。
+function tsSample(streamType: number): Uint8Array {
+  const pat = tsPacket(
+    0,
+    [
+      0x00, 0xb0, 0x0d, 0x00, 0x01, 0xc1, 0x00, 0x00, 0x00, 0x01, 0xe1, 0x00, 0,
+      0, 0, 0,
+    ],
+  );
+  const pmt = tsPacket(0x100, [
+    0x02,
+    0xb0,
+    0x12,
+    0x00,
+    0x01,
+    0xc1,
+    0x00,
+    0x00,
+    0xe1,
+    0x01,
+    0xf0,
+    0x00,
+    streamType,
+    0xe1,
+    0x01,
+    0xf0,
+    0x00,
+    0,
+    0,
+    0,
+    0,
+  ]);
+  const sample = new Uint8Array(188 * 3);
+  sample.set(tsPacket(0x11, [0x42]));
+  sample.set(pat, 188);
+  sample.set(pmt, 376);
+  return sample;
+}
+
+describe('TS 首片视频编码', () => {
+  it.each([
+    [0x1b, 'avc'],
+    [0x24, 'hevc'],
+  ])('PMT 流类型 %s 识别为 %s', (streamType, codec) => {
+    expect(detectTsVideoCodec(tsSample(streamType))).toBe(codec);
+  });
+
+  it('加密或非 TS 分片不判断编码', () => {
+    expect(detectTsVideoCodec(new Uint8Array(188 * 3).fill(0x19))).toBeNull();
+  });
+
+  describe('测速按设备能力校验 HEVC', () => {
+    const originalFetch = global.fetch;
+    afterEach(() => {
+      global.fetch = originalFetch;
+      delete (window as { MediaSource?: unknown }).MediaSource;
+    });
+
+    it.each([
+      [false, 'decode'],
+      [true, null],
+    ])('设备支持 HEVC=%s 时失败类别为 %s', async (supported, kind) => {
+      const { classifySourceProbeFailure } =
+        await import('@/features/play/lib/sourceProbeRequestPolicy');
+      (window as { MediaSource?: unknown }).MediaSource = {
+        isTypeSupported: jest.fn(() => supported),
+      };
+      global.fetch = jest
+        .fn()
+        .mockResolvedValueOnce(
+          playlistResponse(['#EXTM3U', '#EXTINF:10,', 'seg-0.ts']),
+        )
+        .mockResolvedValueOnce(
+          segmentResponse([tsSample(0x24)], { 'content-type': 'video/mp2t' }),
+        );
+      const outcome = await getVideoResolutionFromM3u8(
+        'https://hevc.example/index.m3u8',
+        {
+          useServerProxy: false,
+          directManifest: true,
+          allowAutoFallback: false,
+        },
+        'hevc-source',
+      ).then(
+        () => null,
+        (error: unknown) => classifySourceProbeFailure(error),
+      );
+      expect(outcome).toBe(kind);
+    });
   });
 });

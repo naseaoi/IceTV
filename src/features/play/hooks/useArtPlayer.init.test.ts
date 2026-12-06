@@ -4,6 +4,11 @@ import type { UseArtPlayerParams } from '@/features/play/hooks/artPlayerTypes';
 import { useArtPlayer } from '@/features/play/hooks/useArtPlayer';
 import { initializeArtPlayer } from '@/features/play/hooks/useArtPlayer.init';
 import { reloadDanmaku } from '@/features/play/lib/danmaku/attach';
+import {
+  getSnapshot,
+  resetProbes,
+  writePlayerInfo,
+} from '@/features/play/lib/sourceProbeStore';
 import { createVodPlaybackIntent } from '@/features/play/lib/vodPlaybackIntent';
 import { getManagedVideo, runManagedVideoCleanup } from '@/lib/player-runtime';
 import { HLS_FATAL_MEDIA_RECOVERY_LIMIT } from '@/lib/player-utils';
@@ -17,7 +22,10 @@ import type { SearchResult } from '@/lib/types';
 type Listener = (...args: unknown[]) => void;
 
 class MockLoader {
-  load = jest.fn();
+  callbacks?: { onSuccess: (...args: unknown[]) => unknown };
+  load = jest.fn((_context: unknown, _config: unknown, callbacks: unknown) => {
+    this.callbacks = callbacks as MockLoader['callbacks'];
+  });
 }
 
 class MockHls {
@@ -82,6 +90,7 @@ type MockArtplayerOption = {
   url: string;
   autoplay?: boolean;
   screenshot?: boolean;
+  type?: string;
   moreVideoAttr?: { crossOrigin?: string | null; preload?: string };
   customType: { m3u8: (video: HTMLVideoElement, url: string) => void };
 };
@@ -295,6 +304,11 @@ async function setupPlayer(params = createParams()) {
   const { video } = player;
   createdVideos.push(video);
   video.pause = jest.fn();
+  // jsdom 不解码媒体；默认给出画面尺寸，模拟编码受支持的原生播放。
+  Object.defineProperties(video, {
+    videoWidth: { configurable: true, get: () => 1280 },
+    videoHeight: { configurable: true, get: () => 720 },
+  });
   if (!params.videoUrl.endsWith('.mp4')) {
     player.option.customType.m3u8(video, player.option.url);
   }
@@ -336,7 +350,29 @@ async function flushMicrotasks() {
 }
 
 describe('initializeArtPlayer 拉流控制', () => {
+  it.each([2, 3, 4])(
+    '原生播放器最终错误 %s 从实际事件写回共享结果',
+    async (code) => {
+      const params = createParams();
+      params.videoUrl = 'https://cdn.example/movie.mp4';
+      const key = `${DETAIL.source}-${DETAIL.id}`;
+      const { player, video } = await setupPlayer(params);
+      writePlayerInfo(key, {
+        quality: '1080p',
+        loadSpeed: '1 MB/s',
+        pingTime: 10,
+      });
+      Object.defineProperty(video, 'error', { value: { code } });
+      player.emit('video:error', new Error('media failed'));
+      expect(getSnapshot().get(key)?.info).toMatchObject({
+        hasError: true,
+        failureKind: code === 2 ? 'network' : code === 3 ? 'decode' : 'unknown',
+      });
+    },
+  );
+
   beforeEach(() => {
+    resetProbes();
     jest.useFakeTimers();
     MockArtplayer.instances = [];
     jest.mocked(resolveSourcePlaybackRoute).mockReset().mockResolvedValue({
@@ -393,8 +429,16 @@ describe('initializeArtPlayer 拉流控制', () => {
           type: MockHls.ErrorTypes.MEDIA_ERROR,
           details: 'fragParsingError',
           fatal: true,
+          response: { code: 200 },
         });
+        if (i < HLS_FATAL_MEDIA_RECOVERY_LIMIT)
+          expect(
+            getSnapshot().get(`${DETAIL.source}-${DETAIL.id}`)?.info.hasError,
+          ).not.toBe(true);
       }
+      expect(
+        getSnapshot().get(`${DETAIL.source}-${DETAIL.id}`)?.info,
+      ).toMatchObject({ hasError: true, failureKind: 'invalid' });
       expect(params.setError).toHaveBeenCalledWith('当前源加载失败');
       // 已放弃的运行时随后收到就绪事件同样不能补报成功。
       emitPlaying(player);
@@ -473,17 +517,24 @@ describe('initializeArtPlayer 拉流控制', () => {
     );
   });
 
-  it('HLS 与 MP4 切换时重建播放器并同步截图与 crossorigin', async () => {
+  it('HLS 与 MP4 切换时重建播放器并同步类型、截图与 crossorigin', async () => {
     const params = createParams();
-    for (const [url, screenshot, crossOrigin] of [
-      [EPISODE_1, true, 'anonymous'],
-      ['https://cdn.example/movie.mp4', false, null],
-      [EPISODE_2, true, 'anonymous'],
+    for (const [url, type, screenshot, crossOrigin] of [
+      [EPISODE_1, 'm3u8', true, 'anonymous'],
+      ['https://cdn.example/movie.mp4', 'mp4', false, null],
+      // 路径无扩展名、以末尾查询参数标注格式的清单也交给 hls.js
+      [
+        'https://cdn.example/m3u8/1?auth_key=a&.m3u8',
+        'm3u8',
+        true,
+        'anonymous',
+      ],
     ] as const) {
       const previous = params.artPlayerRef.current;
       params.videoUrl = url;
       const { player, video } = await setupPlayer(params);
       expect(player).not.toBe(previous);
+      expect(player.option.type).toBe(type);
       expect(player.option.screenshot).toBe(screenshot);
       expect(player.option.moreVideoAttr?.crossOrigin).toBe(crossOrigin);
       expect(video.getAttribute('crossorigin')).toBe(crossOrigin);
@@ -538,6 +589,7 @@ describe('initializeArtPlayer 拉流控制', () => {
       player.emit('video:error', new Error('failed'));
       expect(params.onPlaybackRecoveryExhausted).toHaveBeenCalledWith(
         code === 2 ? 'native-network-error' : 'native-media-error',
+        code === 2 ? 'network' : 'decode',
       );
       expect(params.setError).toHaveBeenCalledWith('当前源加载失败');
       expect(params.setIsVideoLoading).toHaveBeenLastCalledWith(false);
@@ -582,6 +634,7 @@ describe('initializeArtPlayer 拉流控制', () => {
       expect(player.switchUrl).toHaveBeenCalledTimes(1);
       expect(params.onPlaybackRecoveryExhausted).toHaveBeenCalledWith(
         'native-network-error',
+        'network',
       );
       expect(params.setError).not.toHaveBeenCalledWith('当前源加载失败');
     },
@@ -1333,9 +1386,9 @@ describe('initializeArtPlayer 拉流控制', () => {
       expect(fallback('page-loading-timeout')).toBe(true);
       expect(params.setIsVideoLoading).toHaveBeenLastCalledWith(true);
       expect(params.onSourceProxyFallbackStarted).toHaveBeenCalledTimes(1);
-      expect(params.playbackIntentRef.current.activeSource?.startedAt).toBe(
-        300_000,
-      );
+      expect(
+        params.playbackIntentRef.current.activeSource?.startedAt,
+      ).toBeNull();
 
       Object.defineProperty(video, 'readyState', {
         configurable: true,
@@ -1405,9 +1458,9 @@ describe('initializeArtPlayer 拉流控制', () => {
       const loader = new Loader({});
       const callbacks = { onSuccess: jest.fn() };
       const context = { type: 'level', url: EPISODE_1 };
-      loader.load(context, {}, callbacks);
+      loader.load(context, { loadPolicy: { errorRetry: null } }, callbacks);
       const response = { data: content, url: EPISODE_2 };
-      callbacks.onSuccess(response, {}, context);
+      loader.callbacks!.onSuccess(response, {}, context);
       return response.data;
     };
     params.blockAdEnabledRef.current = true;
@@ -2094,9 +2147,33 @@ it('禁用内建重连后 video:error 仍驱动原生媒体错误处理', async 
   player.emit('video:error', new Error('decode'));
   expect(params.onPlaybackRecoveryExhausted).toHaveBeenCalledWith(
     'native-media-error',
+    'decode',
   );
   runManagedVideoCleanup(video);
   log.mockRestore();
+});
+
+it('原生 MP4 元数据没有画面尺寸时按解码失败交给换源', async () => {
+  jest.mocked(resolveSourcePlaybackRoute).mockResolvedValue({
+    useServerProxy: false,
+    directManifest: true,
+    allowAutoFallback: false,
+  });
+  const params = createParams();
+  params.videoUrl = 'https://cdn.example/hevc.mp4';
+  params.onPlaybackRecoveryExhausted = jest.fn(() => false);
+  const { player, video } = await setupPlayer(params);
+  Object.defineProperties(video, {
+    videoWidth: { configurable: true, get: () => 0 },
+    videoHeight: { configurable: true, get: () => 0 },
+  });
+  player.emit('video:loadedmetadata');
+  expect(params.onPlaybackRecoveryExhausted).toHaveBeenCalledWith(
+    'native-video-unsupported',
+    'decode',
+  );
+  expect(params.setError).toHaveBeenCalledWith('当前源加载失败');
+  runManagedVideoCleanup(video);
 });
 
 it('原生 MP4 播放在 loadedmetadata 后回写真实分辨率并沿用已有速度与延迟', async () => {

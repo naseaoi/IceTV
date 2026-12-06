@@ -22,30 +22,41 @@ import React, {
 import MobileSheet from '@/components/mobile/MobileSheet';
 import {
   PLAYER_PANEL_INSET_CLASS,
-  PLAYER_PANEL_SURFACE_CLASS,
   PlayerPanelContent,
 } from '@/components/PlayerPanelTabBar';
 import { useRuntimeConfig } from '@/components/RuntimeConfigProvider';
-import SkeletonText from '@/components/SkeletonText';
+import Spinner from '@/components/Spinner';
 import {
   EpisodeProgressMark,
   getEpisodeProgressLabel,
 } from '@/features/play/components/EpisodeSelector/EpisodeProgressMark';
-import { EpisodesTab } from '@/features/play/components/EpisodeSelector/EpisodesTab';
-import type { InfoRating } from '@/features/play/components/EpisodeSelector/InfoTab';
 import {
-  DESKTOP_MAIN_GRID_CLASS,
-  INFO_COVER_CLASS,
-  INFO_RATING_LINE_CLASS,
-  INFO_RATING_TEXT_CLASS,
+  DETAIL_SCROLL_ATTR,
+  EpisodesTab,
+} from '@/features/play/components/EpisodeSelector/EpisodesTab';
+import type { InfoRating } from '@/features/play/components/EpisodeSelector/InfoTab';
+import { InfoTabLoading } from '@/features/play/components/EpisodeSelector/InfoTabLoading';
+import {
+  DESKTOP_DETAIL_SCROLL_CLASS,
+  DESKTOP_PANEL_CLASS,
+  EPISODE_SELECTOR_ROOT_CLASS,
+  MOBILE_ACTION_BUTTON_CLASS,
+  MOBILE_ACTION_ROW_CLASS,
+  MOBILE_ICON_BUTTON_CLASS,
+  MOBILE_INFO_SURFACE_CLASS,
+  MOBILE_PANEL_CLASS,
 } from '@/features/play/components/EpisodeSelector/layout';
 import { SectionTitle } from '@/features/play/components/EpisodeSelector/SectionTitle';
 import { TabBar } from '@/features/play/components/EpisodeSelector/TabBar';
-import { useDoubanRating } from '@/features/play/hooks/useDoubanRating';
+import { useDoubanSubject } from '@/features/play/hooks/useDoubanSubject';
 import type { DanmakuReloadHandler } from '@/features/play/lib/danmaku/types';
 import type { EpisodeProgressView } from '@/features/play/lib/episodeProgress';
+import type { SourcePlaybackDisplay } from '@/features/play/lib/playTypes';
+import type { VideoInfo } from '@/features/play/lib/sourceProbeStore';
 import { useVideoReviews } from '@/features/reviews/hooks/useVideoReviews';
 import { MOBILE_QUERY } from '@/hooks/useIsMobileViewport';
+import { useVerticalScrollEdgeFade } from '@/hooks/useVerticalScrollEdgeFade';
+import { getVerticalScrollMaskStyle } from '@/lib/scroll-edge-fade';
 import {
   collapseSourcesForDisplay,
   getSourceBundle,
@@ -53,95 +64,10 @@ import {
 import { normalizeWorkTitle } from '@/lib/source-match';
 import { SearchResult } from '@/lib/types';
 
-const infoSkeletonLineWidths = [
-  'w-full',
-  'w-[96%]',
-  'w-[92%]',
-  'w-[98%]',
-  'w-[88%]',
-  'w-[94%]',
-  'w-[84%]',
-  'w-[90%]',
-  'w-[72%]',
-];
-
 function EpisodeTabLoading() {
   return (
     <div className='flex min-h-0 flex-1 items-center justify-center p-6 text-sm text-gray-500 dark:text-gray-400'>
       加载中...
-    </div>
-  );
-}
-
-function InfoTabLoading({
-  scrollMode = 'desc',
-}: {
-  scrollMode?: 'panel' | 'desc';
-}) {
-  const desc = scrollMode === 'desc';
-  const header = (
-    <div
-      className={`flex flex-shrink-0 gap-4 ${
-        desc ? `${PLAYER_PANEL_INSET_CLASS} pb-3 pt-5` : ''
-      }`.trim()}
-    >
-      <div
-        className={`skeleton flex-shrink-0 rounded-lg ${INFO_COVER_CLASS}`}
-      />
-      <div className='flex min-w-0 flex-1 flex-col justify-between gap-2'>
-        <div className='space-y-1.5'>
-          <SkeletonText
-            className='text-lg leading-snug'
-            barClassName='h-4 w-2/3 rounded-md'
-          />
-          <SkeletonText
-            className='text-[13px]'
-            barClassName='h-3 w-1/3 rounded'
-          />
-          <div className='skeleton h-5 w-1/2 rounded' />
-          <div className={INFO_RATING_LINE_CLASS}>
-            <SkeletonText
-              className={INFO_RATING_TEXT_CLASS}
-              barClassName='h-3.5 w-24 rounded'
-            />
-          </div>
-        </div>
-        <div className='skeleton h-7 w-16 rounded-full' />
-      </div>
-    </div>
-  );
-  const lines = (
-    <div
-      className={`flex min-h-0 flex-col overflow-hidden ${
-        desc ? `${PLAYER_PANEL_INSET_CLASS} pb-4` : ''
-      }`.trim()}
-    >
-      {infoSkeletonLineWidths.map((widthClass, index) => (
-        <SkeletonText
-          key={index}
-          className='shrink-0 text-[13px] leading-[1.8]'
-          barClassName={`h-3.5 rounded ${widthClass}`}
-        />
-      ))}
-    </div>
-  );
-
-  if (desc) {
-    return (
-      <div data-play-detail-skeleton className='contents'>
-        {header}
-        {lines}
-      </div>
-    );
-  }
-
-  return (
-    <div
-      data-play-detail-skeleton
-      className={`flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-hidden py-5 ${PLAYER_PANEL_INSET_CLASS}`}
-    >
-      {header}
-      {lines}
     </div>
   );
 }
@@ -215,13 +141,6 @@ const ReviewsTab = dynamic(
   { loading: EpisodeTabLoading },
 );
 
-interface VideoInfo {
-  quality: string;
-  loadSpeed: string;
-  pingTime: number;
-  hasError?: boolean;
-}
-
 interface EpisodeSelectorProps {
   totalEpisodes: number;
   episodes_titles: string[];
@@ -231,6 +150,7 @@ interface EpisodeSelectorProps {
   onSourceChange?: (source: string, id: string, title: string) => void;
   currentSource?: string;
   currentId?: string;
+  sourcePlaybackDisplay?: SourcePlaybackDisplay;
   videoTitle?: string;
   searchKeyword?: string;
   availableSources?: SearchResult[];
@@ -241,6 +161,7 @@ interface EpisodeSelectorProps {
   detailLoading?: boolean;
   videoYear?: string;
   favorited?: boolean;
+  favoriteStatus?: 'loading' | 'error';
   onToggleFavorite?: () => void;
   videoCover?: string;
   videoDoubanId?: number;
@@ -299,6 +220,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   onSourceChange,
   currentSource,
   currentId,
+  sourcePlaybackDisplay,
   episodeProgress,
   videoTitle,
   searchKeyword,
@@ -310,6 +232,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   detailLoading = false,
   videoYear = '',
   favorited = false,
+  favoriteStatus,
   onToggleFavorite,
   videoCover = '',
   videoDoubanId = 0,
@@ -355,9 +278,9 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
     videoTitle,
   ]);
 
-  // 单集且无其他版本时只有一个「正片」按钮，不提供选择意义
+  // 单集且无其他版本时只有一个「正片」按钮，不提供选择意义；
+  // 加载中集数未知时不画选集骨架，免得电影加载完后选集区闪现又消失
   const hasEpisodesTab = totalEpisodes > 1 || variantSources.length > 1;
-  const showDesktopEpisodes = detailLoading || hasEpisodesTab;
 
   // 消息面板的评价详情可带 tab=reviews 进入，直接展示评价。参数打开面板后即从地址移除，
   // 否则换源同步地址时参数串变化会再次抢回评价；播放页之间跳转不会重新挂载，再次带参进入仍能触发
@@ -432,20 +355,19 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   const siteSummary = reviews.summary;
   const siteAverage =
     siteSummary && siteSummary.count > 0 ? siteSummary.average : null;
-  // 站内无人评分或汇总失败时以豆瓣评分兜底
+  // 豆瓣摘要提供演职员与短评；站内无人评分或汇总失败时以其中的豆瓣评分兜底
+  const doubanSubject = useDoubanSubject(resolvedDoubanId);
   const needsDoubanRating =
     siteAverage === null && (!!siteSummary || reviews.summaryError);
-  const doubanRating = useDoubanRating(
-    needsDoubanRating ? resolvedDoubanId : 0,
-  );
   const infoRating: InfoRating | null =
     siteSummary && siteAverage !== null
       ? { kind: 'site', average: siteAverage, count: siteSummary.count }
-      : !needsDoubanRating || doubanRating === undefined
+      : !needsDoubanRating || doubanSubject === undefined
         ? null
-        : doubanRating !== null
-          ? { kind: 'douban', average: doubanRating }
+        : doubanSubject?.rate != null
+          ? { kind: 'douban', average: doubanSubject.rate }
           : { kind: 'none' };
+  const detailScrollFade = useVerticalScrollEdgeFade();
 
   const openDesktopReviewEditor = useCallback(() => {
     setDesktopTab('reviews');
@@ -598,27 +520,35 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   );
 
   const renderInfoTab = (
-    scrollMode: 'panel' | 'desc',
+    layout: 'mobile' | 'desktop',
     onOpenReview: () => void,
   ) => {
     if (detailLoading) {
-      return <InfoTabLoading scrollMode={scrollMode} />;
+      return <InfoTabLoading layout={layout} withEpisodes={hasEpisodesTab} />;
     }
 
     return (
-      <Suspense fallback={<InfoTabLoading scrollMode={scrollMode} />}>
+      <Suspense
+        fallback={
+          <InfoTabLoading layout={layout} withEpisodes={hasEpisodesTab} />
+        }
+      >
         <InfoTab
           videoTitle={videoTitle || ''}
           detail={detail}
           videoYear={videoYear}
           favorited={favorited}
           onToggleFavorite={onToggleFavorite || (() => {})}
+          favoriteStatus={favoriteStatus}
           videoCover={videoCover}
           videoDoubanId={resolvedDoubanId}
-          scrollMode={scrollMode}
+          layout={layout}
           myReview={reviews.myReview}
           onOpenReview={onOpenReview}
           rating={infoRating}
+          douban={doubanSubject}
+          withEpisodes={hasEpisodesTab}
+          showShortComment={layout === 'mobile' || !hasEpisodesTab}
         />
       </Suspense>
     );
@@ -633,6 +563,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
         isActive={true}
         currentSource={currentSource}
         currentId={currentId}
+        sourcePlaybackDisplay={sourcePlaybackDisplay}
         currentEpisodeIndex={Math.max(0, value - 1)}
         videoTitle={videoTitle}
         searchKeyword={searchKeyword}
@@ -670,30 +601,43 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
     />
   );
 
-  const mobileIconButtonClass =
-    'flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800';
-  const mobileActionButtonClass =
-    'flex h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-gray-900/[0.05] px-3 text-xs text-gray-700 transition-colors active:bg-gray-900/[0.09] dark:bg-white/[0.06] dark:text-gray-200 dark:active:bg-white/[0.1]';
-
   return (
-    <div className='-mx-4 flex h-full flex-col overflow-hidden px-4 md:mx-0 md:ml-1 md:px-0'>
-      <div className='flex min-h-0 flex-1 flex-col md:hidden'>
-        <div className='scrollbar-hide -mx-4 flex shrink-0 items-center gap-1.5 overflow-x-auto px-4 py-1'>
+    <div className={EPISODE_SELECTOR_ROOT_CLASS}>
+      <div className={MOBILE_PANEL_CLASS}>
+        <div className={MOBILE_ACTION_ROW_CLASS}>
           {onToggleFavorite && (
             <button
               type='button'
-              aria-label={favorited ? '取消收藏' : '添加收藏'}
+              aria-label={
+                favoriteStatus === 'loading'
+                  ? '正在读取收藏状态'
+                  : favoriteStatus === 'error'
+                    ? '重试收藏状态'
+                    : favorited
+                      ? '取消收藏'
+                      : '添加收藏'
+              }
+              disabled={favoriteStatus === 'loading'}
+              aria-busy={favoriteStatus === 'loading'}
               aria-pressed={favorited}
-              className={mobileIconButtonClass}
+              className={MOBILE_ICON_BUTTON_CLASS}
               onClick={onToggleFavorite}
             >
-              <Heart
-                className={`h-4 w-4 ${
-                  favorited
-                    ? 'fill-red-500 text-red-500'
-                    : 'text-gray-500 dark:text-gray-400'
-                }`}
-              />
+              {favoriteStatus ? (
+                favoriteStatus === 'loading' ? (
+                  <Spinner className='h-4 w-4' />
+                ) : (
+                  <Heart className='h-4 w-4 text-gray-500 dark:text-gray-400' />
+                )
+              ) : (
+                <Heart
+                  className={`h-4 w-4 ${
+                    favorited
+                      ? 'fill-red-500 text-red-500'
+                      : 'text-gray-500 dark:text-gray-400'
+                  }`}
+                />
+              )}
             </button>
           )}
           {onEnterVertical && (
@@ -701,7 +645,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
               type='button'
               aria-label='竖屏播放'
               title='竖屏播放'
-              className={mobileIconButtonClass}
+              className={MOBILE_ICON_BUTTON_CLASS}
               onClick={onEnterVertical}
             >
               <Smartphone className='h-4 w-4 text-gray-500 dark:text-gray-400' />
@@ -710,7 +654,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
           {hasEpisodesTab && (
             <button
               type='button'
-              className={mobileActionButtonClass}
+              className={MOBILE_ACTION_BUTTON_CLASS}
               onClick={() => setMobileSheet('episodes')}
             >
               <LayoutGrid className='h-3.5 w-3.5' />
@@ -719,7 +663,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
           )}
           <button
             type='button'
-            className={mobileActionButtonClass}
+            className={MOBILE_ACTION_BUTTON_CLASS}
             onClick={() => setMobileSheet('sources')}
           >
             <ArrowLeftRight className='h-3.5 w-3.5' />
@@ -728,7 +672,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
           {danmakuEnabled && (
             <button
               type='button'
-              className={mobileActionButtonClass}
+              className={MOBILE_ACTION_BUTTON_CLASS}
               onClick={() => setMobileSheet('danmaku')}
             >
               <MessageSquare className='h-3.5 w-3.5' />
@@ -737,7 +681,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
           )}
           <button
             type='button'
-            className={mobileActionButtonClass}
+            className={MOBILE_ACTION_BUTTON_CLASS}
             onClick={() => setMobileSheet('reviews')}
           >
             <Star className='h-3.5 w-3.5' />
@@ -784,10 +728,8 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
           </div>
         )}
 
-        <div
-          className={`mt-3 flex min-h-0 flex-1 flex-col ${PLAYER_PANEL_SURFACE_CLASS}`}
-        >
-          {renderInfoTab('panel', openMobileReviewEditor)}
+        <div className={MOBILE_INFO_SURFACE_CLASS}>
+          {renderInfoTab('mobile', openMobileReviewEditor)}
         </div>
 
         <MobileSheet
@@ -837,9 +779,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
         </MobileSheet>
       </div>
 
-      <div
-        className={`hidden min-h-0 flex-1 flex-col md:flex ${PLAYER_PANEL_SURFACE_CLASS}`}
-      >
+      <div className={DESKTOP_PANEL_CLASS}>
         <TabBar
           tabs={desktopTabs}
           active={desktopTab}
@@ -847,40 +787,51 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
         />
 
         <PlayerPanelContent>
-          {desktopTab === 'main' &&
-            (showDesktopEpisodes ? (
-              <div className={DESKTOP_MAIN_GRID_CLASS}>
-                {renderInfoTab('desc', openDesktopReviewEditor)}
+          {desktopTab === 'main' && (
+            <div
+              ref={detailScrollFade.ref}
+              {...{ [DETAIL_SCROLL_ATTR]: '' }}
+              className={DESKTOP_DETAIL_SCROLL_CLASS}
+              onScroll={detailScrollFade.onScroll}
+              // 只淡出底边：顶部是吸顶的选集标题与分页
+              style={getVerticalScrollMaskStyle(
+                false,
+                detailScrollFade.hasBottomFade,
+              )}
+            >
+              {renderInfoTab('desktop', openDesktopReviewEditor)}
+              {hasEpisodesTab && (
                 <section
                   aria-label='选集'
-                  className='flex min-h-0 min-w-0 flex-col overflow-hidden border-t border-gray-100 pt-3 dark:border-white/[0.06]'
+                  className='min-w-0 border-t border-gray-100 dark:border-white/[0.06]'
                 >
-                  <div className={`flex-shrink-0 ${PLAYER_PANEL_INSET_CLASS}`}>
-                    <SectionTitle
-                      label='选集'
-                      count={totalEpisodes > 1 ? totalEpisodes : undefined}
-                    />
-                  </div>
-                  {detailLoading ? (
-                    <EpisodesTab
-                      loading
-                      totalEpisodes={totalEpisodes || 24}
-                      episodes_titles={episodes_titles}
-                      episodesPerPage={episodesPerPage}
-                      value={value}
-                      episodeGroups={detail?.episode_groups}
-                      variantSources={variantSources}
-                      currentSource={currentSource}
-                      currentId={currentId}
-                    />
-                  ) : (
-                    renderEpisodesTab()
-                  )}
+                  <EpisodesTab
+                    flow
+                    title={
+                      <div className={`pt-3 ${PLAYER_PANEL_INSET_CLASS}`}>
+                        <SectionTitle
+                          label='选集'
+                          count={totalEpisodes > 1 ? totalEpisodes : undefined}
+                        />
+                      </div>
+                    }
+                    loading={detailLoading}
+                    totalEpisodes={totalEpisodes}
+                    episodes_titles={episodes_titles}
+                    episodesPerPage={episodesPerPage}
+                    value={value}
+                    onChange={onChange}
+                    episodeGroups={detail?.episode_groups}
+                    episodeProgress={episodeProgress}
+                    variantSources={variantSources}
+                    currentSource={currentSource}
+                    currentId={currentId}
+                    onSourceChange={onSourceChange}
+                  />
                 </section>
-              </div>
-            ) : (
-              renderInfoTab('panel', openDesktopReviewEditor)
-            ))}
+              )}
+            </div>
+          )}
           {desktopTab === 'sources' && renderSourcesTab()}
           {danmakuEnabled && desktopTab === 'danmaku' && renderDanmakuTab()}
           {desktopTab === 'reviews' && renderReviewsTab()}

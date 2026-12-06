@@ -4,7 +4,10 @@ import { useEffect, useMemo, useState } from 'react';
 
 import AdminSelect from '@/components/admin/AdminSelect';
 import { AdminStatusSwitch } from '@/features/admin/components/AdminStatusSwitch';
-import { inputStyles } from '@/features/admin/lib/buttonStyles';
+import {
+  ADMIN_SELECT_SIZE,
+  inputStyles,
+} from '@/features/admin/lib/buttonStyles';
 import { CustomCategory } from '@/features/admin/types/internal';
 import {
   buildSourceCategoryQuery,
@@ -176,6 +179,7 @@ export function CategoryFormFields({
         <label className={LABEL_CLASS}>数据来源</label>
         <AdminSelect
           ariaLabel='数据来源'
+          size={ADMIN_SELECT_SIZE}
           value={isSource ? 'source' : 'douban'}
           onChange={handleOriginChange}
           options={ORIGIN_OPTIONS}
@@ -188,6 +192,7 @@ export function CategoryFormFields({
             <label className={LABEL_CLASS}>视频源</label>
             <AdminSelect
               ariaLabel='视频源'
+              size={ADMIN_SELECT_SIZE}
               value={sourceKey}
               placeholder='选择视频源'
               onChange={(value) => onChange({ ...category, query: value })}
@@ -198,6 +203,7 @@ export function CategoryFormFields({
             <label className={LABEL_CLASS}>源站分类</label>
             <AdminSelect
               ariaLabel='源站分类'
+              size={ADMIN_SELECT_SIZE}
               value={binding ? String(binding.typeId) : ''}
               placeholder={classPlaceholder}
               disabled={classesState.status !== 'ready'}
@@ -217,6 +223,7 @@ export function CategoryFormFields({
             <label className={LABEL_CLASS}>类型</label>
             <AdminSelect
               ariaLabel='类型'
+              size={ADMIN_SELECT_SIZE}
               value={category.type}
               onChange={(value) => {
                 if (value === 'movie' || value === 'tv') {

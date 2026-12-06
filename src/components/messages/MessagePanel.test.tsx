@@ -8,6 +8,7 @@ import {
 } from '@testing-library/react';
 
 import MessagePanel from '@/components/messages/MessagePanel';
+import ModalShell from '@/components/modals/ModalShell';
 import { UserMessage, UserMessagePage } from '@/lib/message-types';
 import {
   fetchMessageSettings,
@@ -15,6 +16,7 @@ import {
   saveMessageSettings,
 } from '@/lib/messages.client';
 import { fetchPublicReview } from '@/lib/video-reviews.client';
+import { installCloseWatcherMock } from '@/test-utils/close-watcher';
 
 jest.mock('@/components/CoverImage', () => ({
   __esModule: true,
@@ -631,4 +633,37 @@ it('管理通知使用普通消息项展示并仅提供已读，不跳转已删�
   expect(text.closest('a')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '标记为已读' }));
   expect(props.onRead).toHaveBeenCalledWith(message);
+});
+
+it('安卓返回先关闭叠放弹窗，再退出子视图，最后关闭消息面板', async () => {
+  const back = installCloseWatcherMock();
+  try {
+    jest.mocked(fetchMessageSettings).mockResolvedValue({ mutedKinds: [] });
+    const props = renderPanel();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '通知设置' }));
+    });
+    const closeModal = jest.fn();
+    const modal = render(
+      <ModalShell isOpen onClose={closeModal}>
+        确认
+      </ModalShell>,
+    );
+    act(() => back.back());
+    expect(closeModal).toHaveBeenCalledTimes(1);
+    expect(props.onClose).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole('heading', { name: '通知设置' }),
+    ).toBeInTheDocument();
+    modal.unmount();
+    act(() => back.back());
+    expect(props.onClose).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole('heading', { name: '我的消息' }),
+    ).toBeInTheDocument();
+    act(() => back.back());
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+  } finally {
+    back.restore();
+  }
 });

@@ -42,7 +42,7 @@ const EMPTY_CONFIRM: ConfirmModalState = {
 };
 
 interface UseSourceBatchOperationOptions {
-  selectedSources: Set<string>;
+  selectedSources: ReadonlySet<string>;
   onClearSelection: () => void;
   callSourceApi: (body: Record<string, unknown>) => Promise<void>;
   withLoading: ReturnType<typeof useLoadingState>['withLoading'];

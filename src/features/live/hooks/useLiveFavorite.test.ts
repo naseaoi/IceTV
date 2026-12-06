@@ -91,3 +91,34 @@ it('新收藏使用稳定组 id，失败释放在途锁并保留未收藏状态'
   );
   expect(result.current.isGroupFavorited(groups[0])).toBe(true);
 });
+
+it('冷读失败保持未就绪并阻止写入，不重复提示', async () => {
+  jest.mocked(getAllFavorites).mockRejectedValueOnce(new Error('offline'));
+  const { result } = renderHook(() =>
+    useLiveFavorite({ currentSource: source, groups }),
+  );
+  await act(async () => {});
+  expect(result.current.ready).toBe(false);
+  await act(async () => result.current.toggleGroupFavorite(groups[0]));
+  expect(saveFavorite).not.toHaveBeenCalled();
+  expect(deleteFavorite).not.toHaveBeenCalled();
+  expect(showToast).not.toHaveBeenCalled();
+});
+
+it('冷读失败后再次点击只重读状态，下一次才切换收藏', async () => {
+  jest
+    .mocked(getAllFavorites)
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({});
+  const { result } = renderHook(() =>
+    useLiveFavorite({ currentSource: source, groups }),
+  );
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  expect(result.current.ready).toBe(false);
+  await act(async () => result.current.toggleGroupFavorite(groups[0]));
+  await waitFor(() => expect(result.current.ready).toBe(true));
+  expect(getAllFavorites).toHaveBeenCalledTimes(2);
+  expect(saveFavorite).not.toHaveBeenCalled();
+  await act(async () => result.current.toggleGroupFavorite(groups[0]));
+  expect(saveFavorite).toHaveBeenCalledTimes(1);
+});

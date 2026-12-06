@@ -1,6 +1,9 @@
 import {
+  classifySourceProbeFailure,
+  getSourceProbeFailureLabel,
   SOURCE_PROBE_STARTUP_HOLD_MS,
   SourceProbeDeferredError,
+  SourceProbeNetworkError,
 } from '@/features/play/lib/sourceProbeRequestPolicy';
 import {
   clearMissingEpisodeEntry,
@@ -21,6 +24,7 @@ import { reportSourcePlayOutcome } from '@/lib/source-route-stats.client';
 import type { SearchResult } from '@/lib/types';
 
 jest.mock('@/features/play/lib/vodProbe', () => ({
+  isEpisodeResolveFailure: jest.fn(() => false),
   probeVodEpisodeUrl: jest.fn(),
 }));
 
@@ -68,12 +72,129 @@ describe('sourceProbeStore helpers', () => {
     });
   });
 
+  it.each([false, true])(
+    'skips xigua probes even when forced=%s without recording failure',
+    async (force) => {
+      const source = createSearchResult({ source: 'xigua', episodes: ['ep1'] });
+      const probe = jest.fn();
+      await getOrProbe(source, { force, probe });
+      expect(probe).not.toHaveBeenCalled();
+      expect(probeVodEpisodeUrl).not.toHaveBeenCalled();
+      expect(getSnapshot().has('xigua-1')).toBe(false);
+      const info = writePlayerInfo('xigua-1', {
+        quality: '720p',
+        loadSpeed: '2 MB/s',
+        pingTime: 10,
+      });
+      await getOrProbe(source, { force, probe });
+      expect(getSnapshot().get('xigua-1')?.info).toBe(info);
+      expect(probe).not.toHaveBeenCalled();
+    },
+  );
+
+  it('仅回写画质或显式 undefined 时保留测速速度和延迟', () => {
+    const key = 'source-a-1';
+    seedProbeResults([
+      [key, { quality: '720p', loadSpeed: '2 MB/s', pingTime: 70 }],
+    ]);
+    expect(writePlayerInfo(key, { quality: '1080p' })).toEqual({
+      quality: '1080p',
+      loadSpeed: '2 MB/s',
+      pingTime: 70,
+    });
+    const merged = writePlayerInfo(key, {
+      quality: '4K',
+      loadSpeed: undefined,
+      pingTime: undefined,
+    });
+    expect(merged).toEqual({
+      quality: '4K',
+      loadSpeed: '2 MB/s',
+      pingTime: 70,
+    });
+    expect(getSnapshot().get(key)?.info).toBe(merged);
+  });
+
+  it.each([false, true])(
+    '在途测速有历史=%s 时画质回写只继承真实指标，迟到测速保持播放器优先',
+    async (hasHistory) => {
+      const key = 'source-a-1';
+      const previous = { quality: '720p', loadSpeed: '1 MB/s', pingTime: 70 };
+      const measured = { quality: '4K', loadSpeed: '3 MB/s', pingTime: 120 };
+      if (hasHistory) seedProbeResults([[key, previous]]);
+      let finish!: (value: typeof measured) => void;
+      const task = getOrProbe(createSearchResult({ episodes: ['ep1'] }), {
+        force: hasHistory,
+        probe: () =>
+          new Promise<typeof measured>((resolve) => {
+            finish = resolve;
+          }),
+      });
+      await Promise.resolve();
+      expect(getSnapshot().get(key)?.source).toBe('pending');
+      expect(getSnapshot().get(key)?.previousInfo).toEqual(
+        hasHistory ? previous : undefined,
+      );
+      const player = writePlayerInfo(key, { quality: '1080p' });
+      expect(player.loadSpeed).toBe(hasHistory ? previous.loadSpeed : '未知');
+      expect(player.pingTime).toBe(hasHistory ? previous.pingTime : Number.NaN);
+      finish(measured);
+      await task;
+      expect(getSnapshot().get(key)?.source).toBe('player');
+      expect(getSnapshot().get(key)?.info).toBe(player);
+      expect(player.quality).toBe('1080p');
+      expect(player.loadSpeed).not.toBe('测量中...');
+      expect(player.pingTime).not.toBe(0);
+    },
+  );
+
+  it.each(['queued', 'deferred'] as const)(
+    '无历史的 %s 条目不把占位指标带入画质回写',
+    async (status) => {
+      const key = 'source-a-1';
+      const task = getOrProbe(createSearchResult({ episodes: ['ep1'] }), {
+        probe: async () => {
+          throw new SourceProbeDeferredError(2);
+        },
+      });
+      if (status === 'deferred') await task;
+      expect(getSnapshot().get(key)?.source).toBe(status);
+      expect(getSnapshot().get(key)?.previousInfo).toBeUndefined();
+      writePlayerInfo(key, { quality: '1080p' });
+      await task;
+      const entry = getSnapshot().get(key)!;
+      expect(entry.source).toBe('player');
+      expect(entry.info.quality).toBe('1080p');
+      expect(entry.info.loadSpeed).toBe('未知');
+      expect(Number.isFinite(entry.info.pingTime)).toBe(false);
+    },
+  );
+
+  it('无历史指标时速度为未知、延迟非有限，播放成功不继承旧失败状态', () => {
+    const fresh = writePlayerInfo('fresh', { quality: '1080p' });
+    expect(fresh.loadSpeed).toBe('未知');
+    expect(Number.isFinite(fresh.pingTime)).toBe(false);
+    writePlayerInfo('failed', {
+      quality: '错误',
+      loadSpeed: '未知',
+      pingTime: 0,
+      hasError: true,
+      failureKind: 'timeout',
+    });
+    const recovered = writePlayerInfo('failed', { quality: '720p' });
+    expect(recovered.quality).toBe('720p');
+    expect(recovered.hasError).toBeUndefined();
+    expect(recovered.failureKind).toBeUndefined();
+    expect(Number.isFinite(recovered.pingTime)).toBe(false);
+  });
+
   describe('测速失败冷却', () => {
     const failure = {
       quality: '错误',
       loadSpeed: '未知',
       pingTime: 0,
       hasError: true,
+      failureKind: 'unknown' as const,
     };
     const success = { quality: '1080p', loadSpeed: '1 MB/s', pingTime: 20 };
     const source = createSearchResult({ episodes: ['ep1'] });
@@ -499,7 +620,7 @@ describe('sourceProbeStore helpers', () => {
     expect(reportSourcePlayOutcome).toHaveBeenCalledWith(
       'source-failed',
       false,
-      { probe: true },
+      { probe: true, failure: { stage: 'media', kind: 'unknown' } },
     );
   });
 
@@ -522,7 +643,7 @@ describe('sourceProbeStore helpers', () => {
     expect(reportSourcePlayOutcome).toHaveBeenCalledWith(
       'source-empty',
       false,
-      { probe: true },
+      { probe: true, failure: { stage: 'detail', kind: 'unknown' } },
     );
   });
 
@@ -1004,4 +1125,83 @@ test('missingEpisode 条目重测遇暂缓时不保留 missingEpisode，且可�
   await getOrProbe(bdzy, { resolveEpisodeIndex: () => null });
   clearMissingEpisodeEntry('bdzy-1111');
   expect(getSnapshot().has('bdzy-1111')).toBe(false);
+});
+
+it.each([
+  [new Error('Timeout loading playlist'), 'timeout', '超时'],
+  [new Error('request timed out'), 'timeout', '超时'],
+  [{ name: 'TimeoutError' }, 'timeout', '超时'],
+  [new Error('Failed to load playlist: 401'), 'forbidden', '拒绝访问'],
+  [
+    new Error(
+      'Error getting video resolution: Failed to load first segment: 403',
+    ),
+    'forbidden',
+    '拒绝访问',
+  ],
+  [{ status: 404 }, 'notFound', '资源不存在'],
+  [new Error('Failed to load mp4 sample: 410'), 'notFound', '资源不存在'],
+  [new TypeError('Failed to fetch'), 'network', '无法连接'],
+  [new SourceProbeNetworkError('socket closed'), 'network', '无法连接'],
+  [new Error('DNS lookup failed'), 'network', '无法连接'],
+  [new Error('CORS request blocked'), 'network', '无法连接'],
+  [new Error('Invalid m3u8 playlist'), 'invalid', '无法解析'],
+  [
+    new SourceProbeNetworkError('Invalid segment content type'),
+    'invalid',
+    '无法解析',
+  ],
+  [new Error('Missing media segment url'), 'invalid', '无法解析'],
+  [new Error('Empty mp4 response'), 'invalid', '无法解析'],
+  [new SyntaxError('Unexpected token'), 'invalid', '无法解析'],
+  [new Error('播放地址解析失败'), 'invalid', '无法解析'],
+  [new Error('Unknown problem'), 'unknown', '检测失败'],
+  [
+    new SourceProbeNetworkError('Upstream returned 503'),
+    'serverError',
+    '源站出错',
+  ],
+  [new Error('Unsupported codec: hevc segment'), 'decode', '无法解码'],
+  [new TypeError('Invalid argument'), 'unknown', '检测失败'],
+  [{ status: 500, message: '播放地址解析失败' }, 'serverError', '源站出错'],
+  [null, 'unknown', '检测失败'],
+])('已有错误 %p 映射为 %s', (error, kind, label) => {
+  expect(classifySourceProbeFailure(error)).toBe(kind);
+  expect(getSourceProbeFailureLabel(classifySourceProbeFailure(error))).toBe(
+    label,
+  );
+});
+
+it.each(['vod', 'custom'])('%s 测速把失败类别写入共享结果', async (path) => {
+  resetProbes();
+  const source = createSearchResult({ episodes: ['ep1'] });
+  const error = new Error('Failed to load playlist: 403');
+  jest.mocked(probeVodEpisodeUrl).mockReset().mockRejectedValue(error);
+  const result = await getOrProbe(
+    source,
+    path === 'custom'
+      ? {
+          probe: async () => {
+            throw error;
+          },
+        }
+      : {},
+  );
+  expect(result).toMatchObject({ hasError: true, failureKind: 'forbidden' });
+  expect(getSnapshot().get('source-a-1')?.info).toBe(result);
+});
+
+it('播放器回写保留类别，旧的无类别失败按未知展示，成功替换失败', () => {
+  const base = { quality: '未知', loadSpeed: '未知', pingTime: 0 };
+  writePlayerInfo('player-result', {
+    ...base,
+    hasError: true,
+    failureKind: 'timeout',
+  });
+  expect(getSnapshot().get('player-result')?.info.failureKind).toBe('timeout');
+  writePlayerInfo('player-result', { ...base, hasError: true });
+  expect(getSnapshot().get('player-result')?.info.failureKind).toBe('unknown');
+  expect(getSourceProbeFailureLabel()).toBe('检测失败');
+  writePlayerInfo('player-result', base);
+  expect(getSnapshot().get('player-result')?.info.hasError).toBeUndefined();
 });

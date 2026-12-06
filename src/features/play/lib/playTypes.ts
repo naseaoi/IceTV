@@ -24,6 +24,12 @@ export type SessionLostDetail = {
   inPlayerPage: boolean;
 };
 
+export type SourcePlaybackDisplay = {
+  source: string;
+  id: string;
+  status: 'loading' | 'playing' | 'failed' | 'timeout' | 'deferred';
+};
+
 export type PlayCheckpoint = {
   source: string;
   id: string;

@@ -58,7 +58,7 @@ type CardInteractionContextValue = {
   showConfirm: (ownerId: string, payload: ConfirmPayload) => void;
   hideConfirm: (ownerId?: string) => void;
   ensureFavoritesLoaded: () => Promise<void>;
-  getFavoriteStatus: (storageKey: string) => boolean;
+  getFavoriteStatus: (storageKey: string) => boolean | null;
   subscribeFavoriteKey: (
     storageKey: string,
     listener: FavoriteListener,
@@ -133,6 +133,10 @@ export function CardInteractionProvider({
         nextFavorites,
       );
 
+      if (!favoritesLoadedRef.current) {
+        for (const key of favoriteListenersRef.current.keys())
+          changedKeys.add(key);
+      }
       favoritesRef.current = nextFavorites;
       favoritesLoadedRef.current = true;
 
@@ -152,6 +156,9 @@ export function CardInteractionProvider({
       pendingFavoritesLoadRef.current = getAllFavorites()
         .then((favorites) => {
           applyFavorites(favorites);
+        })
+        .catch(() => {
+          // 数据层已提示失败；保持未知，下一次交互重新读取。
         })
         .finally(() => {
           pendingFavoritesLoadRef.current = null;
@@ -247,7 +254,9 @@ export function CardInteractionProvider({
   );
 
   const getFavoriteStatus = useCallback((storageKey: string) => {
-    return !!favoritesRef.current[storageKey];
+    return favoritesLoadedRef.current
+      ? !!favoritesRef.current[storageKey]
+      : null;
   }, []);
 
   const contextValue = useMemo<CardInteractionContextValue>(
@@ -379,5 +388,5 @@ export function useFavoriteStatus(
     return getFavoriteStatus(storageKey);
   }, [getFavoriteStatus, storageKey]);
 
-  return useSyncExternalStore(subscribe, getSnapshot, () => false);
+  return useSyncExternalStore(subscribe, getSnapshot, () => null);
 }

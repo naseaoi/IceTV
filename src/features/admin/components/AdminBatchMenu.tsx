@@ -4,6 +4,7 @@ import { ChevronUp } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { adminFloatingBarPrimaryButton } from '@/features/admin/components/AdminSaveBar';
+import { useCloseOnBack } from '@/hooks/useCloseOnBack';
 
 export interface AdminBatchMenuGroup {
   label?: string;
@@ -24,6 +25,7 @@ export default function AdminBatchMenu({
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  useCloseOnBack(isOpen, () => setIsOpen(false));
 
   useEffect(() => {
     if (!isOpen) return;

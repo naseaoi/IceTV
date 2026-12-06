@@ -60,6 +60,7 @@ async function requestXifan(
 ): Promise<unknown> {
   return requestSourceJson('稀饭', `${API_ORIGIN}${path}`, {
     method: 'POST',
+    retrySafeReadOnlyBody: true,
     headers: {
       'Content-Type': 'application/json',
       apikey: PUBLIC_API_KEY,

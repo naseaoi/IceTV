@@ -1,6 +1,7 @@
 import { Star } from 'lucide-react';
 
 import SkeletonText from '@/components/SkeletonText';
+import Spinner from '@/components/Spinner';
 import {
   liveHealthDescription,
   LiveLineHealthBadge,
@@ -24,6 +25,7 @@ export function LiveChannelActions({
   onSelectLine,
   favorited,
   favoriteReady,
+  favoriteLoading = false,
   onFavorite,
 }: {
   group: LiveChannelGroup;
@@ -31,6 +33,7 @@ export function LiveChannelActions({
   onSelectLine: (line: LiveChannel) => void;
   favorited: boolean;
   favoriteReady: boolean;
+  favoriteLoading?: boolean;
   onFavorite: () => void;
 }) {
   return (
@@ -59,13 +62,30 @@ export function LiveChannelActions({
       <button
         type='button'
         title={favorited ? '取消收藏' : '收藏频道'}
-        aria-label={favorited ? '取消收藏当前频道' : '收藏当前频道'}
+        aria-label={
+          !favoriteReady
+            ? favoriteLoading
+              ? '正在读取收藏状态'
+              : '重试收藏状态'
+            : favorited
+              ? '取消收藏当前频道'
+              : '收藏当前频道'
+        }
+        aria-busy={favoriteLoading}
         aria-pressed={favorited}
-        disabled={!favoriteReady}
+        disabled={favoriteLoading}
         onClick={onFavorite}
         className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full hover:bg-gray-100 disabled:opacity-50 dark:hover:bg-gray-800 ${favorited ? 'text-amber-600 dark:text-amber-400' : 'text-gray-500 dark:text-gray-400'}`}
       >
-        <Star className={`h-4 w-4 ${favorited ? 'fill-current' : ''}`} />
+        {!favoriteReady ? (
+          favoriteLoading ? (
+            <Spinner className='h-4 w-4' />
+          ) : (
+            <Star className='h-4 w-4' />
+          )
+        ) : (
+          <Star className={`h-4 w-4 ${favorited ? 'fill-current' : ''}`} />
+        )}
       </button>
     </div>
   );

@@ -1,5 +1,10 @@
 type HlsLoaderInstance = {
   load: (...args: unknown[]) => void;
+  abort?(): void;
+  destroy?(): void;
+  getResponseHeader?: (name: string) => string | null;
+  getNetworkDetails?(): unknown;
+  stats?: unknown;
 };
 
 export type HlsLoaderConstructor = new (config: unknown) => HlsLoaderInstance;
@@ -91,7 +96,10 @@ export function createVodFragmentCacheRecoveryLoader(
         const nextCallbacks: FragmentLoaderCallbacks = {
           ...loaderCallbacks,
           onError: (...args: unknown[]) => {
-            rememberFailure(fragmentUrl);
+            // 429 响应禁止缓存，重试无需绕缓存头；直连添加该头反而会触发 CORS 预检。
+            if ((args[0] as { code?: number } | undefined)?.code !== 429) {
+              rememberFailure(fragmentUrl);
+            }
             return loaderCallbacks.onError?.(...args);
           },
           onSuccess: (...args: unknown[]) => {

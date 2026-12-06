@@ -21,6 +21,12 @@ it.each([
   expect(getSignedUrlFreshMs(url, now)).toBe(90_000);
 });
 
+it('pkey 签名地址只使用五分钟的本实例缓存期限', () => {
+  const url = 'https://cdn.example/video.m3u8?pkey=opaque-redacted';
+  expect(hasSignedUrlParams(url)).toBe(true);
+  expect(getSignedUrlFreshMs(url, now)).toBe(300_000);
+});
+
 it.each([-120, 0, 20, 30])('已过期或剩余 %s 秒时不缓存', (seconds) => {
   const t = Math.floor(now / 1000) + seconds;
   expect(

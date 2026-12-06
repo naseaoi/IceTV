@@ -31,7 +31,11 @@ import SkeletonText from '@/components/SkeletonText';
 import Spinner from '@/components/Spinner';
 import AdminDialog from '@/features/admin/components/AdminDialog';
 import type { InviteCodeDraft } from '@/features/admin/hooks/useAdminUserActions';
-import { buttonStyles, inputStyles } from '@/features/admin/lib/buttonStyles';
+import {
+  ADMIN_CONTROL_HEIGHT_CLASS,
+  buttonStyles,
+  inputStyles,
+} from '@/features/admin/lib/buttonStyles';
 import { formatDateTime } from '@/features/admin/lib/formatDateTime';
 import { showError } from '@/features/admin/lib/notifications';
 import {
@@ -422,7 +426,7 @@ function InviteCodeGenerator({
                 ? `有效邀请码已达 ${MAX_INVITE_CODES} 个`
                 : undefined
             }
-            className={`${buttonStyles.primary} inline-flex h-[38px] shrink-0 items-center justify-center gap-1.5 px-4 disabled:cursor-not-allowed disabled:opacity-50`}
+            className={`${buttonStyles.primary} inline-flex ${ADMIN_CONTROL_HEIGHT_CLASS} shrink-0 items-center justify-center gap-1.5 px-4 disabled:cursor-not-allowed disabled:opacity-50`}
           >
             {isCreating ? (
               <Spinner className='h-4 w-4' />

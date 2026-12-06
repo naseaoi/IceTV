@@ -1,13 +1,6 @@
 'use client';
 
-import {
-  ReactNode,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import {
   type VirtualizedGridLayoutConfig,
@@ -28,6 +21,8 @@ interface VirtualizedGridProps<T> {
   fallbackCount?: number;
   fallbackClassName: string;
   fallbackItemClassName?: string;
+  // 还有后续页时传入：按实际列数补齐最后一行的空位，续页到达后原位换成卡片
+  lastRowPlaceholder?: ReactNode;
 }
 
 interface GridMetrics {
@@ -65,6 +60,7 @@ export function VirtualizedGrid<T>({
   fallbackCount = 30,
   fallbackClassName,
   fallbackItemClassName = 'w-full',
+  lastRowPlaceholder,
 }: VirtualizedGridProps<T>) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [metrics, setMetrics] = useState<GridMetrics>(INITIAL_METRICS);
@@ -145,11 +141,6 @@ export function VirtualizedGrid<T>({
     };
   }, []);
 
-  const fallbackItems = useMemo(
-    () => items.slice(0, fallbackCount),
-    [fallbackCount, items],
-  );
-
   const computedLayout =
     metrics.containerWidth > 0
       ? getGridLayout(
@@ -161,10 +152,17 @@ export function VirtualizedGrid<T>({
 
   let totalHeight = 0;
   let startIndex = 0;
-  let visibleItems = fallbackItems;
+  let endIndex = Math.min(items.length, fallbackCount);
+  let slotCount = items.length;
 
   if (computedLayout) {
-    const totalRows = Math.ceil(items.length / computedLayout.columnCount);
+    if (lastRowPlaceholder !== undefined) {
+      const remainder = items.length % computedLayout.columnCount;
+      if (remainder > 0) {
+        slotCount += computedLayout.columnCount - remainder;
+      }
+    }
+    const totalRows = Math.ceil(slotCount / computedLayout.columnCount);
     totalHeight = Math.max(
       0,
       totalRows * computedLayout.rowHeight - computedLayout.rowGap,
@@ -180,11 +178,7 @@ export function VirtualizedGrid<T>({
       Math.ceil(viewportEnd / computedLayout.rowHeight) + overscanRows,
     );
     startIndex = startRow * computedLayout.columnCount;
-    const endIndex = Math.min(
-      items.length,
-      endRow * computedLayout.columnCount,
-    );
-    visibleItems = items.slice(startIndex, endIndex);
+    endIndex = Math.min(slotCount, endRow * computedLayout.columnCount);
   }
 
   // 回退网格与虚拟化网格共用同一层 DOM 结构，尺寸就绪切换时原地复用已挂载卡片与图片节点
@@ -194,16 +188,20 @@ export function VirtualizedGrid<T>({
         className={computedLayout ? 'relative' : fallbackClassName}
         style={computedLayout ? { height: totalHeight } : undefined}
       >
-        {visibleItems.map((item, offset) => {
+        {Array.from({ length: endIndex - startIndex }, (_, offset) => {
+          const itemIndex = startIndex + offset;
+          const item = itemIndex < items.length ? items[itemIndex] : null;
+          const key = item === null ? `placeholder:${itemIndex}` : getKey(item);
+          const content = item === null ? lastRowPlaceholder : renderItem(item);
+
           if (!computedLayout) {
             return (
-              <div key={getKey(item)} className={fallbackItemClassName}>
-                {renderItem(item)}
+              <div key={key} className={fallbackItemClassName}>
+                {content}
               </div>
             );
           }
 
-          const itemIndex = startIndex + offset;
           const row = Math.floor(itemIndex / computedLayout.columnCount);
           const column = itemIndex % computedLayout.columnCount;
           const left =
@@ -212,7 +210,7 @@ export function VirtualizedGrid<T>({
 
           return (
             <div
-              key={getKey(item)}
+              key={key}
               className='absolute'
               style={{
                 left,
@@ -220,7 +218,7 @@ export function VirtualizedGrid<T>({
                 width: computedLayout.itemWidth,
               }}
             >
-              {renderItem(item)}
+              {content}
             </div>
           );
         })}

@@ -83,7 +83,7 @@ export function AdminFloatingBar({
     <div
       role='region'
       aria-label={label}
-      className='pointer-events-auto mx-auto flex max-w-xl animate-overlay-in items-center gap-3 rounded-xl bg-gray-900 py-2 pl-4 pr-2 text-white shadow-lg ring-1 ring-black/10 dark:bg-gray-800 dark:ring-white/10'
+      className='pointer-events-auto mx-auto flex max-w-xl animate-overlay-in items-center gap-3 rounded-xl bg-white py-2 pl-4 pr-2 text-gray-900 shadow-lg shadow-black/10 ring-1 ring-gray-200 dark:bg-gray-800 dark:text-white dark:shadow-black/30 dark:ring-white/10'
     >
       {children}
     </div>
@@ -91,13 +91,13 @@ export function AdminFloatingBar({
 }
 
 export const adminFloatingBarGhostButton =
-  'h-8 shrink-0 rounded-lg px-3 text-sm text-gray-300 transition-colors hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-50';
+  'h-8 shrink-0 rounded-lg px-3 text-sm text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-300 dark:hover:bg-white/10 dark:hover:text-white';
 
 export const adminFloatingBarPrimaryButton =
-  'flex h-8 min-w-[4.5rem] shrink-0 items-center justify-center gap-1.5 rounded-lg bg-brand-500 px-3 text-sm font-medium text-white transition-colors hover:bg-brand-400 disabled:cursor-not-allowed disabled:opacity-70';
+  'flex h-8 min-w-[4.5rem] shrink-0 items-center justify-center gap-1.5 rounded-lg bg-brand-600 px-3 text-sm font-medium text-white transition-colors hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-70 dark:bg-brand-500 dark:hover:bg-brand-400';
 
 export const adminFloatingBarDangerButton =
-  'flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-red-600 px-3 text-sm font-medium text-white transition-colors hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-70';
+  'flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-red-600 px-3 text-sm font-medium text-white transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-70 dark:hover:bg-red-500';
 
 // 只渲染栏本身，需与其他浮动栏共用 AdminFloatingDock 时使用；挂载期间 Ctrl/Cmd+S 触发保存
 export function AdminSaveBarPanel({

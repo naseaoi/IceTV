@@ -7,6 +7,7 @@ import {
   getSkipConfig,
   saveSkipConfig,
 } from '@/lib/db.client';
+import { fetchWithAuth } from '@/lib/db.client.internal';
 import { showToast } from '@/lib/toast';
 
 import { useSkipConfig } from './useSkipConfig';
@@ -16,14 +17,6 @@ jest.mock('@/lib/db.client', () => ({
   getFreshSkipConfig: jest.fn(),
   getSkipConfig: jest.fn(),
   saveSkipConfig: jest.fn(),
-  subscribeToDataUpdates: (
-    event: string,
-    callback: (data: unknown) => void,
-  ) => {
-    const handler = (e: Event) => callback((e as CustomEvent).detail);
-    window.addEventListener(event, handler);
-    return () => window.removeEventListener(event, handler);
-  },
 }));
 jest.mock('@/lib/toast', () => ({
   showToast: jest.fn(),
@@ -348,28 +341,128 @@ it('同键提交串行，前次失败不撤销最新操作，最新失败回到�
   expect(deleteSkipConfig).not.toHaveBeenCalled();
 });
 
-function emitSkipConfigs(configs: Record<string, typeof initial>) {
-  window.dispatchEvent(
-    new CustomEvent('skipConfigsUpdated', { detail: configs }),
-  );
-}
+it.each([false, true])(
+  '读取失败保留当前配置与面板，迁移=%s 时保留旧副本',
+  async (migrate) => {
+    jest.mocked(getSkipConfig).mockResolvedValue(carried);
+    const hook = setupMigration();
+    await act(async () => {});
+    const calls = hook.setSkipConfig.mock.calls.length;
+    const panelCalls = hook.update.mock.calls.length;
+    jest.mocked(getSkipConfig).mockRejectedValue(new Error('offline'));
+    const ready = migrate
+      ? hook.result.current.registerSkipConfigMigration('new', '1', carried)
+      : null;
+    await act(async () => hook.move('new'));
+    if (ready) await expect(ready).resolves.toBe(false);
+    expect(hook.skipConfigRef.current).toEqual(carried);
+    expect(hook.setSkipConfig).toHaveBeenCalledTimes(calls);
+    expect(hook.update).toHaveBeenCalledTimes(panelCalls);
+    expect(saveSkipConfig).not.toHaveBeenCalled();
+    expect(deleteSkipConfig).not.toHaveBeenCalled();
+    expect(showToast).toHaveBeenCalledTimes(1);
+  },
+);
 
-it('后台核对到其他设备的新配置时同步到当前播放器', async () => {
+it('同页返回已访问源时采用服务端新配置并更新失败回滚基线', async () => {
+  jest.mocked(getSkipConfig).mockResolvedValue(carried);
   const hook = setupMigration();
   await act(async () => {});
-  act(() => emitSkipConfigs({ 'old+1': carried }));
-  expect(hook.skipConfigRef.current).toEqual(carried);
-  act(() => emitSkipConfigs({}));
-  expect(hook.skipConfigRef.current).toEqual(initial);
+  await act(async () => hook.move('new'));
+  const updated = { ...carried, intro_time: 44 };
+  jest.mocked(getSkipConfig).mockResolvedValueOnce(updated);
+  await act(async () => hook.move('old'));
+  expect(hook.skipConfigRef.current).toEqual(updated);
+  expect(hook.setSkipConfig).toHaveBeenLastCalledWith(updated);
+  jest.mocked(saveSkipConfig).mockRejectedValueOnce(new Error('offline'));
+  await act(async () =>
+    hook.result.current.handleSkipConfigChange({ ...updated, intro_time: 55 }),
+  );
+  expect(hook.skipConfigRef.current).toEqual(updated);
 });
 
-it('本页已修改配置后不再被后台核对结果覆盖', async () => {
+it('返回源时等待该源在途保存结束，再发起普通读取', async () => {
   const hook = setupMigration();
   await act(async () => {});
-  const mine = { enable: true, intro_time: 5, outro_time: 0 };
+  const saving = deferred<void>();
+  jest.mocked(saveSkipConfig).mockReturnValueOnce(saving.promise);
+  let save!: Promise<void>;
   await act(async () => {
-    await hook.result.current.handleSkipConfigChange(mine);
+    save = hook.result.current.handleSkipConfigChange(carried);
   });
-  act(() => emitSkipConfigs({ 'old+1': carried }));
-  expect(hook.skipConfigRef.current).toEqual(mine);
+  await act(async () => hook.move('new'));
+  await act(async () => hook.move('old'));
+  expect(
+    jest
+      .mocked(getSkipConfig)
+      .mock.calls.filter(([source]) => source === 'old'),
+  ).toHaveLength(1);
+  const remote = { ...carried, intro_time: 45 };
+  jest.mocked(getSkipConfig).mockResolvedValueOnce(remote);
+  await act(async () => {
+    saving.resolve();
+    await save;
+  });
+  expect(
+    jest
+      .mocked(getSkipConfig)
+      .mock.calls.filter(([source]) => source === 'old'),
+  ).toHaveLength(2);
+  expect(hook.skipConfigRef.current).toEqual(remote);
+});
+
+it('普通读取在途时保留用户新设置，迟到结果保持失效', async () => {
+  const hook = setupMigration();
+  await act(async () => {});
+  await act(async () => hook.move('new'));
+  const reading = deferred<typeof initial>();
+  jest.mocked(getSkipConfig).mockReturnValueOnce(reading.promise);
+  await act(async () => hook.move('old'));
+  await act(async () => hook.result.current.handleSkipConfigChange(carried));
+  await act(async () => reading.resolve({ ...initial, intro_time: 90 }));
+  expect(hook.skipConfigRef.current).toEqual(carried);
+});
+
+describe.each([true, false])('认证失败 authenticated=%s', (authenticated) => {
+  it.each([true, false])(
+    '迁移=%s 只保留请求层的一次错误提示',
+    async (migrate) => {
+      jest.useFakeTimers();
+      const originalFetch = global.fetch;
+      try {
+        jest.mocked(getSkipConfig).mockResolvedValue(carried);
+        const hook = setupMigration();
+        await act(async () => {});
+        global.fetch = jest
+          .fn()
+          .mockResolvedValueOnce({ ok: false, status: 403 })
+          .mockResolvedValueOnce({
+            ok: true,
+            json: async () => ({
+              authenticated,
+              reason: authenticated ? 'ok' : 'session_expired',
+            }),
+          });
+        jest
+          .mocked(getSkipConfig)
+          .mockImplementationOnce(() =>
+            fetchWithAuth('/api/skipconfigs').then(() => null),
+          );
+        const ready = migrate
+          ? hook.result.current.registerSkipConfigMigration('new', '1', carried)
+          : null;
+        await act(async () => hook.move('new'));
+        if (ready) await expect(ready).resolves.toBe(false);
+        expect(showToast).toHaveBeenCalledTimes(1);
+        expect(hook.skipConfigRef.current).toEqual(carried);
+        expect(saveSkipConfig).not.toHaveBeenCalled();
+        expect(deleteSkipConfig).not.toHaveBeenCalled();
+        hook.unmount();
+      } finally {
+        jest.runOnlyPendingTimers();
+        jest.useRealTimers();
+        global.fetch = originalFetch;
+      }
+    },
+  );
 });

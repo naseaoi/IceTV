@@ -1,5 +1,9 @@
 /** @jest-environment node */
 
+import { ReadableStream } from 'stream/web';
+
+import { UpstreamCooldownError } from '@/lib/server-resource-errors';
+
 import {
   clearUrlGuardDnsCacheForTests,
   fetchWithUrlGuard,
@@ -144,11 +148,13 @@ describe('upstream route failover', () => {
   });
 
   it.each(['direct', proxy])(
-    'sends a request body only once (%s)',
+    'sends a request body only once after a socket failure without read-only opt-in (%s)',
     async (first) => {
       process.env.UPSTREAM_PROXY_POOL =
         first === 'direct' ? `direct,${proxy}` : `${proxy},direct`;
-      const error = new TypeError('fetch failed');
+      const error = new TypeError('fetch failed', {
+        cause: { code: 'UND_ERR_SOCKET' },
+      });
       const fetchRoute = jest
         .spyOn(upstreamPool, 'fetchViaUpstreamRoute')
         .mockRejectedValueOnce(error)
@@ -167,6 +173,7 @@ describe('upstream route failover', () => {
   it.each([
     ['string', 'payload'],
     ['URLSearchParams', new URLSearchParams({ a: '1' })],
+    ['Uint8Array', new Uint8Array([1, 2, 3])],
   ])(
     'retries a replayable %s body after a connect-phase failure',
     async (_kind, body) => {
@@ -192,6 +199,123 @@ describe('upstream route failover', () => {
       ]);
     },
   );
+
+  describe.each(['UND_ERR_SOCKET', 'ECONNRESET', 'UND_ERR_HEADERS_TIMEOUT'])(
+    'read-only request failover on %s',
+    (code) => {
+      it.each([
+        ['string', 'payload'],
+        ['URLSearchParams', new URLSearchParams({ a: '1' })],
+        ['ArrayBuffer', new Uint8Array([1, 2, 3]).buffer],
+        ['Uint8Array', new Uint8Array([1, 2, 3])],
+      ])('replays the same %s body on the next exit', async (_kind, body) => {
+        const error = new TypeError('fetch failed', { cause: { code } });
+        const fetchRoute = jest
+          .spyOn(upstreamPool, 'fetchViaUpstreamRoute')
+          .mockRejectedValueOnce(error)
+          .mockResolvedValue(response);
+        await expect(
+          fetchWithUrlGuard(url, {
+            skipInitialValidation: true,
+            method: 'POST',
+            body,
+            retrySafeReadOnlyBody: true,
+          }),
+        ).resolves.toBe(response);
+        expect(fetchRoute.mock.calls.map(([route]) => route.id)).toEqual([
+          'direct',
+          proxy,
+        ]);
+        for (const [, , init] of fetchRoute.mock.calls) {
+          expect(init).toMatchObject({ method: 'POST', body });
+          expect(init).not.toHaveProperty('retrySafeReadOnlyBody');
+        }
+      });
+    },
+  );
+
+  it.each(['UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT'])(
+    'keeps a non-reusable body single-send despite read-only opt-in (%s)',
+    async (code) => {
+      const error = new TypeError('fetch failed', { cause: { code } });
+      const fetchRoute = jest
+        .spyOn(upstreamPool, 'fetchViaUpstreamRoute')
+        .mockRejectedValueOnce(error)
+        .mockResolvedValue(response);
+      await expect(
+        fetchWithUrlGuard(url, {
+          skipInitialValidation: true,
+          method: 'POST',
+          body: new ReadableStream() as unknown as BodyInit,
+          retrySafeReadOnlyBody: true,
+        }),
+      ).rejects.toBe(error);
+      expect(fetchRoute).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('keeps response-triggered cooldown single-send despite read-only opt-in', async () => {
+    const error = new UpstreamCooldownError(30, true);
+    const fetchRoute = jest
+      .spyOn(upstreamPool, 'fetchViaUpstreamRoute')
+      .mockRejectedValueOnce(error)
+      .mockResolvedValue(response);
+    await expect(
+      fetchWithUrlGuard(url, {
+        skipInitialValidation: true,
+        method: 'POST',
+        body: 'payload',
+        retrySafeReadOnlyBody: true,
+      }),
+    ).rejects.toBe(error);
+    expect(fetchRoute).toHaveBeenCalledTimes(1);
+  });
+
+  it('ends read-only retries at the original request deadline', async () => {
+    jest.useFakeTimers();
+    try {
+      const fetchRoute = jest
+        .spyOn(upstreamPool, 'fetchViaUpstreamRoute')
+        .mockImplementationOnce(
+          () =>
+            new Promise((_resolve, reject) => {
+              setTimeout(
+                () =>
+                  reject(
+                    new TypeError('fetch failed', {
+                      cause: { code: 'UND_ERR_SOCKET' },
+                    }),
+                  ),
+                60,
+              );
+            }),
+        )
+        .mockImplementation(
+          (_route, _url, init) =>
+            new Promise((_resolve, reject) => {
+              init?.signal?.addEventListener('abort', () =>
+                reject(init.signal?.reason),
+              );
+            }),
+        );
+      const pending = fetchWithUrlGuard(url, {
+        skipInitialValidation: true,
+        method: 'POST',
+        body: 'payload',
+        retrySafeReadOnlyBody: true,
+        timeoutMs: 100,
+      });
+      const rejected = expect(pending).rejects.toThrow('timeout');
+      await advanceTime(60);
+      expect(fetchRoute).toHaveBeenCalledTimes(2);
+      await advanceTime(40);
+      await rejected;
+      expect(fetchRoute).toHaveBeenCalledTimes(2);
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 
   it.each([undefined, '', 'direct'])(
     'keeps a single direct attempt without a pool (%s)',

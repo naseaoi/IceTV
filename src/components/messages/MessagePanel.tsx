@@ -21,6 +21,7 @@ import {
 import Link from 'next/link';
 import {
   type MouseEvent,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -54,6 +55,7 @@ import {
   formatDeliveryDate,
 } from '@/features/time-capsule/lib/capsules-client';
 import type { TimeCapsuleUserMessage } from '@/features/time-capsule/types';
+import { useCloseOnBack } from '@/hooks/useCloseOnBack';
 import { useListLayoutMotion } from '@/hooks/useListLayoutMotion';
 import { usePresence } from '@/hooks/usePresence';
 import {
@@ -698,17 +700,22 @@ export default function MessagePanel({
     );
   }
 
+  const closeCurrentView = useCallback(() => {
+    if (view.kind === 'list') onClose();
+    else setView({ kind: 'list' });
+  }, [onClose, view.kind]);
+  useCloseOnBack(open, closeCurrentView);
+
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       // 叠在面板上的举报、删除确认等弹窗由自己处理 Esc
       if (event.key !== 'Escape' || hasOpenModalShell()) return;
-      if (view.kind === 'list') onClose();
-      else setView({ kind: 'list' });
+      closeCurrentView();
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [onClose, open, view.kind]);
+  }, [closeCurrentView, open]);
 
   if (!presence.mounted || typeof document === 'undefined') return null;
   const readingAll = workingIds.has('all');

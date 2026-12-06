@@ -296,6 +296,12 @@ describe('preloadEpisodeFragments', () => {
     return { cache, controller, result };
   }
 
+  it('skips xigua speculative requests before fetching any playlist or media', async () => {
+    const fetcher = jest.fn();
+    await expect(run(fetcher, { sourceKey: 'xigua' }).result).resolves.toBe(0);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
   it.each([true, false])(
     'rycj 预载按开关 %s 过滤并使用最终清单地址',
     async (filterAds) => {

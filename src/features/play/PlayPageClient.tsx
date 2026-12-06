@@ -20,6 +20,7 @@ import {
   PlayErrorView,
   PlayLoadingView,
 } from '@/features/play/components/PlayStateViews';
+import type { CurrentSourceVideoInfo } from '@/features/play/hooks/artPlayerTypes';
 import { useArtPlayer } from '@/features/play/hooks/useArtPlayer';
 import { useAuthRecovery } from '@/features/play/hooks/useAuthRecovery';
 import { useDanmakuPreference } from '@/features/play/hooks/useDanmakuPreference';
@@ -53,6 +54,7 @@ import {
 import { cancelNextEpisodePreload } from '@/features/play/lib/nextEpisodePreload';
 import { getVodStartupNow } from '@/features/play/lib/playerLoading';
 import { clearMatchingPlaybackCheckpoint } from '@/features/play/lib/playProgressRestore';
+import { startsInPlayerShell } from '@/features/play/lib/playStartup';
 import {
   holdBackgroundSourceProbes,
   releaseBackgroundSourceProbes,
@@ -81,19 +83,6 @@ import { destroyArtPlayer } from '@/lib/player-utils';
 import { preloadProxyModes } from '@/lib/proxy-modes';
 import { mergeSourceBundle } from '@/lib/source-bundle';
 import { SearchResult } from '@/lib/types';
-
-function readInitialAggregateGroupLength() {
-  if (typeof window === 'undefined') return 0;
-
-  try {
-    const raw = window.sessionStorage.getItem('aggregate_group');
-    if (!raw) return 0;
-    const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? parsed.length : 0;
-  } catch {
-    return 0;
-  }
-}
 
 function AuthenticatedPlayPageClient({
   initialDanmakuEnabled,
@@ -249,20 +238,9 @@ function AuthenticatedPlayPageClient({
   );
 
   const totalEpisodes = detail?.episodes?.length || 0;
-  const [isSingleAggregateStartup] = useState(
-    () =>
-      searchParams.get('singleSource') === 'true' ||
-      (needPreferRef.current && readInitialAggregateGroupLength() === 1),
-  );
-  const [isDirectStartup] = useState(
-    () => searchParams.get('directStart') === 'true',
-  );
   // 已知播放源的入口从第一帧起就渲染播放器外壳，由播放器内的加载态承接，避免整页加载与播放器之间切换
-  const [startupInPlayerShell] = useState(
-    () =>
-      isSingleAggregateStartup ||
-      isDirectStartup ||
-      (!!currentSource && !!currentId && !needPreferRef.current),
+  const [startupInPlayerShell] = useState(() =>
+    startsInPlayerShell(searchParams, pathname),
   );
   const dismissSourceRecommendation = useCallback(() => {
     setSourceRecommendation(null);
@@ -446,7 +424,7 @@ function AuthenticatedPlayPageClient({
       setCurrentEpisodeIndex,
     });
 
-  const { handleToggleFavorite } = usePlayFavorite({
+  const { handleToggleFavorite, favoriteStatus } = usePlayFavorite({
     currentSource,
     currentId,
     searchTitle,
@@ -551,9 +529,12 @@ function AuthenticatedPlayPageClient({
   }, []);
 
   const {
+    sourceSwitchTarget,
+    clearSourceSwitchTarget,
     handleSourceChange,
     handleLoadingTimeout,
     handlePlaybackRecoveryExhausted,
+    handlePlaybackResourceDeferred,
     handleEpisodeUrlResolveFailed,
     resetAutoSourceSwitch: resetSourceSwitchIntent,
     playbackIntentRef,
@@ -807,7 +788,7 @@ function AuthenticatedPlayPageClient({
           navigator.onLine === false
         )
           return;
-        handleEpisodeUrlResolveFailed(intent);
+        handleEpisodeUrlResolveFailed(intent, error);
       });
 
     return () => {
@@ -877,7 +858,15 @@ function AuthenticatedPlayPageClient({
             restartCurrentPlayback();
             return true;
           },
-          () => isStale(),
+          (error: unknown) => {
+            if (isStale()) return true;
+            if (
+              (error as { resourceLimited?: boolean } | undefined)
+                ?.resourceLimited
+            )
+              return 'deferred' as const;
+            return false;
+          },
         )
         .finally(() => {
           runtimeSignal.removeEventListener('abort', abort);
@@ -1025,6 +1014,7 @@ function AuthenticatedPlayPageClient({
       setVideoLoadingAttempt((prev) => prev + 1);
     }, [setVideoLoadingAttempt]),
     onPlaybackRecoveryExhausted: handlePlaybackRecoveryExhausted,
+    onPlaybackResourceDeferred: handlePlaybackResourceDeferred,
     onPlaybackUrlForbidden: handlePlaybackUrlForbidden,
     onLastEpisodeNearEnd: handleLastEpisodeNearEnd,
     onLastEpisodeEnded: handleLastEpisodeEnded,
@@ -1048,6 +1038,7 @@ function AuthenticatedPlayPageClient({
           source: activeSource,
           id: activeId,
         };
+        clearSourceSwitchTarget();
         releaseBackgroundSourceProbes();
         recordPlaybackStarted();
         clearMatchingPlaybackCheckpoint(currentSourceRef, currentIdRef);
@@ -1069,6 +1060,7 @@ function AuthenticatedPlayPageClient({
       }
     }, [
       ensureEpisodeProgressLoaded,
+      clearSourceSwitchTarget,
       recordPlaybackStarted,
       playbackIntentRef,
       showPendingPlaybackNotice,
@@ -1082,17 +1074,17 @@ function AuthenticatedPlayPageClient({
     ]),
     onCurrentSourceVideoInfo: useCallback(
       (
-        info: { quality: string; loadSpeed: string; pingTime: number },
+        info: CurrentSourceVideoInfo,
         context?: { source: string; id: string; videoUrl: string },
       ) => {
         const src = context?.source || currentSourceRef.current;
         const id = context?.id || currentIdRef.current;
         if (!src || !id) return;
         const key = `${src}-${id}`;
-        writePlayerInfo(key, info);
+        const merged = writePlayerInfo(key, info);
         setPrecomputedVideoInfo((prev) => {
           const next = new Map(prev);
-          next.set(key, info);
+          next.set(key, merged);
           return next;
         });
       },
@@ -1162,6 +1154,7 @@ function AuthenticatedPlayPageClient({
         onSourceChange={handleSourceChange}
         currentSource={currentSource}
         currentId={currentId}
+        sourceSwitchTarget={sourceSwitchTarget}
         searchTitle={searchTitle}
         availableSources={availableSources}
         sourceSearchLoading={sourceSearchLoading}
@@ -1172,6 +1165,7 @@ function AuthenticatedPlayPageClient({
         videoYear={videoYear}
         favorited={favorited}
         onToggleFavorite={handleToggleFavorite}
+        favoriteStatus={favoriteStatus}
         videoCover={videoCover}
         videoDoubanId={videoDoubanId}
         onSourceDetailFetched={handleSourceDetailFetched}

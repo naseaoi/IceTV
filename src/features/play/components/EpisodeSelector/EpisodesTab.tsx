@@ -1,4 +1,5 @@
 import React, {
+  type ReactNode,
   useCallback,
   useEffect,
   useMemo,
@@ -36,7 +37,15 @@ interface EpisodesTabProps {
   loading?: boolean;
   /** 下标为集索引 */
   episodeProgress?: (EpisodeProgressView | null)[];
+  /**
+   * 由外层 `[data-play-detail-scroll]` 容器滚动：集数网格不自带滚动，
+   * 标题与版本、分页一起吸顶
+   */
+  flow?: boolean;
+  title?: ReactNode;
 }
+
+export const DETAIL_SCROLL_ATTR = 'data-play-detail-scroll';
 
 function buildNumericPages(
   totalEpisodes: number,
@@ -81,6 +90,25 @@ function buildGroupPages(
   return pages;
 }
 
+export function buildEpisodePages(
+  totalEpisodes: number,
+  episodesPerPage: number,
+  episodeGroups?: EpisodeGroup[],
+): EpisodePage[] {
+  const groupTotal = (episodeGroups || []).reduce(
+    (sum, group) => sum + group.count,
+    0,
+  );
+  if (
+    episodeGroups &&
+    episodeGroups.length > 1 &&
+    groupTotal === totalEpisodes
+  ) {
+    return buildGroupPages(episodeGroups, episodesPerPage);
+  }
+  return buildNumericPages(totalEpisodes, episodesPerPage);
+}
+
 export const EpisodesTab: React.FC<EpisodesTabProps> = ({
   totalEpisodes,
   episodes_titles,
@@ -94,21 +122,13 @@ export const EpisodesTab: React.FC<EpisodesTabProps> = ({
   onSourceChange,
   loading = false,
   episodeProgress,
+  flow = false,
+  title,
 }) => {
-  const pages = useMemo(() => {
-    const groupTotal = (episodeGroups || []).reduce(
-      (sum, group) => sum + group.count,
-      0,
-    );
-    if (
-      episodeGroups &&
-      episodeGroups.length > 1 &&
-      groupTotal === totalEpisodes
-    ) {
-      return buildGroupPages(episodeGroups, episodesPerPage);
-    }
-    return buildNumericPages(totalEpisodes, episodesPerPage);
-  }, [episodeGroups, episodesPerPage, totalEpisodes]);
+  const pages = useMemo(
+    () => buildEpisodePages(totalEpisodes, episodesPerPage, episodeGroups),
+    [episodeGroups, episodesPerPage, totalEpisodes],
+  );
 
   const findPageIndex = useCallback(
     (episodeNumber: number) => {
@@ -130,6 +150,8 @@ export const EpisodesTab: React.FC<EpisodesTabProps> = ({
   const episodeContainerRef = useRef<HTMLDivElement>(null);
   const buttonRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const episodeButtonRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const stickyRef = useRef<HTMLDivElement>(null);
+  const lastFlowValueRef = useRef(value);
   const [isCategoryHovered, setIsCategoryHovered] = useState(false);
   const [hasEpisodeTopFade, setHasEpisodeTopFade] = useState(false);
   const [hasEpisodeBottomFade, setHasEpisodeBottomFade] = useState(false);
@@ -211,6 +233,7 @@ export const EpisodesTab: React.FC<EpisodesTabProps> = ({
   const currentEnd = Math.min(activePage.end, totalEpisodes);
 
   useEffect(() => {
+    if (flow) return;
     const timer = setTimeout(() => {
       const container = episodeContainerRef.current;
       const button = episodeButtonRefs.current[value];
@@ -240,55 +263,82 @@ export const EpisodesTab: React.FC<EpisodesTabProps> = ({
     }, 80);
 
     return () => clearTimeout(timer);
-  }, [currentPage, currentEnd, currentStart, syncEpisodeFade, value]);
+  }, [currentPage, currentEnd, currentStart, flow, syncEpisodeFade, value]);
+
+  // 外层容器同时承载作品详情，首次进入不滚动以免把详情顶出视野，只在切集后把当前集带进可视区
+  useEffect(() => {
+    if (!flow || lastFlowValueRef.current === value) return;
+    lastFlowValueRef.current = value;
+    const timer = setTimeout(() => {
+      const button = episodeButtonRefs.current[value];
+      const container = button?.closest<HTMLElement>(`[${DETAIL_SCROLL_ATTR}]`);
+      if (!button || !container) return;
+
+      const containerRect = container.getBoundingClientRect();
+      const visibleTop =
+        containerRect.top + (stickyRef.current?.offsetHeight ?? 0);
+      const buttonRect = button.getBoundingClientRect();
+      if (
+        buttonRect.top >= visibleTop &&
+        buttonRect.bottom <= containerRect.bottom
+      ) {
+        return;
+      }
+
+      const visibleHeight = containerRect.bottom - visibleTop;
+      const targetScrollTop =
+        container.scrollTop +
+        (buttonRect.top - visibleTop) -
+        visibleHeight / 2 +
+        buttonRect.height / 2;
+      const maxScrollTop = container.scrollHeight - container.clientHeight;
+      container.scrollTo({
+        top: Math.max(0, Math.min(targetScrollTop, maxScrollTop)),
+        behavior: 'smooth',
+      });
+    }, 80);
+
+    return () => clearTimeout(timer);
+  }, [flow, value]);
 
   useEffect(() => {
+    if (flow) return;
     const timer = window.setTimeout(syncEpisodeFade, 0);
     return () => window.clearTimeout(timer);
-  }, [currentPage, currentEnd, currentStart, syncEpisodeFade, value]);
+  }, [currentPage, currentEnd, currentStart, flow, syncEpisodeFade, value]);
 
   const episodeContainerStyle = getVerticalScrollMaskStyle(
     hasEpisodeTopFade,
     hasEpisodeBottomFade,
   );
 
-  return (
+  const controls = (variantSources.length > 1 || showPagination) && (
     <div
-      data-play-episodes-skeleton={loading ? '' : undefined}
-      aria-hidden={loading || undefined}
-      className='contents'
+      className={`flex min-w-0 flex-shrink-0 flex-col gap-2 pb-1 pt-1 ${PLAYER_PANEL_INSET_CLASS}`}
     >
-      {(variantSources.length > 1 || showPagination) && (
-        <div
-          className={`flex min-w-0 flex-shrink-0 flex-col gap-2 pb-1 pt-1 ${PLAYER_PANEL_INSET_CLASS}`}
-        >
-          {variantSources.length > 1 && (
-            <div className='flex min-w-0 flex-wrap gap-1.5'>
-              {variantSources.map((variant, index) => {
-                const isActive =
-                  variant.source === currentSource && variant.id === currentId;
-                const episodeCount = Math.max(
-                  variant.episodes.length,
-                  variant.episodes_titles.length,
-                );
-                const variantLabel = normalizeInlineText(
-                  variant.variant_label || `版本${index + 1}`,
-                );
+      {variantSources.length > 1 && (
+        <div className='flex min-w-0 flex-wrap gap-1.5'>
+          {variantSources.map((variant, index) => {
+            const isActive =
+              variant.source === currentSource && variant.id === currentId;
+            const episodeCount = Math.max(
+              variant.episodes.length,
+              variant.episodes_titles.length,
+            );
+            const variantLabel = normalizeInlineText(
+              variant.variant_label || `版本${index + 1}`,
+            );
 
-                return (
-                  <button
-                    key={`${variant.source}-${variant.id}`}
-                    disabled={loading}
-                    onClick={() => {
-                      if (!isActive) {
-                        onSourceChange?.(
-                          variant.source,
-                          variant.id,
-                          variant.title,
-                        );
-                      }
-                    }}
-                    className={`inline-flex h-8 max-w-full items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors
+            return (
+              <button
+                key={`${variant.source}-${variant.id}`}
+                disabled={loading}
+                onClick={() => {
+                  if (!isActive) {
+                    onSourceChange?.(variant.source, variant.id, variant.title);
+                  }
+                }}
+                className={`inline-flex h-8 max-w-full items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors
                       ${
                         loading
                           ? 'skeleton'
@@ -297,49 +347,49 @@ export const EpisodesTab: React.FC<EpisodesTabProps> = ({
                             : 'bg-gray-900/[0.04] text-gray-700 hover:bg-gray-900/[0.08] dark:bg-white/[0.05] dark:text-gray-300 dark:hover:bg-white/[0.1]'
                       }
                     `.trim()}
-                    title={variantLabel}
+                title={variantLabel}
+              >
+                <span
+                  className={`max-w-[10rem] truncate ${loading ? 'invisible' : ''}`}
+                >
+                  {variantLabel}
+                </span>
+                {episodeCount > 0 && (
+                  <span
+                    className={`${loading ? 'invisible' : ''} text-[11px] tabular-nums ${
+                      isActive
+                        ? 'text-white/70'
+                        : 'text-gray-400 dark:text-gray-500'
+                    }`}
                   >
-                    <span
-                      className={`max-w-[10rem] truncate ${loading ? 'invisible' : ''}`}
-                    >
-                      {variantLabel}
-                    </span>
-                    {episodeCount > 0 && (
-                      <span
-                        className={`${loading ? 'invisible' : ''} text-[11px] tabular-nums ${
-                          isActive
-                            ? 'text-white/70'
-                            : 'text-gray-400 dark:text-gray-500'
-                        }`}
-                      >
-                        {episodeCount}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          )}
+                    {episodeCount}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
-          {showPagination && (
-            <div
-              className='min-w-0 overflow-x-auto'
-              ref={categoryContainerRef}
-              onMouseEnter={() => setIsCategoryHovered(true)}
-              onMouseLeave={() => setIsCategoryHovered(false)}
-            >
-              <div className='flex w-max min-w-full gap-1'>
-                {pages.map((page, idx) => {
-                  const isActive = idx === currentPage;
-                  return (
-                    <button
-                      key={`${page.label}-${page.start}`}
-                      ref={(el) => {
-                        buttonRefs.current[idx] = el;
-                      }}
-                      disabled={loading}
-                      onClick={() => handleCategoryClick(idx)}
-                      className={`h-7 whitespace-nowrap rounded-md px-2.5 text-xs font-medium tabular-nums transition-colors
+      {showPagination && (
+        <div
+          className='min-w-0 overflow-x-auto'
+          ref={categoryContainerRef}
+          onMouseEnter={() => setIsCategoryHovered(true)}
+          onMouseLeave={() => setIsCategoryHovered(false)}
+        >
+          <div className='flex w-max min-w-full gap-1'>
+            {pages.map((page, idx) => {
+              const isActive = idx === currentPage;
+              return (
+                <button
+                  key={`${page.label}-${page.start}`}
+                  ref={(el) => {
+                    buttonRefs.current[idx] = el;
+                  }}
+                  disabled={loading}
+                  onClick={() => handleCategoryClick(idx)}
+                  className={`h-7 whitespace-nowrap rounded-md px-2.5 text-xs font-medium tabular-nums transition-colors
                         ${
                           loading
                             ? 'skeleton'
@@ -348,24 +398,44 @@ export const EpisodesTab: React.FC<EpisodesTabProps> = ({
                               : 'text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
                         }
                       `.trim()}
-                    >
-                      <span className={loading ? 'invisible' : undefined}>
-                        {page.label}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
+                >
+                  <span className={loading ? 'invisible' : undefined}>
+                    {page.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div
+      data-play-episodes-skeleton={loading ? '' : undefined}
+      aria-hidden={loading || undefined}
+      className='contents'
+    >
+      {flow ? (
+        <div
+          ref={stickyRef}
+          className='sticky top-0 z-10 bg-white pb-1 dark:bg-gray-900'
+        >
+          {title}
+          {controls}
+        </div>
+      ) : (
+        controls
       )}
 
       <div
         ref={episodeContainerRef}
-        className={`grid min-h-0 min-w-0 flex-auto grid-cols-[repeat(auto-fill,minmax(2.75rem,1fr))] content-start gap-2 overflow-y-auto overflow-x-hidden pb-5 pt-1 ${PLAYER_PANEL_INSET_CLASS}`}
-        onScroll={syncEpisodeFade}
-        style={episodeContainerStyle}
+        className={`grid min-w-0 grid-cols-[repeat(auto-fill,minmax(2.75rem,1fr))] content-start gap-2 pb-5 pt-1 ${PLAYER_PANEL_INSET_CLASS} ${
+          flow ? '' : 'min-h-0 flex-auto overflow-y-auto overflow-x-hidden'
+        }`.trim()}
+        onScroll={flow ? undefined : syncEpisodeFade}
+        style={flow ? undefined : episodeContainerStyle}
       >
         {(() => {
           const len = currentEnd - currentStart + 1;

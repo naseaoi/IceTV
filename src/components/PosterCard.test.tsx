@@ -18,7 +18,6 @@ jest.mock('@/lib/auth.client', () => ({
 jest.mock('@/lib/video-prefetch', () => ({
   canUseHoverPrefetch: () => true,
   canUseNetworkPrefetch: () => true,
-  findLocalPlaybackTargetByTitle: () => null,
   PREFETCH_INTENT_DELAY_MS: 20,
   transferWarmedSearchToAggregateGroup: jest.fn(),
   warmupSearchForTitle: jest.fn(),

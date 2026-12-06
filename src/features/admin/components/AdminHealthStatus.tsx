@@ -11,6 +11,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 
+import { useCloseOnBack } from '@/hooks/useCloseOnBack';
 import { usePresence } from '@/hooks/usePresence';
 
 type OpenMode = 'hover' | 'touch' | 'keyboard';
@@ -109,8 +110,26 @@ export function AdminHealthStatus({
     if (!open || !trigger || !panel) return;
     const rect = trigger.getBoundingClientRect();
     panel.style.maxHeight = `${Math.max(0, window.innerHeight - 16)}px`;
+    const clampTop = (top: number) =>
+      Math.max(8, Math.min(top, window.innerHeight - panel.offsetHeight - 8));
+    // 优先放在触发器左侧，不盖住同列上下相邻行，鼠标可沿列直接移到下一行；左侧放不下时退回上下展开。
+    // 触发器占满列宽、内容右对齐，按可见内容的左缘定位，否则面板与分数之间隔着整段留白
+    const anchorLeft = Math.min(
+      rect.right,
+      ...Array.from(trigger.children, (child) =>
+        Math.max(rect.left, child.getBoundingClientRect().left),
+      ),
+    );
+    const sideLeft = anchorLeft - 8 - panel.offsetWidth;
+    if (sideLeft >= 8) {
+      panel.style.top = `${clampTop(rect.top + rect.height / 2 - panel.offsetHeight / 2)}px`;
+      panel.style.left = `${sideLeft}px`;
+      panel.style.setProperty('--popover-origin', 'center right');
+      panel.style.setProperty('--popover-shift', '0px');
+      return;
+    }
     const up = rect.bottom + 8 + panel.offsetHeight > window.innerHeight - 8;
-    panel.style.top = `${Math.max(8, Math.min(up ? rect.top - 8 - panel.offsetHeight : rect.bottom + 8, window.innerHeight - panel.offsetHeight - 8))}px`;
+    panel.style.top = `${clampTop(up ? rect.top - 8 - panel.offsetHeight : rect.bottom + 8)}px`;
     panel.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - panel.offsetWidth - 8))}px`;
     panel.style.setProperty(
       '--popover-origin',
@@ -118,6 +137,8 @@ export function AdminHealthStatus({
     );
     panel.style.setProperty('--popover-shift', up ? '6px' : '-6px');
   }, [open, presence.mounted, children]);
+
+  useCloseOnBack(open, close);
 
   useEffect(() => {
     if (!open) return;

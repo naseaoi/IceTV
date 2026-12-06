@@ -56,9 +56,15 @@ test('每个源在一次播放意图中只上报一次，新意图独立计数',
   reportVodPlaybackOutcome(intent, 'demo', true, '1');
   reportVodPlaybackOutcome(intent, 'demo', false, '1');
   expect(reportSourcePlayOutcome).toHaveBeenCalledTimes(1);
-  expect(reportSourcePlayOutcome).toHaveBeenCalledWith('demo', true);
-  reportVodPlaybackOutcome(createVodPlaybackIntent(), 'demo', false, '1');
+  expect(reportSourcePlayOutcome).toHaveBeenCalledWith('demo', true, undefined);
+  reportVodPlaybackOutcome(createVodPlaybackIntent(), 'demo', false, '1', {
+    stage: 'media',
+    kind: 'decode',
+  });
   expect(reportSourcePlayOutcome).toHaveBeenCalledTimes(2);
+  expect(reportSourcePlayOutcome).toHaveBeenLastCalledWith('demo', false, {
+    failure: { stage: 'media', kind: 'decode' },
+  });
   expect(readSourceWorkFailures()).toEqual(
     new Set([sourceWorkFailureKey('demo', '1')]),
   );

@@ -10,6 +10,15 @@ import {
   recordSourcePlayOutcome,
   recordSourceSmoothness,
 } from '@/lib/source-health.server';
+import { recordSourcePlayFailure } from '@/lib/source-play-failures.server';
+import {
+  SOURCE_PLAY_FAILURE_KINDS,
+  SOURCE_PLAY_FAILURE_STAGES,
+} from '@/lib/types';
+
+jest.mock('@/lib/source-play-failures.server', () => ({
+  recordSourcePlayFailure: jest.fn(),
+}));
 
 jest.mock('@/lib/api-auth', () => ({
   requireActiveUser: jest.fn(),
@@ -446,4 +455,124 @@ it.each([
 ])('rejects malformed or oversized batches', async (reports) => {
   expect((await POST(request({ reports }))).status).toBe(400);
   expect(recordSourcePlayOutcome).not.toHaveBeenCalled();
+});
+
+describe('typed play failures', () => {
+  beforeEach(() => {
+    (requireActiveUser as jest.Mock).mockResolvedValue({
+      username: 'failure-viewer',
+    });
+  });
+
+  it.each(
+    SOURCE_PLAY_FAILURE_STAGES.flatMap((stage) =>
+      SOURCE_PLAY_FAILURE_KINDS.map((kind) => ({ stage, kind })),
+    ),
+  )('records typed failure %j alongside the outcome', async (failure) => {
+    const response = await POST(
+      request({ outcome: { ...outcome, success: false, failure } }),
+    );
+    expect(response.status).toBe(200);
+    expect(recordSourcePlayFailure).toHaveBeenCalledWith(
+      'a',
+      failure,
+      eventAt,
+      false,
+    );
+    expect(recordSourcePlayOutcome).toHaveBeenCalledWith(
+      'failure-viewer',
+      'a',
+      false,
+      eventAt,
+    );
+  });
+
+  it('keeps probe failures separate and uses the normalized event timestamp', async () => {
+    const failure = { stage: 'media', kind: 'decode' };
+    expect(
+      (
+        await POST(
+          request({
+            outcome: {
+              ...outcome,
+              source: ' a ',
+              eventAt: eventAt + 100_000,
+              success: false,
+              probe: true,
+              failure,
+            },
+          }),
+        )
+      ).status,
+    ).toBe(200);
+    expect(recordSourcePlayFailure).toHaveBeenCalledWith(
+      'a',
+      failure,
+      eventAt,
+      true,
+    );
+  });
+
+  it.each([
+    { outcome: { ...outcome, failure: { stage: 'media', kind: 'decode' } } },
+    ...[
+      null,
+      [],
+      'timeout',
+      {},
+      { stage: 'other', kind: 'timeout' },
+      { stage: 'media', kind: 'other' },
+      { stage: 'media' },
+    ].map((failure) => ({ outcome: { ...outcome, success: false, failure } })),
+    {
+      stat: {
+        ...stat,
+        success: false,
+        failure: { stage: 'media', kind: 'network' },
+      },
+    },
+    {
+      stat: {
+        ...outcome,
+        success: false,
+        routeMode: 'browser',
+        failure: { stage: 'media', kind: 'network' },
+      },
+    },
+  ])(
+    'rejects an entire batch containing invalid failure data: %j',
+    async (invalid) => {
+      const response = await POST(
+        request({
+          reports: [
+            {
+              outcome: {
+                ...outcome,
+                success: false,
+                failure: { stage: 'detail', kind: 'timeout' },
+              },
+            },
+            invalid,
+          ],
+        }),
+      );
+      expect(response.status).toBe(400);
+      expect(recordSourcePlayFailure).not.toHaveBeenCalled();
+      expect(recordSourcePlayOutcome).not.toHaveBeenCalled();
+      expect(db.recordSourceRouteStat).not.toHaveBeenCalled();
+    },
+  );
+
+  it('accepts old failed outcomes without inventing a failure category', async () => {
+    expect(
+      (await POST(request({ outcome: { ...outcome, success: false } }))).status,
+    ).toBe(200);
+    expect(recordSourcePlayOutcome).toHaveBeenCalledWith(
+      'failure-viewer',
+      'a',
+      false,
+      eventAt,
+    );
+    expect(recordSourcePlayFailure).not.toHaveBeenCalled();
+  });
 });

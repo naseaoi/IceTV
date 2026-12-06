@@ -215,10 +215,9 @@ it('打开时不检测当前昵称，未改动不可保存', async () => {
 it('只提交改动的字段，保存失败保留表单', async () => {
   await renderLoadedForm();
   jest.mocked(updateProfile).mockRejectedValue(new Error('保存失败'));
-  const select = screen.getByRole('button', { name: '收藏公开范围' });
-  expect(select).toHaveTextContent('仅收藏');
-  fireEvent.click(select);
-  fireEvent.click(screen.getByRole('option', { name: '不公开' }));
+  const favorites = screen.getByRole('button', { name: '收藏' });
+  expect(favorites).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(favorites);
   await act(async () => {
     fireEvent.click(saveButton());
   });
@@ -254,17 +253,29 @@ it('换一批保留已选中的候选头像', async () => {
   expect(after.innerHTML).toBe(before);
 });
 
-it('可以选择收藏、状态与评分并保存数字等级', async () => {
+it('状态与评分互相独立并以收藏为前提，取消收藏一并取消', async () => {
   await renderLoadedForm();
   jest
     .mocked(updateProfile)
-    .mockResolvedValue({ ...savedProfile, libraryVisibility: 3 });
-  fireEvent.click(screen.getByRole('button', { name: '收藏公开范围' }));
-  fireEvent.click(screen.getByRole('option', { name: '收藏、状态与评分' }));
+    .mockResolvedValue({ ...savedProfile, libraryVisibility: 4 });
+  const favorites = screen.getByRole('button', { name: '收藏' });
+  const status = screen.getByRole('button', { name: '观看状态' });
+  const rating = screen.getByRole('button', { name: '评分' });
+  fireEvent.click(favorites);
+  expect(favorites).toHaveAttribute('aria-pressed', 'false');
+  fireEvent.click(rating);
+  expect(favorites).toHaveAttribute('aria-pressed', 'true');
+  expect(status).toHaveAttribute('aria-pressed', 'false');
+  expect(rating).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(status);
+  fireEvent.click(favorites);
+  expect(status).toHaveAttribute('aria-pressed', 'false');
+  expect(rating).toHaveAttribute('aria-pressed', 'false');
+  fireEvent.click(rating);
   await act(async () => {
     fireEvent.click(saveButton());
   });
-  expect(updateProfile).toHaveBeenCalledWith({ libraryVisibility: 3 });
+  expect(updateProfile).toHaveBeenCalledWith({ libraryVisibility: 4 });
 });
 
 it('简介折叠空白后提交，超长时禁止保存', async () => {
@@ -284,8 +295,8 @@ it('切换观影时长公开并显示登录名', async () => {
   await renderLoadedForm();
   jest.mocked(updateProfile).mockResolvedValue(savedProfile);
   expect(screen.getByText('private-login')).toBeInTheDocument();
-  const toggle = screen.getByRole('switch', { name: '在主页展示观影时长' });
-  expect(toggle).toHaveAttribute('aria-checked', 'false');
+  const toggle = screen.getByRole('button', { name: '观影时长' });
+  expect(toggle).toHaveAttribute('aria-pressed', 'false');
   fireEvent.click(toggle);
   await act(async () => {
     fireEvent.click(saveButton());

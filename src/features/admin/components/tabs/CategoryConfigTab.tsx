@@ -19,7 +19,7 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
 import { FolderOpen, SearchX } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 
 import { ListEmptyState, ListLoadingState } from '@/components/ListState';
 import LoadErrorState from '@/components/LoadErrorState';
@@ -42,6 +42,7 @@ import {
 import { SortableCategoryRow } from '@/features/admin/components/tabs/category/SortableCategoryRow';
 import { useAdminSourceActions } from '@/features/admin/hooks/useAdminSourceActions';
 import { useCategoryHealth } from '@/features/admin/hooks/useCategoryHealth';
+import { useKeySelection } from '@/features/admin/hooks/useKeySelection';
 import { useLoadingState } from '@/features/admin/hooks/useLoadingState';
 import { useSortDraft } from '@/features/admin/hooks/useSortDraft';
 import {
@@ -50,6 +51,7 @@ import {
 } from '@/features/admin/lib/buttonStyles';
 import { MAX_BATCH_CATEGORIES } from '@/features/admin/lib/category-limits';
 import { ADMIN_LIST_EMPTY_CLASS } from '@/features/admin/lib/list-layout';
+import { sortByName } from '@/features/admin/lib/list-sort';
 import { moveSelectedKeys } from '@/features/admin/lib/move-selected-keys';
 import { showError, showSuccess } from '@/features/admin/lib/notifications';
 import { CustomCategory } from '@/features/admin/types/internal';
@@ -64,6 +66,10 @@ const BATCH_LABELS: Record<BatchAction, string> = {
   batch_disable: '禁用',
   batch_delete: '删除',
 };
+
+const CATEGORY_TYPE_FILTERS = ['all', 'movie', 'tv', 'source'] as const;
+type CategoryTypeFilter = (typeof CATEGORY_TYPE_FILTERS)[number];
+type CategorySortMode = 'manual' | 'name';
 
 const NO_CATEGORIES: CustomCategory[] = [];
 const CATEGORY_LIST_STATE_CLASS = 'min-h-64 px-4 py-8';
@@ -106,23 +112,47 @@ const CategoryConfig = ({
   );
   const [filterQuery, setFilterQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<CategoryStatusFilter>('all');
+  const [typeFilter, setTypeFilter] = useState<CategoryTypeFilter>('all');
+  const [sortMode, setSortMode] = useState<CategorySortMode>('manual');
   const categoryHealth = useCategoryHealth(config, !!config);
   const normalizedQuery = filterQuery.trim().toLowerCase();
-  const isFiltering = normalizedQuery.length > 0 || statusFilter !== 'all';
-  const visibleRows = useMemo(
-    () =>
-      categories.filter(
-        (item) =>
-          matchesCategoryStatus(
-            item,
-            statusFilter,
-            categoryHealth.health.get(item.query),
-          ) &&
-          [item.name, item.query].some((value) =>
-            value?.toLowerCase().includes(normalizedQuery),
-          ),
-      ),
-    [categories, normalizedQuery, statusFilter, categoryHealth.health],
+  const isFiltering =
+    normalizedQuery.length > 0 ||
+    statusFilter !== 'all' ||
+    typeFilter !== 'all';
+  const resetView = () => {
+    setFilterQuery('');
+    setStatusFilter('all');
+    setTypeFilter('all');
+    setSortMode('manual');
+  };
+  const visibleRows = useMemo(() => {
+    const matched = categories.filter(
+      (item) =>
+        matchesCategoryStatus(
+          item,
+          statusFilter,
+          categoryHealth.health.get(item.query),
+        ) &&
+        (typeFilter === 'all' || item.type === typeFilter) &&
+        [item.name, item.query].some((value) =>
+          value?.toLowerCase().includes(normalizedQuery),
+        ),
+    );
+    return sortMode === 'name'
+      ? sortByName(matched, (item) => item.name || item.query)
+      : matched;
+  }, [
+    categories,
+    normalizedQuery,
+    statusFilter,
+    typeFilter,
+    sortMode,
+    categoryHealth.health,
+  ]);
+  const visibleKeys = useMemo(
+    () => visibleRows.map(getCategoryKey),
+    [visibleRows],
   );
   const sourceNames = useMemo(
     () =>
@@ -138,34 +168,24 @@ const CategoryConfig = ({
   } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<CustomCategory | null>(null);
 
-  const [selectedCategories, setSelectedCategories] = useState<Set<string>>(
-    new Set(),
-  );
+  const {
+    selected: selectedCategories,
+    toggle: toggleCategory,
+    toggleAll: toggleAllCategories,
+    clear: clearSelection,
+    allVisibleSelected: selectAll,
+  } = useKeySelection(visibleKeys, config);
   const [groupDragKey, setGroupDragKey] = useState<string | null>(null);
   const [batchTarget, setBatchTarget] = useState<{
     action: BatchAction;
     categories: Pick<CustomCategory, 'type' | 'query'>[];
   } | null>(null);
   const batchPending = isLoading('batchCategory');
-  const selectAll =
-    visibleRows.length > 0 &&
-    visibleRows.every((category) =>
-      selectedCategories.has(getCategoryKey(category)),
-    );
-  useEffect(() => {
-    setSelectedCategories(new Set());
-  }, [config]);
-
-  const handleSelect = (keys: string[], checked: boolean) => {
-    setSelectedCategories((previous) => {
-      const next = new Set(previous);
-      keys.forEach((key) => {
-        if (checked) next.add(key);
-        else next.delete(key);
-      });
-      return next;
-    });
-  };
+  const isSortingLocked =
+    isFiltering ||
+    sortMode !== 'manual' ||
+    isLoading('saveCategoryOrder') ||
+    batchPending;
   const requestBatchOperation = (action: BatchAction) => {
     const targets = categories.filter((category) =>
       selectedCategories.has(getCategoryKey(category)),
@@ -187,7 +207,7 @@ const CategoryConfig = ({
     if (!batchTarget || batchPending) return;
     try {
       await withLoading('batchCategory', () => callCategoryApi(batchTarget));
-      setSelectedCategories(new Set());
+      clearSelection();
       showSuccess(`已批量${BATCH_LABELS[batchTarget.action]}分类`);
     } catch (error) {
       showError(error, '批量操作失败');
@@ -291,14 +311,7 @@ const CategoryConfig = ({
   const handleDragEnd = (event: DragEndEvent) => {
     setGroupDragKey(null);
     const { active, over } = event;
-    if (
-      isLoading('saveCategoryOrder') ||
-      batchPending ||
-      isFiltering ||
-      !over ||
-      active.id === over.id
-    )
-      return;
+    if (isSortingLocked || !over || active.id === over.id) return;
     const keys = categories.map(getCategoryKey);
     setOrder(
       moveSelectedKeys(
@@ -331,6 +344,7 @@ const CategoryConfig = ({
         </p>
       )}
       <AdminListToolbar
+        onReset={isFiltering || sortMode !== 'manual' ? resetView : undefined}
         search={
           <AdminSearchField
             value={filterQuery}
@@ -355,6 +369,40 @@ const CategoryConfig = ({
               ]}
               showSelectedIcon={false}
               ariaLabel='筛选分类状态'
+            />
+            <Select
+              variant='pill'
+              align='end'
+              value={typeFilter}
+              onChange={(value) =>
+                setTypeFilter(
+                  (CATEGORY_TYPE_FILTERS as readonly string[]).includes(value)
+                    ? (value as CategoryTypeFilter)
+                    : 'all',
+                )
+              }
+              options={[
+                { value: 'all', label: '全部类型' },
+                { value: 'movie', label: '豆瓣电影' },
+                { value: 'tv', label: '豆瓣电视剧' },
+                { value: 'source', label: '源站分类' },
+              ]}
+              showSelectedIcon={false}
+              ariaLabel='筛选分类类型'
+            />
+            <Select
+              variant='pill'
+              align='end'
+              value={sortMode}
+              onChange={(value) =>
+                setSortMode(value === 'name' ? 'name' : 'manual')
+              }
+              options={[
+                { value: 'manual', label: '手动排序' },
+                { value: 'name', label: '按名称' },
+              ]}
+              showSelectedIcon={false}
+              ariaLabel='分类排序方式'
             />
           </>
         }
@@ -410,12 +458,7 @@ const CategoryConfig = ({
             aria-label='全选当前分类'
             disabled={visibleRows.length === 0 || batchPending}
             checked={selectAll}
-            onChange={(event) =>
-              handleSelect(
-                visibleRows.map(getCategoryKey),
-                event.target.checked,
-              )
-            }
+            onChange={(event) => toggleAllCategories(event.target.checked)}
             className={checkboxStyles}
           />
           <span className='tabular-nums'>
@@ -469,11 +512,7 @@ const CategoryConfig = ({
               )}
               {visibleRows.map((category) => (
                 <SortableCategoryRow
-                  isSortingDisabled={
-                    isFiltering ||
-                    isLoading('saveCategoryOrder') ||
-                    batchPending
-                  }
+                  isSortingDisabled={isSortingLocked}
                   key={getCategoryKey(category)}
                   category={category}
                   isSelected={selectedCategories.has(getCategoryKey(category))}
@@ -483,8 +522,8 @@ const CategoryConfig = ({
                     groupDragKey !== getCategoryKey(category) &&
                     selectedCategories.has(getCategoryKey(category))
                   }
-                  onSelect={(checked) =>
-                    handleSelect([getCategoryKey(category)], checked)
+                  onSelect={(checked, range) =>
+                    toggleCategory(getCategoryKey(category), checked, range)
                   }
                   health={categoryHealth.health.get(category.query)}
                   healthLoading={categoryHealth.loading}
@@ -527,7 +566,7 @@ const CategoryConfig = ({
             <AdminSelectionBar
               message={`已选 ${selectedCategories.size} 个分类`}
               onClear={() => {
-                if (!batchPending) setSelectedCategories(new Set());
+                if (!batchPending) clearSelection();
               }}
             >
               <AdminBatchMenu

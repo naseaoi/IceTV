@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useMediaCardMenu } from '@/components/card-actions/useMediaCardMenu';
 import CoverImage from '@/components/CoverImage';
 import { ListEmptySkeleton, ListEmptyState } from '@/components/ListState';
+import { LinkNavigationPendingOverlay } from '@/components/NavigationPendingOverlay';
 import {
   POSTER_BADGE_NEUTRAL_CLASS,
   POSTER_CARD_COVER_CLASS,
@@ -223,7 +224,7 @@ function ReadOnlyFavoriteCard({ item }: { item: FavoriteItem }) {
     (option) => option.value === item.watchStatus,
   );
   const href = readOnlyPlayUrl(item);
-  const menuProps = useMediaCardMenu({
+  const { pending, ...menuProps } = useMediaCardMenu({
     target: {
       source: item.source,
       id: item.id,
@@ -257,6 +258,7 @@ function ReadOnlyFavoriteCard({ item }: { item: FavoriteItem }) {
             className='absolute bottom-2 left-2'
           />
         )}
+        <LinkNavigationPendingOverlay pending={pending} />
       </div>
       <h3
         className={`${READ_ONLY_TITLE_CLASS} truncate font-medium text-gray-900 transition group-hover:text-brand-600 dark:text-gray-100 dark:group-hover:text-brand-400`}

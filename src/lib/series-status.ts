@@ -31,7 +31,13 @@ export function parseSeriesStatus(
 ): SeriesStatus | undefined {
   const remarks =
     typeof input.vod_remarks === 'string' ? input.vod_remarks : '';
-  if (/完结|已完|全\s*\d+\s*[集话話期]|全集/.test(remarks)) return 'ended';
+  // 「40集全」「(40全)」：数字后的「全」不能接汉字，避免误判「12集全网独播」
+  if (
+    /完结|已完|全\s*\d+\s*[集话話期]|全集|\d+\s*[集话話期]?\s*全(?![\u4e00-\u9fff])/.test(
+      remarks,
+    )
+  )
+    return 'ended';
   if (/更新至|更至|更新到|连载|第\s*\d+\s*[集话話期]/.test(remarks))
     return 'ongoing';
   if (input.vod_isend === 1 || input.vod_isend === '1') return 'ended';

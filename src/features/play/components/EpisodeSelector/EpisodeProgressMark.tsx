@@ -1,5 +1,4 @@
-import { Check } from 'lucide-react';
-
+import { CornerCheck } from '@/components/CornerCheck';
 import type { EpisodeProgressView } from '@/features/play/lib/episodeProgress';
 
 export function getEpisodeProgressLabel(
@@ -38,12 +37,10 @@ export function EpisodeProgressMark({
         />
       )}
       {progress.finished && (
-        <Check
-          aria-hidden
-          strokeWidth={3}
-          className={`pointer-events-none absolute right-1 top-1 h-2.5 w-2.5 ${
+        <CornerCheck
+          className={
             active ? 'text-white/80' : 'text-brand-500 dark:text-gray-500'
-          }`}
+          }
         />
       )}
     </>

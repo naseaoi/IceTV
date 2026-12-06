@@ -9,7 +9,6 @@ import {
   useState,
 } from 'react';
 
-import { scrollToVerticalCenter } from '@/features/live/hooks/useVerticalScrollEdgeFade';
 import {
   groupLiveChannels,
   liveChannelGroupKey,
@@ -24,6 +23,7 @@ import type {
   LivePanelTab,
   LiveSource,
 } from '@/features/live/types';
+import { scrollToVerticalCenter } from '@/hooks/useVerticalScrollEdgeFade';
 import { readLiveLineResults } from '@/lib/live-line-results';
 import { readLastLiveChannel } from '@/lib/local-preferences';
 import {

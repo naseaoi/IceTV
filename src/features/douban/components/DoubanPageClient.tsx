@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 
 import { useAuthSession } from '@/components/AuthProvider';
+import { CoverLoadingImmediateContext } from '@/components/cover-image-context';
+import DoubanCardSkeleton from '@/components/DoubanCardSkeleton';
 import DoubanCustomSelector from '@/components/DoubanCustomSelector';
 import DoubanSelector from '@/components/DoubanSelector';
 import LoadErrorState from '@/components/LoadErrorState';
@@ -123,6 +125,11 @@ export function DoubanPageClient() {
 
   const canLoadMore =
     hasMore && !loadFailed && !calendarStale && !isLoadingMore && !loading;
+  // 续页会接着补位时，最后一行的空位先放骨架，首页不满一屏也不会在右下角露出缺口
+  const lastRowPlaceholder =
+    hasMore && !loadFailed && !calendarStale ? (
+      <DoubanCardSkeleton subtitle={hasSubtitle} />
+    ) : undefined;
 
   const selectorNode =
     type !== 'custom' ? (
@@ -170,49 +177,52 @@ export function DoubanPageClient() {
           ) : loading ? (
             <DoubanFeedLoading subtitle={hasSubtitle} />
           ) : (
-            <VirtualizedGrid
-              items={doubanData}
-              getKey={(item) => item.id}
-              renderItem={(item) =>
-                isSourceFeedItem(item) ? (
-                  <VideoCard
-                    id={item.id}
-                    source={item.source}
-                    title={item.title}
-                    poster={item.poster}
-                    year={item.year}
-                    episodes={item.episodes}
-                    from='search'
-                    animateEntrance={false}
-                    categoryLabels={categoryLabels}
-                    portraitHint={
-                      getContentKind({ type_name: sourceCategory?.name }) !==
-                      'film'
-                    }
-                    type={item.episodes > 1 ? 'tv' : 'movie'}
-                  />
-                ) : (
-                  <PosterCard
-                    title={item.title}
-                    poster={item.poster}
-                    doubanId={Number(item.id)}
-                    rate={item.rate}
-                    year={item.year}
-                    type={type === 'movie' ? 'movie' : ''}
-                    isBangumi={
-                      type === 'anime' && primarySelection === '每日放送'
-                    }
-                  />
-                )
-              }
-              layout={
-                hasSubtitle
-                  ? DOUBAN_GRID_WITH_SUBTITLE_LAYOUT
-                  : DOUBAN_GRID_LAYOUT
-              }
-              fallbackClassName={DOUBAN_GRID_CLASS}
-              fallbackItemClassName={DOUBAN_GRID_ITEM_CLASS}
-            />
+            <CoverLoadingImmediateContext.Provider value>
+              <VirtualizedGrid
+                items={doubanData}
+                getKey={(item) => item.id}
+                renderItem={(item) =>
+                  isSourceFeedItem(item) ? (
+                    <VideoCard
+                      id={item.id}
+                      source={item.source}
+                      title={item.title}
+                      poster={item.poster}
+                      year={item.year}
+                      episodes={item.episodes}
+                      from='search'
+                      animateEntrance={false}
+                      categoryLabels={categoryLabels}
+                      portraitHint={
+                        getContentKind({ type_name: sourceCategory?.name }) !==
+                        'film'
+                      }
+                      type={item.episodes > 1 ? 'tv' : 'movie'}
+                    />
+                  ) : (
+                    <PosterCard
+                      title={item.title}
+                      poster={item.poster}
+                      doubanId={Number(item.id)}
+                      rate={item.rate}
+                      year={item.year}
+                      type={type === 'movie' ? 'movie' : ''}
+                      isBangumi={
+                        type === 'anime' && primarySelection === '每日放送'
+                      }
+                    />
+                  )
+                }
+                layout={
+                  hasSubtitle
+                    ? DOUBAN_GRID_WITH_SUBTITLE_LAYOUT
+                    : DOUBAN_GRID_LAYOUT
+                }
+                fallbackClassName={DOUBAN_GRID_CLASS}
+                fallbackItemClassName={DOUBAN_GRID_ITEM_CLASS}
+                lastRowPlaceholder={lastRowPlaceholder}
+              />
+            </CoverLoadingImmediateContext.Provider>
           )}
         </div>
 

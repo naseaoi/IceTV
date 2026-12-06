@@ -1,3 +1,5 @@
+import { isValidTmdbImagePath, isValidTmdbImageSize } from '@/lib/tmdb-image';
+
 // @serwist/next defaultCache also stores Pages Router JSON in next-data.
 export const DISPLAY_PAGE_CACHE_NAMES = [
   'pages',
@@ -67,6 +69,15 @@ export function shouldHandleBangumiCoverCache(input: {
   pathname: string;
 }): boolean {
   return /^\/api\/bangumi-cover\/[lcmgs]\//i.test(input.pathname);
+}
+
+export function shouldHandleTmdbImageCache(input: {
+  pathname: string;
+}): boolean {
+  const match = /^\/api\/tmdb-image\/([^/]+)(\/[^/]+)$/.exec(input.pathname);
+  return Boolean(
+    match && isValidTmdbImageSize(match[1]) && isValidTmdbImagePath(match[2]),
+  );
 }
 
 // 跨域图片多为不透明响应，Chrome 按每条约 7MB 计入配额；只走网络，复用浏览器 HTTP 缓存

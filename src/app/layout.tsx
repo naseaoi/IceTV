@@ -13,9 +13,11 @@ import { LinuxDoBindNotifier } from '@/components/LinuxDoBindNotifier';
 import { MessageCenterProvider } from '@/components/messages/MessageCenterProvider';
 import { PageScrollRestorer } from '@/components/PageScrollRestorer';
 import ReleaseNotifier from '@/components/ReleaseNotifier';
+import { RouteShellPrefetcher } from '@/components/RouteShellPrefetcher';
 import { RuntimeConfigProvider } from '@/components/RuntimeConfigProvider';
 import { SiteChromeHostProvider } from '@/components/SiteChrome';
 import { SiteProvider } from '@/components/SiteProvider';
+import { SkeletonSweepSync } from '@/components/SkeletonSweepSync';
 import { SWRegister } from '@/components/SWRegister';
 import { ThemeProvider } from '@/components/ThemeProvider';
 import ToastViewport from '@/components/ToastViewport';
@@ -205,7 +207,9 @@ export default async function RootLayout({
                         </ListPickerProvider>
                       </WatchRecordProvider>
                       <PageScrollRestorer />
+                      <RouteShellPrefetcher />
                       <ClientErrorReporter />
+                      <SkeletonSweepSync />
                       <ToastViewport />
                       <LinuxDoBindNotifier />
                       <ReleaseNotifier />

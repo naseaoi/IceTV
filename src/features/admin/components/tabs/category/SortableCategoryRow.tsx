@@ -9,6 +9,7 @@ import MoreMenu from '@/components/MoreMenu';
 import Spinner from '@/components/Spinner';
 import { AdminStatusSwitch } from '@/features/admin/components/AdminStatusSwitch';
 import { CATEGORY_HEALTH_DAYS } from '@/features/admin/hooks/useCategoryHealth';
+import { isRangeSelectEvent } from '@/features/admin/hooks/useKeySelection';
 import { checkboxStyles } from '@/features/admin/lib/buttonStyles';
 import { CustomCategory } from '@/features/admin/types/internal';
 import type { CategoryHealthReportItem } from '@/lib/category-health-types';
@@ -34,7 +35,7 @@ interface SortableCategoryRowProps {
   isSelected: boolean;
   isSelectionDisabled?: boolean;
   isFollowingGroupDrag?: boolean;
-  onSelect: (checked: boolean) => void;
+  onSelect: (checked: boolean, range: boolean) => void;
   sourceName?: string;
   health?: CategoryHealthReportItem;
   healthLoading: boolean;
@@ -106,7 +107,9 @@ export function SortableCategoryRow({
         aria-label={`选择 ${category.name || category.query}`}
         checked={isSelected}
         disabled={isSelectionDisabled}
-        onChange={(event) => onSelect(event.target.checked)}
+        onChange={(event) =>
+          onSelect(event.target.checked, isRangeSelectEvent(event))
+        }
         className={`shrink-0 ${checkboxStyles}`}
       />
       <div

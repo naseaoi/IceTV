@@ -1,4 +1,10 @@
-export type LazyEpisodeKind = 'giri' | 'xgcartoon' | 'xifan' | 'xingya';
+export type LazyEpisodeKind =
+  | 'giri'
+  | 'xgcartoon'
+  | 'xifan'
+  | 'xingya'
+  | 'jinpai'
+  | 'ganfan';
 
 export interface LazyEpisodeTarget {
   kind: LazyEpisodeKind;
@@ -8,6 +14,8 @@ export interface LazyEpisodeTarget {
 const LAZY_EPISODE_SCHEME = 'icetv-lazy://';
 
 const LAZY_PATH_PATTERNS: Record<LazyEpisodeKind, RegExp> = {
+  ganfan: /^\/play\/[A-Za-z0-9_-]{1,8192}$/,
+  jinpai: /^\/vod\/[1-9]\d*\/episode\/[1-9]\d*$/,
   xingya: /^\/drama\/[1-9]\d*\/episode\/[1-9]\d*$/,
   giri: /^\/playGV\d+-\d+-\d+\/$/,
   xgcartoon: /^\/video\/[\w-]+\/[\w-]+\.html$/,

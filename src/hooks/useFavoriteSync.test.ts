@@ -60,3 +60,36 @@ it('收藏变更事件优先于初始读取的迟到结果', async () => {
   expect(setFavorited).toHaveBeenCalledTimes(1);
   expect(setFavorited).toHaveBeenCalledWith(false);
 });
+
+it('冷读失败保留原收藏状态并维持未知，事件恢复后可操作', async () => {
+  const log = jest.spyOn(console, 'error').mockImplementation();
+  jest.mocked(isFavorited).mockRejectedValueOnce(new Error('offline'));
+  const setFavorited = jest.fn();
+  const { result } = renderHook(() => useFavoriteSync('a', '1', setFavorited));
+  await act(async () => {});
+  expect(result.current.ready).toBe(false);
+  expect(setFavorited).not.toHaveBeenCalled();
+  act(() =>
+    window.dispatchEvent(new CustomEvent('favoritesUpdated', { detail: {} })),
+  );
+  expect(result.current.ready).toBe(true);
+  expect(setFavorited).toHaveBeenCalledWith(false);
+  log.mockRestore();
+});
+
+it('读取失败后重试重新读取，成功前保留未知', async () => {
+  const log = jest.spyOn(console, 'error').mockImplementation();
+  jest
+    .mocked(isFavorited)
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce(true);
+  const setFavorited = jest.fn();
+  const { result } = renderHook(() => useFavoriteSync('a', '1', setFavorited));
+  await act(async () => {});
+  expect(result.current).toMatchObject({ ready: false, loading: false });
+  await act(async () => result.current.retry());
+  expect(result.current).toMatchObject({ ready: true, loading: false });
+  expect(isFavorited).toHaveBeenCalledTimes(2);
+  expect(setFavorited).toHaveBeenCalledWith(true);
+  log.mockRestore();
+});

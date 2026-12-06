@@ -1,6 +1,5 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
 import type React from 'react';
 import { useCallback, useEffect, useId } from 'react';
 
@@ -13,6 +12,7 @@ import { useOpenListPicker } from '@/components/list-picker-context';
 import { noSelectStyle } from '@/components/video-card/constants';
 import { useOpenWatchRecord } from '@/components/watch-record-context';
 import { useLongPress } from '@/hooks/useLongPress';
+import { usePendingNavigation } from '@/hooks/usePendingNavigation';
 import { usePlaybackIntentPrefetch } from '@/hooks/usePlaybackIntentPrefetch';
 import { isCatalogFavoriteSource } from '@/lib/catalog-favorites';
 import {
@@ -46,7 +46,7 @@ function normalizeYear(year?: string) {
 /**
  * 给跳转播放页的封面链接挂上与海报卡片一致的操作菜单：
  * 桌面右键在光标处展开，触屏长按展开底部面板，短按照常跳转。
- * 返回值整体展开到 `<Link>` 上。
+ * 取出 pending 交给封面反馈，其余返回值展开到 `<Link>` 上。
  */
 export function useMediaCardMenu({
   target,
@@ -57,7 +57,7 @@ export function useMediaCardMenu({
   href: string;
   onRemoveFromList?: () => Promise<void>;
 }) {
-  const router = useRouter();
+  const { pending, navigate } = usePendingNavigation();
   const interactionId = useId();
   const openListPicker = useOpenListPicker();
   const openWatchRecord = useOpenWatchRecord();
@@ -90,7 +90,8 @@ export function useMediaCardMenu({
   );
 
   const toggleFavorite = useCallback(
-    async (favorited: boolean) => {
+    async (favorited: boolean | null) => {
+      if (favorited === null) return;
       if (!favorited) {
         await saveFavorite(source, id, {
           title: target.title,
@@ -154,7 +155,7 @@ export function useMediaCardMenu({
         poster: target.cover,
         sourceName: target.sourceName,
         actions: buildCardActions({
-          play: { onClick: () => router.push(href) },
+          play: { onClick: () => navigate(href) },
           favorite: canFavorite
             ? { favorited, onToggle: () => toggleFavorite(favorited) }
             : undefined,
@@ -187,7 +188,7 @@ export function useMediaCardMenu({
       onRemoveFromList,
       openListPicker,
       openWatchRecord,
-      router,
+      navigate,
       searchTitle,
       showActionSheet,
       source,
@@ -203,10 +204,12 @@ export function useMediaCardMenu({
   // 触屏手势会拦下原生点击，短按由这里补上跳转
   const longPressProps = useLongPress({
     onLongPress: () => void openActions(null),
-    onClick: () => router.push(href),
+    onClick: () => navigate(href),
   });
 
   return {
+    pending,
+    'aria-busy': pending || undefined,
     ...prefetchProps,
     ...longPressProps,
     style: noSelectStyle,

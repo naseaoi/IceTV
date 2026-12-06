@@ -13,14 +13,18 @@ import {
   parseXgcartoonVariantId,
 } from '@/lib/xgcartoon';
 
-import { requestSourceText } from './request.server';
+import { requestSourceJson, requestSourceText } from './request.server';
 import {
   BROWSER_HTML_HEADERS,
+  createTimedAbortController,
   getSiteOrigin,
   matchesSiteHost,
   toAbsoluteUrl,
   uniqueOrigins,
 } from './shared';
+
+// 两步各保留 10 秒单次超时，域名回退共用 20 秒预算，限制限流无响应时的累计等待。
+const XGCARTOON_EPISODE_TIMEOUT_MS = 20_000;
 
 const XGCARTOON_FALLBACK_ORIGINS = [
   'https://cn1.xgcartoon.com',
@@ -207,50 +211,82 @@ function extractXgcartoonClass(html: string): string {
     .join(',');
 }
 
-async function fetchXgcartoonEpisodePlaylistUrl(
-  origins: string[],
+export async function resolveXgcartoonEpisodeUrlByPath(
+  apiSite: ApiSite,
   playPath: string,
-  referer: string,
+  signal?: AbortSignal,
 ): Promise<string | null> {
-  const result = await fetchXgcartoonHtmlFromOrigins(
-    origins,
-    playPath,
+  const budget = createTimedAbortController(
     undefined,
-    referer,
+    XGCARTOON_EPISODE_TIMEOUT_MS,
   );
-  if (!result) {
-    return null;
-  }
-
-  const videoId = extractXgcartoonPlayerVid(result.html);
-  if (videoId) {
-    return buildXgcartoonPlaylistUrl(videoId);
-  }
-
-  const chapterId = playPath.match(/^\/video\/[\w-]+\/([\w-]+)\.html$/)?.[1];
-  if (
-    !chapterId ||
-    !/<iframe\b[^>]*\bid=["']xgct_player_iframe["']/i.test(result.html)
-  ) {
-    return null;
-  }
-
-  // 新版页面由脚本为无 src 的 iframe 请求访客播放地址。
-  const playerApiUrl = new URL('/user/amp/content_pframe_url', result.origin);
-  playerApiUrl.searchParams.set('chapter_id', chapterId);
-  playerApiUrl.searchParams.set('level', 'low');
-  playerApiUrl.searchParams.set('expires', '3600');
-  const playerResult = await fetchXgcartoonHtml(
-    playerApiUrl.toString(),
-    undefined,
-    result.finalUrl,
-  );
-  if (!playerResult) {
-    return null;
-  }
+  const requestSignal = AbortSignal.any([
+    budget.signal,
+    ...(signal ? [signal] : []),
+  ]);
+  let stage = '西瓜播放页';
 
   try {
-    const payload: unknown = JSON.parse(playerResult.html);
+    requestSignal.throwIfAborted();
+    const origins = getXgcartoonOrigins(apiSite);
+    const cartoonId = playPath.match(/^\/video\/([\w-]+)\//)?.[1] || '';
+    const referer = toAbsoluteUrl(
+      `/detail/${encodeURIComponent(cartoonId)}`,
+      origins[0],
+    );
+    const failures: string[] = [];
+    let result: { text: string; finalUrl: string } | undefined;
+    for (const [index, origin] of origins.entries()) {
+      requestSignal.throwIfAborted();
+      try {
+        result = await requestSourceText(
+          stage,
+          toAbsoluteUrl(playPath, origin),
+          {
+            headers: { ...BROWSER_HTML_HEADERS, Referer: referer },
+            redirect: 'follow',
+            signal: requestSignal,
+            timeoutMs: 10_000,
+          },
+        );
+        break;
+      } catch (error) {
+        if (requestSignal.aborted || error instanceof ResourceLimitError)
+          throw error;
+        failures.push(
+          `入口${index + 1}: ${error instanceof Error ? error.message : `${stage}请求失败 (unknown)`}`,
+        );
+      }
+    }
+    requestSignal.throwIfAborted();
+    if (!result) throw new Error(failures.join('; '));
+
+    const videoId = extractXgcartoonPlayerVid(result.text);
+    if (videoId) return buildXgcartoonPlaylistUrl(videoId);
+
+    const chapterId = playPath.match(/^\/video\/[\w-]+\/([\w-]+)\.html$/)?.[1];
+    if (!chapterId) throw new Error('西瓜播放页解析失败：缺少 chapter_id');
+    if (!/<iframe\b[^>]*\bid=["']xgct_player_iframe["']/i.test(result.text)) {
+      throw new Error('西瓜播放页解析失败：缺少视频 ID 或 xgct_player_iframe');
+    }
+
+    // 新版页面由脚本为无 src 的 iframe 请求访客播放地址。
+    stage = '西瓜取址';
+    const playerApiUrl = new URL(
+      '/user/amp/content_pframe_url',
+      result.finalUrl,
+    );
+    playerApiUrl.searchParams.set('chapter_id', chapterId);
+    playerApiUrl.searchParams.set('level', 'low');
+    playerApiUrl.searchParams.set('expires', '3600');
+    requestSignal.throwIfAborted();
+    const payload = await requestSourceJson(stage, playerApiUrl.toString(), {
+      headers: { ...BROWSER_HTML_HEADERS, Referer: result.finalUrl },
+      redirect: 'follow',
+      signal: requestSignal,
+      timeoutMs: 10_000,
+    });
+    requestSignal.throwIfAborted();
     if (
       !payload ||
       typeof payload !== 'object' ||
@@ -259,27 +295,23 @@ async function fetchXgcartoonEpisodePlaylistUrl(
       !('data' in payload) ||
       typeof payload.data !== 'string'
     ) {
-      return null;
+      throw new Error('西瓜取址解析失败：result 或 data 无效');
     }
 
     const resolvedVideoId = extractXgcartoonPlayerVid(payload.data);
-    return resolvedVideoId ? buildXgcartoonPlaylistUrl(resolvedVideoId) : null;
-  } catch {
-    return null;
+    if (!resolvedVideoId) throw new Error('西瓜取址解析失败：缺少有效视频 ID');
+    return buildXgcartoonPlaylistUrl(resolvedVideoId);
+  } catch (error) {
+    if (
+      requestSignal.aborted &&
+      requestSignal.reason === budget.signal.reason
+    ) {
+      throw new Error(`${stage}请求失败 (总预算超时，20 秒)`);
+    }
+    throw error;
+  } finally {
+    budget.cleanup();
   }
-}
-
-export async function resolveXgcartoonEpisodeUrlByPath(
-  apiSite: ApiSite,
-  playPath: string,
-): Promise<string | null> {
-  const origins = getXgcartoonOrigins(apiSite);
-  const cartoonId = playPath.match(/^\/video\/([\w-]+)\//)?.[1] || '';
-  const referer = toAbsoluteUrl(
-    `/detail/${encodeURIComponent(cartoonId)}`,
-    origins[0],
-  );
-  return fetchXgcartoonEpisodePlaylistUrl(origins, playPath, referer);
 }
 
 export async function getDetailFromXgcartoon(

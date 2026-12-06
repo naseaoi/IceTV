@@ -13,17 +13,20 @@ import {
   SOURCE_HEALTH_SCORE_CLASS,
   SOURCE_HEALTH_TIER_LABEL,
 } from './sourceHealthView';
+import type { PlayFailureRow } from './sourceRouteView';
 
 export function SourceHealthStatus({
   item,
   alert,
   days,
   name,
+  playFailures,
 }: {
   item: SourceHealthReportItem | null;
   alert: AdminSourceAlertDetail | null;
   days: number;
   name: string;
+  playFailures?: readonly PlayFailureRow[];
 }) {
   const tier = item?.tier ?? 'insufficient';
   const label = alert
@@ -61,7 +64,12 @@ export function SourceHealthStatus({
         />
       }
     >
-      <SourceHealthPanel item={item} alert={alert} days={days} />
+      <SourceHealthPanel
+        item={item}
+        alert={alert}
+        days={days}
+        playFailures={playFailures}
+      />
     </AdminHealthStatus>
   );
 }

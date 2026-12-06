@@ -5,6 +5,7 @@ import { createPrivateApiCacheHeaders } from '@/lib/api-cache-headers';
 import { getServerCacheBudget } from '@/lib/cache-budget-profile';
 import { getCacheTime } from '@/lib/config';
 import { fetchDoubanData } from '@/lib/douban';
+import { DoubanSubject, parseDoubanSubject } from '@/lib/douban-subject';
 import {
   recordServerProxyFailure,
   requireServerProxyQuota,
@@ -16,21 +17,12 @@ export const runtime = 'nodejs';
 
 const DOUBAN_ID_PATTERN = /^\d{1,12}$/;
 
-interface DoubanSubjectAbstract {
-  subject?: { rate?: string };
-}
-
-const ratingCache = createSharedServerCache<number | null>({
-  name: 'douban-rating-v1',
+const subjectCache = createSharedServerCache<DoubanSubject | null>({
+  name: 'douban-subject-v1',
   ...getServerCacheBudget('douban-route'),
   freshMs: 24 * 60 * 60 * 1000,
   staleMs: 6 * 24 * 60 * 60 * 1000,
 });
-
-function parseDoubanRate(data: DoubanSubjectAbstract): number | null {
-  const rate = Number.parseFloat(data.subject?.rate || '');
-  return Number.isFinite(rate) && rate > 0 && rate <= 10 ? rate : null;
-}
 
 export async function GET(request: NextRequest) {
   const guardResult = await requireActiveUser(request, {
@@ -46,7 +38,7 @@ export async function GET(request: NextRequest) {
 
   const target = `https://movie.douban.com/j/subject_abstract?subject_id=${id}`;
   // 命中本地缓存不回源，不占用代理配额
-  if (!ratingCache.peek(target)) {
+  if (!subjectCache.peek(target)) {
     const quotaFailure = await requireServerProxyQuota(
       'douban-data',
       request,
@@ -56,22 +48,22 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const rate = await ratingCache.getOrLoad(target, async () =>
-      parseDoubanRate(
-        await fetchDoubanData<DoubanSubjectAbstract>(target, {
+    const subject = await subjectCache.getOrLoad(target, async () =>
+      parseDoubanSubject(
+        await fetchDoubanData<unknown>(target, {
           cache: 'no-store',
         }),
       ),
     );
 
     return NextResponse.json(
-      { rate },
+      { subject },
       { headers: createPrivateApiCacheHeaders(await getCacheTime()) },
     );
   } catch (error) {
     const busy = resourceLimitResponse(error);
     if (busy) return busy;
     recordServerProxyFailure('douban-data', error);
-    return NextResponse.json({ error: '获取豆瓣评分失败' }, { status: 500 });
+    return NextResponse.json({ error: '获取豆瓣信息失败' }, { status: 500 });
   }
 }

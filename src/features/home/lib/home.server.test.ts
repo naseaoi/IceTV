@@ -12,6 +12,9 @@ jest.mock('@/lib/douban-image-url.server', () => ({
   readServerDoubanImageProxyType: jest.fn(async () => 'direct'),
 }));
 jest.mock('@/lib/douban', () => ({ fetchDoubanData: jest.fn() }));
+jest.mock('@/features/home/lib/tmdb-backdrop.server', () => ({
+  getTmdbBackdrop: jest.fn(async () => null),
+}));
 jest.mock('@/lib/db', () => ({ db: {} }));
 
 function deferred<T>() {
@@ -394,6 +397,130 @@ describe('home server recommendation wait budget', () => {
 
     expect(result.heroItems).toHaveLength(5);
     expect(result.heroItems.every((item) => item.intro === undefined)).toBe(
+      true,
+    );
+  });
+});
+
+describe('home server TMDB hero', () => {
+  let getHomeInitialData: typeof import('./home.server').getHomeInitialData;
+  let getTmdbBackdrop: jest.Mock;
+  let loadIntro: jest.Mock;
+  beforeEach(() => {
+    jest.resetModules();
+    jest.useFakeTimers();
+    ({ getHomeInitialData } = require('./home.server'));
+    ({ getTmdbBackdrop } = require('./tmdb-backdrop.server'));
+    const { fetchDoubanData } = require('@/lib/douban');
+    loadIntro = jest.fn(async () => ({ intro: 'Intro' }));
+    fetchDoubanData.mockImplementation((url: string) => {
+      if (url.includes('recent_hot/movie'))
+        return Promise.resolve({
+          items: ['1', '2', '3', '4', '5', '6'].map(hotItem),
+        });
+      if (url.includes('recent_hot/tv'))
+        return Promise.resolve({
+          items: ['11', '12', '13', '14', '15', '16'].map(hotItem),
+        });
+      return loadIntro(url);
+    });
+  });
+  afterEach(() => jest.useRealTimers());
+
+  it.each([0, 2, 3, 5, 8])(
+    '候选中 %i 个有横图时满足三部门槛且整组全有或全无',
+    async (count) => {
+      const available = ['11', '2', '12', '3', '13', '4', '14', '5'].slice(
+        0,
+        count,
+      );
+      getTmdbBackdrop.mockImplementation(
+        async ({ doubanId }: { doubanId: string }) =>
+          available.includes(doubanId) ? `/${doubanId}.jpg` : null,
+      );
+      const page = await getHomeInitialData();
+      expect(getTmdbBackdrop).toHaveBeenCalledTimes(10);
+      expect(page.heroItems.map((item) => item.id)).toEqual(
+        count >= 3 ? available.slice(0, 5) : ['1', '11', '2', '12', '3'],
+      );
+      expect(
+        page.heroItems.every((item) => Boolean(item.backdrop) === count >= 3),
+      ).toBe(true);
+      // 前五个候选先取简介，横图替补进来的条目再补
+      const introIds = new Set([
+        '1',
+        '11',
+        '2',
+        '12',
+        '3',
+        ...page.heroItems.map((item) => item.id),
+      ]);
+      expect(loadIntro).toHaveBeenCalledTimes(introIds.size);
+      for (const item of page.heroItems) {
+        expect(loadIntro).toHaveBeenCalledWith(
+          expect.stringContaining(`/${item.id}`),
+        );
+        expect(item.intro).toBe('Intro');
+      }
+    },
+  );
+
+  it('简介与横图并行，乱序完成仍按候选顺序选择', async () => {
+    const slow = deferred<string | null>();
+    getTmdbBackdrop.mockImplementation(({ doubanId }: { doubanId: string }) =>
+      doubanId === '12' ? slow.promise : Promise.resolve(`/${doubanId}.jpg`),
+    );
+    const pageTask = getHomeInitialData();
+    await flushBackground();
+    expect(loadIntro).toHaveBeenCalledTimes(5);
+    slow.resolve('/12.jpg');
+    const page = await pageTask;
+    expect(page.heroItems.map((item) => item.id)).toEqual([
+      '1',
+      '11',
+      '2',
+      '12',
+      '3',
+    ]);
+    expect(loadIntro).toHaveBeenCalledTimes(5);
+  });
+
+  it('前五部已确定时交付，不串行等待剩余候选', async () => {
+    const slow = deferred<string | null>();
+    const firstFive = ['1', '11', '2', '12', '3'];
+    getTmdbBackdrop.mockImplementation(({ doubanId }: { doubanId: string }) =>
+      firstFive.includes(doubanId)
+        ? Promise.resolve(`/${doubanId}.jpg`)
+        : slow.promise,
+    );
+    const page = await Promise.race([
+      getHomeInitialData(),
+      flushBackground().then(() => {
+        throw new Error('Waited for unused candidates');
+      }),
+    ]);
+    expect(page.heroItems.map((item) => item.id)).toEqual(firstFive);
+    expect(loadIntro).toHaveBeenCalledTimes(5);
+    slow.resolve('/later.jpg');
+    await flushBackground();
+    expect(loadIntro).toHaveBeenCalledTimes(5);
+  });
+
+  it('慢横图只等待整页剩余预算，后台完成后下一请求可用', async () => {
+    const slow = deferred<string | null>();
+    getTmdbBackdrop.mockReturnValue(slow.promise);
+    const pageTask = getHomeInitialData();
+    await flushBackground();
+    jest.advanceTimersByTime(800);
+    const page = await pageTask;
+    expect(page.heroItems).toHaveLength(5);
+    expect(page.heroItems.every((item) => !item.backdrop)).toBe(true);
+    // 横图超时退回海报时简介已在预算内取到
+    expect(page.heroItems.every((item) => item.intro === 'Intro')).toBe(true);
+    slow.resolve('/warm.jpg');
+    await flushBackground();
+    const warm = await getHomeInitialData();
+    expect(warm.heroItems.every((item) => item.backdrop === '/warm.jpg')).toBe(
       true,
     );
   });

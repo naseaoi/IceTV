@@ -1,4 +1,5 @@
 import {
+  Activity,
   AlertCircle,
   LocateFixed,
   Plus,
@@ -20,7 +21,6 @@ import { PLAYER_PANEL_INSET_CLASS } from '@/components/PlayerPanelTabBar';
 import Spinner from '@/components/Spinner';
 import { AddSourcesModal } from '@/features/play/components/EpisodeSelector/AddSourcesModal';
 import { PanelActionButton } from '@/features/play/components/EpisodeSelector/PanelActionButton';
-import { SectionTitle } from '@/features/play/components/EpisodeSelector/SectionTitle';
 import {
   getSourceHealthChip,
   SourceHealthModal,
@@ -31,9 +31,13 @@ import {
   compareMeasuredSourceCandidates,
   parseLoadSpeedKBps,
 } from '@/features/play/lib/autoSourceSwitchPolicy';
+import type { SourcePlaybackDisplay } from '@/features/play/lib/playTypes';
 import { useSourceHealthSummary } from '@/features/play/lib/sourceHealthSummary';
 import { resolveSourceProbeEpisodeIndex } from '@/features/play/lib/sourceProbePolicy';
-import { SOURCE_PROBE_CONCURRENCY } from '@/features/play/lib/sourceProbeRequestPolicy';
+import {
+  getSourceProbeFailureLabel,
+  SOURCE_PROBE_CONCURRENCY,
+} from '@/features/play/lib/sourceProbeRequestPolicy';
 import {
   type ProbeEntry,
   type VideoInfo,
@@ -55,9 +59,21 @@ import {
   type SourcePlaybackStat,
   readSourcePlaybackStats,
 } from '@/lib/source-playback-stats';
-import { readSourceWorkFailures } from '@/lib/source-work-failures';
+import {
+  readSourceWorkFailures,
+  sourceWorkFailureKey,
+  subscribeSourceWorkFailures,
+} from '@/lib/source-work-failures';
 import { SearchResult } from '@/lib/types';
 import { getErrorMessage, isAbortError } from '@/lib/user-facing-error';
+
+const PLAYBACK_STATUS_LABEL: Record<SourcePlaybackDisplay['status'], string> = {
+  loading: '加载中',
+  playing: '播放中',
+  failed: '播放失败',
+  timeout: '加载超时',
+  deferred: '等待重试',
+};
 
 const SOURCE_STATE_CLASS = 'min-h-0 flex-1 p-6 text-center';
 
@@ -107,6 +123,7 @@ interface SourcesTabProps {
   isActive?: boolean;
   currentSource?: string;
   currentId?: string;
+  sourcePlaybackDisplay?: SourcePlaybackDisplay;
   currentEpisodeIndex?: number;
   videoTitle?: string;
   searchKeyword?: string;
@@ -167,8 +184,8 @@ export function sortSourcesForDisplay(
   playbackStats: ReadonlyMap<string, SourcePlaybackStat> = new Map(),
   selectionContext: SourceSelectionContext = EMPTY_SOURCE_SELECTION_CONTEXT,
   now = Date.now(),
+  workFailures = readSourceWorkFailures(now),
 ): SearchResult[] {
-  const workFailures = readSourceWorkFailures(now);
   const comparisonContext: SourceComparisonContext = {
     selectionContext,
     playbackStats,
@@ -211,6 +228,7 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
   isActive = false,
   currentSource,
   currentId,
+  sourcePlaybackDisplay,
   currentEpisodeIndex = 0,
   videoTitle,
   searchKeyword,
@@ -285,7 +303,20 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
     };
   }, []);
   const [showAddSourcesModal, setShowAddSourcesModal] = useState(false);
-  const healthSummary = useSourceHealthSummary(isActive);
+  const {
+    summary: healthSummary,
+    status: healthStatus,
+    retry: retryHealthSummary,
+  } = useSourceHealthSummary(isActive);
+  const [workFailures, setWorkFailures] = useState<ReadonlySet<string>>(
+    new Set(),
+  );
+  useEffect(() => {
+    const refresh = () => setWorkFailures(readSourceWorkFailures());
+    const unsubscribe = subscribeSourceWorkFailures(refresh);
+    refresh();
+    return unsubscribe;
+  }, [isActive]);
   const [healthModalSource, setHealthModalSource] = useState<string | null>(
     null,
   );
@@ -458,8 +489,10 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
       probeSnapshot,
       playbackStats,
       peekSourceSelectionContext(),
+      undefined,
+      workFailures,
     );
-  }, [displaySources, probeSnapshot, playbackStats]);
+  }, [displaySources, probeSnapshot, playbackStats, workFailures]);
 
   const scrollCurrentIntoView = useCallback((smooth = true) => {
     const listContainer = listContainerRef.current;
@@ -576,81 +609,104 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
   return (
     <div className='flex min-h-0 flex-1 flex-col overflow-hidden'>
       <div className={`flex-shrink-0 pb-1 pt-3 ${PLAYER_PANEL_INSET_CLASS}`}>
-        <SectionTitle as='h3' label='播放源'>
-          <PanelActionButton
-            busy={isRetestingAll}
-            onClick={async () => {
-              setIsRetestingAll(true);
-              try {
-                const curKey =
-                  currentSource && currentId
-                    ? `${currentSource}-${currentId}`
-                    : '';
-                const toTest = displaySources.filter((s) => {
-                  const key = `${s.source}-${s.id}`;
-                  return key !== curKey;
-                });
-                await probeSources(toTest, { force: true });
-              } catch {
-                // 单源测速异常由 store 吸收，此处兜底避免未捕获拒绝卡住按钮状态
-              } finally {
-                setIsRetestingAll(false);
-              }
-            }}
-          >
-            <RefreshCw className='h-3.5 w-3.5' />
-            检测全部
-          </PanelActionButton>
-          <PanelActionButton
-            busy={isSearchingMore}
-            onClick={async () => {
-              if (!videoTitle || searchMorePending.current) return;
-              searchMorePending.current = true;
-              setSearchMoreError(null);
-              setIsSearchingMore(true);
-              setSearchMoreDone(false);
-              try {
-                const query = searchKeyword || videoTitle;
-                const res = await fetch(
-                  `/api/search?q=${encodeURIComponent(query.trim())}`,
-                );
-                if (!res.ok) throw new Error('搜索失败');
-                const data = await res.json();
-                if (Array.isArray(data.results)) {
-                  const normalizedTitle = normalizeWorkTitle(videoTitle || '');
-                  const filtered = (data.results as SearchResult[]).filter(
-                    (s) => {
-                      if (!normalizedTitle) return true;
-                      const t = normalizeWorkTitle(s.title);
-                      return t.length > 0 && t === normalizedTitle;
-                    },
-                  );
-
-                  if (filtered.length > 0) {
-                    setSearchCandidates(filtered);
-                    setShowAddSourcesModal(true);
-                  } else {
-                    setSearchMoreDone(true);
+        <div className='[container-type:inline-size]'>
+          {/* 两端按钮用负外边距抵消自身内边距，图标与文字对齐下方源站名和网速列 */}
+          <div className='flex flex-nowrap items-center justify-between gap-2'>
+            <PanelActionButton
+              aria-label='源站近况'
+              title='源站近况'
+              className='-ml-1.5 !px-1.5'
+              onClick={() => {
+                setHealthModalSource(null);
+                setIsHealthModalOpen(true);
+              }}
+            >
+              <Activity className='h-3.5 w-3.5' />
+              <span className='hidden [@container(min-width:272px)]:inline'>
+                源站近况
+              </span>
+            </PanelActionButton>
+            <div className='-mr-1.5 flex items-center gap-1'>
+              <PanelActionButton
+                className='!px-1.5'
+                busy={isRetestingAll}
+                onClick={async () => {
+                  setIsRetestingAll(true);
+                  try {
+                    const curKey =
+                      currentSource && currentId
+                        ? `${currentSource}-${currentId}`
+                        : '';
+                    const toTest = displaySources.filter((s) => {
+                      const key = `${s.source}-${s.id}`;
+                      return key !== curKey;
+                    });
+                    await probeSources(toTest, { force: true });
+                  } catch {
+                    // 单源测速异常由 store 吸收，此处兜底避免未捕获拒绝卡住按钮状态
+                  } finally {
+                    setIsRetestingAll(false);
                   }
-                }
-              } catch (error) {
-                if (!isAbortError(error))
-                  setSearchMoreError(getErrorMessage(error, '搜索失败'));
-                setSearchMoreDone(false);
-              } finally {
-                searchMorePending.current = false;
-                setIsSearchingMore(false);
-              }
-            }}
-          >
-            <Plus className='h-3.5 w-3.5' />
-            {searchMoreError
-              ? '重试'
-              : searchMoreDone
-                ? '搜索完成'
-                : '搜索更多源站'}
-          </PanelActionButton>
-        </SectionTitle>
+                }}
+              >
+                <RefreshCw className='h-3.5 w-3.5' />
+                检测全部
+              </PanelActionButton>
+              <PanelActionButton
+                className='!px-1.5'
+                busy={isSearchingMore}
+                onClick={async () => {
+                  if (!videoTitle || searchMorePending.current) return;
+                  searchMorePending.current = true;
+                  setSearchMoreError(null);
+                  setIsSearchingMore(true);
+                  setSearchMoreDone(false);
+                  try {
+                    const query = searchKeyword || videoTitle;
+                    const res = await fetch(
+                      `/api/search?q=${encodeURIComponent(query.trim())}`,
+                    );
+                    if (!res.ok) throw new Error('搜索失败');
+                    const data = await res.json();
+                    if (Array.isArray(data.results)) {
+                      const normalizedTitle = normalizeWorkTitle(
+                        videoTitle || '',
+                      );
+                      const filtered = (data.results as SearchResult[]).filter(
+                        (s) => {
+                          if (!normalizedTitle) return true;
+                          const t = normalizeWorkTitle(s.title);
+                          return t.length > 0 && t === normalizedTitle;
+                        },
+                      );
+
+                      if (filtered.length > 0) {
+                        setSearchCandidates(filtered);
+                        setShowAddSourcesModal(true);
+                      } else {
+                        setSearchMoreDone(true);
+                      }
+                    }
+                  } catch (error) {
+                    if (!isAbortError(error))
+                      setSearchMoreError(getErrorMessage(error, '搜索失败'));
+                    setSearchMoreDone(false);
+                  } finally {
+                    searchMorePending.current = false;
+                    setIsSearchingMore(false);
+                  }
+                }}
+              >
+                <Plus className='h-3.5 w-3.5' />
+                {searchMoreError
+                  ? '重试'
+                  : searchMoreDone
+                    ? '搜索完成'
+                    : '搜索更多源站'}
+              </PanelActionButton>
+            </div>
+          </div>
+        </div>
       </div>
 
       {searchMoreError && (
@@ -669,6 +725,13 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
             const isCurrentSource =
               source.source?.toString() === currentSource?.toString() &&
               source.id?.toString() === currentId?.toString();
+            const playbackStatus =
+              sourcePlaybackDisplay?.source === source.source &&
+              sourcePlaybackDisplay?.id === source.id
+                ? sourcePlaybackDisplay.status
+                : null;
+            const playbackFailed =
+              playbackStatus === 'failed' || playbackStatus === 'timeout';
             const sourceKey = `${source.source}-${source.id}`;
             const probeEntry = probeSnapshot.get(sourceKey);
             const isTesting = isActivelyProbing(probeEntry);
@@ -722,8 +785,12 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
             const speedRatio = speed
               ? speedBarRatio(parseLoadSpeedKBps(speed))
               : 0;
+            const recentFailure = workFailures.has(
+              sourceWorkFailureKey(source.source, source.id),
+            );
             const healthChip = getSourceHealthChip(
               healthSummary[source.source],
+              recentFailure,
             );
 
             return (
@@ -753,16 +820,22 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
                   >
                     {source.source_name}
                   </span>
-                  {isCurrentSource && (
-                    <span className='shrink-0 rounded bg-brand-500/15 px-1 text-[10px] font-medium leading-4 text-brand-600 dark:bg-brand-400/15 dark:text-brand-300'>
-                      播放中
+                  {playbackStatus && (
+                    <span
+                      className={`shrink-0 rounded px-1 text-[10px] font-medium leading-4 ${playbackFailed ? 'bg-red-500/10 text-red-700 dark:bg-red-400/15 dark:text-red-300' : 'bg-brand-500/15 text-brand-600 dark:bg-brand-400/15 dark:text-brand-300'}`}
+                    >
+                      {PLAYBACK_STATUS_LABEL[playbackStatus]}
                     </span>
                   )}
                   {healthChip && (
                     <span
                       role='button'
                       tabIndex={0}
-                      title='全站近期参考，点击查看源站近况'
+                      title={
+                        recentFailure
+                          ? '这部作品在本机 24 小时内播放失败过'
+                          : '全站近期参考，点击查看源站近况'
+                      }
                       className={`shrink-0 rounded px-1 text-[10px] font-medium leading-4 transition-opacity hover:opacity-80 ${healthChip.className}`}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -810,7 +883,7 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
                       </span>
                     ) : hasError ? (
                       <span className='text-red-600 dark:text-red-400'>
-                        检测失败
+                        {getSourceProbeFailureLabel(videoInfo?.failureKind)}
                       </span>
                     ) : speed ? (
                       <span className='font-medium text-gray-800 dark:text-gray-200'>
@@ -936,6 +1009,8 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
         onClose={() => setIsHealthModalOpen(false)}
         sources={healthModalSources}
         summary={healthSummary}
+        status={healthStatus}
+        onRetry={retryHealthSummary}
         focusSource={healthModalSource}
       />
 

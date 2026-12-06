@@ -5,6 +5,7 @@ import { getConfigFresh } from '@/lib/config';
 import { db } from '@/lib/db';
 import { getOwnerUsername } from '@/lib/env.server';
 import { isLinuxDoConfigured } from '@/lib/linuxdo-config.server';
+import { getTmdbKeySource } from '@/lib/tmdb.server';
 import { isUpstreamProxyPoolConfigured } from '@/lib/upstream-proxy-pool.server';
 import { AdminConfigResult } from '@/types/admin';
 
@@ -26,6 +27,8 @@ export async function GET(request: NextRequest) {
         ...(await db.getConfigSubscription()),
         SiteConfig: {
           ...config.SiteConfig,
+          TmdbApiKey: '',
+          TmdbKeySource: getTmdbKeySource(config.SiteConfig),
           UpstreamProxyPoolConfigured: isUpstreamProxyPoolConfigured(),
           AnnouncementCount: await db.countAnnouncements(),
         },

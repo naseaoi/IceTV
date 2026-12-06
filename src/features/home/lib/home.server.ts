@@ -15,9 +15,13 @@ import { HomeInitialData } from './home.types';
 import { HOME_RECOMMENDATION_REVALIDATE_SECONDS } from './home-cache';
 import {
   type HomeHeroItem,
+  HERO_BACKDROP_CANDIDATE_LIMIT,
+  HERO_ITEM_LIMIT,
+  HERO_MIN_BACKDROP_ITEMS,
   parseDoubanCardSubtitle,
   pickHomeHeroItems,
 } from './home-hero';
+import { getTmdbBackdrop } from './tmdb-backdrop.server';
 
 interface DoubanCategoryApiResponse {
   items: Array<{
@@ -119,6 +123,11 @@ async function waitWithinBudget<T>(
   task: Promise<T>,
   deadline: number,
 ): Promise<T | undefined> {
+  if (Date.now() >= deadline) {
+    return Promise.race([task, Promise.resolve(undefined)]).catch(
+      () => undefined,
+    );
+  }
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<undefined>((resolve) => {
     timer = setTimeout(
@@ -150,19 +159,70 @@ async function getHeroIntro(
   );
 }
 
-function buildHeroItems(
+async function buildHeroItems(
   hotMovies: RecentHotItem[],
   hotTvShows: RecentHotItem[],
   deadline: number,
 ): Promise<HomeHeroItem[]> {
-  const picked = pickHomeHeroItems(hotMovies, hotTvShows);
+  const candidates = pickHomeHeroItems(
+    hotMovies,
+    hotTvShows,
+    HERO_BACKDROP_CANDIDATE_LIMIT,
+  );
+  const resolved = candidates.map(() => false);
+  const paths: Array<string | undefined> = candidates.map(() => undefined);
+  const intros = new Map<string, Promise<string | undefined>>();
+  const loadIntro = (item: (typeof candidates)[number]) => {
+    if (!intros.has(item.id)) intros.set(item.id, getHeroIntro(item, deadline));
+  };
+  // 前五个候选即海报版式的入选条目，先取简介，横图超时退回海报时不缺简介
+  candidates.slice(0, HERO_ITEM_LIMIT).forEach(loadIntro);
+  let finishSelection!: () => void;
+  const selectionReady = new Promise<void>((resolve) => {
+    finishSelection = resolve;
+  });
+  const allBackdrops = Promise.all(
+    candidates.map(async (item, index) => {
+      paths[index] =
+        (await waitWithinBudget(
+          getTmdbBackdrop({
+            doubanId: item.id,
+            title: item.title,
+            year: item.year,
+            type: item.type === 'movie' ? 'movie' : 'tv',
+          }),
+          deadline,
+        )) || undefined;
+      resolved[index] = true;
+      // 已完成的有序前缀达到门槛后，其中前五个必定入选；简介与后续横图并行。
+      const firstPending = resolved.indexOf(false);
+      const prefix = candidates
+        .slice(0, firstPending < 0 ? candidates.length : firstPending)
+        .filter((_, i) => paths[i])
+        .slice(0, HERO_ITEM_LIMIT);
+      if (prefix.length >= HERO_MIN_BACKDROP_ITEMS) prefix.forEach(loadIntro);
+      if (prefix.length === HERO_ITEM_LIMIT) finishSelection();
+    }),
+  );
+  // 前五部已确定时直接交付，后续候选继续在后台预热。
+  await Promise.race([allBackdrops, selectionReady]);
+  const withBackdrops = candidates
+    .flatMap((item, i) => (paths[i] ? [{ ...item, backdrop: paths[i] }] : []))
+    .slice(0, HERO_ITEM_LIMIT);
+  const picked =
+    withBackdrops.length >= HERO_MIN_BACKDROP_ITEMS
+      ? withBackdrops
+      : pickHomeHeroItems(hotMovies, hotTvShows);
   return Promise.all(
-    picked.map(async ({ subtitle, episodesInfo, ...item }) => ({
-      ...item,
-      ...parseDoubanCardSubtitle(subtitle),
-      episodesInfo: episodesInfo || undefined,
-      intro: await getHeroIntro(item, deadline),
-    })),
+    picked.map(async ({ subtitle, episodesInfo, ...item }) => {
+      loadIntro({ ...item, subtitle, episodesInfo });
+      return {
+        ...item,
+        ...parseDoubanCardSubtitle(subtitle),
+        episodesInfo: episodesInfo || undefined,
+        intro: await intros.get(item.id),
+      };
+    }),
   );
 }
 
@@ -185,15 +245,30 @@ export async function getHomeInitialData(): Promise<HomeInitialData> {
       ),
       deadline,
     );
-  const [hotMovies, hotTvShows, hotVarietyShows, bangumiCalendarData] =
-    await Promise.all([
-      loadRecentHot({ kind: 'movie', category: '热门', type: '全部' }),
-      loadRecentHot({ kind: 'tv', category: 'tv', type: 'tv' }),
-      loadRecentHot({ kind: 'tv', category: 'show', type: 'show' }),
-      waitWithinBudget(getBangumiCalendarData(), deadline).then((data) =>
-        data && isUsableBangumiCalendarData(data) ? data : [],
-      ),
-    ]);
+  const moviesTask = loadRecentHot({
+    kind: 'movie',
+    category: '热门',
+    type: '全部',
+  });
+  const tvTask = loadRecentHot({ kind: 'tv', category: 'tv', type: 'tv' });
+  const heroTask = Promise.all([moviesTask, tvTask]).then(([movies, tv]) =>
+    movies && tv ? buildHeroItems(movies, tv, deadline) : [],
+  );
+  const [
+    hotMovies,
+    hotTvShows,
+    hotVarietyShows,
+    bangumiCalendarData,
+    heroItems,
+  ] = await Promise.all([
+    moviesTask,
+    tvTask,
+    loadRecentHot({ kind: 'tv', category: 'show', type: 'show' }),
+    waitWithinBudget(getBangumiCalendarData(), deadline).then((data) =>
+      data && isUsableBangumiCalendarData(data) ? data : [],
+    ),
+    heroTask,
+  ]);
 
   return {
     hotMovies: (hotMovies ?? []).map(toDoubanItem),
@@ -201,9 +276,6 @@ export async function getHomeInitialData(): Promise<HomeInitialData> {
     hotVarietyShows: (hotVarietyShows ?? []).map(toDoubanItem),
     bangumiCalendarData,
     // 电影或剧集未赶上预算时由客户端拿到完整列表后再挑，避免 Hero 只含另一类
-    heroItems:
-      hotMovies && hotTvShows
-        ? await buildHeroItems(hotMovies, hotTvShows, deadline)
-        : [],
+    heroItems,
   };
 }

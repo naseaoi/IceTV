@@ -1,6 +1,9 @@
+import { act, renderHook, waitFor } from '@testing-library/react';
+
 import {
   loadSourceHealthSummary,
   resetSourceHealthSummaryForTests,
+  useSourceHealthSummary,
 } from '@/features/play/lib/sourceHealthSummary';
 
 const daily = [
@@ -65,8 +68,8 @@ describe('sourceHealthSummary', () => {
 
     const summary = await loadSourceHealthSummary();
 
-    expect(Object.keys(summary)).toEqual(['good']);
-    expect(summary.good).toMatchObject({
+    expect(Object.keys(summary!)).toEqual(['good']);
+    expect(summary!.good).toMatchObject({
       tier: 'good',
       smoothRate: 0.9,
       daily,
@@ -79,7 +82,7 @@ describe('sourceHealthSummary', () => {
 
   it('成功结果在有效期内复用，失败结果不缓存', async () => {
     fetchMock.mockResolvedValueOnce(mockResponse({ error: 'x' }, false));
-    expect(await loadSourceHealthSummary()).toEqual({});
+    expect(await loadSourceHealthSummary()).toBeNull();
 
     fetchMock.mockResolvedValueOnce(
       mockResponse({
@@ -96,8 +99,52 @@ describe('sourceHealthSummary', () => {
         },
       }),
     );
-    expect(Object.keys(await loadSourceHealthSummary())).toEqual(['a']);
-    expect(Object.keys(await loadSourceHealthSummary())).toEqual(['a']);
+    expect(Object.keys((await loadSourceHealthSummary())!)).toEqual(['a']);
+    expect(Object.keys((await loadSourceHealthSummary())!)).toEqual(['a']);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+});
+
+it('首次加载失败可重试，成功空摘要进入已加载状态', async () => {
+  resetSourceHealthSummaryForTests();
+  const fetchMock = jest.fn().mockRejectedValueOnce(new Error('network'));
+  global.fetch = fetchMock;
+  const { result } = renderHook(() => useSourceHealthSummary(true));
+  expect(result.current.status).toBe('loading');
+  await waitFor(() => expect(result.current.status).toBe('error'));
+  fetchMock.mockResolvedValueOnce(mockResponse({ items: {} }));
+  act(() => result.current.retry());
+  await waitFor(() => expect(result.current.status).toBe('ready'));
+  expect(result.current.summary).toEqual({});
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+it('刷新失败沿用旧摘要而非显示错误或样本不足', async () => {
+  resetSourceHealthSummaryForTests();
+  const summary = {
+    old: {
+      tier: 'good',
+      playAvailability: 1,
+      smoothRate: 1,
+      searchAvailability: 1,
+      lastOkDate: null,
+      daily,
+    },
+  };
+  const fetchMock = jest
+    .fn()
+    .mockResolvedValueOnce(mockResponse({ items: summary }));
+  global.fetch = fetchMock;
+  await loadSourceHealthSummary();
+  const clock = jest
+    .spyOn(Date, 'now')
+    .mockReturnValue(Date.now() + 5 * 60_000 + 1);
+  fetchMock.mockRejectedValueOnce(new Error('network'));
+  const { result } = renderHook(() => useSourceHealthSummary(true));
+  await act(async () => {
+    await loadSourceHealthSummary();
+  });
+  expect(result.current.status).toBe('ready');
+  expect(result.current.summary).toEqual(summary);
+  clock.mockRestore();
 });

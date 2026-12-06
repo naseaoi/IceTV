@@ -288,3 +288,46 @@ export async function assertSourcePlayProbePrecedence(storage: IStorage) {
     lastSuccessDate: report.bucketDate,
   });
 }
+
+export async function assertSourcePlayFailures(storage: IStorage) {
+  const base = {
+    source: 'play-failure',
+    bucketDate: '2026-01-02',
+    stage: 'detail' as const,
+    kind: 'timeout' as const,
+    probe: false,
+    failureCount: 2,
+  };
+  await storage.recordSourcePlayFailureBatch([]);
+  await storage.recordSourcePlayFailureBatch([
+    base,
+    { ...base, bucketDate: '2026-01-01', failureCount: 99 },
+    { ...base, bucketDate: '2026-01-03', failureCount: 3 },
+    { ...base, source: 'PLAY-FAILURE' },
+    { ...base, stage: 'media' },
+    { ...base, kind: 'network' },
+    { ...base, probe: true },
+  ]);
+  await storage.recordSourcePlayFailureBatch([{ ...base, failureCount: 1 }]);
+  const item = {
+    source: base.source,
+    stage: base.stage,
+    kind: base.kind,
+    probe: base.probe,
+    failureCount: base.failureCount,
+  };
+  const expected = [
+    { ...item, failureCount: 6 },
+    { ...item, source: 'PLAY-FAILURE' },
+    { ...item, stage: 'media' },
+    { ...item, kind: 'network' },
+    { ...item, probe: true },
+  ];
+  const rows = await storage.getSourcePlayFailures('2026-01-02');
+  expect(rows).toHaveLength(expected.length);
+  expect(rows).toEqual(expect.arrayContaining(expected));
+  await storage.purgeSourcePlayFailuresBefore('2026-01-02');
+  expect(await storage.getSourcePlayFailures('2020-01-01')).toEqual(rows);
+  await storage.purgeSourcePlayFailuresBefore('2026-01-04');
+  expect(await storage.getSourcePlayFailures('2020-01-01')).toEqual([]);
+}

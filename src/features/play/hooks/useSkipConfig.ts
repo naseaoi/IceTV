@@ -17,8 +17,8 @@ import {
   getFreshSkipConfig,
   getSkipConfig,
   saveSkipConfig,
-  subscribeToDataUpdates,
 } from '@/lib/db.client';
+import { isHandledAuthError } from '@/lib/db.client.internal';
 import { toDisplayText } from '@/lib/display-text';
 import { showToast } from '@/lib/toast';
 import { getErrorMessage, isAbortError } from '@/lib/user-facing-error';
@@ -67,7 +67,7 @@ export function useSkipConfig({
     (source: string, id: string, config: SkipConfigState): Promise<boolean> => {
       pendingMigration.current?.resolve(false);
       pendingMigration.current = null;
-      // 本地读到的空配置可能来自过期缓存，不据此删除服务端的旧源配置
+      // 空配置也可能是读取尚未完成，保留服务端的旧源副本。
       if (!config.enable && !config.intro_time && !config.outro_time)
         return Promise.resolve(false);
       // 上一次迁移的在途写入可能仍会落到旧源，清理须排在它之后。
@@ -201,11 +201,11 @@ export function useSkipConfig({
       currentIdRef.current === currentId;
     const canMigrate = () =>
       isActiveSource() && pendingMigration.current === migration;
-    const reading = controller
-      ? Promise.resolve(existing?.queue).then(() =>
-          getFreshSkipConfig(currentSource, currentId, controller.signal),
-        )
-      : getSkipConfig(currentSource, currentId);
+    const reading = Promise.resolve(existing?.queue).then(() =>
+      controller
+        ? getFreshSkipConfig(currentSource, currentId, controller.signal)
+        : getSkipConfig(currentSource, currentId),
+    );
     void reading
       .then((config) => {
         if (
@@ -224,7 +224,7 @@ export function useSkipConfig({
             revision: 0,
             queue: Promise.resolve(),
           });
-        else if (matchesMigration) existing.confirmed = confirmed;
+        else existing.confirmed = confirmed;
         if (matchesMigration && !config) {
           // 与用户设置共用队列，迁移完成只确认持久化，不回写较新的界面状态。
           void enqueueConfig(
@@ -242,36 +242,16 @@ export function useSkipConfig({
         if (matchesMigration) migration.resolve(false);
         if (
           (matchesMigration ? canMigrate() : isActiveSource()) &&
-          !isAbortError(error)
+          !isAbortError(error) &&
+          !isHandledAuthError(error)
         )
           showToast(
             getErrorMessage(error, '读取跳过片头片尾设置失败'),
             'error',
           );
       });
-    // 迁移读服务端结果，其他键的缓存更新不能覆盖它；普通读取仍使用后台核对。
-    const unsubscribe =
-      !matchesMigration &&
-      subscribeToDataUpdates<Record<string, SkipConfigState>>(
-        'skipConfigsUpdated',
-        (configs) => {
-          const state = states.current.get(key);
-          if (!isActiveSource() || !state || state.revision !== revision)
-            return;
-          const next = configs[key] ?? EMPTY_CONFIG;
-          if (
-            next.enable === state.confirmed.enable &&
-            next.intro_time === state.confirmed.intro_time &&
-            next.outro_time === state.confirmed.outro_time
-          )
-            return;
-          state.confirmed = { ...next };
-          applyConfig(state.confirmed);
-        },
-      );
     return () => {
       active = false;
-      if (unsubscribe) unsubscribe();
       controller?.abort();
       if (matchesMigration) {
         if (pendingMigration.current === migration)

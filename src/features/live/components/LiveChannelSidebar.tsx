@@ -20,11 +20,8 @@ import {
 } from '@/components/PlayerPanelTabBar';
 import Spinner from '@/components/Spinner';
 import { LiveLineHealthBadge } from '@/features/live/components/LiveLineHealthBadge';
+import { useHorizontalWheelScroll } from '@/features/live/hooks/useHorizontalWheelScroll';
 import { useLiveProgram } from '@/features/live/hooks/useLiveProgram';
-import {
-  scrollToVerticalCenter,
-  useVerticalScrollEdgeFade,
-} from '@/features/live/hooks/useVerticalScrollEdgeFade';
 import {
   type LiveChannelGroup,
   liveChannelGroupKey,
@@ -37,6 +34,10 @@ import type {
   LivePanelTab,
   LiveSource,
 } from '@/features/live/types';
+import {
+  scrollToVerticalCenter,
+  useVerticalScrollEdgeFade,
+} from '@/hooks/useVerticalScrollEdgeFade';
 import { readLiveLineResults } from '@/lib/live-line-results';
 
 interface LiveChannelSidebarProps {
@@ -56,6 +57,7 @@ interface LiveChannelSidebarProps {
   searchQuery: string;
   onSearchChange: (query: string) => void;
   favoriteReady: boolean;
+  favoriteLoading?: boolean;
   isGroupFavorited: (group: LiveChannelGroup) => boolean;
   toggleGroupFavorite: (group: LiveChannelGroup) => void;
   groupContainerRef: MutableRefObject<HTMLDivElement | null>;
@@ -316,10 +318,12 @@ export function LiveChannelSidebar({
   searchQuery,
   onSearchChange,
   favoriteReady,
+  favoriteLoading = false,
   isGroupFavorited,
   toggleGroupFavorite,
 }: LiveChannelSidebarProps) {
   const groupButtonRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const groupWheelRef = useHorizontalWheelScroll(groupContainerRef);
   const channelScrollFade = useVerticalScrollEdgeFade({
     externalRef: channelListRef,
     refreshKey: `${selectedGroup}:${filteredChannels.length}`,
@@ -413,7 +417,7 @@ export function LiveChannelSidebar({
                   </div>
                 )}
                 <div
-                  ref={groupContainerRef}
+                  ref={groupWheelRef}
                   className='min-w-0 flex-1 overflow-x-auto'
                 >
                   <div className='flex min-w-max gap-1'>
@@ -500,15 +504,30 @@ export function LiveChannelSidebar({
                       </button>
                       <button
                         type='button'
-                        aria-label={`${favorited ? '取消收藏' : '收藏'} ${channel.name}`}
+                        aria-label={
+                          !favoriteReady
+                            ? favoriteLoading
+                              ? '正在读取收藏状态'
+                              : '重试收藏状态'
+                            : `${favorited ? '取消收藏' : '收藏'} ${channel.name}`
+                        }
+                        aria-busy={favoriteLoading}
                         aria-pressed={favorited}
-                        disabled={!favoriteReady || isSwitchingSource}
+                        disabled={favoriteLoading || isSwitchingSource}
                         onClick={() => toggleGroupFavorite(channel)}
                         className={`live-channel-favorite mr-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-gray-200 dark:hover:bg-gray-700 ${favorited ? 'text-amber-600 dark:text-amber-400' : 'live-channel-favorite-idle text-gray-400 dark:text-gray-500'}`}
                       >
-                        <Star
-                          className={`h-4 w-4 ${favorited ? 'fill-current' : ''}`}
-                        />
+                        {!favoriteReady ? (
+                          favoriteLoading ? (
+                            <Spinner className='h-4 w-4' />
+                          ) : (
+                            <Star className='h-4 w-4' />
+                          )
+                        ) : (
+                          <Star
+                            className={`h-4 w-4 ${favorited ? 'fill-current' : ''}`}
+                          />
+                        )}
                       </button>
                     </div>
                   );

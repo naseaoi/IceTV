@@ -6,7 +6,7 @@ import {
 } from '@/lib/browser-storage';
 
 import { getAuthInfoFromBrowserCookie } from './auth.client';
-import type { Favorite, PlayRecord, SkipConfig } from './types';
+import type { Favorite } from './types';
 
 type CacheData<T> = {
   data: T;
@@ -15,15 +15,14 @@ type CacheData<T> = {
 };
 
 interface UserCacheStore {
-  playRecords?: CacheData<Record<string, PlayRecord>>;
   favorites?: CacheData<Record<string, Favorite>>;
   searchHistory?: CacheData<string[]>;
-  skipConfigs?: CacheData<Record<string, SkipConfig>>;
 }
 
 const CACHE_PREFIX = 'icetv_cache_';
 const LEGACY_CACHE_PREFIX = 'moontv_cache_';
-const CACHE_VERSION = '1.0.0';
+// 1.0.1：作废旧版单条写入从空集合建出的残缺缓存
+const CACHE_VERSION = '1.0.1';
 const CACHE_EXPIRE_TIME = 60 * 60 * 1000;
 
 class HybridCacheManager {
@@ -51,7 +50,9 @@ class HybridCacheManager {
     try {
       const cacheKey = this.getUserCacheKey(username);
       const cached = readStorage(cacheKey);
-      return cached ? JSON.parse(cached) : {};
+      if (!cached) return {};
+      const { favorites, searchHistory } = JSON.parse(cached) as UserCacheStore;
+      return { favorites, searchHistory };
     } catch (error) {
       console.warn('获取用户缓存失败:', error);
       return {};
@@ -84,10 +85,6 @@ class HybridCacheManager {
   private cleanOldCache(cache: UserCacheStore): void {
     const now = Date.now();
     const maxAge = 60 * 24 * 60 * 60 * 1000;
-
-    if (cache.playRecords && now - cache.playRecords.timestamp > maxAge) {
-      delete cache.playRecords;
-    }
 
     if (cache.favorites && now - cache.favorites.timestamp > maxAge) {
       delete cache.favorites;
@@ -140,14 +137,6 @@ class HybridCacheManager {
     this.saveUserCache(username, userCache);
   }
 
-  getCachedPlayRecords() {
-    return this.getCached('playRecords');
-  }
-
-  cachePlayRecords(data: Record<string, PlayRecord>) {
-    this.cache('playRecords', data);
-  }
-
   getCachedFavorites() {
     return this.getCached('favorites');
   }
@@ -164,14 +153,6 @@ class HybridCacheManager {
     this.cache('searchHistory', data);
   }
 
-  getCachedSkipConfigs() {
-    return this.getCached('skipConfigs');
-  }
-
-  cacheSkipConfigs(data: Record<string, SkipConfig>) {
-    this.cache('skipConfigs', data);
-  }
-
   clearUserCache(username?: string): void {
     const targetUsername = username || this.getCurrentUsername();
     if (!targetUsername) return;
@@ -181,7 +162,7 @@ class HybridCacheManager {
   clearExpiredCaches(): void {
     const keysToRemove = listStorageKeys(CACHE_PREFIX).filter((key) => {
       try {
-        const cache = JSON.parse(readStorage(key) || '{}');
+        const cache = this.getUserCache(key.slice(CACHE_PREFIX.length));
         return !Object.values(cache).some(
           (cacheData) =>
             cacheData && this.isCacheValid(cacheData as CacheData<unknown>),

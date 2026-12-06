@@ -14,6 +14,7 @@ import {
 } from '@/components/CardInteractionProvider';
 import CoverImage from '@/components/CoverImage';
 import { useOpenListPicker } from '@/components/list-picker-context';
+import NavigationPendingOverlay from '@/components/NavigationPendingOverlay';
 import {
   POSTER_CARD_COVER_CLASS,
   POSTER_CARD_INTERACTION_CLASS,
@@ -33,7 +34,6 @@ import { usePlaybackIntentPrefetch } from '@/hooks/usePlaybackIntentPrefetch';
 import {
   deleteFavorite,
   generateStorageKey,
-  getCachedPlayRecordsSnapshot,
   saveFavorite,
 } from '@/lib/db.client';
 import { showToast } from '@/lib/toast';
@@ -52,6 +52,7 @@ interface PlaybackPosterCardProps {
   rank?: number;
   coverSizes?: string;
   onPlay: () => void;
+  pending?: boolean;
   onPrefetch?: () => void;
   onDelete?: () => void | Promise<void>;
   selectable?: boolean;
@@ -72,6 +73,7 @@ export function PlaybackPosterCard({
   rank,
   coverSizes,
   onPlay,
+  pending = false,
   onPrefetch,
   onDelete,
   selectable = false,
@@ -97,19 +99,18 @@ export function PlaybackPosterCard({
 
   const handlePrefetch = useCallback(() => {
     if (selectable) return;
-    onPrefetch?.();
     if (hasTarget) void ensureFavoritesLoaded();
-  }, [ensureFavoritesLoaded, hasTarget, onPrefetch, selectable]);
+  }, [ensureFavoritesLoaded, hasTarget, selectable]);
   const prefetchProps = usePlaybackIntentPrefetch({
     source,
     id: videoId,
     disabled: selectable,
-    onPrefetch: handlePrefetch,
+    onPrefetch,
   });
 
   const toggleFavorite = useCallback(
-    async (current: boolean, notify = false) => {
-      if (!hasTarget) return;
+    async (current: boolean | null, notify = false) => {
+      if (!hasTarget || current === null) return;
       if (current) {
         showConfirm(interactionId, {
           objectKey: `${source}+${videoId}`,
@@ -126,16 +127,13 @@ export function PlaybackPosterCard({
         });
         return;
       }
-      const record =
-        getCachedPlayRecordsSnapshot()?.[generateStorageKey(source, videoId)];
       await saveFavorite(source, videoId, {
         title,
-        source_name: sourceName || record?.source_name || '',
-        year: year || record?.year || '',
-        cover: cover || record?.cover || '',
-        total_episodes: record?.total_episodes || 1,
+        source_name: sourceName || '',
+        year: year,
+        cover: cover,
+        total_episodes: 1,
         save_time: Date.now(),
-        search_title: record?.search_title || '',
       });
       if (notify) showToast('已加入收藏', 'success');
     },
@@ -159,9 +157,6 @@ export function PlaybackPosterCard({
       const current = hasTarget
         ? getFavoriteStatus(generateStorageKey(source, videoId))
         : false;
-      const record = hasTarget
-        ? getCachedPlayRecordsSnapshot()?.[generateStorageKey(source, videoId)]
-        : undefined;
       showActionSheet(interactionId, {
         objectKey: `${source}+${videoId}`,
         title,
@@ -181,9 +176,8 @@ export function PlaybackPosterCard({
                     source,
                     id: videoId,
                     title,
-                    year: year || record?.year || '',
-                    cover: cover || record?.cover || '',
-                    searchTitle: record?.search_title || undefined,
+                    year: year,
+                    cover: cover,
                   })
               : null,
           watchRecord:
@@ -193,11 +187,9 @@ export function PlaybackPosterCard({
                     source,
                     id: videoId,
                     title,
-                    year: year || record?.year || '',
-                    cover: cover || record?.cover || '',
-                    sourceName: sourceName || record?.source_name || '',
-                    totalEpisodes: record?.total_episodes,
-                    searchTitle: record?.search_title || undefined,
+                    year: year,
+                    cover: cover,
+                    sourceName: sourceName || '',
                   })
               : null,
           remove: onDelete
@@ -250,10 +242,19 @@ export function PlaybackPosterCard({
       role='button'
       tabIndex={0}
       aria-label={ariaLabel}
+      aria-busy={pending || undefined}
       aria-pressed={selectable ? selected : undefined}
       className={`${POSTER_CARD_INTERACTION_CLASS} outline-none`}
       onClick={onPlay}
       {...prefetchProps}
+      onMouseEnter={() => {
+        handlePrefetch();
+        prefetchProps.onMouseEnter();
+      }}
+      onFocus={() => {
+        handlePrefetch();
+        prefetchProps.onFocus();
+      }}
       onKeyDown={(event) => {
         if (
           event.target === event.currentTarget &&
@@ -345,6 +346,7 @@ export function PlaybackPosterCard({
             />
           </div>
         )}
+        <NavigationPendingOverlay pending={pending} />
       </div>
 
       <VideoCardTitle title={title} />

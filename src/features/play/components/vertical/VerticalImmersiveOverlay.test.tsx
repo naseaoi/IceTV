@@ -557,3 +557,25 @@ describe('VerticalImmersiveOverlay', () => {
     }
   });
 });
+
+it.each(['loading', 'error'] as const)(
+  '收藏读取状态 %s 保持原布局，加载时禁用，失败时可重试',
+  (favoriteStatus) => {
+    const { props, cleanupHost } = renderOverlay({ favoriteStatus });
+    try {
+      const button = screen.getByRole('button', {
+        name:
+          favoriteStatus === 'loading' ? '正在读取收藏状态' : '重试收藏状态',
+      });
+      expect(button.textContent).toBe('收藏');
+      fireEvent.click(button);
+      expect(props.onToggleFavorite).toHaveBeenCalledTimes(
+        favoriteStatus === 'loading' ? 0 : 1,
+      );
+      if (favoriteStatus === 'loading') expect(button).toBeDisabled();
+      else expect(button).toBeEnabled();
+    } finally {
+      cleanupHost();
+    }
+  },
+);

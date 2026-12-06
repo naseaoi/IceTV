@@ -3,6 +3,7 @@ import type React from 'react';
 import { useCallback, useState } from 'react';
 
 import CoverImage from '@/components/CoverImage';
+import NavigationPendingOverlay from '@/components/NavigationPendingOverlay';
 import {
   POSTER_BADGE_CLASS,
   POSTER_BADGE_NEUTRAL_CLASS,
@@ -20,6 +21,7 @@ import type {
 import { noSelectStyle, preventContextMenu } from './constants';
 
 interface VideoCardPosterProps {
+  pending?: boolean;
   title: string;
   poster: string;
   // 聚合卡片里其他源的封面，当前封面不可用时依次换用
@@ -36,7 +38,7 @@ interface VideoCardPosterProps {
   hasUpdate?: boolean;
   availableEpisodes?: number;
   progress?: number;
-  visibleFavorited: boolean;
+  visibleFavorited: boolean | null;
   onToggleFavorite: React.MouseEventHandler<HTMLButtonElement>;
   onMarkUpdateRead?: React.MouseEventHandler<HTMLButtonElement>;
 }
@@ -68,6 +70,7 @@ function usePosterWithAlternates(
 }
 
 export function VideoCardPoster({
+  pending = false,
   title,
   poster,
   posterAlternates,
@@ -186,6 +189,7 @@ export function VideoCardPoster({
           />
         </div>
       )}
+      <NavigationPendingOverlay pending={pending} />
     </div>
   );
 }

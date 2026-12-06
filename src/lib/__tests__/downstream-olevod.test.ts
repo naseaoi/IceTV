@@ -75,7 +75,7 @@ it('每次请求重新签名，固定时间戳与实测成功的签名一致', a
   const first = new URL((global.fetch as jest.Mock).mock.calls[0][0]);
   expect(first.origin).toBe('https://api.olelive.com');
   expect(first.pathname).toBe(
-    `/v1/pub/index/search/${encodeURIComponent('庆余年 /')}/vod/0/1/10`,
+    `/v1/pub/index/search/${encodeURIComponent('庆余年 /')}/vod/0/1/12`,
   );
   expect(first.searchParams.get('_vv')).toBe(
     '02e0ae31b21150d129e110fb37a3dcb4',
@@ -89,7 +89,7 @@ it('每次请求重新签名，固定时间戳与实测成功的签名一致', a
   ).not.toBe(first.searchParams.get('_vv'));
 });
 
-it('搜索映射相对封面、年份和完结状态，保留空剧集和缺失分类', async () => {
+it('搜索映射相对封面、年份、分类名和完结状态，保留空剧集', async () => {
   (global.fetch as jest.Mock).mockResolvedValue(
     response(searchPayload([null, item])),
   );
@@ -104,7 +104,7 @@ it('搜索映射相对封面、年份和完结状态，保留空剧集和缺失�
       source_name: site.name,
       year: '2024',
       desc: '作品简介',
-      type_name: '',
+      type_name: '连续剧',
       class: '',
       series_status: 'ended',
       douban_id: 0,
@@ -162,6 +162,48 @@ it('搜索按 vip 字段过滤游客不可播条目，保留普通电影、剧�
   expect(global.fetch).toHaveBeenCalledTimes(1);
 });
 
+it.each([
+  [{ typeId1: 1, typeId: 104 }, '电影'],
+  [{ typeId1: 6, typeId: 604 }, '电影'],
+  [{ typeId1: 3, typeId: 305 }, '综艺'],
+  [{ typeId1: 4, typeId: 401 }, '动漫'],
+  [{ typeId1: 14, typeId: 1220 }, '短剧'],
+  [{ typeId1: 2, typeId: 1207 }, '短剧'],
+  [{ typeId1: 99, typeId: 9901 }, ''],
+])('搜索按分类编号映射分类名 %j', async (types, typeName) => {
+  (global.fetch as jest.Mock).mockResolvedValue(
+    response(searchPayload([{ ...item, ...types }])),
+  );
+  expect((await searchFromOlevod(site, '庆余年'))[0].type_name).toBe(typeName);
+});
+
+it('搜索排除成人分区条目', async () => {
+  (global.fetch as jest.Mock).mockResolvedValue(
+    response(
+      searchPayload([
+        { ...item, id: 1, typeId1: 5, typeId: 505 },
+        { ...item, id: 2 },
+      ]),
+    ),
+  );
+  expect(
+    (await searchFromOlevod(site, '庆余年')).map((result) => result.id),
+  ).toEqual(['2']);
+});
+
+it.each([
+  ['更新至第1180集', 'ongoing'],
+  ['更新至新年特辑', 'ongoing'],
+  ['完结', 'ended'],
+])('搜索按备注识别连载状态 %s', async (remarks, status) => {
+  (global.fetch as jest.Mock).mockResolvedValue(
+    response(searchPayload([{ ...item, remarks }])),
+  );
+  expect((await searchFromOlevod(site, '庆余年'))[0].series_status).toBe(
+    status,
+  );
+});
+
 it('搜索仅有 VIP 条目时返回空结果', async () => {
   (global.fetch as jest.Mock).mockResolvedValue(
     response(searchPayload([{ ...item, id: 46008, typeId1: 6, vip: true }])),
@@ -209,7 +251,7 @@ it.each([
   );
 });
 
-it('详情直接返回媒体地址，过滤不可播放项并保留原始集号', async () => {
+it('详情直接返回媒体地址，过滤不可播放项并保留上游集名', async () => {
   (global.fetch as jest.Mock).mockResolvedValue(
     response(
       detailPayload({
@@ -220,21 +262,74 @@ it('详情直接返回媒体地址，过滤不可播放项并保留原始集号'
         urls: [
           episode,
           null,
-          { ...episode, index: 2, url: '' },
-          { ...episode, index: 3, url: 'javascript:alert(1)' },
-          { ...episode, index: 4, url: 'https://cdn.example/4.m3u8' },
+          { ...episode, index: 2, title: '第02集', url: '' },
+          {
+            ...episode,
+            index: 3,
+            title: '第03集',
+            url: 'javascript:alert(1)',
+          },
+          {
+            ...episode,
+            index: 4,
+            title: '第04集',
+            url: 'https://cdn.example/4.m3u8',
+          },
         ],
       }),
     ),
   );
   const result = await getDetailFromOlevod(site, '55678');
   expect(result.episodes).toEqual([episode.url, 'https://cdn.example/4.m3u8']);
-  expect(result.episodes_titles).toEqual(['第1集', '第4集']);
+  expect(result.episodes_titles).toEqual(['第01集', '第04集']);
   expect(result).toMatchObject({ desc: '完整简介', type_name: '连续剧' });
   expect((global.fetch as jest.Mock).mock.calls[0][0]).toContain(
     '/detail/55678/true?_vv=',
   );
   expect(global.fetch).toHaveBeenCalledTimes(1);
+});
+
+it('详情保留长篇动漫真实集号与综艺期名，缺集名时按序号补齐', async () => {
+  // 实测《海贼王》首项 index=1 对应第904集，综艺使用日期与特辑名。
+  (global.fetch as jest.Mock).mockResolvedValue(
+    response(
+      detailPayload({
+        ...item,
+        typeId1: 4,
+        typeId: 401,
+        remarks: '更新至第1180集',
+        urls: [
+          { ...episode, index: 1, title: '第904集' },
+          { ...episode, index: 2, title: '20251024上' },
+          { ...episode, index: 3, title: '第1期特别加更' },
+          { ...episode, index: 4, title: '' },
+          { ...episode, index: 'x', title: '' },
+        ],
+      }),
+    ),
+  );
+  expect(await getDetailFromOlevod(site, '55678')).toMatchObject({
+    type_name: '动漫',
+    series_status: 'ongoing',
+    episodes_titles: [
+      '第904集',
+      '20251024上',
+      '第1期特别加更',
+      '第4集',
+      '第5集',
+    ],
+  });
+});
+
+it('详情拒绝成人分区作品', async () => {
+  (global.fetch as jest.Mock).mockResolvedValue(
+    response(
+      detailPayload({ ...item, typeId1: 5, typeId: 505, urls: [episode] }),
+    ),
+  );
+  await expect(getDetailFromOlevod(site, '55678')).rejects.toThrow(
+    '欧乐作品不可用',
+  );
 });
 
 it.each([

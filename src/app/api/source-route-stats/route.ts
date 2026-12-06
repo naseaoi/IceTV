@@ -10,9 +10,13 @@ import {
   recordSourcePlayOutcome,
   recordSourceSmoothness,
 } from '@/lib/source-health.server';
-import type {
-  SourceRouteStatInput,
-  SourceSmoothnessPayload,
+import { recordSourcePlayFailure } from '@/lib/source-play-failures.server';
+import {
+  type SourcePlayFailure,
+  type SourceRouteStatInput,
+  type SourceSmoothnessPayload,
+  SOURCE_PLAY_FAILURE_KINDS,
+  SOURCE_PLAY_FAILURE_STAGES,
 } from '@/lib/types';
 import { normalizeUsername } from '@/lib/username';
 
@@ -22,6 +26,7 @@ const MAX_SOURCE_LENGTH = 191;
 const limiter = new FixedWindowRateLimiter(120, 60_000);
 type PlayOutcome = Omit<SourceRouteStatInput, 'routeMode' | 'phase'> & {
   probe?: boolean;
+  failure?: SourcePlayFailure;
 };
 
 function readEvent(
@@ -50,13 +55,35 @@ function readEvent(
 function readOutcome(raw: unknown): PlayOutcome | null {
   const event = readEvent(raw);
   if (!event) return null;
-  const { success, probe } = raw as Record<string, unknown>;
+  const { success, probe, failure } = raw as Record<string, unknown>;
   if (
     typeof success !== 'boolean' ||
     (probe !== undefined && typeof probe !== 'boolean')
   )
     return null;
-  return { ...event, success, ...(probe === undefined ? {} : { probe }) };
+  let parsedFailure: SourcePlayFailure | undefined;
+  if (failure !== undefined) {
+    if (
+      success ||
+      !failure ||
+      typeof failure !== 'object' ||
+      Array.isArray(failure)
+    )
+      return null;
+    const { stage, kind } = failure as Record<string, unknown>;
+    if (
+      !SOURCE_PLAY_FAILURE_STAGES.some((value) => value === stage) ||
+      !SOURCE_PLAY_FAILURE_KINDS.some((value) => value === kind)
+    )
+      return null;
+    parsedFailure = { stage, kind } as SourcePlayFailure;
+  }
+  return {
+    ...event,
+    success,
+    ...(probe === undefined ? {} : { probe }),
+    ...(parsedFailure ? { failure: parsedFailure } : {}),
+  };
 }
 
 function readSmooth(raw: unknown): SourceSmoothnessPayload | null {
@@ -98,7 +125,7 @@ function readSmooth(raw: unknown): SourceSmoothnessPayload | null {
 
 function readStat(raw: unknown): SourceRouteStatInput | null {
   const outcome = readOutcome(raw);
-  if (!outcome) return null;
+  if (!outcome || 'failure' in (raw as Record<string, unknown>)) return null;
   const { routeMode, phase } = raw as Record<string, unknown>;
   if (routeMode !== 'browser' && routeMode !== 'server') return null;
   if (phase !== 'primary' && phase !== 'fallback') return null;
@@ -150,7 +177,8 @@ export async function POST(request: NextRequest) {
         input.stat !== null &&
         typeof input.stat === 'object' &&
         !Array.isArray(input.stat) &&
-        !('phase' in input.stat);
+        !('phase' in input.stat) &&
+        !('failure' in input.stat);
       const stat = 'stat' in input && !legacyStat ? readStat(input.stat) : null;
       const outcome = 'outcome' in input ? readOutcome(input.outcome) : null;
       const smooth = 'smooth' in input ? readSmooth(input.smooth) : null;
@@ -199,6 +227,14 @@ export async function POST(request: NextRequest) {
           ? recordSourceSmoothness(guardResult.username, smooth)
           : undefined,
         stat ? db.recordSourceRouteStat(stat) : undefined,
+        outcome?.failure
+          ? recordSourcePlayFailure(
+              outcome.source,
+              outcome.failure,
+              outcome.eventAt,
+              outcome.probe === true,
+            )
+          : undefined,
         outcome
           ? recordSourcePlayOutcome(
               guardResult.username,

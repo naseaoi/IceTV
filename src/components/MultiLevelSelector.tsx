@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { useCloseOnBack } from '@/hooks/useCloseOnBack';
 import { subscribePageScroll } from '@/hooks/usePageScroll';
 
 interface MultiLevelOption {
@@ -90,6 +91,7 @@ const MultiLevelSelector: React.FC<MultiLevelSelectorProps> = ({
   }>({ x: 0, y: 0, width: 0 });
   const categoryRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const dropdownRef = useRef<HTMLDivElement>(null);
+  useCloseOnBack(activeCategory !== null, () => setActiveCategory(null));
 
   // 根据内容类型获取对应的类型选项
   const getTypeOptions = (

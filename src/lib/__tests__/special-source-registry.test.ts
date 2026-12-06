@@ -12,7 +12,9 @@ import {
   searchFirstPageFromApi,
   searchFromApi,
 } from '@/lib/downstream';
+import * as ganfan from '@/lib/downstream-sources/ganfan';
 import * as giri from '@/lib/downstream-sources/giri';
+import * as jinpai from '@/lib/downstream-sources/jinpai';
 import * as olevod from '@/lib/downstream-sources/olevod';
 import * as ppnix from '@/lib/downstream-sources/ppnix';
 import {
@@ -47,6 +49,18 @@ jest.mock('@/lib/source-health.server', () => ({
   getSourceHealthTiers: jest.fn(async () => new Map()),
 }));
 jest.mock('@/lib/detail-cache', () => ({ getCachedDetail: jest.fn() }));
+jest.mock('@/lib/downstream-sources/jinpai', () => ({
+  ...jest.requireActual('@/lib/downstream-sources/jinpai'),
+  searchFromJinpai: jest.fn(),
+  getDetailFromJinpai: jest.fn(),
+  resolveJinpaiEpisodeUrlByPath: jest.fn(),
+}));
+jest.mock('@/lib/downstream-sources/ganfan', () => ({
+  ...jest.requireActual('@/lib/downstream-sources/ganfan'),
+  searchFromGanfan: jest.fn(),
+  getDetailFromGanfan: jest.fn(),
+  resolveGanfanEpisodeUrlByPath: jest.fn(),
+}));
 jest.mock('@/lib/downstream-sources/giri', () => ({
   ...jest.requireActual('@/lib/downstream-sources/giri'),
   searchFromGirigiri: jest.fn(),
@@ -115,6 +129,22 @@ interface Fixture {
 }
 
 const fixtures: Record<keyof typeof specialSourceAdapters, Fixture> = {
+  ganfan: {
+    api: 'https://xpgandroid03-1372779881.cos.ap-beijing.myqcloud.com/app_xpg_android.txt',
+    search: ganfan.searchFromGanfan,
+    detail: ganfan.getDetailFromGanfan,
+    resolve: ganfan.resolveGanfanEpisodeUrlByPath,
+    path: `/play/${Buffer.from(
+      JSON.stringify({ vodPlayFrom: 'Ksvideo', playUrl: 'episode-1' }),
+    ).toString('base64url')}`,
+  },
+  jinpai: {
+    api: 'https://y2s52n7.com',
+    search: jinpai.searchFromJinpai,
+    detail: jinpai.getDetailFromJinpai,
+    resolve: jinpai.resolveJinpaiEpisodeUrlByPath,
+    path: '/vod/143020/episode/1269857',
+  },
   giri: {
     api: 'https://anime.girigirilove.icu',
     search: giri.searchFromGirigiri,

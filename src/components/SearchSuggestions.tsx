@@ -6,6 +6,7 @@ import {
   normalizeSearchQueryInput,
   shouldRequestSearchSuggestions,
 } from '@/features/search/lib/searchQuery';
+import { useCloseOnBack } from '@/hooks/useCloseOnBack';
 
 interface SearchSuggestionsProps {
   query: string;
@@ -13,6 +14,7 @@ interface SearchSuggestionsProps {
   isComposing?: boolean;
   onSelect: (suggestion: string) => void;
   onClose: () => void;
+  onCloseOnBack?: () => void;
   onEnterKey: () => void; // 新增：处理回车键的回调
 }
 
@@ -28,6 +30,7 @@ export default function SearchSuggestions({
   isComposing = false,
   onSelect,
   onClose,
+  onCloseOnBack = onClose,
   onEnterKey,
 }: SearchSuggestionsProps) {
   const [suggestions, setSuggestions] = useState<SuggestionItem[]>([]);
@@ -164,6 +167,8 @@ export default function SearchSuggestions({
 
     return () => document.removeEventListener('keydown', handleKeyDown, true);
   }, [isVisible, onClose, onEnterKey]);
+
+  useCloseOnBack(isVisible && suggestions.length > 0, onCloseOnBack);
 
   if (!isVisible || suggestions.length === 0) {
     return null;

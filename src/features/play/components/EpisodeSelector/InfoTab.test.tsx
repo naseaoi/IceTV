@@ -74,7 +74,7 @@ describe('InfoTab', () => {
         onToggleFavorite={jest.fn()}
         videoCover='/poster.webp'
         videoDoubanId={0}
-        scrollMode='panel'
+        layout='mobile'
       />,
     );
     const panel = container.querySelector('[data-play-detail-scroll-panel]');
@@ -106,49 +106,109 @@ describe('InfoTab', () => {
     );
   });
 
-  it('桌面端简介滚动时更新上下柔和边缘', async () => {
-    const { container } = render(
+  const doubanSubject = {
+    rate: 8.3,
+    directors: ['郭帆'],
+    actors: ['吴京', '刘德华', '李雪健', '沙溢', '宁理', '王智', '朱颜曼滋'],
+    duration: '173分钟',
+    region: '中国大陆',
+    types: ['科幻', '冒险'],
+    episodesCount: null,
+    shortComment: { content: '“这是一条短评” → ★ ★ ★ ★', author: '影迷' },
+  };
+  const baseProps = {
+    videoTitle: '测试影片',
+    videoYear: '2026',
+    favorited: false,
+    onToggleFavorite: jest.fn(),
+    videoCover: '/poster.webp',
+    videoDoubanId: 123,
+  };
+
+  it('用豆瓣摘要补充地区、片长、类型、演职员与短评', () => {
+    render(
       <InfoTab
-        videoTitle='测试影片'
-        detail={{ desc: '测试简介' } as never}
-        videoYear='2026'
-        favorited={false}
-        onToggleFavorite={jest.fn()}
-        videoCover='/poster.webp'
-        videoDoubanId={0}
-        scrollMode='desc'
+        {...baseProps}
+        detail={null}
+        layout='desktop'
+        douban={doubanSubject}
+        showShortComment
       />,
     );
-    const desc = container.querySelector('[data-play-detail-desc-scroll]');
-    expect(desc).not.toBeNull();
-    Object.defineProperties(desc!, {
-      clientHeight: { configurable: true, value: 100 },
-      scrollHeight: { configurable: true, value: 300 },
-      scrollTop: { configurable: true, writable: true, value: 0 },
-    });
 
-    fireEvent.scroll(desc!);
-    await waitFor(() =>
-      expect(desc).toHaveAttribute('data-bottom-fade', 'true'),
+    // 年份地区一行，片长与豆瓣入口一行
+    expect(screen.getByText('2026 · 中国大陆')).toBeInTheDocument();
+    const doubanLink = screen.getByRole('link', { name: '豆瓣' });
+    expect(doubanLink.parentElement).toHaveTextContent('173分钟 · 豆瓣');
+    expect(screen.getByRole('list', { name: '类型' })).toHaveTextContent(
+      '科幻冒险',
     );
-    expect(desc).toHaveAttribute('data-top-fade', 'false');
+    expect(screen.getByText('郭帆')).toBeInTheDocument();
+    // 主演最多展示 6 位
+    expect(
+      screen.getByText('吴京 / 刘德华 / 李雪健 / 沙溢 / 宁理 / 王智'),
+    ).toBeInTheDocument();
+    // 短评去掉首尾引号与末尾星级
+    expect(screen.getByText('这是一条短评')).toBeInTheDocument();
+  });
 
-    desc!.scrollTop = 80;
-    fireEvent.scroll(desc!);
-    await waitFor(() => expect(desc).toHaveAttribute('data-top-fade', 'true'));
-    expect(desc).toHaveStyle({
-      maskImage:
-        'linear-gradient(to bottom, transparent 0, #000 2rem, #000 calc(100% - 2rem), transparent 100%)',
-    });
-
-    desc!.scrollTop = 200;
-    fireEvent.scroll(desc!);
-    await waitFor(() =>
-      expect(desc).toHaveAttribute('data-bottom-fade', 'false'),
+  it('源站类型优先于豆瓣类型，未要求时不展示短评', () => {
+    render(
+      <InfoTab
+        {...baseProps}
+        detail={{ class: '动作,犯罪' } as never}
+        layout='desktop'
+        douban={doubanSubject}
+      />,
     );
-    expect(desc).toHaveStyle({
-      maskImage:
-        'linear-gradient(to bottom, transparent 0, #000 2rem, #000 100%)',
-    });
+
+    expect(screen.getByRole('list', { name: '类型' })).toHaveTextContent(
+      '动作犯罪',
+    );
+    expect(screen.queryByText('这是一条短评')).not.toBeInTheDocument();
+  });
+
+  it('豆瓣摘要加载中显示演职员骨架，无豆瓣 ID 时不显示', () => {
+    const { container, rerender } = render(
+      <InfoTab {...baseProps} detail={null} douban={undefined} />,
+    );
+    expect(container.querySelector('dl')).toBeNull();
+    expect(container.querySelector('.skeleton')).not.toBeNull();
+
+    rerender(
+      <InfoTab
+        {...baseProps}
+        detail={null}
+        videoDoubanId={0}
+        douban={undefined}
+      />,
+    );
+    expect(container.querySelector('.skeleton')).toBeNull();
+  });
+
+  it('桌面端带选集时长简介折叠，可展开全文', () => {
+    const longDesc = '很长的简介'.repeat(30);
+    const { rerender } = render(
+      <InfoTab
+        {...baseProps}
+        detail={{ desc: longDesc } as never}
+        layout='desktop'
+        withEpisodes
+      />,
+    );
+    const toggle = screen.getByRole('button', { name: '展开全文' });
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+    rerender(
+      <InfoTab
+        {...baseProps}
+        detail={{ desc: longDesc } as never}
+        layout='desktop'
+      />,
+    );
+    expect(
+      screen.queryByRole('button', { name: /展开全文|收起/ }),
+    ).not.toBeInTheDocument();
   });
 });

@@ -1,19 +1,18 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useCallback, useRef } from 'react';
+import { useCallback } from 'react';
 
 export function useIntentPrefetch() {
   const router = useRouter();
-  const prefetchedRoutesRef = useRef<Set<string>>(new Set());
 
   return useCallback(
     (href: string) => {
-      if (!href || prefetchedRoutesRef.current.has(href)) {
+      if (!href) {
         return;
       }
 
-      prefetchedRoutesRef.current.add(href);
+      // 由 Next 复用有效缓存，让过期后的再次意图仍能重新预取。
       router.prefetch(href);
     },
     [router],

@@ -26,7 +26,7 @@
 - 每个 `users` 行必须有 `user_profiles` 行；建号同事务写入，初始化时补齐。站长无 `users` 行，在会话恢复时按需 `ensureUserProfile()`。用户名比较先归一化。
 - `user_profiles`、`user_follows`、`video_review_likes`、`video_review_reports`、`video_review_replies`、`video_review_reply_reports` 的用户删除必须覆盖所有用户名列；删除评价同事务清理点赞、举报、回复和回复举报。
 - 作品评价列表按「关注作者优先、更新时间倒序」分页，游标绑定观看者摘要、作品身份与关注分组；旧版游标返回 400，由客户端重新加载第一页。关注关系在翻页期间保持稳定时，跨分组分页不重不漏。
-- 关注看法按人汇总，状态仅展示收藏公开等级 ≥ 2 的非直播收藏；公开评分独立于收藏公开等级，精确年份私密评价阻断空年份回退。口味相合度仅将本人的评分（含私密）与对方公开评分配对，评分差聚合结果只返回给本人；推荐排除本人已有评价及有效在看、看过状态，保留想看。相合度随他人主页资料（`tasteMatch`）一起返回，没有独立接口：主页首屏即可确定附加信息行是否出现，本人主页为 `null`。
+- 关注看法按人汇总，状态仅展示收藏公开等级为 2 或 3 的非直播收藏；公开评分独立于收藏公开等级，精确年份私密评价阻断空年份回退。口味相合度仅将本人的评分（含私密）与对方公开评分配对，评分差聚合结果只返回给本人；推荐排除本人已有评价及有效在看、看过状态，保留想看。相合度随他人主页资料（`tasteMatch`）一起返回，没有独立接口：主页首屏即可确定附加信息行是否出现，本人主页为 `null`。
 
 - 简介向所有能访问主页的登录用户公开；本命作品是用户主动公开的选择，不受收藏公开等级限制。读取本命按保存顺序联查当前的本人非直播有效收藏，只投影作品展示信息；取消收藏后该条目立即退出展示，评分与观看状态保持各自隐私边界。
 - 观影时长默认不公开；主页仅在本人查看或对方启用 `watchTimePublic` 时返回终身累计的向下取整小时数，其他访客得到 `null`。该值来自 `user_watch_totals`，保持统计保留期之外的累计口径，升级足迹仍仅本人可读。
@@ -46,7 +46,7 @@
 - 收藏列表与收藏数经收藏库查询获取（`libraryStatements()`，接口 `/api/favorites?format=library`，客户端 `src/features/favorites/lib/library-client.ts`）：「我的」页收藏栏按 `limit` 取前几条，登录写入的收藏计数取 `libraryTotal`。收藏范围统一为 `library_valid = 1`，公开范围再加 `profileFavoriteOriginSql()`；个人主页收藏数这类单独的 `COUNT` 必须沿用同样条件，否则与列表对不上。
 - 收藏库将观看状态 `filter=all|planned|watching|completed` 与评价 `review=all|reviewed|unreviewed` 取交集；已评价按匹配评价记录是否存在判定，包含仅文字及私密评价。状态 chip 计数保留搜索与评价条件，`total` 为两维交集数，`libraryTotal` 为未筛选收藏总数；分页游标绑定两维条件。状态修改与批量移出走 `POST /api/favorites/batch`；全选提交 `match: { q, filter, review }` 加排除项，筛选语义与列表共用 SQL，不要先拉全量键再提交。
 - 收藏与我的评价的筛选仅存于组件状态，分页首页快照仅在当前实例内按完整条件保存；计数 cookie 只存未筛选总数。新进入页面使用全部条件，切换筛选沿用不可交互的旧结果；首次加载时当前条件计数未知则走 `ListState` 加载反馈，已知为零则用空状态骨架。
-- `user_profiles.favorites_public` 存公开等级 0–3（不公开 / 仅收藏 / 加状态 / 加评分），接口字段为 `libraryVisibility`，本人始终按 3 级查看。公开评分只取 `is_public = 1` 的评价；精确年份的私密评价存在时不回落到空年份评价，避免泄露私密评分。
+- `user_profiles.favorites_public` 存公开范围 0–4，接口字段为 `libraryVisibility`：0 不公开、1 仅收藏、2 收藏与观看状态、3 收藏与观看状态及评分、4 收藏与评分。观看状态与评分相互独立，均以公开收藏为前提；范围判断与反向换算统一走 `src/lib/user-profile.ts` 的 `libraryVisibilityScope()` / `toLibraryVisibility()`，本人视角用 `FULL_LIBRARY_VISIBILITY`（3）开放全部范围。公开评分只取 `is_public = 1` 的评价；精确年份的私密评价存在时不回落到空年份评价，避免泄露私密评分。
 
 ## 目录收藏
 

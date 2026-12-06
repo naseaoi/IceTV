@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 
+import { installCloseWatcherMock } from '@/test-utils/close-watcher';
+
 import ModalShell, { useDeferredClose } from './ModalShell';
 
 function DeferredPanel({ onClose }: { onClose: () => void }) {
@@ -114,4 +116,26 @@ describe('ModalShell', () => {
     expect(document.querySelectorAll('.motion-backdrop')).toHaveLength(1);
     expect(backdrop()).toHaveAttribute('data-open', 'true');
   });
+});
+
+it('安卓返回与 Esc 一样关闭弹窗，不受遮罩关闭开关限制', () => {
+  const back = installCloseWatcherMock();
+  try {
+    const onClose = jest.fn();
+    const { rerender } = render(
+      <ModalShell isOpen closeOnBackdrop={false} onClose={onClose}>
+        内容
+      </ModalShell>,
+    );
+    act(() => back.back());
+    expect(onClose).toHaveBeenCalledTimes(1);
+    rerender(
+      <ModalShell isOpen={false} onClose={onClose}>
+        内容
+      </ModalShell>,
+    );
+    expect(back.instances.every((watcher) => watcher.destroyed)).toBe(true);
+  } finally {
+    back.restore();
+  }
 });

@@ -1349,3 +1349,21 @@ describe('source category config', () => {
     },
   );
 });
+
+describe('TMDB 配置存储边界', () => {
+  it('只保存密钥，剥离仅后台响应来源，公开配置保持无密钥', async () => {
+    const config = cloneBaseConfig();
+    config.SiteConfig.TmdbApiKey = ' stored-tmdb-key ';
+    config.SiteConfig.TmdbKeySource = 'admin';
+    const { configSelfCheck, getPublicConfig } = await loadConfigModule(
+      jest.fn(),
+    );
+    const checked = configSelfCheck(config);
+    expect(checked.SiteConfig.TmdbApiKey).toBe('stored-tmdb-key');
+    expect(checked.SiteConfig).not.toHaveProperty('TmdbKeySource');
+    const publicConfig = await getPublicConfig(checked);
+    expect(publicConfig).not.toHaveProperty('TmdbApiKey');
+    expect(publicConfig).not.toHaveProperty('TmdbKeySource');
+    expect(JSON.stringify(publicConfig)).not.toContain('stored-tmdb-key');
+  });
+});

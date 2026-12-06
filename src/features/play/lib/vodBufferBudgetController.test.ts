@@ -53,6 +53,30 @@ describe('createVodBufferBudgetController', () => {
     jest.restoreAllMocks();
   });
 
+  it('keeps the larger xigua target within the shared byte budget and learns smaller browser quotas', () => {
+    const { hls, video, controller } = setup({
+      base: { maxBufferLength: 240, maxMaxBufferLength: 600 },
+    });
+    const frag = {
+      type: 'main',
+      level: 0,
+      duration: 4,
+      stats: { loaded: 1_400_000 },
+    };
+    controller.handleFragmentLoaded(frag);
+    expect(hls.config).toEqual({
+      maxBufferLength: 240,
+      maxMaxBufferLength: 285,
+    });
+    video.ranges = [[0, 100]];
+    expect(
+      controller.handleError({ details: BUFFER_FULL, parent: 'main', frag }),
+    ).toBe(true);
+    expect(hls.config).toEqual({ maxBufferLength: 80, maxMaxBufferLength: 80 });
+    controller.handleFragmentLoaded(frag);
+    expect(hls.config.maxMaxBufferLength).toBe(80);
+  });
+
   it('起播前按清单码率封顶前向上限', () => {
     const { hls, controller } = setup({ declaredBitrate: 10 * MBPS });
 

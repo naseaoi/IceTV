@@ -23,6 +23,7 @@ import {
 import { createPortal } from 'react-dom';
 
 import { AdminAlertBadge } from '@/features/admin/components/AdminAlertBadge';
+import { useCloseOnBack } from '@/hooks/useCloseOnBack';
 import { usePresence } from '@/hooks/usePresence';
 import { snapToDevicePixel } from '@/lib/pixel-snap';
 import { CURRENT_VERSION } from '@/lib/version';
@@ -124,6 +125,8 @@ export const UserMenu: React.FC = () => {
   const handleCloseMenu = () => {
     setIsOpen(false);
   };
+
+  useCloseOnBack(isOpen, handleCloseMenu);
 
   const handleLogin = () => {
     setIsOpen(false);

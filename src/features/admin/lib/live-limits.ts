@@ -1,0 +1,1 @@
+export const MAX_BATCH_LIVE_SOURCES = 500;

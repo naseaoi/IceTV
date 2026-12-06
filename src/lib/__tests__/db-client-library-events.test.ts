@@ -1,5 +1,9 @@
 import { installWebPolyfills } from '@/app/api/test-utils/web-polyfills';
-import { setFavoriteTracking } from '@/lib/db.client';
+import {
+  deleteFavorite,
+  deleteSearchHistory,
+  setFavoriteTracking,
+} from '@/lib/db.client';
 import { cacheManager } from '@/lib/db.client.cache';
 import { createOptimisticWriter } from '@/lib/db.client.internal';
 import type { Favorite } from '@/lib/types';
@@ -126,44 +130,104 @@ describe.each(['hit', 'missing-key', 'empty'] as const)(
   },
 );
 
-it.each(['favoritesUpdated', 'playRecordsUpdated'] as const)(
-  'invalidates server library only after %s mutation settles',
-  async (eventName) => {
-    const invalidate = jest.fn();
-    window.addEventListener('userLibraryUpdated', invalidate);
-    let resolve!: () => void;
-    const writer = createOptimisticWriter({
-      getCached: () => ({}),
-      setCached: jest.fn(),
-      eventName,
-      emptyCacheFactory: () => ({}),
-    });
-    try {
-      const pending = writer({
-        mutateCached: (value) => value,
-        syncToServer: () =>
-          new Promise<void>((done) => {
-            resolve = done;
-          }),
-      });
-      expect(invalidate).not.toHaveBeenCalled();
-      resolve();
-      await pending;
-      expect(invalidate).toHaveBeenCalledTimes(1);
-      const rollback = jest.fn().mockResolvedValue(undefined);
-      await expect(
-        writer({
-          mutateCached: (value) => value,
-          syncToServer: async () => {
-            throw new Error('failed');
-          },
-          onServerError: rollback,
+it('收藏写入完成后才派发资源更新，成功与失败均派发', async () => {
+  const invalidate = jest.fn();
+  window.addEventListener('userLibraryUpdated', invalidate);
+  let resolve!: () => void;
+  const writer = createOptimisticWriter({
+    getCached: () => ({}),
+    setCached: jest.fn(),
+    eventName: 'favoritesUpdated',
+  });
+  try {
+    const pending = writer({
+      mutateCached: (value) => value,
+      syncToServer: () =>
+        new Promise<void>((done) => {
+          resolve = done;
         }),
-      ).rejects.toThrow('failed');
-      expect(rollback).toHaveBeenCalled();
-      expect(invalidate).toHaveBeenCalledTimes(2);
+    });
+    expect(invalidate).not.toHaveBeenCalled();
+    resolve();
+    await pending;
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    const rollback = jest.fn().mockResolvedValue(undefined);
+    await expect(
+      writer({
+        mutateCached: (value) => value,
+        syncToServer: async () => {
+          throw new Error('failed');
+        },
+        onServerError: rollback,
+      }),
+    ).rejects.toThrow('failed');
+    expect(rollback).toHaveBeenCalled();
+    expect(invalidate).toHaveBeenCalledTimes(2);
+  } finally {
+    window.removeEventListener('userLibraryUpdated', invalidate);
+  }
+});
+
+describe('无本地缓存时删除只按服务端全量结果更新', () => {
+  const originalFetch = global.fetch;
+  const okJson = (body: unknown) => {
+    const response = new Response(JSON.stringify(body));
+    Object.defineProperty(response, 'ok', { value: true });
+    return response;
+  };
+
+  beforeEach(() => cacheManager.clearUserCache());
+  afterEach(() => {
+    cacheManager.clearUserCache();
+    global.fetch = originalFetch;
+  });
+
+  it.each([
+    {
+      event: 'favoritesUpdated',
+      remove: () => deleteFavorite('src', '1'),
+      remaining: { 'src+2': favorite },
+      cached: () => cacheManager.getCachedFavorites(),
+    },
+    {
+      event: 'searchHistoryUpdated',
+      remove: () => deleteSearchHistory('甲'),
+      remaining: ['乙', '丙'],
+      cached: () => cacheManager.getCachedSearchHistory(),
+    },
+  ])('$event 删除成功后派发全量剩余数据', async (testCase) => {
+    const listener = jest.fn();
+    window.addEventListener(testCase.event, listener);
+    global.fetch = jest
+      .fn()
+      .mockResolvedValueOnce(okJson({}))
+      .mockResolvedValueOnce(okJson(testCase.remaining));
+    try {
+      await testCase.remove();
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect((listener.mock.calls[0][0] as CustomEvent).detail).toEqual(
+        testCase.remaining,
+      );
+      expect(testCase.cached()).toEqual(testCase.remaining);
     } finally {
-      window.removeEventListener('userLibraryUpdated', invalidate);
+      window.removeEventListener(testCase.event, listener);
     }
-  },
-);
+  });
+
+  it('删除失败时不留下空缓存也不派发列表', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const listener = jest.fn();
+    window.addEventListener('favoritesUpdated', listener);
+    global.fetch = jest
+      .fn()
+      .mockResolvedValue(new Response('{}', { status: 500 }));
+    try {
+      await expect(deleteFavorite('src', '1')).rejects.toThrow();
+      expect(listener).not.toHaveBeenCalled();
+      expect(cacheManager.getCachedFavorites()).toBeNull();
+    } finally {
+      window.removeEventListener('favoritesUpdated', listener);
+      jest.restoreAllMocks();
+    }
+  });
+});

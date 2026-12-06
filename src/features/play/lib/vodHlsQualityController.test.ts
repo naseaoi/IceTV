@@ -84,6 +84,34 @@ describe('VOD HLS quality controller', () => {
     expect(art.update).toHaveBeenCalledTimes(1);
   });
 
+  it.each([false, true])(
+    'default probe releases after successful fragments while manual lock=%s is preserved',
+    (manual) => {
+      jest.useFakeTimers();
+      if (manual)
+        localStorage.setItem(
+          `${SOURCE_PREFERRED_QUALITY_STORAGE_PREFIX}xigua`,
+          '720',
+        );
+      const hls = createHls();
+      const controller = createVodHlsQualityController({
+        sourceKey: 'xigua',
+        hls,
+        video: createVideo().video,
+        artPlayerRef: createArtPlayerRef().ref,
+        setRealtimeLoadSpeed: jest.fn(),
+      });
+      controller.handleManifestParsed();
+      controller.handleFragmentLoaded(MAIN_FRAG(3));
+      jest.advanceTimersByTime(10_000);
+      expect(hls.loadLevel).toBe(manual ? 3 : -1);
+      expect(hls.__icetvManualQualityLocked).toBe(manual);
+      expect(hls.startLoad).not.toHaveBeenCalled();
+      controller.dispose();
+      jest.useRealTimers();
+    },
+  );
+
   it('stores selections per source and caps auto mode at 720p', () => {
     const hls = createHls();
     const art = createArtPlayerRef();
@@ -323,7 +351,16 @@ describe('VOD HLS quality controller', () => {
     ).toBe(false);
     expect(
       xiguaController.tryDowngradeFailedLevel(
-        { details: 'fragLoadError', fatal: true, frag: MAIN_FRAG(2) },
+        { details: 'fragLoadError', fatal: false, frag: MAIN_FRAG(2) },
+        { requireOtherLevelLoaded: false },
+      ),
+    ).toBe(true);
+    expect(xiguaHls.nextLoadLevel).toBe(1);
+    expect(xiguaHls.autoLevelCapping).toBe(1);
+    expect(xiguaHls.startLoad).not.toHaveBeenCalled();
+    expect(
+      xiguaController.tryDowngradeFailedLevel(
+        { details: 'fragLoadError', fatal: true, frag: MAIN_FRAG(1) },
         { requireOtherLevelLoaded: false },
       ),
     ).toBe(false);
@@ -354,7 +391,7 @@ describe('VOD HLS quality controller', () => {
     }
   });
 
-  it('opens 480p only below the emergency buffer and restores 720p', () => {
+  it('keeps native ABR at 360–720p without water-level switching', () => {
     localStorage.setItem(
       `${SOURCE_PREFERRED_QUALITY_STORAGE_PREFIX}xigua`,
       'auto',
@@ -370,22 +407,20 @@ describe('VOD HLS quality controller', () => {
       setRealtimeLoadSpeed: jest.fn(),
     });
     controller.handleManifestParsed();
-
-    bufferedVideo.state.bufferedEnd = 105.5;
-    controller.handleFragmentLoading(3);
-    expect(hls.config.minAutoBitrate).toBe(220_001);
-
-    bufferedVideo.state.bufferedEnd = 130;
-    controller.handleBufferUpdated();
-    expect(hls.config.minAutoBitrate).toBe(360_001);
-    expect(hls.nextLoadLevel).toBe(3);
-    expect(hls.nextAutoLevel).toBe(3);
-
-    hls.nextLoadLevel = 2;
-    hls.nextAutoLevel = 2;
-    controller.handleFragmentLoading(2);
-    expect(hls.nextLoadLevel).toBe(3);
-    expect(hls.nextAutoLevel).toBe(3);
+    expect(hls.config.minAutoBitrate).toBe(120_001);
+    expect(hls.autoLevelCapping).toBe(3);
+    hls.nextLoadLevel = 1;
+    hls.nextAutoLevel = 1;
+    for (const end of [100, 105.5, 130]) {
+      bufferedVideo.state.bufferedEnd = end;
+      controller.handleFragmentLoading(1);
+      controller.handleBufferUpdated();
+      expect(hls.nextLoadLevel).toBe(1);
+      expect(hls.nextAutoLevel).toBe(1);
+      expect(hls.config.minAutoBitrate).toBe(120_001);
+    }
+    expect(hls.startLoad).not.toHaveBeenCalled();
+    controller.dispose();
   });
 
   it('keeps a manual 720p selection locked after network failures', () => {

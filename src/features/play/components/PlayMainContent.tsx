@@ -29,6 +29,9 @@ import {
   getVodStartupNow,
   getVodStartupProgress,
 } from '@/features/play/lib/playerLoading';
+import type { SourcePlaybackDisplay } from '@/features/play/lib/playTypes';
+import { VIDEO_LOADING_STAGE_CONFIG } from '@/features/play/lib/videoLoadingStage';
+import { isVodRuntimeWaitingForResource } from '@/features/play/lib/vodHlsRuntime';
 import type { VodPlaybackIntent } from '@/features/play/lib/vodPlaybackIntent';
 import {
   resolveVodStartupTimeouts,
@@ -68,6 +71,7 @@ interface PlayMainContentProps {
   onSourceChange: (newSource: string, newId: string, newTitle: string) => void;
   currentSource: string;
   currentId: string;
+  sourceSwitchTarget?: SourcePlaybackDisplay | null;
   searchTitle: string;
   availableSources: SearchResult[];
   sourceSearchLoading: boolean;
@@ -80,6 +84,7 @@ interface PlayMainContentProps {
   onDismissSourceRecommendation?: () => void;
   videoYear: string;
   favorited: boolean;
+  favoriteStatus?: 'loading' | 'error';
   onToggleFavorite: () => void;
   videoCover: string;
   videoDoubanId: number;
@@ -103,15 +108,6 @@ export function buildLoadingTimeoutMessage(
     ? `媒体加载已达 ${timeoutSeconds} 秒，仍未能起播`
     : `媒体加载已连续 ${timeoutSeconds} 秒无进展，源站响应超时`;
 }
-
-const LOADING_STAGE_CONFIG: Record<
-  VideoLoadingStage,
-  { title: string; timeoutTitle: string }
-> = {
-  initing: { title: '正在加载视频', timeoutTitle: '加载视频超时' },
-  sourceChanging: { title: '正在切换源站', timeoutTitle: '切换播放源超时' },
-  episodeChanging: { title: '正在切换剧集', timeoutTitle: '切换剧集超时' },
-};
 
 function RetryPlaybackButton({ onRetry }: { onRetry: () => void }) {
   return (
@@ -158,7 +154,7 @@ function PlayLoadingOverlay({
   onRetry: () => void;
   onOpenSources: () => void;
 }) {
-  const stageConfig = LOADING_STAGE_CONFIG[videoLoadingStage];
+  const stageConfig = VIDEO_LOADING_STAGE_CONFIG[videoLoadingStage];
 
   if (loadingTimedOut) {
     return (
@@ -279,6 +275,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
     onSourceChange,
     currentSource,
     currentId,
+    sourceSwitchTarget,
     searchTitle,
     availableSources,
     sourceSearchLoading,
@@ -288,6 +285,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
     onDismissSourceRecommendation,
     videoYear,
     favorited,
+    favoriteStatus,
     onToggleFavorite,
     videoCover,
     videoDoubanId,
@@ -301,7 +299,13 @@ export function PlayMainContent(props: PlayMainContentProps) {
     playbackIntentRef,
   } = props;
 
-  const [loadingTimedOut, setLoadingTimedOut] = useState(false);
+  const loadingAttemptKey = JSON.stringify([
+    currentSource,
+    currentId,
+    videoLoadingAttempt,
+  ]);
+  const [timedOutAttempt, setTimedOutAttempt] = useState<string | null>(null);
+  const loadingTimedOut = timedOutAttempt === loadingAttemptKey;
   const [totalLimitReached, setTotalLimitReached] = useState(false);
   const runtimeConfig = useRuntimeConfig();
   const { idleMs: loadingTimeoutMs, totalMs: totalLoadingTimeoutMs } =
@@ -335,10 +339,10 @@ export function PlayMainContent(props: PlayMainContentProps) {
       settledStartupProgressRef.current = video
         ? getVodStartupProgress(video)
         : null;
-      setLoadingTimedOut(false);
+      setTimedOutAttempt(null);
       return;
     }
-    setLoadingTimedOut(false);
+    setTimedOutAttempt(null);
     setTotalLimitReached(false);
     // 无运行时的准备阶段用一个无进展窗口兜底；已登记的源尝试同时受总预算约束。
     const effectStartedAt = getVodStartupNow();
@@ -347,6 +351,12 @@ export function PlayMainContent(props: PlayMainContentProps) {
       startedAt: effectStartedAt,
       lastProgressAt: effectStartedAt,
     };
+    let lastCheckAt = effectStartedAt;
+    let wasWaiting = false;
+    let wasRecovering: boolean | null = null;
+    let lastMediaTime =
+      artRef.current?.querySelector('video')?.currentTime ?? 0;
+    let lastRuntimeProgressAt: number | null = null;
     let expiredProgress: ReturnType<typeof getVodStartupProgress> = null;
     const intent = playbackIntentRef?.current;
     const timer = setInterval(() => {
@@ -354,12 +364,55 @@ export function PlayMainContent(props: PlayMainContentProps) {
       const video = artRef.current?.querySelector('video');
       const runtimeProgress = video ? getVodStartupProgress(video) : null;
       const attempt = playbackIntentRef?.current.activeSource;
+      const now = getVodStartupNow();
+      const validRuntime =
+        runtimeProgress &&
+        (!runtimeProgress.sourceKey ||
+          runtimeProgress.sourceKey === currentSource);
+      const waiting = !!(
+        video &&
+        validRuntime &&
+        isVodRuntimeWaitingForResource(video)
+      );
+      const recovering = !!(
+        validRuntime &&
+        (runtimeProgress.playbackStarted ||
+          runtimeProgress === settledStartupProgressRef.current)
+      );
+      if (recovering && wasRecovering === false) {
+        fallbackProgress.startedAt = now;
+        fallbackProgress.lastProgressAt = now;
+        lastCheckAt = now;
+      }
+      wasRecovering = recovering;
+      if (waiting || wasWaiting) {
+        const elapsed = now - lastCheckAt;
+        fallbackProgress.startedAt += elapsed;
+        fallbackProgress.lastProgressAt += elapsed;
+        lastRuntimeProgressAt = runtimeProgress?.lastProgressAt ?? null;
+      }
+      lastCheckAt = now;
+      wasWaiting = waiting;
+      if (waiting) return;
+      // 起播后的加载态只观察停滞，播放推进和真实下载进展续期；不再读取起播总预算。
+      if (recovering && video) {
+        if (
+          video.currentTime > lastMediaTime ||
+          (lastRuntimeProgressAt !== null &&
+            runtimeProgress.lastProgressAt > lastRuntimeProgressAt)
+        ) {
+          fallbackProgress.lastProgressAt = now;
+        }
+        lastMediaTime = video.currentTime;
+        lastRuntimeProgressAt = runtimeProgress.lastProgressAt;
+      }
       const attemptTimeouts = resolveVodStartupTimeouts(
         attempt?.source || currentSource,
         runtimeConfig.VOD_PAGE_TIMEOUT_SECONDS,
         runtimeConfig.VOD_FRAGMENT_TIMEOUT_SECONDS,
       );
       const progress =
+        !recovering &&
         runtimeProgress &&
         runtimeProgress !== settledStartupProgressRef.current &&
         (!runtimeProgress.sourceKey ||
@@ -367,15 +420,16 @@ export function PlayMainContent(props: PlayMainContentProps) {
           ? runtimeProgress
           : fallbackProgress;
       if (progress === expiredProgress) return;
-      const startedAt = attempt?.startedAt ?? progress.startedAt;
+      const startedAt = recovering
+        ? progress.startedAt
+        : (attempt?.startedAt ?? progress.startedAt);
       // 首条线路最多占用总预算减去一个窗口，保证回落仍有完整的无进展窗口。
       const totalBudget =
         attemptTimeouts.totalMs -
         (attempt?.allowAutoFallback && !attempt.routeSwitched
           ? attemptTimeouts.idleMs
           : 0);
-      const now = getVodStartupNow();
-      const totalLimit = now - startedAt >= totalBudget;
+      const totalLimit = !recovering && now - startedAt >= totalBudget;
       if (!totalLimit && now - progress.lastProgressAt < attemptTimeouts.idleMs)
         return;
       expiredProgress = progress;
@@ -392,12 +446,13 @@ export function PlayMainContent(props: PlayMainContentProps) {
         return;
       }
       setTotalLimitReached(totalLimit);
-      setLoadingTimedOut(true);
+      setTimedOutAttempt(loadingAttemptKey);
     }, VOD_STARTUP_PROGRESS_POLL_MS);
     return () => clearInterval(timer);
   }, [
     artRef,
     currentSource,
+    loadingAttemptKey,
     isVideoLoading,
     startupLocked,
     videoLoadingStage,
@@ -445,6 +500,18 @@ export function PlayMainContent(props: PlayMainContentProps) {
     setOpenDanmakuRequest((value) => value + 1);
   }, []);
 
+  const sourcePlaybackDisplay: SourcePlaybackDisplay = sourceSwitchTarget ?? {
+    source: currentSource,
+    id: currentId,
+    status: playbackError
+      ? 'failed'
+      : loadingTimedOut
+        ? 'timeout'
+        : isVideoLoading || detailLoading
+          ? 'loading'
+          : 'playing',
+  };
+
   return (
     <PlayerPageLayout
       activePath='/play'
@@ -468,6 +535,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
         ) : undefined
       }
       immersive={immersive}
+      onSwitchToNormal={exitManually}
       immersiveOverlay={
         <VerticalImmersiveOverlay
           artRef={artRef}
@@ -477,6 +545,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
           episodesTitles={detail?.episodes_titles || []}
           currentEpisodeIndex={currentEpisodeIndex}
           favorited={favorited}
+          favoriteStatus={favoriteStatus}
           onToggleFavorite={onToggleFavorite}
           danmakuEnabled={danmakuEnabled}
           onToggleDanmaku={onToggleDanmaku}
@@ -579,6 +648,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
           onSourceChange={onSourceChange}
           currentSource={currentSource}
           currentId={currentId}
+          sourcePlaybackDisplay={sourcePlaybackDisplay}
           videoTitle={videoTitle}
           searchKeyword={searchTitle}
           availableSources={availableSources}
@@ -589,6 +659,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
           detailLoading={detailLoading}
           videoYear={videoYear}
           favorited={favorited}
+          favoriteStatus={favoriteStatus}
           onToggleFavorite={onToggleFavorite}
           videoCover={videoCover}
           videoDoubanId={videoDoubanId}

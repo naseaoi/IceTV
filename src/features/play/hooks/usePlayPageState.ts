@@ -12,7 +12,9 @@ import type { SourceSwitchEpisodeAnchor } from '@/features/play/lib/episodeResum
 import { parsePlayPagePath } from '@/features/play/lib/playPageUrl';
 import type { WakeLockSentinel } from '@/features/play/lib/playTypes';
 import type { ResumeMode } from '@/features/play/lib/resumePlayback';
+import type { VideoInfo } from '@/features/play/lib/sourceProbeStore';
 import type { SourceSwitchCleanupTask } from '@/features/play/lib/sourceSwitchCleanup';
+import { INITIAL_LOAD_SPEED_TEXT } from '@/features/play/lib/videoLoadingStage';
 import { createVodPlaybackIntent } from '@/features/play/lib/vodPlaybackIntent';
 import {
   readAutoPlayNextEnabled,
@@ -38,12 +40,7 @@ export type PlaybackRequestMode =
   | 'episode'
   | 'manual-source'
   | 'auto-source';
-export type VideoQualityInfo = {
-  quality: string;
-  loadSpeed: string;
-  pingTime: number;
-  hasError?: boolean;
-};
+export type VideoQualityInfo = VideoInfo;
 export type SourceRecommendation = {
   source: string;
   id: string;
@@ -207,8 +204,9 @@ export function usePlayPageState(
     useState<VideoLoadingStage>('initing');
   const [videoLoadingAttempt, setVideoLoadingAttempt] = useState(0);
   const [playbackRetryNonce, setPlaybackRetryNonce] = useState(0);
-  const [realtimeLoadSpeed, setRealtimeLoadSpeed] =
-    useState<string>('测速中...');
+  const [realtimeLoadSpeed, setRealtimeLoadSpeed] = useState<string>(
+    INITIAL_LOAD_SPEED_TEXT,
+  );
 
   const saveIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const lastSaveTimeRef = useRef<number>(0);
