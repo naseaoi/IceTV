@@ -1,6 +1,6 @@
 'use client';
 
-import { Check, MoreVertical, Play } from 'lucide-react';
+import { Check, MoreVertical } from 'lucide-react';
 import { useCallback, useEffect, useId, useState } from 'react';
 
 import {
@@ -9,21 +9,22 @@ import {
 } from '@/components/card-actions/actions';
 import { useCardInteractionManager } from '@/components/CardInteractionProvider';
 import {
-  CONTINUE_CARD_BODY_CLASS,
   CONTINUE_CARD_CLASS,
   CONTINUE_CARD_COVER_CLASS,
-  CONTINUE_CARD_COVER_SIZES,
   CONTINUE_CARD_FLUID_CLASS,
-  CONTINUE_CARD_FOOTER_CLASS,
-  CONTINUE_CARD_META_CLASS,
-  CONTINUE_CARD_PROGRESS_BAR_CLASS,
-  CONTINUE_CARD_PROGRESS_TEXT_CLASS,
-  CONTINUE_CARD_TITLE_TEXT_CLASS,
+  CONTINUE_CARD_META_ROW_CLASS,
+  CONTINUE_CARD_TITLE_ROW_CLASS,
 } from '@/components/continue-card/layout';
 import { buildContinuePlayUrl } from '@/components/continue-card/play-url';
 import CoverImage from '@/components/CoverImage';
 import { useOpenListPicker } from '@/components/list-picker-context';
 import NavigationPendingOverlay from '@/components/NavigationPendingOverlay';
+import {
+  POSTER_BADGE_CLASS,
+  POSTER_CARD_INTERACTION_CLASS,
+  POSTER_HOVER_SHADE_CLASS,
+} from '@/components/poster-card-layout';
+import { VideoCardTitle } from '@/components/video-card/VideoCardTitle';
 import { useOpenWatchRecord } from '@/components/watch-record-context';
 import { warmupDanmakuForNavigation } from '@/features/play/lib/danmaku/navigation-warmup';
 import { useLongPress } from '@/hooks/useLongPress';
@@ -36,6 +37,7 @@ import {
   isFavorited,
   markPlayRecordUpdateRead,
   saveFavorite,
+  setFavoriteTracking,
   setPlayRecordTracking,
 } from '@/lib/db.client';
 import type { ResumeGroupIdentity } from '@/lib/episode-groups';
@@ -48,6 +50,23 @@ import { hasPlayRecordUpdate, isTrackingEnabled } from '@/lib/play-records';
 import { formatTime } from '@/lib/player-utils';
 import { showToast } from '@/lib/toast';
 import { canUseNetworkPrefetch, warmupForPlayback } from '@/lib/video-prefetch';
+
+function formatRemaining(seconds: number) {
+  const minutes = Math.max(1, Math.ceil(seconds / 60));
+  if (minutes < 60) return `剩 ${minutes} 分钟`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest ? `剩 ${hours} 小时 ${rest} 分` : `剩 ${hours} 小时`;
+}
+
+// 时长已知时给剩余时间，未知时退回已看到的位置
+function describeProgress(resumeTime: number, duration?: number) {
+  if (!(resumeTime > 0)) return null;
+  if (duration && duration > resumeTime) {
+    return formatRemaining(duration - resumeTime);
+  }
+  return `看到 ${formatTime(resumeTime)}`;
+}
 
 interface ContinueCardProps {
   source: string;
@@ -72,6 +91,10 @@ interface ContinueCardProps {
   onDelete?: () => void;
   /** 铺满网格格子，横排滚动时保持固定宽度 */
   fluid?: boolean;
+  /** favorite 为尚未观看的收藏：没有进度与可删除的播放记录，追更开关写在收藏上 */
+  kind?: 'record' | 'favorite';
+  /** 追更视图的播出日角标，有更新时让位给更新角标 */
+  schedule?: { tone: 'today' | 'scheduled'; label: string } | null;
   /** 批量编辑：点击切换选中，不播放也不弹菜单 */
   selectable?: boolean;
   selected?: boolean;
@@ -98,6 +121,8 @@ export default function ContinueCard({
   query,
   onDelete,
   fluid = false,
+  kind = 'record',
+  schedule = null,
   selectable = false,
   selected = false,
   onSelect,
@@ -193,18 +218,26 @@ export default function ContinueCard({
   }, [id, source]);
 
   const handleToggleTracking = useCallback(async () => {
-    const record = await setPlayRecordTracking(
-      source,
-      id,
-      !visibleTrackingEnabled,
-    );
-    setVisibleTrackingEnabled(isTrackingEnabled(record));
-    setVisibleHasUpdate(hasPlayRecordUpdate(record));
-    showToast(
-      isTrackingEnabled(record) ? '已开启追更' : '已取消追更',
-      'success',
-    );
-  }, [id, source, visibleTrackingEnabled]);
+    let enabled: boolean;
+    if (kind === 'favorite') {
+      const favorite = await setFavoriteTracking(
+        source,
+        id,
+        !visibleTrackingEnabled,
+      );
+      enabled = favorite.tracking_enabled !== false;
+    } else {
+      const record = await setPlayRecordTracking(
+        source,
+        id,
+        !visibleTrackingEnabled,
+      );
+      enabled = isTrackingEnabled(record);
+      setVisibleHasUpdate(hasPlayRecordUpdate(record));
+    }
+    setVisibleTrackingEnabled(enabled);
+    showToast(enabled ? '已开启追更' : '已取消追更', 'success');
+  }, [id, kind, source, visibleTrackingEnabled]);
 
   const openActions = useCallback(
     async (anchorRect?: CardActionAnchor) => {
@@ -267,12 +300,13 @@ export default function ContinueCard({
                 })
             : null,
           updates: {
-            hasUpdate: visibleHasUpdate,
+            // 收藏的更新只能在消息中心标为已读
+            hasUpdate: kind === 'record' && visibleHasUpdate,
             onMarkRead: handleMarkUpdateRead,
             tracking: visibleTrackingEnabled,
             onToggleTracking: handleToggleTracking,
           },
-          remove: handleDelete,
+          remove: kind === 'record' ? handleDelete : undefined,
         }),
         sourceName: sourceName?.trim() || source,
         anchorRect: anchorRect ?? null,
@@ -293,6 +327,7 @@ export default function ContinueCard({
       handleDelete,
       handleMarkUpdateRead,
       handleToggleTracking,
+      kind,
       openListPicker,
       openWatchRecord,
       visibleHasUpdate,
@@ -307,161 +342,142 @@ export default function ContinueCard({
   const handleActivate = selectable ? () => onSelect?.() : handlePlay;
 
   const progressPercent = Math.min(100, Math.max(0, progress));
-  const displaySourceName = sourceName?.trim() || source;
-
   const showUpdate = visibleHasUpdate && availableEpisodes > 1;
+  const progressText = describeProgress(resumeTime, recordDuration);
   const metaText =
-    totalEpisodes > 1
-      ? `第 ${currentEpisode} 集 / 共 ${totalEpisodes} 集`
-      : year;
+    kind === 'favorite'
+      ? totalEpisodes > 1
+        ? `共 ${totalEpisodes} 集 · 未开始`
+        : '未开始'
+      : totalEpisodes > 1
+        ? [`第 ${currentEpisode}/${totalEpisodes} 集`, progressText]
+            .filter(Boolean)
+            .join(' · ')
+        : (progressText ?? '未开始');
+
   return (
-    <div
-      role={selectable ? 'button' : 'link'}
-      data-continue-card
-      {...prefetchProps}
-      tabIndex={0}
-      aria-label={selectable ? `选择 ${title}` : `继续播放 ${title}`}
-      aria-pressed={selectable ? selected : undefined}
-      aria-busy={navigating || undefined}
-      className={`${fluid ? CONTINUE_CARD_FLUID_CLASS : CONTINUE_CARD_CLASS} group relative cursor-pointer select-none rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-4 focus-visible:ring-offset-white dark:focus-visible:ring-offset-gray-950`}
-      onClick={handleActivate}
-      onContextMenu={(event) => {
-        event.preventDefault();
-        if (selectable) return;
-        void openActions({
-          top: event.clientY,
-          left: event.clientX,
-          width: 0,
-          height: 0,
-        });
-      }}
-      onKeyDown={(event) => {
-        if (event.target !== event.currentTarget) return;
-        if (event.key === 'Enter' || (selectable && event.key === ' ')) {
-          event.preventDefault();
-          handleActivate();
-        }
-      }}
-      {...(selectable ? {} : longPressProps)}
-    >
+    <div className={fluid ? CONTINUE_CARD_FLUID_CLASS : CONTINUE_CARD_CLASS}>
       <div
-        className={`${CONTINUE_CARD_COVER_CLASS} poster-rounded-clip relative overflow-hidden bg-gray-100 ring-gray-900/[0.06] dark:bg-gray-800 dark:ring-white/[0.06] ${
-          selected ? 'ring-2 ring-brand-500 dark:ring-brand-400' : 'ring-1'
-        }`}
+        role={selectable ? 'button' : 'link'}
+        data-continue-card
+        {...prefetchProps}
+        tabIndex={0}
+        aria-label={
+          selectable
+            ? `选择 ${title}`
+            : `${kind === 'favorite' ? '播放' : '继续播放'} ${title}`
+        }
+        aria-pressed={selectable ? selected : undefined}
+        aria-busy={navigating || undefined}
+        className={`${POSTER_CARD_INTERACTION_CLASS} select-none outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-4 focus-visible:ring-offset-white dark:focus-visible:ring-offset-gray-950`}
+        onClick={handleActivate}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          if (selectable) return;
+          void openActions({
+            top: event.clientY,
+            left: event.clientX,
+            width: 0,
+            height: 0,
+          });
+        }}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget) return;
+          if (event.key === 'Enter' || (selectable && event.key === ' ')) {
+            event.preventDefault();
+            handleActivate();
+          }
+        }}
+        {...(selectable ? {} : longPressProps)}
       >
-        <CoverImage
-          src={poster}
-          alt={title}
-          sizes={CONTINUE_CARD_COVER_SIZES}
-          checkClientCacheBeforeLoad
-        />
-        {/* 两种浮层用不同 key 各自挂载，复用同一节点会在切换时互相过渡出黑屏与播放按钮 */}
-        {selectable ? (
-          <div
-            key='select'
-            className={`absolute inset-0 transition ${
-              selected ? 'bg-black/30' : 'group-hover:bg-black/10'
-            }`}
-          >
-            <span
-              className={`absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full border-2 transition ${
-                selected
-                  ? 'border-brand-500 bg-brand-500 text-white'
-                  : 'border-white/90 bg-black/20'
-              }`}
-            >
-              {selected && <Check className='h-3 w-3' strokeWidth={3} />}
-            </span>
-          </div>
-        ) : (
-          <div
-            key='play'
-            className='absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition-opacity duration-200 group-hover:opacity-100'
-          >
-            <span className='flex h-9 w-9 items-center justify-center rounded-full bg-white/95 text-gray-900 shadow-lg'>
-              <Play
-                aria-hidden='true'
-                className='ml-0.5 h-4 w-4 fill-current'
-              />
-            </span>
-          </div>
-        )}
-        <NavigationPendingOverlay pending={navigating} />
-      </div>
-      <div className={CONTINUE_CARD_BODY_CLASS}>
-        <p
-          className={`${CONTINUE_CARD_TITLE_TEXT_CLASS} line-clamp-2 pr-6 font-semibold text-gray-900 transition-colors duration-200 group-hover:text-brand-600 dark:text-gray-100 dark:group-hover:text-brand-300`}
+        <div
+          className={`${CONTINUE_CARD_COVER_CLASS} poster-rounded-clip relative overflow-hidden bg-gray-100 dark:bg-gray-800`}
         >
-          {title}
-        </p>
-        <div className={CONTINUE_CARD_META_CLASS}>
-          {/* 更新信息并入集数行，多占一行会撑高整排卡片 */}
+          <CoverImage src={poster} alt={title} checkClientCacheBeforeLoad />
+          <div className={POSTER_HOVER_SHADE_CLASS} />
           {showUpdate ? (
-            <p
-              data-continue-meta
-              className='truncate text-gray-500 dark:text-gray-400'
+            <span
+              data-continue-update
+              className={`pointer-events-none absolute bottom-2.5 left-2 bg-amber-500 font-semibold text-white ${POSTER_BADGE_CLASS}`}
             >
-              第 {currentEpisode} 集 /{' '}
-              <span className='font-medium text-amber-600 dark:text-amber-400'>
-                更新至 {availableEpisodes} 集
-              </span>
-            </p>
+              更新至 {availableEpisodes} 集
+            </span>
           ) : (
-            metaText && (
-              <p
-                data-continue-meta
-                className='truncate text-gray-500 dark:text-gray-400'
+            schedule && (
+              <span
+                data-continue-schedule
+                className={`pointer-events-none absolute bottom-2.5 left-2 text-white ${POSTER_BADGE_CLASS} ${
+                  schedule.tone === 'today'
+                    ? 'bg-brand-500 font-semibold'
+                    : 'bg-black/70'
+                }`}
               >
-                {metaText}
-              </p>
+                {schedule.label}
+              </span>
             )
           )}
-          <p
-            data-continue-source
-            className='truncate text-gray-400 dark:text-gray-500'
-          >
-            {displaySourceName}
-          </p>
-        </div>
-        <div className={CONTINUE_CARD_FOOTER_CLASS}>
-          <div
-            className={`${CONTINUE_CARD_PROGRESS_TEXT_CLASS} flex items-center justify-between gap-2 tabular-nums text-gray-400 dark:text-gray-500`}
-          >
-            <span className='truncate'>
-              {resumeTime > 0 ? `看到 ${formatTime(resumeTime)}` : '未开始'}
-            </span>
-            <span className='shrink-0'>{Math.round(progressPercent)}%</span>
-          </div>
-          <div
-            className={`${CONTINUE_CARD_PROGRESS_BAR_CLASS} overflow-hidden bg-gray-200 dark:bg-white/10`}
-          >
+          {kind === 'record' && (
             <div
-              className='h-full rounded-full bg-brand-500 dark:bg-brand-400'
-              style={{ width: `${progressPercent}%` }}
-            />
-          </div>
+              data-continue-progress
+              className='pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-black/40'
+            >
+              <div
+                className='h-full bg-brand-500'
+                style={{ width: `${progressPercent}%` }}
+              />
+            </div>
+          )}
+          {selectable && (
+            <div
+              className={`absolute inset-0 rounded-lg transition ${
+                selected
+                  ? 'bg-black/30 ring-2 ring-inset ring-brand-500 dark:ring-brand-400'
+                  : 'group-hover:bg-black/10'
+              }`}
+            >
+              <span
+                className={`absolute right-2 top-2 flex h-5 w-5 items-center justify-center rounded-full border-2 transition ${
+                  selected
+                    ? 'border-brand-500 bg-brand-500 text-white'
+                    : 'border-white/90 bg-black/20'
+                }`}
+              >
+                {selected && <Check className='h-3 w-3' strokeWidth={3} />}
+              </span>
+            </div>
+          )}
+          <NavigationPendingOverlay pending={navigating} />
         </div>
-      </div>
-      {!selectable && (
-        <button
-          type='button'
-          data-button
-          aria-label='更多操作'
-          className='absolute -right-1 top-0 flex h-8 w-8 items-center justify-center rounded-full text-gray-400 transition-[color,background-color,opacity] hover:bg-gray-900/[0.06] hover:text-gray-700 focus-visible:opacity-100 group-hover:opacity-100 dark:text-gray-500 dark:hover:bg-white/[0.08] dark:hover:text-gray-200 [@media(pointer:fine)]:opacity-0'
-          onClick={(event) => {
-            event.stopPropagation();
-            const rect = event.currentTarget.getBoundingClientRect();
-            void openActions({
-              top: rect.top,
-              left: rect.left,
-              width: rect.width,
-              height: rect.height,
-            });
-          }}
+        <div className={`relative ${CONTINUE_CARD_TITLE_ROW_CLASS}`}>
+          <VideoCardTitle title={title} className={selectable ? '' : 'pr-6'} />
+          {!selectable && (
+            <button
+              type='button'
+              data-button
+              aria-label='更多操作'
+              className='absolute -right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-gray-400 transition-[color,background-color,opacity] hover:bg-gray-900/[0.06] hover:text-gray-700 focus-visible:opacity-100 group-hover:opacity-100 dark:text-gray-500 dark:hover:bg-white/[0.08] dark:hover:text-gray-200 [@media(pointer:fine)]:opacity-0'
+              onClick={(event) => {
+                event.stopPropagation();
+                const rect = event.currentTarget.getBoundingClientRect();
+                void openActions({
+                  top: rect.top,
+                  left: rect.left,
+                  width: rect.width,
+                  height: rect.height,
+                });
+              }}
+            >
+              <MoreVertical className='h-4 w-4' />
+            </button>
+          )}
+        </div>
+        <p
+          data-continue-meta
+          className={`${CONTINUE_CARD_META_ROW_CLASS} truncate tabular-nums text-gray-500 dark:text-gray-400`}
         >
-          <MoreVertical className='h-4 w-4' />
-        </button>
-      )}
+          {metaText}
+        </p>
+      </div>
     </div>
   );
 }

@@ -70,6 +70,42 @@ it('每批成功立即移除，后续失败保留剩余选中项并可重试', a
   );
 });
 
+it('续页请求在同一按钮显示加载与失败状态', async () => {
+  jest.mocked(adminGet).mockResolvedValueOnce({
+    items: [
+      {
+        id: 'next-page',
+        username: 'demo',
+        text: '续页弹幕',
+        time: 1,
+        episodeKey: '1',
+        createdAt: Date.now(),
+      },
+    ],
+    nextCursor: 'next',
+  });
+  render(<UserDanmakuTab />);
+  const button = await screen.findByRole('button', { name: '加载更多' });
+  const footer = button.parentElement;
+  let rejectPage!: (error: Error) => void;
+  jest.mocked(adminGet).mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        rejectPage = reject;
+      }),
+  );
+  fireEvent.click(button);
+  expect(screen.getByRole('button', { name: '加载中...' })).toBe(button);
+  expect(button).toBeDisabled();
+  expect(button.parentElement).toBe(footer);
+  await act(async () => {
+    rejectPage(new Error('failed'));
+  });
+  expect(screen.getByRole('button', { name: '重新加载' })).toBe(button);
+  expect(button).toBeEnabled();
+  expect(button.parentElement).toBe(footer);
+});
+
 it('未知弹幕条数转圈，搜索期间用查找动画，空结果结束后展示空状态', async () => {
   rememberAdminListCount('danmaku', undefined);
   jest.mocked(adminGet).mockResolvedValue({ items: [], nextCursor: null });

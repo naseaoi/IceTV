@@ -8,7 +8,7 @@ import {
 } from '@testing-library/react';
 import type { ReactNode } from 'react';
 
-import { FollowList } from '@/features/profile/FollowList';
+import { FollowList, PageFooter } from '@/features/profile/FollowList';
 import ProfilePageClient, {
   ProfilePageSkeleton,
 } from '@/features/profile/ProfilePageClient';
@@ -25,6 +25,23 @@ import { showToast } from '@/lib/toast';
 import type { UserProfileView } from '@/lib/types';
 import { DisplayableError } from '@/lib/user-facing-error';
 import { SHOWCASE_MAX_ITEMS } from '@/lib/user-profile';
+
+it('个人主页分页的加载指示与按钮共用最小高度槽位', () => {
+  const props = {
+    error: '',
+    cursor: 'next',
+    loadMore: jest.fn(),
+    retry: jest.fn(),
+  };
+  const { rerender } = render(<PageFooter {...props} loading={false} />);
+  const slot = screen.getByRole('button', { name: '加载更多' }).parentElement;
+  expect(slot).toHaveClass('min-h-9');
+  rerender(<PageFooter {...props} loading />);
+  expect(screen.getByRole('status', { name: '加载中' }).parentElement).toBe(
+    slot,
+  );
+  expect(slot).toHaveClass('min-h-9');
+});
 
 jest.mock('next/navigation', () => ({
   ...jest.requireActual('next/navigation'),

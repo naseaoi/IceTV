@@ -98,21 +98,19 @@ export default function MessageAnnouncements() {
                 </li>
               ))}
             </ul>
-            {loading ? (
-              <div className='flex justify-center py-3 text-gray-400'>
-                <Spinner className='h-4 w-4' />
-              </div>
-            ) : failed || nextCursor ? (
+            {(loading || failed || nextCursor) && (
               <div className='flex justify-center pt-2'>
                 <button
                   type='button'
-                  className='inline-flex min-h-9 items-center rounded-md px-3 text-sm font-medium text-brand-600 transition-colors hover:bg-brand-50 hover:text-brand-700 dark:text-brand-400 dark:hover:bg-brand-950/50'
+                  disabled={loading}
+                  className='inline-flex min-h-9 items-center gap-1.5 rounded-md px-3 text-sm font-medium text-brand-600 transition-colors hover:bg-brand-50 hover:text-brand-700 disabled:opacity-50 dark:text-brand-400 dark:hover:bg-brand-950/50'
                   onClick={() => void load(failed ? null : nextCursor)}
                 >
-                  {failed ? '重新加载' : '加载更多'}
+                  {loading && <Spinner className='h-4 w-4' />}
+                  {loading ? '加载中' : failed ? '重新加载' : '加载更多'}
                 </button>
               </div>
-            ) : null}
+            )}
           </section>
         )
       )}

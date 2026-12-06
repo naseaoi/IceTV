@@ -228,15 +228,6 @@ function AllReviews({ search }: { search: string }) {
           ) : (
             <AdminReviewRowsSkeleton />
           ))}
-        {loading && items.length > 0 && (
-          <div
-            role='status'
-            className='flex min-h-32 items-center justify-center text-sm text-gray-500 dark:text-gray-400'
-          >
-            <Spinner className='mr-2 h-4 w-4 text-brand-500' />
-            加载中...
-          </div>
-        )}
         {!loading && !failed && items.length === 0 && (
           <ListEmptyState
             className={ADMIN_LIST_EMPTY_CLASS}
@@ -244,14 +235,16 @@ function AllReviews({ search }: { search: string }) {
             label={query ? '暂无匹配的公开评价' : '暂无公开评价'}
           />
         )}
-        {!loading && (failed || nextCursor) && (
+        {(loading ? items.length > 0 : failed || nextCursor) && (
           <div className='flex justify-center p-4'>
             <button
               type='button'
+              disabled={loading}
               onClick={() => void loadPage(query, nextCursor)}
-              className={buttonStyles.secondary}
+              className={`inline-flex items-center ${buttonStyles.secondary}`}
             >
-              {failed ? '重新加载' : '加载更多'}
+              {loading && <Spinner className='mr-2 h-4 w-4' />}
+              {loading ? '加载中...' : failed ? '重新加载' : '加载更多'}
             </button>
           </div>
         )}

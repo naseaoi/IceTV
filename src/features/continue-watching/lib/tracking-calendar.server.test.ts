@@ -14,8 +14,8 @@ import { LocalSqliteStorage } from '@/lib/sqlite.db';
 
 import type { TrackingCalendarItem } from './tracking-calendar';
 import {
-  getTrackingStrip,
-  getTrackingStripSkeletonCount,
+  getTrackingList,
+  getTrackingListSkeletonCount,
   matchCalendarWeekdays,
 } from './tracking-calendar.server';
 
@@ -42,6 +42,11 @@ const base: TrackingCalendarItem = {
   hasUpdate: false,
   updateDetectedAt: 1,
   airWeekday: null,
+  sourceName: '',
+  ongoing: false,
+  trackingPinned: false,
+  activityAt: 0,
+  resume: null,
 };
 const calendar = [
   {
@@ -89,7 +94,7 @@ it('歧义播出日不猜测，非法日期与星期不匹配', () => {
     )[0].airWeekday,
   ).toBeNull();
 });
-it('追更区只保留有更新与日历命中的作品，日历失败时只剩有更新', async () => {
+it('追更列表只保留有更新、日历命中、连载中或手动追更的作品，日历失败时不再按播出日收录', async () => {
   const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
   const updated = {
     ...base,
@@ -98,26 +103,36 @@ it('追更区只保留有更新与日历命中的作品，日历失败时只剩�
     hasUpdate: true,
   };
   const stale = { ...base, key: 'source+3', title: '旧作' };
+  const ongoing = { ...base, key: 'source+4', title: '连载', ongoing: true };
+  const pinned = {
+    ...base,
+    key: 'source+5',
+    title: '手动',
+    trackingPinned: true,
+    activityAt: 9,
+  };
   jest
     .mocked(db.getTrackingCalendarItems)
-    .mockResolvedValue([base, updated, stale]);
+    .mockResolvedValue([base, updated, stale, ongoing, pinned]);
   jest.mocked(getBangumiCalendarData).mockResolvedValue(calendar);
-  const result = await getTrackingStrip('user');
+  const result = await getTrackingList('user');
   expect(result.complete).toBe(true);
   expect(result.items.map((item) => item.key)).toEqual([
     'source+2',
     'source+1',
+    'source+5',
+    'source+4',
   ]);
 
   jest.mocked(getBangumiCalendarData).mockRejectedValue(new Error('upstream'));
-  expect(await getTrackingStrip('user')).toEqual({
-    items: [updated],
+  expect(await getTrackingList('user')).toEqual({
+    items: [updated, pinned, ongoing],
     complete: true,
   });
 
   jest.mocked(getBangumiCalendarData).mockClear();
   jest.mocked(db.getTrackingCalendarItems).mockResolvedValue([]);
-  expect(await getTrackingStrip('user')).toEqual({ items: [], complete: true });
+  expect(await getTrackingList('user')).toEqual({ items: [], complete: true });
   expect(getBangumiCalendarData).not.toHaveBeenCalled();
   warn.mockRestore();
 });
@@ -127,13 +142,13 @@ it('日历超过等待上限时先返回有更新的作品并标记未完成', a
   jest
     .mocked(getBangumiCalendarData)
     .mockReturnValue(new Promise<BangumiCalendarData[]>(() => {}));
-  expect(await getTrackingStrip('user', { bangumiWaitMs: 5 })).toEqual({
+  expect(await getTrackingList('user', { bangumiWaitMs: 5 })).toEqual({
     items: [updated],
     complete: false,
   });
 });
 
-it('骨架计数实时查库，按追更区口径只读已缓存日历并截断到上限', async () => {
+it('骨架计数实时查库，按追更列表口径只读已缓存日历并截断到上限', async () => {
   const updated = { ...base, key: 'source+2', hasUpdate: true };
   const unscheduled = { ...base, key: 'source+3', title: '作品 C' };
   jest.mocked(getBangumiCalendarData).mockClear();
@@ -148,15 +163,15 @@ it('骨架计数实时查库，按追更区口径只读已缓存日历并截断�
     .mockResolvedValue([base, updated, unscheduled]);
 
   jest.mocked(peekBangumiCalendarData).mockReturnValue(calendar);
-  expect(await getTrackingStripSkeletonCount(8)).toBe(2);
-  expect(await getTrackingStripSkeletonCount(1)).toBe(1);
+  expect(await getTrackingListSkeletonCount(8)).toBe(2);
+  expect(await getTrackingListSkeletonCount(1)).toBe(1);
 
   jest.mocked(peekBangumiCalendarData).mockReturnValue(null);
-  expect(await getTrackingStripSkeletonCount(8)).toBe(1);
+  expect(await getTrackingListSkeletonCount(8)).toBe(1);
   expect(getBangumiCalendarData).not.toHaveBeenCalled();
 
   jest
     .mocked(getServerAuthSession)
     .mockResolvedValue({ status: 'unauthenticated' } as never);
-  expect(await getTrackingStripSkeletonCount(8)).toBe(0);
+  expect(await getTrackingListSkeletonCount(8)).toBe(0);
 });

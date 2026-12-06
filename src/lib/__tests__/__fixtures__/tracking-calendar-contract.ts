@@ -83,6 +83,11 @@ export async function assertTrackingCalendar(storage: IStorage) {
     hasUpdate: true,
     updateDetectedAt: 1,
     airWeekday: null,
+    sourceName: '源',
+    ongoing: false,
+    trackingPinned: false,
+    activityAt: 20,
+    resume: { episodeIndex: 1, playTime: 0, totalTime: 60 },
   });
   expect(items.find((item) => item.key === 'source+read')?.hasUpdate).toBe(
     false,
@@ -91,6 +96,7 @@ export async function assertTrackingCalendar(storage: IStorage) {
     episodeIndex: 2,
     totalEpisodes: 4,
     hasUpdate: true,
+    resume: { episodeIndex: 19, group: expect.anything() },
   });
   expect(items.find((item) => item.key === 'source+favorite')).toMatchObject({
     origin: 'favorite',
@@ -98,6 +104,8 @@ export async function assertTrackingCalendar(storage: IStorage) {
     totalEpisodes: 5,
     searchTitle: '',
     hasUpdate: true,
+    trackingPinned: false,
+    resume: null,
   });
   expect(await storage.getTrackingCalendarItems('empty-user')).toEqual([]);
   const disabled = await storage.setFavoriteTracking(
@@ -132,7 +140,7 @@ export async function assertTrackingCalendar(storage: IStorage) {
     (await storage.getTrackingCalendarItems('calendar-user')).find(
       (item) => item.key === 'source+favorite',
     ),
-  ).toMatchObject({ hasUpdate: true });
+  ).toMatchObject({ hasUpdate: true, trackingPinned: true });
   await storage.readFavoriteUpdate('calendar-user', 'source+favorite', 5);
   expect(
     await storage.getFavorite('calendar-user', 'source+favorite'),

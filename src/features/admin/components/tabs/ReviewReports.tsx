@@ -173,17 +173,12 @@ export default function ReviewReports({
           </div>
         </article>
       ))}
-      {loading &&
-        (items.length === 0 ? (
-          <ListLoadingState
-            className={ADMIN_LIST_EMPTY_CLASS}
-            label='加载举报中…'
-          />
-        ) : (
-          <p role='status' className='py-8 text-center text-sm text-gray-500'>
-            加载举报中…
-          </p>
-        ))}
+      {loading && items.length === 0 && (
+        <ListLoadingState
+          className={ADMIN_LIST_EMPTY_CLASS}
+          label='加载举报中…'
+        />
+      )}
       {!loading && !error && items.length === 0 && (
         <ListEmptyState
           className={ADMIN_LIST_EMPTY_CLASS}
@@ -191,13 +186,14 @@ export default function ReviewReports({
           label='暂无待处理举报'
         />
       )}
-      {!loading && (cursor || error) && (
+      {(loading ? items.length > 0 : cursor || error) && (
         <button
           type='button'
+          disabled={loading}
           className={buttonStyles.secondary}
           onClick={() => void load(cursor)}
         >
-          {error ? '重新加载' : '加载更多'}
+          {loading ? '加载举报中…' : error ? '重新加载' : '加载更多'}
         </button>
       )}
       <ConfirmModal

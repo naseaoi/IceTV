@@ -54,6 +54,11 @@ export function FavoriteHeartButton({
   onContextMenu,
 }: FavoriteHeartButtonProps) {
   const [feedback, setFeedback] = useState<Feedback | null>(null);
+  // 带文字时整体放大会让文字比相邻按钮大，只有纯图标按钮悬停放大
+  const buttonClassName =
+    `inline-flex items-center justify-center transition-transform duration-300 ease-out ${
+      label ? '' : 'hover:scale-[1.1]'
+    } ${className}`.trim();
   const clickedAtRef = useRef(0);
   const previousRef = useRef(favorited);
 
@@ -76,7 +81,7 @@ export function FavoriteHeartButton({
         aria-busy={status === 'loading'}
         aria-label={status === 'loading' ? '正在读取收藏状态' : '重试收藏状态'}
         onClick={onClick}
-        className={`inline-flex items-center justify-center transition-transform duration-300 ease-out hover:scale-[1.1] ${className}`.trim()}
+        className={buttonClassName}
         style={style}
         onContextMenu={onContextMenu}
       >
@@ -105,7 +110,7 @@ export function FavoriteHeartButton({
         clickedAtRef.current = Date.now();
         onClick(event);
       }}
-      className={`inline-flex items-center justify-center transition-transform duration-300 ease-out hover:scale-[1.1] ${className}`.trim()}
+      className={buttonClassName}
       style={style}
       onContextMenu={onContextMenu}
     >

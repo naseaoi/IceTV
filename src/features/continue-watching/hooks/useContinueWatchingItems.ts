@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuthSession } from '@/components/AuthProvider';
 import {
   type ContinueWatchingFilter,
+  type PlayRecordFilter,
   CONTINUE_WATCHING_PAGE_SIZE,
 } from '@/features/continue-watching/lib/layout';
 import { usePagedQuery } from '@/hooks/usePagedQuery';
@@ -67,20 +68,25 @@ export function useContinueWatchingItems({
     setSkeletonCount(0);
   }
 
+  // 追更筛选另有数据源，播放记录分页停用并保留上一筛选的结果
+  const recordFilter: PlayRecordFilter | null =
+    filter === 'tracking' ? null : filter;
   const fetchPage = useCallback(
     async (cursor: string | undefined, signal: AbortSignal) => {
+      const pageFilter = recordFilter ?? 'all';
       const page = await getPlayRecordPage(
         CONTINUE_WATCHING_PAGE_SIZE,
         cursor ?? null,
-        { filter: filter === 'all' ? undefined : filter, signal },
+        { filter: pageFilter === 'all' ? undefined : pageFilter, signal },
       );
-      return { ...page, items: toItems(page.items), filter };
+      return { ...page, items: toItems(page.items), filter: pageFilter };
     },
-    [filter],
+    [recordFilter],
   );
   const {
     data,
     currentData,
+    isPlaceholderData,
     initialLoading: loading,
     refreshing,
     loadingMore,
@@ -92,16 +98,17 @@ export function useContinueWatchingItems({
     updateData,
   } = usePagedQuery({
     scopeKey: profileId,
-    queryKey: filter,
+    queryKey: recordFilter ?? 'all',
+    enabled: recordFilter !== null,
     fetchPage,
     getItemKey: (item) => item.key,
   });
 
   useEffect(() => {
-    if (!currentData) return;
-    setCounts((current) => ({ ...current, [filter]: currentData.total }));
+    if (!currentData || !recordFilter) return;
+    setCounts((current) => ({ ...current, [recordFilter]: currentData.total }));
     setSkeletonCount(Math.min(currentData.total, CONTINUE_WATCHING_PAGE_SIZE));
-  }, [currentData, filter]);
+  }, [currentData, recordFilter]);
 
   useEffect(
     () =>
@@ -250,6 +257,8 @@ export function useContinueWatchingItems({
     error: error ? getErrorMessage(error, '加载失败') : null,
     retry: errorPhase === 'more' ? retry : refresh,
     items: data?.items ?? EMPTY_ITEMS,
+    // items 暂为上一筛选的结果，当前筛选的首页仍在加载
+    placeholder: isPlaceholderData,
     counts,
     loading,
     refreshing,

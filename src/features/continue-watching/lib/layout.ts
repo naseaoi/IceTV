@@ -1,14 +1,20 @@
+import { POSTER_GRID_CLASS } from '@/components/poster-grid-layout';
+
 export const CONTINUE_WATCHING_LIMIT = 10;
 export const CONTINUE_WATCHING_PAGE_SIZE = 24;
 
-// 列宽下限对齐首页横排卡片，宽屏按可用宽度增列，避免卡片中段大片留白
-export const CONTINUE_WATCHING_GRID_CLASS =
-  'grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-[repeat(auto-fill,minmax(256px,1fr))] sm:gap-y-6';
+// 卡片沿用海报卡，网格与收藏等海报列表一致
+export const CONTINUE_WATCHING_GRID_CLASS = POSTER_GRID_CLASS;
 
-export type ContinueWatchingFilter = 'all' | 'updated' | 'shelved';
+// tracking 列出追更作品（含未看过的收藏），不走播放记录分页
+export type ContinueWatchingFilter = 'all' | 'updated' | 'tracking' | 'shelved';
+
+export type PlayRecordFilter = Exclude<ContinueWatchingFilter, 'tracking'>;
 
 export function parseContinueWatchingFilter(
   value: string | string[] | null | undefined,
 ): ContinueWatchingFilter {
-  return value === 'updated' || value === 'shelved' ? value : 'all';
+  return value === 'updated' || value === 'tracking' || value === 'shelved'
+    ? value
+    : 'all';
 }

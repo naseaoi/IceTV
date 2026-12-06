@@ -29,6 +29,7 @@ import { useListLayoutMotion } from '@/hooks/useListLayoutMotion';
 import type { WatchHistoryEntry } from '@/lib/types';
 
 const GROUP_TITLE_TEXT_CLASS = 'mb-3 text-sm font-medium';
+const TOOLBAR_CLASS = `${LIBRARY_STICKY_TOOLBAR_CLASS} min-h-16`;
 
 export function PlaybackHistoryGridSkeleton({
   initialCount,
@@ -70,7 +71,7 @@ export function PlaybackHistoryPageSkeleton({
   const { count } = usePlaybackHistoryPlaceholder(initialCount);
   return (
     <>
-      <div className='mb-4 flex items-center gap-2 py-3'>
+      <div className={TOOLBAR_CLASS}>
         <div className='skeleton h-10 w-full rounded-xl sm:w-80' />
         {count > 0 && (
           <div className='skeleton ml-auto h-9 w-[60px] shrink-0 rounded-full' />
@@ -246,7 +247,7 @@ export function PlaybackHistoryLibrary({
 
   return (
     <>
-      <div className={LIBRARY_STICKY_TOOLBAR_CLASS}>
+      <div className={TOOLBAR_CLASS}>
         {editing ? (
           <>
             <span className='text-sm text-gray-500 dark:text-gray-400'>

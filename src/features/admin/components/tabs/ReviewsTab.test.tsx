@@ -113,6 +113,33 @@ describe('ReviewsTab', () => {
     );
   });
 
+  it('加载更多与失败重试复用同一按钮并在请求中禁用', async () => {
+    fetchMock.mockResolvedValueOnce(
+      response({ items: [review], nextCursor: 'next' }),
+    );
+    render(<ReviewsTab />);
+    await tick();
+    let resolvePage!: (value: Response) => void;
+    fetchMock.mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolvePage = resolve;
+        }),
+    );
+    const button = screen.getByRole('button', { name: '加载更多' });
+    const footer = button.parentElement;
+    fireEvent.click(button);
+    expect(screen.getByRole('button', { name: '加载中...' })).toBe(button);
+    expect(button).toBeDisabled();
+    expect(button.parentElement).toBe(footer);
+    await act(async () => {
+      resolvePage(response({ error: '加载失败' }, false));
+    });
+    expect(screen.getByRole('button', { name: '重新加载' })).toBe(button);
+    expect(button).toBeEnabled();
+    expect(button.parentElement).toBe(footer);
+  });
+
   it('debounces search and resets cursor pagination', async () => {
     fetchMock.mockResolvedValueOnce(
       response({ items: [review], nextCursor: 'cursor/+=1' }),

@@ -6,6 +6,7 @@ import { useOpenWatchRecord } from '@/components/watch-record-context';
 import {
   isFavorited,
   saveFavorite,
+  setFavoriteTracking,
   setPlayRecordTracking,
 } from '@/lib/db.client';
 import {
@@ -34,6 +35,7 @@ jest.mock('@/lib/db.client', () => ({
   isFavorited: jest.fn().mockResolvedValue(false),
   markPlayRecordUpdateRead: jest.fn(),
   saveFavorite: jest.fn(),
+  setFavoriteTracking: jest.fn(),
   setPlayRecordTracking: jest.fn(),
 }));
 
@@ -126,51 +128,99 @@ describe('ContinueCard', () => {
     ]);
   });
 
-  it('有集数时在集数下方显示源站名', () => {
-    render(<ContinueCard {...baseProps} sourceName='测试源站' />);
+  it('剧集显示当前集与剩余时长', () => {
+    render(<ContinueCard {...baseProps} recordDuration={1500} />);
 
-    expect(screen.getByText('第 3 集 / 共 12 集')).toHaveAttribute(
+    expect(screen.getByText('第 3/12 集 · 剩 23 分钟')).toHaveAttribute(
       'data-continue-meta',
-    );
-    expect(screen.getByText('测试源站')).toHaveAttribute(
-      'data-continue-source',
     );
   });
 
-  it('有更新时并入集数行，不额外占行', () => {
-    const { container } = render(
-      <ContinueCard {...baseProps} hasUpdate availableEpisodes={14} />,
-    );
+  it('有更新时在海报上显示更新角标，集数行不变', () => {
+    render(<ContinueCard {...baseProps} hasUpdate availableEpisodes={14} />);
 
-    expect(screen.getByText('更新至 14 集').parentElement).toHaveAttribute(
+    expect(screen.getByText('更新至 14 集')).toHaveAttribute(
+      'data-continue-update',
+    );
+    expect(screen.getByText('第 3/12 集 · 看到 02:00')).toHaveAttribute(
       'data-continue-meta',
     );
-    expect(container.querySelectorAll('p')).toHaveLength(3);
   });
 
-  it('没有多集信息时显示年份和源站名', () => {
-    render(
+  it.each([
+    [7_200, 3_000, '剩 1 小时 10 分'],
+    [3_600, 0, '未开始'],
+    [undefined, 120, '看到 02:00'],
+  ])(
+    '单集作品按时长 %s 与进度 %s 显示 %s',
+    (recordDuration, resumeTime, expected) => {
+      render(
+        <ContinueCard
+          {...baseProps}
+          currentEpisode={1}
+          totalEpisodes={1}
+          recordDuration={recordDuration}
+          resumeTime={resumeTime}
+        />,
+      );
+
+      expect(screen.getByText(expected)).toHaveAttribute('data-continue-meta');
+    },
+  );
+
+  it('播出日角标只在没有更新时显示', () => {
+    const schedule = { tone: 'today', label: '今天更新' } as const;
+    const { rerender } = render(
+      <ContinueCard {...baseProps} schedule={schedule} />,
+    );
+    expect(screen.getByText('今天更新')).toHaveAttribute(
+      'data-continue-schedule',
+    );
+
+    rerender(
       <ContinueCard
         {...baseProps}
-        currentEpisode={1}
-        totalEpisodes={1}
-        year='2026'
-        sourceName='测试源站'
+        schedule={schedule}
+        hasUpdate
+        availableEpisodes={14}
       />,
     );
-
-    expect(screen.getByText('2026')).toHaveAttribute('data-continue-meta');
-    expect(screen.getByText('测试源站')).toHaveAttribute(
-      'data-continue-source',
-    );
+    expect(screen.queryByText('今天更新')).toBeNull();
+    expect(screen.getByText('更新至 14 集')).toBeInTheDocument();
   });
 
-  it('缺少源站名称时使用源标识兜底', () => {
-    render(<ContinueCard {...baseProps} sourceName='' />);
-
-    expect(screen.getByText('source-key')).toHaveAttribute(
-      'data-continue-source',
+  it('未开始的收藏没有进度与删除记录，追更开关写在收藏上', async () => {
+    jest.mocked(setFavoriteTracking).mockResolvedValueOnce({
+      tracking_enabled: false,
+    } as Awaited<ReturnType<typeof setFavoriteTracking>>);
+    const { container } = render(
+      <ContinueCard
+        {...baseProps}
+        kind='favorite'
+        currentEpisode={0}
+        progress={0}
+        resumeTime={0}
+      />,
     );
+    expect(screen.getByText('共 12 集 · 未开始')).toHaveAttribute(
+      'data-continue-meta',
+    );
+    expect(container.querySelector('[data-continue-progress]')).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
+    });
+    const actions: CardAction[] = showActionSheet.mock.calls[0][1].actions;
+    expect(actions.map(({ label }) => label)).not.toContain('删除记录');
+    await act(async () => {
+      await actions.find(({ id }) => id === 'tracking')?.onClick();
+    });
+    expect(setFavoriteTracking).toHaveBeenCalledWith(
+      'source-key',
+      'video-id',
+      false,
+    );
+    expect(setPlayRecordTracking).not.toHaveBeenCalled();
+    expect(showToast).toHaveBeenCalledWith('已取消追更', 'success');
   });
 });
 
