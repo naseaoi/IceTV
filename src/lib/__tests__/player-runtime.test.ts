@@ -533,6 +533,23 @@ describe('player runtime hover controls', () => {
     expect(harness.controlsVisible).toBe(false);
   });
 
+  it('leaves the danmaku input on Escape so controls can hide again', () => {
+    const harness = createHoverControlsHarness();
+    const input = document.createElement('input');
+    harness.player.appendChild(input);
+    bindPlayerHoverControls(harness.art);
+
+    harness.player.dispatchEvent(new MouseEvent('mouseenter'));
+    input.focus();
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    );
+
+    expect(document.activeElement).not.toBe(input);
+    jest.advanceTimersByTime(2_000);
+    expect(harness.controlsVisible).toBe(false);
+  });
+
   it('still idle-hides controls when a non-text control keeps focus', () => {
     const harness = createHoverControlsHarness();
     const range = document.createElement('input');

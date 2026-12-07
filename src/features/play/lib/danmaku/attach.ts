@@ -189,6 +189,18 @@ function buildUserDanmakuEmitter(
   };
 }
 
+// 发送成功即结束输入，控制栏恢复正常自动收起；失败保留焦点便于修改重发。
+function releaseDanmakuInputFocus(player: PlayerWithPlugins | null): void {
+  const active = document.activeElement;
+  if (
+    active instanceof HTMLElement &&
+    active.classList.contains('apd-input') &&
+    player?.template?.$player?.contains(active)
+  ) {
+    active.blur();
+  }
+}
+
 export async function emitUserDanmaku(
   player: PlayerWithPlugins | null,
   rawText: string,
@@ -323,7 +335,13 @@ export async function createDanmakuPluginIfEnabled(
       fontSize: readDanmakuFontSize(),
       visible: enabledRef.current,
       heatmap: true,
-      beforeEmit,
+      beforeEmit:
+        beforeEmit &&
+        (async (danmu) => {
+          const sent = await beforeEmit(danmu);
+          if (sent) releaseDanmakuInputFocus(sendState?.player ?? null);
+          return sent;
+        }),
     });
 
     return (player: Parameters<typeof plugin>[0]) => {

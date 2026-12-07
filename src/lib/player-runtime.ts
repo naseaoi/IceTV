@@ -571,6 +571,12 @@ export function bindPlayerHoverControls(artPlayer: unknown): () => void {
     }
   };
 
+  const handleEditingKeyDown = (event: KeyboardEvent) => {
+    if (event.key === 'Escape' && isTextEntryInPlayer(event.target)) {
+      (event.target as HTMLElement).blur();
+    }
+  };
+
   const cleanupSettingHover = bindPlayerSettingHover(art, player);
 
   const cleanup = () => {
@@ -583,6 +589,7 @@ export function bindPlayerHoverControls(artPlayer: unknown): () => void {
     player.removeEventListener('mouseleave', handlePointerLeave);
     player.removeEventListener('focusin', handleFocusIn);
     player.removeEventListener('focusout', handleFocusOut);
+    player.removeEventListener('keydown', handleEditingKeyDown);
     art.off?.('control', handleControlState);
     art.off?.('video:timeupdate', handlePlayerTick);
     art.off?.('destroy', cleanup);
@@ -593,6 +600,7 @@ export function bindPlayerHoverControls(artPlayer: unknown): () => void {
   player.addEventListener('mouseleave', handlePointerLeave);
   player.addEventListener('focusin', handleFocusIn);
   player.addEventListener('focusout', handleFocusOut);
+  player.addEventListener('keydown', handleEditingKeyDown);
   art.on?.('control', handleControlState);
   art.on?.('video:timeupdate', handlePlayerTick);
   art.on?.('destroy', cleanup);

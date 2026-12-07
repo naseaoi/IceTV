@@ -65,9 +65,15 @@ async function createPlayer(
       await option.danmuku();
     }),
   };
+  const $player = document.createElement('div');
+  const input = document.createElement('input');
+  input.className = 'apd-input';
+  $player.appendChild(input);
+  document.body.appendChild($player);
   const player = {
     currentTime: 12,
     notice: { show: '' },
+    template: { $player },
     plugins: { artplayerPluginDanmuku: api },
     on: jest.fn(),
   } as unknown as Artplayer;
@@ -86,6 +92,7 @@ async function createPlayer(
   plugin?.(player);
   return {
     player,
+    input,
     api,
     enabledRef,
     initialTask,
@@ -219,6 +226,25 @@ describe('user danmaku emitter', () => {
 
     await expect(pending).resolves.toBe(false);
     expect(mockSend).toHaveBeenCalledTimes(1);
+  });
+
+  it('releases the danmaku input focus only after a successful send', async () => {
+    mockLoad.mockImplementation(async (_context, _enabled, options) => {
+      options?.onUserTarget?.({ key: 'dandan:42', offset: 0 });
+      return [];
+    });
+    const { emit, input, initialTask } = await createPlayer();
+    await initialTask;
+
+    input.focus();
+    mockSend.mockRejectedValueOnce(
+      new DisplayableError('发送太频繁，请稍后再试'),
+    );
+    await expect(emit({ text: '你好', time: 1 })).resolves.toBe(false);
+    expect(document.activeElement).toBe(input);
+
+    await expect(emit({ text: '你好', time: 1 })).resolves.toBe(true);
+    expect(document.activeElement).not.toBe(input);
   });
 
   it('emitUserDanmaku reuses beforeEmit and echoes with border and priority', async () => {
