@@ -3,7 +3,6 @@ import {
   AlertCircle,
   LocateFixed,
   Plus,
-  RefreshCw,
   SearchX,
 } from 'lucide-react';
 import React, {
@@ -279,7 +278,6 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
   const [searchMoreError, setSearchMoreError] = useState<string | null>(null);
   const [isSearchingMore, setIsSearchingMore] = useState(false);
   const [searchMoreDone, setSearchMoreDone] = useState(false);
-  const [isRetestingAll, setIsRetestingAll] = useState(false);
   const isActiveRef = useRef(isActive);
   isActiveRef.current = isActive;
   const panelAbortControllerRef = useRef<AbortController | null>(null);
@@ -380,19 +378,15 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
   }, [precomputedVideoInfo]);
 
   const probeSources = useCallback(
-    (sources: SearchResult[], options?: { force?: boolean }) => {
+    (sources: SearchResult[]) => {
       const signal = getPanelSignal();
       return Promise.all(
         sources.map((source) =>
           getOrProbe(source, {
-            force: options?.force,
             signal,
-            shouldSkip: options?.force
-              ? undefined
-              : () =>
-                  !isActiveRef.current ||
-                  `${source.source}-${source.id}` ===
-                    currentSourceKeyRef.current,
+            shouldSkip: () =>
+              !isActiveRef.current ||
+              `${source.source}-${source.id}` === currentSourceKeyRef.current,
             resolveEpisodeIndex: (resolved) =>
               resolveSourceProbeEpisodeIndex({
                 activeDetail: activeDetailRef.current,
@@ -610,12 +604,12 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
     <div className='flex min-h-0 flex-1 flex-col overflow-hidden'>
       <div className={`flex-shrink-0 pb-1 pt-3 ${PLAYER_PANEL_INSET_CLASS}`}>
         <div className='[container-type:inline-size]'>
-          {/* 两端按钮用负外边距抵消自身内边距，图标与文字对齐下方源站名和网速列 */}
-          <div className='flex flex-nowrap items-center justify-between gap-2'>
+          {/* 末尾按钮用负外边距抵消自身内边距，文字右边缘对齐下方网速列 */}
+          <div className='flex flex-nowrap items-center justify-end gap-1'>
             <PanelActionButton
               aria-label='源站近况'
               title='源站近况'
-              className='-ml-1.5 !px-1.5'
+              className='!px-1.5'
               onClick={() => {
                 setHealthModalSource(null);
                 setIsHealthModalOpen(true);
@@ -626,85 +620,58 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
                 源站近况
               </span>
             </PanelActionButton>
-            <div className='-mr-1.5 flex items-center gap-1'>
-              <PanelActionButton
-                className='!px-1.5'
-                busy={isRetestingAll}
-                onClick={async () => {
-                  setIsRetestingAll(true);
-                  try {
-                    const curKey =
-                      currentSource && currentId
-                        ? `${currentSource}-${currentId}`
-                        : '';
-                    const toTest = displaySources.filter((s) => {
-                      const key = `${s.source}-${s.id}`;
-                      return key !== curKey;
-                    });
-                    await probeSources(toTest, { force: true });
-                  } catch {
-                    // 单源测速异常由 store 吸收，此处兜底避免未捕获拒绝卡住按钮状态
-                  } finally {
-                    setIsRetestingAll(false);
-                  }
-                }}
-              >
-                <RefreshCw className='h-3.5 w-3.5' />
-                检测全部
-              </PanelActionButton>
-              <PanelActionButton
-                className='!px-1.5'
-                busy={isSearchingMore}
-                onClick={async () => {
-                  if (!videoTitle || searchMorePending.current) return;
-                  searchMorePending.current = true;
-                  setSearchMoreError(null);
-                  setIsSearchingMore(true);
-                  setSearchMoreDone(false);
-                  try {
-                    const query = searchKeyword || videoTitle;
-                    const res = await fetch(
-                      `/api/search?q=${encodeURIComponent(query.trim())}`,
+            <PanelActionButton
+              className='-mr-1.5 !px-1.5'
+              busy={isSearchingMore}
+              onClick={async () => {
+                if (!videoTitle || searchMorePending.current) return;
+                searchMorePending.current = true;
+                setSearchMoreError(null);
+                setIsSearchingMore(true);
+                setSearchMoreDone(false);
+                try {
+                  const query = searchKeyword || videoTitle;
+                  const res = await fetch(
+                    `/api/search?q=${encodeURIComponent(query.trim())}`,
+                  );
+                  if (!res.ok) throw new Error('搜索失败');
+                  const data = await res.json();
+                  if (Array.isArray(data.results)) {
+                    const normalizedTitle = normalizeWorkTitle(
+                      videoTitle || '',
                     );
-                    if (!res.ok) throw new Error('搜索失败');
-                    const data = await res.json();
-                    if (Array.isArray(data.results)) {
-                      const normalizedTitle = normalizeWorkTitle(
-                        videoTitle || '',
-                      );
-                      const filtered = (data.results as SearchResult[]).filter(
-                        (s) => {
-                          if (!normalizedTitle) return true;
-                          const t = normalizeWorkTitle(s.title);
-                          return t.length > 0 && t === normalizedTitle;
-                        },
-                      );
+                    const filtered = (data.results as SearchResult[]).filter(
+                      (s) => {
+                        if (!normalizedTitle) return true;
+                        const t = normalizeWorkTitle(s.title);
+                        return t.length > 0 && t === normalizedTitle;
+                      },
+                    );
 
-                      if (filtered.length > 0) {
-                        setSearchCandidates(filtered);
-                        setShowAddSourcesModal(true);
-                      } else {
-                        setSearchMoreDone(true);
-                      }
+                    if (filtered.length > 0) {
+                      setSearchCandidates(filtered);
+                      setShowAddSourcesModal(true);
+                    } else {
+                      setSearchMoreDone(true);
                     }
-                  } catch (error) {
-                    if (!isAbortError(error))
-                      setSearchMoreError(getErrorMessage(error, '搜索失败'));
-                    setSearchMoreDone(false);
-                  } finally {
-                    searchMorePending.current = false;
-                    setIsSearchingMore(false);
                   }
-                }}
-              >
-                <Plus className='h-3.5 w-3.5' />
-                {searchMoreError
-                  ? '重试'
-                  : searchMoreDone
-                    ? '搜索完成'
-                    : '搜索更多源站'}
-              </PanelActionButton>
-            </div>
+                } catch (error) {
+                  if (!isAbortError(error))
+                    setSearchMoreError(getErrorMessage(error, '搜索失败'));
+                  setSearchMoreDone(false);
+                } finally {
+                  searchMorePending.current = false;
+                  setIsSearchingMore(false);
+                }
+              }}
+            >
+              <Plus className='h-3.5 w-3.5' />
+              {searchMoreError
+                ? '重试'
+                : searchMoreDone
+                  ? '搜索完成'
+                  : '搜索更多源站'}
+            </PanelActionButton>
           </div>
         </div>
       </div>

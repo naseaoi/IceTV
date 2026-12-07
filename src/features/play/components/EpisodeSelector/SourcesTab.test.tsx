@@ -495,43 +495,64 @@ describe('SourcesTab probe status', () => {
     }
   });
 
-  it('标题栏操作统一为小号按钮，检测时原位转圈且保留名称', async () => {
-    mockProbeSnapshot.set('source-a-1', createEntry(failure));
-    let finish!: () => void;
-    mockGetOrProbe.mockImplementationOnce(
+  it('标题栏操作统一为靠右小号按钮，搜索更多时原位转圈且保留名称', async () => {
+    const originalFetch = global.fetch;
+    let finish!: (res: { ok: boolean; json: () => Promise<unknown> }) => void;
+    global.fetch = jest.fn().mockImplementationOnce(
       () =>
-        new Promise<void>((resolve) => {
+        new Promise((resolve) => {
           finish = resolve;
         }),
     );
-    render(
-      <SourcesTab
-        availableSources={[source]}
-        sourceSearchLoading={false}
-        sourceSearchError={null}
-        isActive
-      />,
-    );
-    const detectButton = screen.getByRole('button', { name: '检测全部' });
-    expect(
-      screen.queryByRole('heading', { name: '源站列表' }),
-    ).not.toBeInTheDocument();
-    const searchButton = screen.getByRole('button', { name: '搜索更多源站' });
-    expect(detectButton.className).toBe(searchButton.className);
-    expect(detectButton).toHaveClass('h-7', 'text-xs', 'bg-transparent');
-    fireEvent.click(detectButton);
-    expect(detectButton).toBeDisabled();
-    expect(detectButton).toHaveAttribute('aria-busy', 'true');
-    expect(detectButton.querySelector('span')).toHaveClass('opacity-0');
-    expect(detectButton.querySelector('svg.ice-spinner')).not.toBeNull();
-    expect(screen.getByRole('button', { name: '检测全部' })).toBe(detectButton);
-    fireEvent.click(detectButton);
-    expect(mockGetOrProbe).toHaveBeenCalledTimes(1);
-    await act(async () => {
-      finish();
-    });
-    expect(detectButton).toBeEnabled();
-    expect(detectButton).toHaveAttribute('aria-busy', 'false');
+    try {
+      render(
+        <SourcesTab
+          availableSources={[source]}
+          sourceSearchLoading={false}
+          sourceSearchError={null}
+          videoTitle='test'
+          isActive
+        />,
+      );
+      const healthButton = screen.getByRole('button', { name: '源站近况' });
+      const searchButton = screen.getByRole('button', { name: '搜索更多源站' });
+      expect(healthButton.parentElement).toBe(searchButton.parentElement);
+      expect(healthButton.parentElement).toHaveClass(
+        'flex',
+        'justify-end',
+        'gap-1',
+      );
+      expect(healthButton).toHaveClass(
+        'h-7',
+        'text-xs',
+        'bg-transparent',
+        '!px-1.5',
+      );
+      expect(searchButton).toHaveClass(
+        'h-7',
+        'text-xs',
+        'bg-transparent',
+        '!px-1.5',
+        '-mr-1.5',
+      );
+      fireEvent.click(searchButton);
+      expect(searchButton).toBeDisabled();
+      expect(searchButton).toHaveAttribute('aria-busy', 'true');
+      expect(searchButton.querySelector('span')).toHaveClass('opacity-0');
+      expect(searchButton.querySelector('svg.ice-spinner')).not.toBeNull();
+      expect(screen.getByRole('button', { name: '搜索更多源站' })).toBe(
+        searchButton,
+      );
+      fireEvent.click(searchButton);
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        finish({ ok: true, json: async () => ({ results: [] }) });
+      });
+      expect(searchButton).toBeEnabled();
+      expect(searchButton).toHaveAttribute('aria-busy', 'false');
+    } finally {
+      global.fetch = originalFetch;
+    }
   });
 
   it('检测失败时显示红字，并保留不会触发换源的重试入口', () => {
@@ -879,26 +900,6 @@ describe('SourcesTab probe status', () => {
     expect(screen.getByText('检测中')).toBeInTheDocument();
     expect(screen.getByTitle('分辨率')).toHaveTextContent('1080p');
     expect(screen.getByText('0.32s')).toBeInTheDocument();
-  });
-
-  it('检测全部异常时也会复位按钮忙碌状态', async () => {
-    mockProbeSnapshot.set('source-a-1', createEntry(failure));
-    mockGetOrProbe.mockRejectedValueOnce(new Error('unexpected'));
-    render(
-      <SourcesTab
-        availableSources={[source]}
-        sourceSearchLoading={false}
-        sourceSearchError={null}
-        isActive
-      />,
-    );
-    const detectButton = screen.getByRole('button', { name: '检测全部' });
-    await act(async () => {
-      fireEvent.click(detectButton);
-      await Promise.resolve();
-    });
-    expect(detectButton).toBeEnabled();
-    expect(detectButton).toHaveAttribute('aria-busy', 'false');
   });
 });
 

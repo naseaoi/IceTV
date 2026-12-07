@@ -8,6 +8,7 @@ import {
   holdBackgroundSourceProbes,
   releaseBackgroundSourceProbes,
   resetProbes,
+  writeSourcePlaybackFailure,
 } from '@/features/play/lib/sourceProbeStore';
 import { probeVodEpisodeUrl } from '@/features/play/lib/vodProbe';
 import type { SearchResult } from '@/lib/types';
@@ -73,15 +74,16 @@ beforeEach(() => {
 });
 afterEach(() => releaseBackgroundSourceProbes());
 
-it('起播期间打开面板只排队，显式检测全部可立即执行', async () => {
+it('起播期间打开面板只排队，放行后自动执行测速', async () => {
   holdBackgroundSourceProbes();
   renderPanel();
   expect(getSnapshot().get('candidate-1')?.source).toBe('queued');
   expect(screen.queryByText('检测中')).toBeNull();
   expect(probeVodEpisodeUrl).not.toHaveBeenCalled();
-  await act(async () =>
-    fireEvent.click(screen.getByRole('button', { name: '检测全部' })),
-  );
+  await act(async () => {
+    releaseBackgroundSourceProbes();
+    await Promise.resolve();
+  });
   expect(probeVodEpisodeUrl).toHaveBeenCalledTimes(1);
   expect(getSnapshot().get('candidate-1')?.source).toBe('probe');
 });
@@ -153,7 +155,7 @@ it('离线打开面板不会反复触发测速，恢复联网后自动检测', a
   }
 });
 
-it('saveData 开启时不自动检测，仍响应手动检测全部', async () => {
+it('saveData 开启时不自动检测', async () => {
   const originalConnection = (navigator as Navigator & { connection?: unknown })
     .connection;
   Object.defineProperty(navigator, 'connection', {
@@ -166,11 +168,6 @@ it('saveData 开启时不自动检测，仍响应手动检测全部', async () =
       await Promise.resolve();
     });
     expect(probeVodEpisodeUrl).not.toHaveBeenCalled();
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '检测全部' }));
-    });
-    expect(probeVodEpisodeUrl).toHaveBeenCalledTimes(1);
   } finally {
     Object.defineProperty(navigator, 'connection', {
       configurable: true,
@@ -299,7 +296,7 @@ it('面板卸载后中止其发起的在途测速', async () => {
   expect(observedSignal?.aborted).toBe(true);
 });
 
-it('手动检测全部排队中的条目显示排队中', async () => {
+it('单源手动重试排队中的条目显示排队中', async () => {
   const releases: Array<() => void> = [];
   jest.mocked(probeVodEpisodeUrl).mockImplementation(
     () =>
@@ -313,6 +310,7 @@ it('手动检测全部排队中的条目显示排队中', async () => {
     source: id,
     source_name: `源 ${id}`,
   }));
+  writeSourcePlaybackFailure('s3', 's3', 'network');
 
   await act(async () => {
     render(
@@ -329,7 +327,7 @@ it('手动检测全部排队中的条目显示排队中', async () => {
     await Promise.resolve();
   });
   await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: '检测全部' }));
+    fireEvent.click(screen.getByText('重试'));
     await Promise.resolve();
   });
   expect(screen.getByText('排队中')).toBeInTheDocument();
