@@ -1,5 +1,6 @@
 import type { VideoQualityInfo } from '@/features/play/hooks/usePlayPageState';
 import { resolveEpisodeTargetIndex } from '@/features/play/lib/episodeMapping';
+import { peekResolvedLazyEpisodeUrl } from '@/features/play/lib/lazyEpisode';
 import {
   type VideoInfo,
   getFreshProbeInfo,
@@ -10,6 +11,7 @@ import {
   compareSourceRoutePreference,
   EMPTY_SOURCE_SELECTION_CONTEXT,
 } from '@/features/play/lib/sourceRoutePreference';
+import { isLazyEpisodeUrl } from '@/lib/lazy-episodes';
 import {
   type SourcePlaybackStat,
   compareSourcePlaybackPreference,
@@ -183,36 +185,43 @@ export function selectAutoSwitchCandidates({
   });
 }
 
-// 多个采集站常转载同一 CDN 地址；目标集地址与本次已失败地址相同的候选排到最后。
-// 只排后不排除：各源播放模式不同，同一地址经服务器中转仍可能可播。
-export function deprioritizeFailedMediaUrls(
-  candidates: readonly SearchResult[],
+// 懒地址按已缓存的解析结果比较，不为排序额外发起解析。
+export function resolveKnownMediaUrl(source: string, url: string): string {
+  return isLazyEpisodeUrl(url)
+    ? (peekResolvedLazyEpisodeUrl(source, url) ?? url)
+    : url;
+}
+
+// 多个采集站常转载同一 CDN 地址：判断候选目标集地址是否与本次已失败地址相同。
+export function createFailedMediaUrlMatcher(
   failedMediaUrls: ReadonlySet<string>,
   referenceDetail: SearchResult | null,
   referenceEpisodeIndex: number,
-): SearchResult[] {
-  if (failedMediaUrls.size === 0) return [...candidates];
-  const fresh: SearchResult[] = [];
-  const repeated: SearchResult[] = [];
-  for (const candidate of candidates) {
+): (candidate: SearchResult) => boolean {
+  if (failedMediaUrls.size === 0) return () => false;
+  return (candidate) => {
     const { index } = resolveEpisodeTargetIndex(
       referenceDetail,
       referenceEpisodeIndex,
       candidate,
     );
     const url = candidate.episodes?.[index];
-    (url && failedMediaUrls.has(url) ? repeated : fresh).push(candidate);
-  }
-  return [...fresh, ...repeated];
+    return (
+      !!url && failedMediaUrls.has(resolveKnownMediaUrl(candidate.source, url))
+    );
+  };
 }
 
-// 近期作品级失败先排后，其次是有效测速失败；其余沿用共用的已测候选比较规则。
+// 近期作品级失败先排后，其次是有效测速失败，再次是复用本次已失败媒体地址；
+// 其余沿用共用的已测候选比较规则。复用失败地址只排后不排除：各源播放模式不同，
+// 同一地址经服务器中转仍可能可播，测速成功的此类候选仍先于测速失败者。
 export function rankAutoSwitchCandidates(
   candidates: readonly SearchResult[],
   videoInfoByKey: ReadonlyMap<string, VideoQualityInfo>,
   playbackStats: ReadonlyMap<string, SourcePlaybackStat>,
   now = Date.now(),
   selectionContext: SourceSelectionContext = EMPTY_SOURCE_SELECTION_CONTEXT,
+  reusesFailedMedia: (candidate: SearchResult) => boolean = () => false,
 ): SearchResult[] {
   // 面板尚未挂载时也接入预计算结果；之后只消费 store，过期条目不回退到旧参数。
   seedProbeResults(videoInfoByKey, now);
@@ -236,6 +245,7 @@ export function rankAutoSwitchCandidates(
           sourceWorkFailureKey(candidate.source, candidate.id),
         ),
         failed,
+        repeated: reusesFailedMedia(candidate),
         measured: buildMeasuredSourceCandidate(
           candidate,
           index,
@@ -247,6 +257,7 @@ export function rankAutoSwitchCandidates(
       (a, b) =>
         Number(a.workFailed) - Number(b.workFailed) ||
         Number(a.failed) - Number(b.failed) ||
+        Number(a.repeated) - Number(b.repeated) ||
         compareMeasuredSourceCandidates(
           a.measured,
           b.measured,

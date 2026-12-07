@@ -21,8 +21,9 @@ import type {
 import {
   AUTO_SOURCE_SWITCH_MAX_ATTEMPTS,
   buildAutoSwitchSourceKey,
-  deprioritizeFailedMediaUrls,
+  createFailedMediaUrlMatcher,
   rankAutoSwitchCandidates,
+  resolveKnownMediaUrl,
   selectAutoSwitchCandidates,
 } from '@/features/play/lib/autoSourceSwitchPolicy';
 import { carryOverDanmakuEpisodeMapping } from '@/features/play/lib/danmaku/episode-storage';
@@ -874,7 +875,9 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
       const failedMediaUrl =
         detailRef.current?.episodes?.[currentEpisodeIndexRef.current];
       if (failedMediaUrl) {
-        autoSwitchFailedMediaUrlsRef.current.add(failedMediaUrl);
+        autoSwitchFailedMediaUrlsRef.current.add(
+          resolveKnownMediaUrl(curSource, failedMediaUrl),
+        );
       }
       if (
         playbackIntentRef.current.attempts >= AUTO_SOURCE_SWITCH_MAX_ATTEMPTS
@@ -890,22 +893,22 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
           currentEpisodeIndexRef.current,
         ),
       });
-      const [target] = deprioritizeFailedMediaUrls(
-        rankAutoSwitchCandidates(
-          selectAutoSwitchCandidates({
-            availableSources,
-            excludedKeys: failedKeys,
-            referenceDetail: episodeAnchor.detail,
-            referenceEpisodeIndex: episodeAnchor.episodeIndex,
-          }),
-          precomputedVideoInfo,
-          readSourcePlaybackStats(),
-          Date.now(),
-          peekSourceSelectionContext(),
+      const [target] = rankAutoSwitchCandidates(
+        selectAutoSwitchCandidates({
+          availableSources,
+          excludedKeys: failedKeys,
+          referenceDetail: episodeAnchor.detail,
+          referenceEpisodeIndex: episodeAnchor.episodeIndex,
+        }),
+        precomputedVideoInfo,
+        readSourcePlaybackStats(),
+        Date.now(),
+        peekSourceSelectionContext(),
+        createFailedMediaUrlMatcher(
+          autoSwitchFailedMediaUrlsRef.current,
+          episodeAnchor.detail,
+          episodeAnchor.episodeIndex,
         ),
-        autoSwitchFailedMediaUrlsRef.current,
-        episodeAnchor.detail,
-        episodeAnchor.episodeIndex,
       );
       if (!target) {
         if (!sourceSearchLoading) return false;

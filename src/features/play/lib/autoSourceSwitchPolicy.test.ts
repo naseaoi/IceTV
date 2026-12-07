@@ -1,13 +1,15 @@
 import type { VideoQualityInfo } from '@/features/play/hooks/usePlayPageState';
 import {
   buildAutoSwitchSourceKey,
-  deprioritizeFailedMediaUrls,
+  createFailedMediaUrlMatcher,
   getQualityRank,
   getSpeedTier,
   parseLoadSpeedKBps,
   rankAutoSwitchCandidates,
+  resolveKnownMediaUrl,
   selectAutoSwitchCandidates,
 } from '@/features/play/lib/autoSourceSwitchPolicy';
+import { resolveLazyEpisodeUrl } from '@/features/play/lib/lazyEpisode';
 import {
   getOrProbe,
   resetProbes,
@@ -224,7 +226,7 @@ describe('auto source switch policy', () => {
     expect(candidates).toEqual([offset]);
   });
 
-  it('moves candidates whose target episode reuses a failed media URL to the end', () => {
+  it('ranks candidates reusing a failed media URL after fresh ones without overriding probe failures', () => {
     const current = createSource('a', ['第1集', '第2集']);
     const mirror = createSource('b', ['第2集'], {
       episodes: ['https://a/1.m3u8'],
@@ -233,22 +235,69 @@ describe('auto source switch policy', () => {
     const otherEpisodeMatch = createSource('d', ['第1集', '第2集'], {
       episodes: ['https://a/1.m3u8', 'https://d/1.m3u8'],
     });
-
-    const ordered = deprioritizeFailedMediaUrls(
-      [mirror, other, otherEpisodeMatch],
+    const reusesFailed = createFailedMediaUrlMatcher(
       new Set(['https://a/1.m3u8']),
       current,
       1,
     );
 
-    expect(ordered.map((candidate) => candidate.source)).toEqual([
-      'c',
-      'd',
-      'b',
+    expect(
+      rankAutoSwitchCandidates(
+        [mirror, other, otherEpisodeMatch],
+        new Map(),
+        new Map(),
+        Date.now(),
+        undefined,
+        reusesFailed,
+      ).map((candidate) => candidate.source),
+    ).toEqual(['c', 'd', 'b']);
+
+    const probes = new Map([
+      [buildAutoSwitchSourceKey(mirror.source, mirror.id), info('2 MB/s')],
+      [
+        buildAutoSwitchSourceKey(other.source, other.id),
+        info('未知', { hasError: true }),
+      ],
     ]);
     expect(
-      deprioritizeFailedMediaUrls([mirror, other], new Set(), current, 1),
+      rankAutoSwitchCandidates(
+        [other, mirror],
+        probes,
+        new Map(),
+        Date.now(),
+        undefined,
+        reusesFailed,
+      ),
     ).toEqual([mirror, other]);
+    expect(createFailedMediaUrlMatcher(new Set(), current, 1)(mirror)).toBe(
+      false,
+    );
+  });
+
+  it('matches lazy episode URLs by their cached resolved media URL', async () => {
+    const lazyUrl = 'icetv-lazy://giri/playGV1-1-1/';
+    const originalFetch = global.fetch;
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ url: 'https://a/0.m3u8' }),
+    } as Response);
+    try {
+      await resolveLazyEpisodeUrl('giri', lazyUrl);
+    } finally {
+      global.fetch = originalFetch;
+    }
+    const current = createSource('a', ['第1集']);
+    const lazy = createSource('giri', ['第1集'], { episodes: [lazyUrl] });
+
+    expect(resolveKnownMediaUrl('giri', lazyUrl)).toBe('https://a/0.m3u8');
+    expect(resolveKnownMediaUrl('other', lazyUrl)).toBe(lazyUrl);
+    expect(
+      createFailedMediaUrlMatcher(
+        new Set(['https://a/0.m3u8']),
+        current,
+        0,
+      )(lazy),
+    ).toBe(true);
   });
 
   it('ranks measured fast sources first and failed probes last', () => {
