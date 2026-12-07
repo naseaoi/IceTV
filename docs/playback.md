@@ -180,7 +180,8 @@
 - 用户在起播后主动拖到 0～1 秒时，以 2 秒作为续播点覆盖旧记录；程序性续播 seek 与换集重置期间仍用稳定进度兜底，防止播放器瞬时归零写进记录。区分依据是 `playProgressRestore.ts` 记录的显式 seek 标记与 `resumePlayback.ts` 的程序性续播目标。
 - 播放页恢复进度经 `readPlayRecordsForPlayback()` 等待当前作品的网络结果，读取边界见[客户端用户数据缓存](data-storage.md#客户端用户数据缓存)。读取失败或超时（8 秒）**不能当作没有记录**，否则默认集进度会覆盖服务器记录；此时先放行起播，按指数退避（上限 30 秒）重试；保存被阻断时不会出现保存失败提示，连续失败两次由 `reportPlaybackRecordsReadFailure()` 提示一次，登录失效交给统一会话处理。
 - 拿到网络结果前（`HistoryRestoreGate.pending`）阻断保存与 checkpoint。起播只等记录约 1 秒，超时后按默认集播放，这段进度若写入会覆盖还没读到的记录。用户选了别的集或拖动过进度（显式 seek 标记）时恢复会被放弃，阻断随即解除；否则记录到达后仍按记录换集或跳转。
-- sessionStorage 中的 checkpoint 读取时不删除，当前作品真实起播后才由 `clearMatchingPlaybackCheckpoint()` 消费；起播失败后刷新仍能用它恢复，而不是退回服务器上更旧的记录。
+- sessionStorage 中的 checkpoint 读取时不删除，当前作品真实起播后才由 `clearMatchingPlaybackCheckpoint()` 消费；起播失败后刷新仍能用它恢复，而不是退回服务器上更旧的记录。存取经 `browser-storage.ts` 的 session 作用域；写入同时保存组标签、组内位置与组总数，恢复与播放记录共用 `resolvePlayRecordEpisode()`。旧格式仅有绝对索引时，已确认分组身份的服务端记录优先于 checkpoint 时间戳。
+- 分组控件仍以至少两组为展示条件；记录、checkpoint 与详情替换的身份定位接受总数一致的单组信息，保证删到一组后仍可按标签恢复、保存并在加回线路时重新对齐。标签缺失且无法由原组内位置核实、标签重复、原组已删除或详情缺少组信息时，身份定位沿用索引回退并保持 `trusted: false`，不将位置巧合当作标签匹配。追更刻度与缩减迁移见[消息与追更](messages-tracking.md#数据与查询)。
 
 ## 完结卡片
 

@@ -339,6 +339,89 @@ describe('play record selection', () => {
 });
 
 describe('消息已读水位与更新基线', () => {
+  it('保存遇到旧总数已缩减而水位超界时，新增集不被旧水位吞掉', () => {
+    const previous = {
+      index: 3,
+      total_episodes: 12,
+      update_baseline_episodes: 24,
+      update_message_read_episodes: 24,
+    } as PlayRecord;
+    const next = mergePlayRecordUpdateBaseline(
+      previous,
+      { ...previous, total_episodes: 13 },
+      200,
+    );
+    expect(next).toMatchObject({
+      update_baseline_episodes: 12,
+      update_message_read_episodes: 12,
+    });
+    expect(hasUnreadPlayRecordMessage(next)).toBe(true);
+  });
+
+  it.each([false, true])(
+    '总数缩减后保存夹紧消息水位，后续新增重新提醒（分组=%s）',
+    (grouped) => {
+      const previous = {
+        index: 3,
+        total_episodes: 24,
+        update_baseline_episodes: 24,
+        update_message_read_episodes: 24,
+        ...(grouped
+          ? {
+              group_index: 3,
+              group_total: 24,
+              group_label: '线路',
+              update_baseline_group_total: 24,
+              update_message_read_group_total: 24,
+            }
+          : {}),
+      } as PlayRecord;
+      const shrunk = mergePlayRecordUpdateBaseline(
+        previous,
+        {
+          ...previous,
+          total_episodes: 12,
+          ...(grouped ? { group_total: 12 } : {}),
+        },
+        100,
+      );
+      expect(getPlayRecordMessageReadThrough(shrunk)).toBe(12);
+      expect(hasUnreadPlayRecordMessage(shrunk)).toBe(false);
+      const grown = mergePlayRecordUpdateBaseline(
+        shrunk,
+        {
+          ...shrunk,
+          total_episodes: 13,
+          ...(grouped ? { group_total: 13 } : {}),
+        },
+        200,
+      );
+      expect(hasUnreadPlayRecordMessage(grown)).toBe(true);
+      expect(grown.update_detected_at).toBe(200);
+    },
+  );
+
+  it('普通与单组等价刻度来回保存保留基线和消息水位', () => {
+    const ordinary = {
+      index: 3,
+      total_episodes: 12,
+      update_baseline_episodes: 10,
+      update_message_read_episodes: 12,
+    } as PlayRecord;
+    const grouped = mergePlayRecordUpdateBaseline(ordinary, {
+      ...ordinary,
+      group_index: 3,
+      group_total: 12,
+      group_label: '线路',
+    });
+    expect(grouped.update_baseline_group_total).toBe(10);
+    expect(grouped.update_message_read_group_total).toBe(12);
+    const restored = mergePlayRecordUpdateBaseline(grouped, ordinary);
+    expect(restored.update_baseline_episodes).toBe(10);
+    expect(restored.update_message_read_episodes).toBe(12);
+    expect(hasUnreadPlayRecordMessage(restored)).toBe(false);
+  });
+
   const base = {
     index: 1,
     total_episodes: 12,
@@ -379,6 +462,7 @@ describe('消息已读水位与更新基线', () => {
   it('保存只继承服务端水位，换组、换刻度、看完与首次保存清除水位', () => {
     const previous = {
       ...base,
+      total_episodes: 24,
       group_index: 1,
       group_total: 12,
       group_label: '第一季',

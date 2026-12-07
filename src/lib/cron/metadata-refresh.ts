@@ -9,7 +9,7 @@ import {
 } from '@/lib/cron/metadata-candidates';
 import { db } from '@/lib/db';
 import {
-  hasUsableEpisodeGroups,
+  hasValidEpisodeGroups,
   resolvePlayRecordEpisode,
 } from '@/lib/episode-groups';
 import { fetchVideoDetail } from '@/lib/fetchVideoDetail';
@@ -433,14 +433,22 @@ export function buildRefreshedFavorite(
   detail: SearchResult | null,
   checkedAt: number,
 ): Favorite {
+  const total = detail?.episodes?.length || favorite.total_episodes;
+  // 收藏只有总数快照。同时收敛历史遗留的超界水位，避免已删线路持续吞掉新集。
+  const watermarkLimit = Math.min(favorite.total_episodes, total);
   const next: Favorite = {
     ...favorite,
-    update_baseline_episodes:
+    update_baseline_episodes: Math.min(
       favorite.update_baseline_episodes ?? favorite.total_episodes,
+      watermarkLimit,
+    ),
+    update_message_read_episodes:
+      favorite.update_message_read_episodes === undefined
+        ? undefined
+        : Math.min(favorite.update_message_read_episodes, watermarkLimit),
     metadata_checked_at: checkedAt,
     cover: detail?.poster || favorite.cover,
   };
-  const total = detail?.episodes?.length ?? 0;
   if (detail && total > 0 && total !== favorite.total_episodes) {
     next.title =
       favorite.catalog_origin?.title || detail.title || favorite.title;
@@ -478,10 +486,17 @@ export function buildRefreshedPlayRecord(
     cover: detail?.poster || record.cover,
     series_status: detail?.series_status ?? record.series_status,
     metadata_checked_at: checkedAt,
-    update_baseline_episodes:
+    update_baseline_episodes: Math.min(
       record.update_baseline_episodes ?? record.total_episodes,
+      record.total_episodes,
+    ),
     update_baseline_group_total:
-      record.update_baseline_group_total ?? record.group_total,
+      record.group_total === undefined
+        ? record.update_baseline_group_total
+        : Math.min(
+            record.update_baseline_group_total ?? record.group_total,
+            record.group_total,
+          ),
   };
 
   const episodeCount = detail?.episodes?.length || 0;
@@ -495,7 +510,7 @@ export function buildRefreshedPlayRecord(
     episodeCount,
   );
   const keepsGrouping =
-    hasUsableEpisodeGroups(detail.episode_groups, episodeCount) &&
+    hasValidEpisodeGroups(detail.episode_groups, episodeCount) &&
     !!aligned.groupIndex &&
     !!aligned.groupTotal;
 
@@ -510,8 +525,6 @@ export function buildRefreshedPlayRecord(
         group_index: undefined,
         group_total: undefined,
         group_label: undefined,
-        update_baseline_group_total: undefined,
-        update_message_read_group_total: undefined,
       };
 
   const groupChanged =
@@ -523,6 +536,26 @@ export function buildRefreshedPlayRecord(
     ? (aligned.groupTotal as number)
     : episodeCount;
   const hasNewEpisodes = !groupChanged && nextTotal > previousTotal;
+  const introducesSingleGroup =
+    keepsGrouping &&
+    !isGroupedPlayRecordScale(record) &&
+    detail.episode_groups?.length === 1;
+  const removesSingleGroup =
+    !keepsGrouping &&
+    isGroupedPlayRecordScale(record) &&
+    record.group_total === record.total_episodes;
+
+  const sameScale =
+    keepsGrouping === isGroupedPlayRecordScale(record) ||
+    introducesSingleGroup ||
+    removesSingleGroup;
+  const previousMessageRead = isGroupedPlayRecordScale(record)
+    ? record.update_message_read_group_total
+    : record.update_message_read_episodes;
+  const messageRead =
+    !groupChanged && sameScale && previousMessageRead !== undefined
+      ? Math.min(previousMessageRead, previousTotal, nextTotal)
+      : undefined;
 
   const nextRecord: PlayRecord = {
     ...baseRecord,
@@ -532,13 +565,24 @@ export function buildRefreshedPlayRecord(
     total_episodes: episodeCount,
     index: aligned.episodeIndex + 1,
     ...nextGroupFields,
-    ...(groupChanged ? { update_baseline_group_total: nextTotal } : {}),
-    ...(groupChanged || keepsGrouping !== isGroupedPlayRecordScale(record)
-      ? {
-          update_message_read_episodes: undefined,
-          update_message_read_group_total: undefined,
-        }
-      : {}),
+    update_baseline_episodes: Math.min(
+      (removesSingleGroup
+        ? baseRecord.update_baseline_group_total
+        : baseRecord.update_baseline_episodes)!,
+      episodeCount,
+    ),
+    update_baseline_group_total: keepsGrouping
+      ? groupChanged
+        ? nextTotal
+        : Math.min(
+            nextTotal,
+            introducesSingleGroup
+              ? baseRecord.update_baseline_episodes!
+              : (baseRecord.update_baseline_group_total ?? nextTotal),
+          )
+      : undefined,
+    update_message_read_episodes: keepsGrouping ? undefined : messageRead,
+    update_message_read_group_total: keepsGrouping ? messageRead : undefined,
     ...(hasNewEpisodes ? { update_detected_at: checkedAt } : {}),
   };
 

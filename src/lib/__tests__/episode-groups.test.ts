@@ -2,6 +2,8 @@ import {
   areEpisodeGroupLabelsEquivalent,
   hasUsableEpisodeGroups,
   remapEpisodeIndexToDetail,
+  resolveEpisodeGroupPosition,
+  resolveEpisodeIdentityPosition,
   resolvePlayRecordEpisode,
 } from '@/lib/episode-groups';
 import type { EpisodeGroup } from '@/lib/types';
@@ -27,6 +29,49 @@ describe('hasUsableEpisodeGroups', () => {
 });
 
 describe('resolvePlayRecordEpisode', () => {
+  it('两组缩为一组后按标签恢复第 3 集，分组控件仍保持隐藏', () => {
+    const groups = [{ label: '超级无敌4k', count: 12 }];
+    expect(
+      resolvePlayRecordEpisode(
+        {
+          index: 15,
+          group_index: 3,
+          group_total: 12,
+          group_label: '超级无敌4k',
+        },
+        groups,
+        12,
+      ),
+    ).toEqual({
+      episodeIndex: 2,
+      groupIndex: 3,
+      groupTotal: 12,
+      groupLabel: '超级无敌4k',
+      trusted: true,
+    });
+    expect(resolveEpisodeGroupPosition(groups, 2, 12)).toBeNull();
+    expect(resolveEpisodeIdentityPosition(groups, 2, 12)).toEqual({
+      groupIndex: 0,
+      episodeOffset: 2,
+      groupCount: 12,
+    });
+  });
+
+  it('已删除的标签不因绝对位置巧合而被视为可信身份', () => {
+    expect(
+      resolvePlayRecordEpisode(
+        {
+          index: 3,
+          group_index: 3,
+          group_total: 12,
+          group_label: '已删除线路',
+        },
+        [{ label: '保留线路', count: 12 }],
+        12,
+      ).trusted,
+    ).toBe(false);
+  });
+
   it.each(['简中 8', '简中8'])(
     '按旧标签 %s 恢复分组重排后的组内第 8 集',
     (label) => {
@@ -225,6 +270,19 @@ describe('remapEpisodeIndexToDetail', () => {
         19,
       ),
     ).toBe(18);
+  });
+
+  it('单组加回其他线路后仍按原标签定位', () => {
+    expect(
+      remapEpisodeIndexToDetail(
+        listOf([{ label: '简中', count: 12 }]),
+        listOf([
+          { label: '繁中', count: 12 },
+          { label: '简中', count: 12 },
+        ]),
+        2,
+      ),
+    ).toBe(14);
   });
 
   it('不分组的源保持原索引', () => {

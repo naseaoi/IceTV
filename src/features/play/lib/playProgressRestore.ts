@@ -8,9 +8,14 @@ import {
   PLAY_CHECKPOINT_KEY,
 } from '@/features/play/lib/playTypes';
 import type { ResumeMode } from '@/features/play/lib/resumePlayback';
+import {
+  readSessionStorage,
+  removeSessionStorage,
+  writeSessionStorage,
+} from '@/lib/browser-storage';
 import type { PlayRecord } from '@/lib/db.client';
 import {
-  clampEpisodeIndex,
+  resolveEpisodeIdentityPosition,
   resolvePlayRecordEpisode,
 } from '@/lib/episode-groups';
 import type { EpisodeGroup, SearchResult } from '@/lib/types';
@@ -61,6 +66,7 @@ export function savePlaybackCheckpoint(
   stableCurrentTimeRef: MutableRefObject<number>,
   clearTargetEpisodeProgressRef: MutableRefObject<boolean>,
   reason?: SessionLostReason,
+  detail?: SearchResult | null,
 ) {
   if (typeof window === 'undefined') return;
   if (!currentSourceRef.current || !currentIdRef.current) return;
@@ -77,23 +83,34 @@ export function savePlaybackCheckpoint(
     return;
   }
 
+  const position = resolveEpisodeIdentityPosition(
+    detail?.episode_groups,
+    currentEpisodeIndexRef.current,
+    detail?.episodes.length || 0,
+  );
   const checkpoint: PlayCheckpoint = {
     source: currentSourceRef.current,
     id: currentIdRef.current,
     episodeIndex: Math.max(0, currentEpisodeIndexRef.current),
+    ...(position
+      ? {
+          group_index: position.episodeOffset + 1,
+          group_total: position.groupCount,
+          group_label: detail?.episode_groups?.[position.groupIndex]?.label,
+        }
+      : {}),
     currentTime: Math.max(0, Math.floor(currentTime)),
     title: videoTitleRef.current || '',
     saveTime: Date.now(),
   };
 
-  try {
-    sessionStorage.setItem(
+  if (
+    writeSessionStorage(
       PLAY_CHECKPOINT_KEY,
       JSON.stringify({ ...checkpoint, reason: reason || null }),
-    );
-    sessionStorage.removeItem(LEGACY_PLAY_CHECKPOINT_KEY);
-  } catch (error) {
-    console.warn('保存播放恢复点失败:', error);
+    )
+  ) {
+    removeSessionStorage(LEGACY_PLAY_CHECKPOINT_KEY);
   }
 }
 
@@ -146,8 +163,8 @@ export function resolveNextStablePlaybackTime(
 
 export function clearPlaybackCheckpointStorage() {
   if (typeof window === 'undefined') return;
-  sessionStorage.removeItem(PLAY_CHECKPOINT_KEY);
-  sessionStorage.removeItem(LEGACY_PLAY_CHECKPOINT_KEY);
+  removeSessionStorage(PLAY_CHECKPOINT_KEY);
+  removeSessionStorage(LEGACY_PLAY_CHECKPOINT_KEY);
 }
 
 function readPlaybackCheckpoint(): PlayCheckpoint | null {
@@ -155,12 +172,31 @@ function readPlaybackCheckpoint(): PlayCheckpoint | null {
 
   try {
     const raw =
-      sessionStorage.getItem(PLAY_CHECKPOINT_KEY) ||
-      sessionStorage.getItem(LEGACY_PLAY_CHECKPOINT_KEY);
+      readSessionStorage(PLAY_CHECKPOINT_KEY) ||
+      readSessionStorage(LEGACY_PLAY_CHECKPOINT_KEY);
     if (!raw) return null;
 
     const checkpoint = JSON.parse(raw) as PlayCheckpoint;
-    if (!checkpoint?.source || !checkpoint?.id) {
+    if (
+      typeof checkpoint?.source !== 'string' ||
+      !checkpoint.source ||
+      typeof checkpoint.id !== 'string' ||
+      !checkpoint.id ||
+      typeof checkpoint.title !== 'string' ||
+      !Number.isSafeInteger(checkpoint.episodeIndex) ||
+      checkpoint.episodeIndex < 0 ||
+      !Number.isFinite(checkpoint.currentTime) ||
+      checkpoint.currentTime < 0 ||
+      !Number.isFinite(checkpoint.saveTime) ||
+      (checkpoint.group_label !== undefined &&
+        typeof checkpoint.group_label !== 'string') ||
+      (checkpoint.group_index !== undefined &&
+        (!Number.isSafeInteger(checkpoint.group_index) ||
+          checkpoint.group_index <= 0)) ||
+      (checkpoint.group_total !== undefined &&
+        (!Number.isSafeInteger(checkpoint.group_total) ||
+          checkpoint.group_total <= 0))
+    ) {
       clearPlaybackCheckpointStorage();
       return null;
     }
@@ -205,13 +241,6 @@ export function clearMatchingPlaybackCheckpoint(
   if (readMatchingPlaybackCheckpoint(currentSourceRef, currentIdRef)) {
     clearPlaybackCheckpointStorage();
   }
-}
-
-function clampRestoreEpisodeIndex(
-  episodeIndex: number,
-  episodeCount: number,
-): number {
-  return clampEpisodeIndex(episodeIndex, episodeCount);
 }
 
 type PlaybackRestoreSource = 'history' | 'checkpoint';
@@ -289,34 +318,42 @@ export function resolvePlaybackRestoreCandidate({
   episodeCount,
   episodeGroups,
 }: ResolvePlaybackRestoreCandidateOptions): PlaybackRestoreCandidate | null {
-  const historyCandidate = record
-    ? {
-        source: 'history' as const,
-        episodeIndex: resolvePlayRecordEpisode(
-          record,
-          episodeGroups,
-          episodeCount,
-        ).episodeIndex,
-        resumeTime: Math.max(0, Math.floor(record.play_time || 0)),
-        resumeMode: (record.play_time > 0 ? 'history' : null) as ResumeMode,
-        updatedAt: record.save_time || 0,
-      }
+  const historyEpisode = record
+    ? resolvePlayRecordEpisode(record, episodeGroups, episodeCount)
     : null;
+  const checkpointEpisode = checkpoint
+    ? resolvePlayRecordEpisode(
+        { ...checkpoint, index: checkpoint.episodeIndex + 1 },
+        episodeGroups,
+        episodeCount,
+      )
+    : null;
+  const historyCandidate =
+    record && historyEpisode
+      ? {
+          source: 'history' as const,
+          episodeIndex: historyEpisode.episodeIndex,
+          resumeTime: Math.max(0, Math.floor(record.play_time || 0)),
+          resumeMode: (record.play_time > 0 ? 'history' : null) as ResumeMode,
+          updatedAt: record.save_time || 0,
+        }
+      : null;
 
-  const checkpointCandidate = checkpoint
-    ? {
-        source: 'checkpoint' as const,
-        episodeIndex: clampRestoreEpisodeIndex(
-          checkpoint.episodeIndex,
-          episodeCount,
-        ),
-        resumeTime: Math.max(0, Math.floor(checkpoint.currentTime || 0)),
-        resumeMode: (checkpoint.currentTime > 0
-          ? 'forced'
-          : null) as ResumeMode,
-        updatedAt: checkpoint.saveTime || 0,
-      }
-    : null;
+  // 旧 checkpoint 只有绝对索引，时间戳无法证明重排后的集身份。
+  const checkpointCandidate =
+    checkpoint &&
+    checkpointEpisode &&
+    (!historyEpisode?.trusted || checkpointEpisode.trusted)
+      ? {
+          source: 'checkpoint' as const,
+          episodeIndex: checkpointEpisode.episodeIndex,
+          resumeTime: Math.max(0, Math.floor(checkpoint.currentTime || 0)),
+          resumeMode: (checkpoint.currentTime > 0
+            ? 'forced'
+            : null) as ResumeMode,
+          updatedAt: checkpoint.saveTime || 0,
+        }
+      : null;
 
   const selectedCandidate =
     historyCandidate && checkpointCandidate

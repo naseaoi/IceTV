@@ -8,7 +8,6 @@ import {
 } from 'react';
 import { useCallback, useRef } from 'react';
 
-import { resolveEpisodeGroupPosition } from '@/features/play/lib/episodeGroups';
 import {
   buildEpisodeProgressKeys,
   getPlaybackRecordsRetryDelay,
@@ -50,7 +49,10 @@ import {
   reportPlaybackRecordsReadFailure,
   savePlayRecord,
 } from '@/lib/db.client';
-import { remapEpisodeIndexToDetail } from '@/lib/episode-groups';
+import {
+  remapEpisodeIndexToDetail,
+  resolveEpisodeIdentityPosition,
+} from '@/lib/episode-groups';
 import {
   type EpisodeProgressEntry,
   createEpisodeProgressEntry,
@@ -219,7 +221,7 @@ export async function saveCurrentPlayProgress(
   }
 
   // 分组源（如 giri 繁中/简中）记录组内集数，供继续观看卡片展示组内进度
-  const groupPosition = resolveEpisodeGroupPosition(
+  const groupPosition = resolveEpisodeIdentityPosition(
     detailRef.current?.episode_groups,
     currentEpisodeIndexRef.current,
     detailRef.current?.episodes.length || 0,
@@ -588,10 +590,12 @@ export function usePlayProgress({
         stableCurrentTimeRef,
         clearTargetEpisodeProgressRef,
         reason,
+        detailRef.current,
       );
     },
     [
       artPlayerRef,
+      detailRef,
       historyRestoreGateRef,
       clearTargetEpisodeProgressRef,
       currentEpisodeIndexRef,

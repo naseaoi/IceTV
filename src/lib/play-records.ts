@@ -283,21 +283,34 @@ export function mergePlayRecordUpdateBaseline(
 ): PlayRecord {
   const { currentEpisode, totalEpisodes } = getPlayRecordEpisodeDisplay(next);
   const isGrouped = isGroupedPlayRecordScale(next);
+  const previousGrouped = !!previous && isGroupedPlayRecordScale(previous);
+  const scaleChanged = !!previous && previousGrouped !== isGrouped;
+  // 单组的组内刻度就是整部刻度；新旧客户端切换时保留已读语义。
+  const sameSingleGroupScale =
+    scaleChanged &&
+    (isGrouped
+      ? next.group_total === next.total_episodes
+      : previous?.group_total === previous?.total_episodes);
   // 换组时以新组集数重建基线
   const groupChanged = previous
     ? hasPlayRecordGroupChanged(previous, next)
     : false;
-  const previousBaselineValue = isGrouped
+  const previousUsesGroup = sameSingleGroupScale ? previousGrouped : isGrouped;
+  const previousBaselineValue = previousUsesGroup
     ? previous?.update_baseline_group_total
     : previous?.update_baseline_episodes;
-  const previousTotal = isGrouped
+  const previousTotal = previousUsesGroup
     ? previous?.group_total
     : previous?.total_episodes;
-  const previousBaseline = Number.isFinite(previousBaselineValue)
-    ? Number(previousBaselineValue)
-    : Number.isFinite(previousTotal)
-      ? Number(previousTotal)
-      : totalEpisodes;
+  const previousLimit = Number.isFinite(previousTotal)
+    ? Number(previousTotal)
+    : totalEpisodes;
+  const previousBaseline = Math.min(
+    previousLimit,
+    Number.isFinite(previousBaselineValue)
+      ? Number(previousBaselineValue)
+      : previousLimit,
+  );
   const baseline =
     groupChanged || currentEpisode >= totalEpisodes
       ? totalEpisodes
@@ -311,16 +324,19 @@ export function mergePlayRecordUpdateBaseline(
     groupChanged ||
     currentEpisode >= totalEpisodes ||
     !previous ||
-    isGroupedPlayRecordScale(previous) !== isGrouped;
+    (scaleChanged && !sameSingleGroupScale);
+  const messageRead = previousUsesGroup
+    ? previous?.update_message_read_group_total
+    : previous?.update_message_read_episodes;
+  const nextMessageRead =
+    resetMessageRead || messageRead === undefined
+      ? undefined
+      : Math.min(totalEpisodes, previousLimit, messageRead);
 
   return {
     ...next,
-    update_message_read_episodes: resetMessageRead
-      ? undefined
-      : previous.update_message_read_episodes,
-    update_message_read_group_total: resetMessageRead
-      ? undefined
-      : previous.update_message_read_group_total,
+    update_message_read_episodes: isGrouped ? undefined : nextMessageRead,
+    update_message_read_group_total: isGrouped ? nextMessageRead : undefined,
     tracking_enabled: next.tracking_enabled ?? previous?.tracking_enabled,
     series_status: next.series_status ?? previous?.series_status,
     update_detected_at: totalIncreased ? now : previous?.update_detected_at,

@@ -34,6 +34,9 @@ export type PlayCheckpoint = {
   source: string;
   id: string;
   episodeIndex: number;
+  group_index?: number;
+  group_total?: number;
+  group_label?: string;
   currentTime: number;
   title: string;
   saveTime: number;
