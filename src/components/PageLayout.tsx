@@ -79,7 +79,7 @@ const PageLayout = ({
                 (hasChannelHeader && transparentTopNav)
                   ? 'mt-0'
                   : hasChannelHeader
-                    ? 'mt-[calc(5.5rem+env(safe-area-inset-top))]'
+                    ? 'mt-[calc(5.5rem+env(safe-area-inset-top))] [--page-channel-header-height:2.5rem]'
                     : 'mt-[calc(3rem+env(safe-area-inset-top))]'
               } mb-0 ${showFooter ? 'flex flex-col' : ''} ${
                 showBottomNav

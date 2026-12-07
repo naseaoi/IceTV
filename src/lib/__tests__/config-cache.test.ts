@@ -1,6 +1,9 @@
 /** @jest-environment node */
 
+import { getChannelItems } from '@/components/channel-nav';
+import { DEFAULT_RUNTIME_CONFIG } from '@/lib/runtime-config';
 import { DEFAULT_RUNTIME_PARAMS } from '@/lib/runtime-params';
+import { filterPublicCustomCategories } from '@/lib/source-category';
 import { AdminConfig } from '@/types/admin';
 
 const baseConfig: AdminConfig = {
@@ -883,15 +886,110 @@ describe('config cache persistence', () => {
       adminConfig,
       userAccess: { alice: { role: 'user' }, bob: { role: 'admin' } },
     });
-    const keys = async (user?: string) =>
+    const keys = async (user?: string | null) =>
       (await getAvailableApiSites(user)).map((site) => site.key);
 
+    await expect(keys(null)).resolves.toEqual(['open']);
+    const { db } = require('../db') as typeof import('../db');
+    expect(db.getUserAccess).not.toHaveBeenCalled();
     await expect(keys('alice')).resolves.toEqual(['open']);
     await expect(keys('guest-without-record')).resolves.toEqual(['open']);
     await expect(keys('bob')).resolves.toEqual(['open', 'relay']);
     await expect(keys('owner-1')).resolves.toEqual(['open', 'relay']);
     await expect(keys()).resolves.toEqual(['open', 'relay']);
   });
+
+  it.each([null, 'alice', 'bob', 'owner-1'])(
+    '分类及频道按真实源权限过滤：%s',
+    async (username) => {
+      const config = cloneBaseConfig();
+      config.SourceConfig = [
+        {
+          key: 'open',
+          name: '普通源',
+          api: 'https://a.example',
+          from: 'custom',
+        },
+        {
+          key: 'staff',
+          name: '管理源',
+          api: 'https://b.example',
+          from: 'custom',
+          adminOnly: true,
+        },
+        {
+          key: 'staff2',
+          name: '管理源二',
+          api: 'https://c.example',
+          from: 'custom',
+          adminOnly: true,
+        },
+        {
+          key: 'disabled',
+          name: '停用源',
+          api: 'https://d.example',
+          from: 'custom',
+          disabled: true,
+        },
+        {
+          key: 'adult',
+          name: '成人源',
+          api: 'https://e.example',
+          from: 'custom',
+          nsfw: true,
+        },
+      ];
+      config.CustomCategories = [
+        { name: '混合频道', query: 'staff:1' },
+        { name: '混合频道', query: 'open:1' },
+        { name: '管理频道', query: 'staff:2' },
+        { name: '管理频道', query: 'staff2:2' },
+        { name: '停用频道', query: 'disabled:1' },
+        { name: '成人频道', query: 'adult:1' },
+      ].map((category) => ({
+        ...category,
+        type: 'source',
+        channel: true,
+        from: 'custom',
+      }));
+      const { getAvailableApiSites, getPublicConfig } = await loadConfigModule(
+        jest.fn(),
+        {
+          adminConfig: config,
+          userAccess: { alice: { role: 'user' }, bob: { role: 'admin' } },
+        },
+      );
+      const publicConfig = await getPublicConfig(config);
+      const sources = await getAvailableApiSites(username, config);
+      const categories = filterPublicCustomCategories(
+        publicConfig.CustomCategories,
+        new Set(sources.map((source) => source.key)),
+        username === null,
+      );
+      const staff = username === 'bob' || username === 'owner-1';
+      expect(categories.map((category) => category.query)).toEqual(
+        staff
+          ? ['staff:1', 'open:1', 'staff:2', 'staff2:2']
+          : [username ? 'open:1' : '混合频道'],
+      );
+      if (username === null)
+        expect(categories[0]).not.toHaveProperty('sourceName');
+      const channels = getChannelItems({
+        ...DEFAULT_RUNTIME_CONFIG,
+        CUSTOM_CATEGORIES: categories,
+      });
+      expect(channels.some((channel) => channel.label === '管理频道')).toBe(
+        staff,
+      );
+      expect(
+        channels.find((channel) => channel.label === '混合频道')?.href,
+      ).toContain(
+        encodeURIComponent(
+          `source:${staff ? 'staff:1' : username ? 'open:1' : '混合频道'}`,
+        ),
+      );
+    },
+  );
 
   it('复用同账号请求快照并保留个人源优先及空列表语义', async () => {
     const config = cloneBaseConfig();

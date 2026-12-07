@@ -12,7 +12,7 @@ import {
 import { useRuntimeConfig } from '@/components/RuntimeConfigProvider';
 import type { BangumiCalendarData } from '@/features/bangumi/lib/bangumi.client';
 import {
-  findSourceCategory,
+  isSourceCategoryLocked,
   scopeCustomCategories,
 } from '@/features/douban/lib/custom-categories';
 import {
@@ -201,10 +201,13 @@ export function useDoubanFeed(
 
   const { key, query, preview } = state;
   const requestedPage = getRequestedPage(state);
-  const sourceCategoryLocked =
-    !canLoadSourceCategories &&
-    query.type === 'custom' &&
-    !!findSourceCategory(customCategories, query.primary);
+  const sourceCategoryLocked = isSourceCategoryLocked(
+    query.type,
+    customCategories,
+    query.primary,
+    categoryId,
+    canLoadSourceCategories,
+  );
 
   useEffect(() => {
     if (requestedPage === null || sourceCategoryLocked) return;

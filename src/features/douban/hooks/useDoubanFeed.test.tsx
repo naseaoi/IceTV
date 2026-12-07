@@ -403,4 +403,23 @@ describe('useDoubanFeed 源站父分类回退', () => {
     expect(result.current.doubanData.map((item) => item.id)).toEqual(items);
     expect(global.fetch).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    ['游客净化频道链接', 'source:短剧'],
+    ['已登录用户分享的源站链接', 'source:alpha:5'],
+  ])('游客访问%s时不发起请求并锁定源站分类', async (_label, categoryId) => {
+    mockCustomCategories = [
+      { name: '短剧', type: 'source', query: '短剧', channel: true },
+    ];
+    const fetchMock = jest.fn();
+    global.fetch = fetchMock;
+
+    const { result } = renderHook(() =>
+      useDoubanFeed('custom', categoryId, false),
+    );
+
+    expect(result.current.sourceCategoryLocked).toBe(true);
+    await act(async () => undefined);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });

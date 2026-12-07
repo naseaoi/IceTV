@@ -891,7 +891,7 @@ export function getCacheTime(
 }
 
 export async function getAvailableApiSites(
-  user?: string,
+  user?: string | null,
   config?: Readonly<AdminConfig>,
   userAccess?: Readonly<UserAccess>,
 ): Promise<ApiSite[]> {
@@ -902,19 +902,23 @@ export async function getAvailableApiSites(
       !isAdultSourceBlocked(s, currentConfig.SiteConfig.DisableYellowFilter),
   );
 
-  if (!user) {
+  // undefined 保留内部任务的全部启用源语义；null 表示游客，沿用普通用户默认权限。
+  if (user !== null && !user) {
     return enabledSources.map(toApiSite);
   }
 
-  const lookupUsername = normalizeUsername(user);
+  const lookupUsername = user === null ? null : normalizeUsername(user);
   const userConfig =
-    userAccess && normalizeUsername(userAccess.username) === lookupUsername
-      ? userAccess
-      : await db.getUserAccess(lookupUsername);
+    lookupUsername === null
+      ? null
+      : userAccess && normalizeUsername(userAccess.username) === lookupUsername
+        ? userAccess
+        : await db.getUserAccess(lookupUsername);
   const isStaff =
-    lookupUsername === normalizeUsername(getOwnerUsername()) ||
-    userConfig?.role === 'admin' ||
-    userConfig?.role === 'owner';
+    lookupUsername !== null &&
+    (lookupUsername === normalizeUsername(getOwnerUsername()) ||
+      userConfig?.role === 'admin' ||
+      userConfig?.role === 'owner');
   const allApiSites = (
     isStaff ? enabledSources : enabledSources.filter((s) => !s.adminOnly)
   ).map(toApiSite);

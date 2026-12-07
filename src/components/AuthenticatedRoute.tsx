@@ -11,6 +11,7 @@ import {
   MODAL_PRIMARY_BUTTON_CLASS,
   MODAL_SECONDARY_BUTTON_CLASS,
 } from '@/components/modals/modal-styles';
+import { PAGE_VIEWPORT_CLASS } from '@/components/page-container';
 import PageLayout, { type MobileHeaderConfig } from '@/components/PageLayout';
 import { ProfileForm } from '@/components/user-menu/ProfilePanel';
 import { AuthSessionRole } from '@/lib/auth-session';
@@ -80,7 +81,9 @@ export default function AuthenticatedRoute({
       showDesktopBack={showDesktopBack}
       mobileHeader={mobileHeader}
     >
-      <div className='flex min-h-[calc(100dvh-6.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] flex-1 items-center justify-center px-4 py-12 md:min-h-[calc(100dvh-3.5rem-env(safe-area-inset-bottom))]'>
+      <div
+        className={`${PAGE_VIEWPORT_CLASS} flex-1 items-center justify-center px-4 py-12`}
+      >
         <LoadingStatePanel
           icon={isBlocked ? <ShieldAlert /> : <LockKeyhole />}
           iconKey={isBlocked ? 'blocked' : 'lock'}

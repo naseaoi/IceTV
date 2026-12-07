@@ -97,6 +97,11 @@ describe('server config route', () => {
     });
     const { GET } = require('./route');
     await GET(createRequest(query));
+    const reader = expectFresh ? getConfigFresh : getConfigForRead;
+    const snapshot = await jest.mocked(reader).mock.results[0].value;
+    expect(getPublicConfig).toHaveBeenCalledTimes(1);
+    expect(jest.mocked(getPublicConfig).mock.calls[0][0]).toBe(snapshot);
+    expect(jest.mocked(getAvailableApiSites).mock.calls[0][1]).toBe(snapshot);
     expect(getConfigFresh).toHaveBeenCalledTimes(expectFresh ? 1 : 0);
     expect(getConfigForRead).toHaveBeenCalledTimes(expectFresh ? 0 : 1);
   });
@@ -197,6 +202,8 @@ describe('server config route', () => {
           sourceName: '受限源站',
         },
         { name: '热门', type: 'movie', query: '热门', channel: false },
+        { name: '管理频道', type: 'source', query: 'private:6', channel: true },
+        { name: '管理频道', type: 'source', query: 'private:7', channel: true },
       ];
       jest.mocked(getPublicConfig).mockResolvedValue({
         ...createPublicConfig(),
@@ -215,9 +222,19 @@ describe('server config route', () => {
       const { GET } = require('./route');
       const body = await (await GET(createRequest())).json();
       expect(body.CustomCategories).toEqual(
-        authenticated ? [categories[0], categories[2]] : categories,
+        authenticated
+          ? [categories[0], categories[2]]
+          : [
+              { name: '短剧', type: 'source', query: '短剧', channel: true },
+              categories[2],
+            ],
       );
-      expect(getAvailableApiSites).toHaveBeenCalledTimes(authenticated ? 1 : 0);
+      expect(getAvailableApiSites).toHaveBeenCalledTimes(1);
+      expect(getAvailableApiSites).toHaveBeenCalledWith(
+        authenticated ? 'user-1' : null,
+        expect.any(Object),
+        undefined,
+      );
     },
   );
 

@@ -33,6 +33,14 @@ export interface SourceCategoryQuery {
   typeId: number;
 }
 
+export interface PublicCustomCategory {
+  name: string;
+  type: 'movie' | 'tv' | 'source';
+  query: string;
+  channel: boolean;
+  sourceName?: string;
+}
+
 export function parseSourceCategoryQuery(
   query: string,
 ): SourceCategoryQuery | null {
@@ -57,4 +65,45 @@ export function buildSourceCategoryQuery(
   const query = `${sourceKey}:${typeId}`;
   if (!parseSourceCategoryQuery(query)) throw new Error('源站分类参数格式错误');
   return query;
+}
+
+// 游客不下发源站名单：源站分类按「是否独立频道 + 显示名」去重为单条入口，隐藏源站 key 与源站名
+export function sanitizeCustomCategoriesForGuest(
+  categories: readonly PublicCustomCategory[],
+): PublicCustomCategory[] {
+  const seen = new Set<string>();
+  const result: PublicCustomCategory[] = [];
+  for (const category of categories) {
+    if (category.type !== 'source') {
+      result.push(category);
+      continue;
+    }
+    const name = category.name.trim();
+    if (!name) continue;
+    const key = `${category.channel ? '1' : '0'}:${name}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push({
+      name,
+      type: 'source',
+      query: name,
+      channel: category.channel,
+    });
+  }
+  return result;
+}
+
+export function filterPublicCustomCategories(
+  categories: readonly PublicCustomCategory[],
+  accessibleSources: ReadonlySet<string>,
+  guest = false,
+): PublicCustomCategory[] {
+  const filtered = categories.filter(
+    (category) =>
+      category.type !== 'source' ||
+      accessibleSources.has(
+        parseSourceCategoryQuery(category.query)?.sourceKey || '',
+      ),
+  );
+  return guest ? sanitizeCustomCategoriesForGuest(filtered) : filtered;
 }

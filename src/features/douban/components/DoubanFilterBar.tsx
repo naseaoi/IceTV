@@ -5,40 +5,39 @@ import type { ReactNode } from 'react';
 import DoubanCustomSelector from '@/components/DoubanCustomSelector';
 import DoubanSelector from '@/components/DoubanSelector';
 import { PAGE_CONTAINER_CLASS } from '@/components/page-container';
-import { useRuntimeConfig } from '@/components/RuntimeConfigProvider';
-import { DoubanFeedLoading } from '@/features/douban/components/DoubanFeedLoading';
 import {
-  findSourceCategory,
-  scopeCustomCategories,
-} from '@/features/douban/lib/custom-categories';
-import { getInitialFeedQuery } from '@/features/douban/lib/feed-store';
-import { getKnownSourceClasses } from '@/features/douban/lib/source-category-feed';
+  DoubanFeedLoading,
+  SourceCategoryLoginPrompt,
+} from '@/features/douban/components/DoubanFeedLoading';
+import type { CustomCategory } from '@/features/douban/lib/custom-categories';
+import type { FeedQuery } from '@/features/douban/lib/feed-query';
+import type { SourceCategoryClass } from '@/features/douban/lib/source-category-feed';
 
 const ignoreSelection = () => undefined;
 
 export function DoubanFilterLoading({
   type,
-  categoryId = null,
+  categories,
+  query,
+  standalone,
+  canAccessSources,
+  sourceClasses,
 }: {
   type: string;
-  categoryId?: string | null;
+  categories: CustomCategory[];
+  query: FeedQuery;
+  standalone: boolean;
+  canAccessSources: boolean;
+  sourceClasses?: SourceCategoryClass[];
 }) {
-  const { CUSTOM_CATEGORIES: allCategories } = useRuntimeConfig();
-  const categories = scopeCustomCategories(allCategories, categoryId);
-  const query = getInitialFeedQuery(type, categories);
-  const sourceCategory =
-    type === 'custom'
-      ? findSourceCategory(categories, query.primary)
-      : undefined;
   return (
     <div inert aria-hidden='true'>
       {type === 'custom' ? (
         <DoubanCustomSelector
           customCategories={categories}
-          sourceClasses={
-            sourceCategory ? getKnownSourceClasses(sourceCategory.query) : []
-          }
-          standalone={!!categoryId}
+          sourceClasses={sourceClasses}
+          standalone={standalone}
+          canAccessSources={canAccessSources}
           primarySelection={query.primary}
           secondarySelection={query.secondary}
           onPrimaryChange={ignoreSelection}
@@ -62,18 +61,18 @@ export function DoubanFilterLoading({
 }
 
 export function DoubanInitialFeedLoading({
-  type,
-  categoryId = null,
+  locked,
+  redirectPath,
+  subtitle,
 }: {
-  type: string;
-  categoryId?: string | null;
+  locked: boolean;
+  redirectPath: string;
+  subtitle: boolean;
 }) {
-  const { CUSTOM_CATEGORIES: allCategories } = useRuntimeConfig();
-  const categories = scopeCustomCategories(allCategories, categoryId);
-  const query = getInitialFeedQuery(type, categories);
-  const isSourceCategory =
-    type === 'custom' && Boolean(findSourceCategory(categories, query.primary));
-  return <DoubanFeedLoading subtitle={isSourceCategory} />;
+  if (locked) {
+    return <SourceCategoryLoginPrompt redirectPath={redirectPath} />;
+  }
+  return <DoubanFeedLoading subtitle={subtitle} />;
 }
 
 // 桌面端吸附在顶栏下方，底色与顶栏实底态一致；移动端顶栏会随滚动收起，筛选行随内容滚动

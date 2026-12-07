@@ -2,17 +2,29 @@
 
 import { useSearchParams } from 'next/navigation';
 
+import { useAuthSession } from '@/components/AuthProvider';
 import { PAGE_CONTAINER_CLASS } from '@/components/page-container';
 import PageLayout from '@/components/PageLayout';
+import { useRuntimeConfig } from '@/components/RuntimeConfigProvider';
+import { SourceCategoryLoginPrompt } from '@/features/douban/components/DoubanFeedLoading';
 import {
   DoubanFilterBar,
   DoubanFilterLoading,
   DoubanInitialFeedLoading,
 } from '@/features/douban/components/DoubanFilterBar';
 import {
+  findSourceCategory,
+  getCustomCategoryId,
+  isSourceCategoryLocked,
+  resolveCustomSelectorOptions,
+  scopeCustomCategories,
+} from '@/features/douban/lib/custom-categories';
+import { getInitialFeedQuery } from '@/features/douban/lib/feed-store';
+import {
   getDoubanActivePath,
   normalizeDoubanType,
 } from '@/features/douban/lib/pageMeta';
+import { getKnownSourceClasses } from '@/features/douban/lib/source-category-feed';
 
 export function DoubanPageLoading({
   type,
@@ -21,14 +33,72 @@ export function DoubanPageLoading({
   type: string;
   categoryId: string | null;
 }) {
+  const { session } = useAuthSession();
+  const isAuthenticated = session.status === 'authenticated';
+  const { CUSTOM_CATEGORIES: allCategories } = useRuntimeConfig();
+  const categories = scopeCustomCategories(allCategories, categoryId);
+  const query = getInitialFeedQuery(type, categories);
+  const sourceCategory =
+    type === 'custom'
+      ? findSourceCategory(categories, query.primary)
+      : undefined;
+  const sourceClasses = sourceCategory
+    ? getKnownSourceClasses(sourceCategory.query)
+    : undefined;
+  const sourceCategoryLocked = isSourceCategoryLocked(
+    type,
+    categories,
+    query.primary,
+    categoryId,
+    isAuthenticated,
+  );
+  const showFilterBar =
+    type !== 'custom' ||
+    resolveCustomSelectorOptions({
+      categories,
+      primarySelection: query.primary,
+      standalone: !!categoryId,
+      canAccessSources: isAuthenticated,
+      sourceClasses,
+    }) !== null;
+  // 同名频道的入口指向组内首条，与 DoubanPageClient 一致在加载阶段即高亮对应顶栏项
+  const activeCategoryId =
+    categoryId && categories[0]
+      ? getCustomCategoryId(categories[0])
+      : categoryId;
+
+  const filterBar = showFilterBar && (
+    <DoubanFilterBar>
+      <DoubanFilterLoading
+        type={type}
+        categories={categories}
+        query={query}
+        standalone={!!categoryId}
+        canAccessSources={isAuthenticated}
+        sourceClasses={sourceClasses}
+      />
+    </DoubanFilterBar>
+  );
+
   return (
-    <PageLayout activePath={getDoubanActivePath(type, categoryId)}>
-      <DoubanFilterBar>
-        <DoubanFilterLoading type={type} categoryId={categoryId} />
-      </DoubanFilterBar>
-      <div className={`${PAGE_CONTAINER_CLASS} pb-8 pt-1 md:pt-6`}>
-        <DoubanInitialFeedLoading type={type} categoryId={categoryId} />
-      </div>
+    <PageLayout activePath={getDoubanActivePath(type, activeCategoryId)}>
+      {sourceCategoryLocked ? (
+        <SourceCategoryLoginPrompt
+          redirectPath={getDoubanActivePath(type, categoryId)}
+          filterBar={filterBar}
+        />
+      ) : (
+        <>
+          {filterBar}
+          <div className={`${PAGE_CONTAINER_CLASS} pb-8 pt-1 md:pt-6`}>
+            <DoubanInitialFeedLoading
+              locked={false}
+              redirectPath={getDoubanActivePath(type, categoryId)}
+              subtitle={Boolean(sourceCategory)}
+            />
+          </div>
+        </>
+      )}
     </PageLayout>
   );
 }

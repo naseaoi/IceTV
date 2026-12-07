@@ -38,7 +38,7 @@ import { serializeForInlineScript } from '@/lib/script-serialization';
 import { DEFAULT_SITE_FOOTER_TEXT } from '@/lib/site-footer';
 import { DEFAULT_APPLE_TOUCH_ICON, DEFAULT_FAVICON } from '@/lib/site-icon';
 import { resolveSiteName } from '@/lib/site-name';
-import { parseSourceCategoryQuery } from '@/lib/source-category';
+import { filterPublicCustomCategories } from '@/lib/source-category';
 import { getStorageType } from '@/lib/storage-type';
 import { buildThemeInitScript, DEFAULT_THEME } from '@/lib/theme-preference';
 import { CURRENT_UPDATE_BRANCH } from '@/lib/version';
@@ -100,13 +100,14 @@ export default async function RootLayout({
   );
   const sourceAccessPromise = Promise.all([sessionPromise, configPromise]).then(
     async ([session, config]) =>
-      session.status === 'authenticated'
-        ? new Set(
-            (await getAvailableApiSites(session.username, config)).map(
-              (site) => site.key,
-            ),
+      new Set(
+        (
+          await getAvailableApiSites(
+            session.status === 'authenticated' ? session.username : null,
+            config,
           )
-        : null,
+        ).map((site) => site.key),
+      ),
   );
   const [initialAuthSession, publicConfig, enableLiveEntry, accessibleSources] =
     await Promise.all([
@@ -115,13 +116,10 @@ export default async function RootLayout({
       liveAccessPromise,
       sourceAccessPromise,
     ]);
-  const customCategories = publicConfig.CustomCategories.filter(
-    (category) =>
-      category.type !== 'source' ||
-      accessibleSources === null ||
-      accessibleSources.has(
-        parseSourceCategoryQuery(category.query)?.sourceKey || '',
-      ),
+  const customCategories = filterPublicCustomCategories(
+    publicConfig.CustomCategories,
+    accessibleSources,
+    initialAuthSession.status !== 'authenticated',
   );
   const initialSiteName = resolveSiteName(publicConfig.SiteName);
   const initialSiteIcon = publicConfig.SiteIcon || siteIcon;

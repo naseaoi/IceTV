@@ -1,7 +1,5 @@
 'use client';
 
-import { LockKeyhole } from 'lucide-react';
-import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 
 import { useAuthSession } from '@/components/AuthProvider';
@@ -10,15 +8,16 @@ import DoubanCardSkeleton from '@/components/DoubanCardSkeleton';
 import DoubanCustomSelector from '@/components/DoubanCustomSelector';
 import DoubanSelector from '@/components/DoubanSelector';
 import LoadErrorState from '@/components/LoadErrorState';
-import LoadingStatePanel from '@/components/LoadingStatePanel';
-import { MODAL_PRIMARY_BUTTON_CLASS } from '@/components/modals/modal-styles';
 import { PAGE_CONTAINER_CLASS } from '@/components/page-container';
 import PageLayout from '@/components/PageLayout';
 import PosterCard from '@/components/PosterCard';
 import Spinner from '@/components/Spinner';
 import VideoCard from '@/components/VideoCard';
 import { VirtualizedGrid } from '@/components/VirtualizedGrid';
-import { DoubanFeedLoading } from '@/features/douban/components/DoubanFeedLoading';
+import {
+  DoubanFeedLoading,
+  SourceCategoryLoginPrompt,
+} from '@/features/douban/components/DoubanFeedLoading';
 import { DoubanFilterBar } from '@/features/douban/components/DoubanFilterBar';
 import { useDoubanFeed } from '@/features/douban/hooks/useDoubanFeed';
 import { useInfiniteScroll } from '@/features/douban/hooks/useInfiniteScroll';
@@ -26,6 +25,7 @@ import {
   findSourceCategory,
   getCustomCategoryId,
   getCustomCategoryName,
+  resolveCustomSelectorOptions,
 } from '@/features/douban/lib/custom-categories';
 import {
   DOUBAN_GRID_CLASS,
@@ -45,34 +45,12 @@ import {
 } from '@/features/douban/lib/source-category-feed';
 import { getContentKind } from '@/lib/content-kind';
 
-function SourceCategoryLoginPrompt({ redirectPath }: { redirectPath: string }) {
-  return (
-    <div className='flex justify-center px-4 py-16'>
-      <LoadingStatePanel
-        icon={<LockKeyhole />}
-        iconKey='lock'
-        tone='neutral'
-        title='需要登录'
-        message='登录后即可浏览该分类。'
-      >
-        <div className='flex justify-center'>
-          <Link
-            href={`/login?redirect=${encodeURIComponent(redirectPath)}`}
-            className={MODAL_PRIMARY_BUTTON_CLASS}
-          >
-            前往登录
-          </Link>
-        </div>
-      </LoadingStatePanel>
-    </div>
-  );
-}
-
 export function DoubanPageClient() {
   const searchParams = useSearchParams();
   const type = normalizeDoubanType(searchParams.get('type'));
   const categoryId = type === 'custom' ? searchParams.get('c') : null;
   const { session } = useAuthSession();
+  const isAuthenticated = session.status === 'authenticated';
 
   const {
     doubanData,
@@ -93,7 +71,7 @@ export function DoubanPageClient() {
     loadFailed,
     retryLoad,
     calendarStale,
-  } = useDoubanFeed(type, categoryId, session.status === 'authenticated');
+  } = useDoubanFeed(type, categoryId, isAuthenticated);
   const sourceCategory =
     type === 'custom'
       ? findSourceCategory(customCategories, primarySelection)
@@ -123,13 +101,31 @@ export function DoubanPageClient() {
       ? getCustomCategoryId(customCategories[0])
       : categoryId;
 
+  const sourceClasses = sourceCategory
+    ? getKnownSourceClasses(sourceCategory.query)
+    : undefined;
   const canLoadMore =
-    hasMore && !loadFailed && !calendarStale && !isLoadingMore && !loading;
+    !sourceCategoryLocked &&
+    hasMore &&
+    !loadFailed &&
+    !calendarStale &&
+    !isLoadingMore &&
+    !loading;
   // 续页会接着补位时，最后一行的空位先放骨架，首页不满一屏也不会在右下角露出缺口
   const lastRowPlaceholder =
     hasMore && !loadFailed && !calendarStale ? (
       <DoubanCardSkeleton subtitle={hasSubtitle} />
     ) : undefined;
+
+  const showFilterBar =
+    type !== 'custom' ||
+    resolveCustomSelectorOptions({
+      categories: customCategories,
+      primarySelection,
+      standalone: !!categoryId,
+      canAccessSources: isAuthenticated,
+      sourceClasses,
+    }) !== null;
 
   const selectorNode =
     type !== 'custom' ? (
@@ -147,10 +143,9 @@ export function DoubanPageClient() {
     ) : (
       <DoubanCustomSelector
         customCategories={customCategories}
-        sourceClasses={
-          sourceCategory ? getKnownSourceClasses(sourceCategory.query) : []
-        }
+        sourceClasses={sourceClasses}
         standalone={!!categoryId}
+        canAccessSources={isAuthenticated}
         primarySelection={primarySelection}
         secondarySelection={secondarySelection}
         onPrimaryChange={handlePrimaryChange}
@@ -163,18 +158,27 @@ export function DoubanPageClient() {
     onLoadMore: loadNextPage,
   });
 
+  if (sourceCategoryLocked) {
+    return (
+      <PageLayout activePath={getDoubanActivePath(type, activeCategoryId)}>
+        <SourceCategoryLoginPrompt
+          redirectPath={getDoubanActivePath(type, categoryId)}
+          filterBar={
+            showFilterBar && <DoubanFilterBar>{selectorNode}</DoubanFilterBar>
+          }
+        />
+      </PageLayout>
+    );
+  }
+
   return (
     <PageLayout activePath={getDoubanActivePath(type, activeCategoryId)}>
       <h1 className='sr-only'>{pageTitle}</h1>
-      <DoubanFilterBar>{selectorNode}</DoubanFilterBar>
+      {showFilterBar && <DoubanFilterBar>{selectorNode}</DoubanFilterBar>}
 
       <div className={`${PAGE_CONTAINER_CLASS} pb-8 pt-1 md:pt-6`}>
         <div className={DOUBAN_GRID_WRAPPER_CLASS}>
-          {sourceCategoryLocked ? (
-            <SourceCategoryLoginPrompt
-              redirectPath={`/douban?${searchParams.toString()}`}
-            />
-          ) : loading ? (
+          {loading ? (
             <DoubanFeedLoading subtitle={hasSubtitle} />
           ) : (
             <CoverLoadingImmediateContext.Provider value>

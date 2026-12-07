@@ -4,14 +4,10 @@ import React, { useCallback, useEffect, useRef } from 'react';
 
 import {
   type CustomCategory,
-  findSourceCategory,
-  getCustomPrimaryOptions,
+  type CustomSelectorOption,
+  resolveCustomSelectorOptions,
 } from '@/features/douban/lib/custom-categories';
-import {
-  type SourceCategoryClass,
-  getSourceSecondaryOptions,
-  isSourceParentEmpty,
-} from '@/features/douban/lib/source-category-feed';
+import type { SourceCategoryClass } from '@/features/douban/lib/source-category-feed';
 
 import {
   CapsuleSelector,
@@ -25,6 +21,8 @@ interface DoubanCustomSelectorProps {
   sourceClasses?: SourceCategoryClass[];
   // 独立分类页；只有一个分类时不显示一级筛选
   standalone?: boolean;
+  // 游客不展示源站二级筛选
+  canAccessSources?: boolean;
   primarySelection?: string;
   secondarySelection?: string;
   onPrimaryChange: (value: string) => void;
@@ -32,11 +30,13 @@ interface DoubanCustomSelectorProps {
 }
 
 const NO_CLASSES: SourceCategoryClass[] = [];
+const EMPTY_OPTIONS: CustomSelectorOption[] = [];
 
 const DoubanCustomSelector: React.FC<DoubanCustomSelectorProps> = ({
   customCategories,
   sourceClasses = NO_CLASSES,
   standalone = false,
+  canAccessSources = true,
   primarySelection,
   secondarySelection,
   onPrimaryChange,
@@ -48,42 +48,25 @@ const DoubanCustomSelector: React.FC<DoubanCustomSelectorProps> = ({
   // 二级选择器滚动容器的ref
   const secondaryScrollContainerRef = useRef<HTMLDivElement>(null);
 
-  const primaryOptions = React.useMemo(
-    () => getCustomPrimaryOptions(customCategories),
-    [customCategories],
+  const resolved = React.useMemo(
+    () =>
+      resolveCustomSelectorOptions({
+        categories: customCategories,
+        primarySelection,
+        standalone,
+        canAccessSources,
+        sourceClasses,
+      }),
+    [
+      canAccessSources,
+      customCategories,
+      primarySelection,
+      sourceClasses,
+      standalone,
+    ],
   );
-  const hidePrimary = standalone && primaryOptions.length <= 1;
-
-  const sourceCategory = findSourceCategory(
-    customCategories,
-    primarySelection ?? '',
-  );
-  const emptyParent = sourceCategory
-    ? isSourceParentEmpty(sourceCategory.query)
-    : false;
-
-  // 子分类随列表到达，「全部」先占住这一行；空父分类改选子分类后保留行高
-  const secondaryOptions = React.useMemo(() => {
-    if (!primarySelection) return [];
-    if (sourceCategory) {
-      return getSourceSecondaryOptions(sourceClasses, emptyParent);
-    }
-    const group = customCategories.filter(
-      (cat) => cat.type === primarySelection,
-    );
-    if (hidePrimary && group.length <= 1) return [];
-    return group.map((cat) => ({
-      label: cat.name || cat.query,
-      value: cat.query,
-    }));
-  }, [
-    customCategories,
-    hidePrimary,
-    primarySelection,
-    sourceClasses,
-    sourceCategory,
-    emptyParent,
-  ]);
+  const primaryOptions = resolved?.primaryOptions ?? EMPTY_OPTIONS;
+  const secondaryOptions = resolved?.secondaryOptions ?? EMPTY_OPTIONS;
 
   // 同步指示器位置
   useSyncIndicator(
@@ -129,7 +112,7 @@ const DoubanCustomSelector: React.FC<DoubanCustomSelectorProps> = ({
     }
   }, [handleSecondaryWheel, secondaryOptions, secondary.containerRef]);
 
-  if (!customCategories || customCategories.length === 0) {
+  if (!resolved) {
     return null;
   }
 
@@ -137,7 +120,7 @@ const DoubanCustomSelector: React.FC<DoubanCustomSelectorProps> = ({
     <div>
       <div className='flex flex-col items-start gap-3 md:flex-row md:flex-wrap md:items-center md:gap-2'>
         {/* 一级选择器 */}
-        {!hidePrimary && (
+        {!resolved.hidePrimary && (
           <div className='max-w-full overflow-x-auto'>
             <CapsuleSelector
               options={primaryOptions}
