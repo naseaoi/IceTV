@@ -4,10 +4,9 @@ interface ReadonlySearchParams {
   get(name: string): string | null;
 }
 
-// 已知播放源的入口从第一帧起渲染播放器外壳，其余先显示整页搜索进度。
-// 播放页与路由 loading 共用此判断；只读地址、不读会话存储，硬加载时服务端与水合首帧才一致。
-// 聚合组只有一条时由入口写成 singleSource，prefer 一律走搜索进度
-export function startsInPlayerShell(
+// 只读地址、不读会话存储，保证路由回退与页面首帧的加载文案一致。
+// 聚合组只有一条时由入口写成 singleSource，prefer 仍需搜索选源。
+export function hasStartupSource(
   searchParams: ReadonlySearchParams,
   pathname: string | null,
 ): boolean {

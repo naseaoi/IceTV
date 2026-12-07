@@ -57,6 +57,7 @@ interface PlayMainContentProps {
   onToggleDanmaku?: () => void;
   onSendDanmaku?: (text: string) => Promise<boolean>;
   isVideoLoading: boolean;
+  startupMessage?: string;
   videoLoadingStage: VideoLoadingStage;
   videoLoadingAttempt: number;
   realtimeLoadSpeed: string;
@@ -138,6 +139,7 @@ function OpenSourcesButton({ onOpenSources }: { onOpenSources: () => void }) {
 function PlayLoadingOverlay({
   visible,
   loadingTimedOut,
+  startupMessage,
   videoLoadingStage,
   realtimeLoadSpeed,
   timeoutSeconds,
@@ -147,6 +149,7 @@ function PlayLoadingOverlay({
 }: {
   visible: boolean;
   loadingTimedOut: boolean;
+  startupMessage?: string;
   videoLoadingStage: VideoLoadingStage;
   realtimeLoadSpeed: string;
   timeoutSeconds: number;
@@ -183,8 +186,9 @@ function PlayLoadingOverlay({
       visible={visible}
       zClassName='z-[500]'
       loading
-      title={stageConfig.title}
-      message={detail}
+      animateEnter={false}
+      title={startupMessage || stageConfig.title}
+      message={startupMessage ? undefined : detail}
     />
   );
 }
@@ -262,6 +266,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
     onToggleDanmaku,
     onSendDanmaku,
     isVideoLoading,
+    startupMessage,
     videoLoadingStage,
     videoLoadingAttempt,
     authRecoveryVisible,
@@ -554,6 +559,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
           hasBlockingOverlay={Boolean(
             playbackError || authRecoveryVisible || loadingTimedOut,
           )}
+          startupLocked={startupLocked}
           onEpisodeChange={onEpisodeChange}
           onOpenEpisodes={handleOpenEpisodes}
           onOpenSources={onOpenSources}
@@ -569,6 +575,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
           <PlayLoadingOverlay
             visible={isVideoLoading && !playbackError}
             loadingTimedOut={loadingTimedOut}
+            startupMessage={startupMessage}
             videoLoadingStage={videoLoadingStage}
             realtimeLoadSpeed={loadingStatusText}
             timeoutSeconds={
@@ -616,7 +623,8 @@ export function PlayMainContent(props: PlayMainContentProps) {
               <div className='mt-1.5 flex items-center gap-3'>
                 <button
                   type='button'
-                  className='inline-flex items-center gap-1 font-medium text-brand-300 hover:text-brand-200'
+                  disabled={startupLocked}
+                  className='inline-flex items-center gap-1 font-medium text-brand-300 hover:text-brand-200 disabled:cursor-not-allowed disabled:opacity-50'
                   onClick={() => {
                     const { source, id, title } = sourceRecommendation;
                     onDismissSourceRecommendationRef.current?.();
@@ -639,41 +647,47 @@ export function PlayMainContent(props: PlayMainContentProps) {
         </>
       }
       rightPanel={
-        <EpisodeSelector
-          totalEpisodes={totalEpisodes}
-          episodes_titles={detail?.episodes_titles || []}
-          value={currentEpisodeIndex + 1}
-          episodeProgress={episodeProgress}
-          onChange={onEpisodeChange}
-          onSourceChange={onSourceChange}
-          currentSource={currentSource}
-          currentId={currentId}
-          sourcePlaybackDisplay={sourcePlaybackDisplay}
-          videoTitle={videoTitle}
-          searchKeyword={searchTitle}
-          availableSources={availableSources}
-          sourceSearchLoading={sourceSearchLoading}
-          sourceSearchError={sourceSearchError}
-          precomputedVideoInfo={precomputedVideoInfo}
-          detail={detail}
-          detailLoading={detailLoading}
-          videoYear={videoYear}
-          favorited={favorited}
-          favoriteStatus={favoriteStatus}
-          onToggleFavorite={onToggleFavorite}
-          videoCover={videoCover}
-          videoDoubanId={videoDoubanId}
-          onSourceDetailFetched={onSourceDetailFetched}
-          onAddSources={onAddSources}
-          onDanmakuReload={onDanmakuReload}
-          onDanmakuHeatmapChange={onDanmakuHeatmapChange}
-          openSourcesRequest={openSourcesRequest}
-          openEpisodesRequest={openEpisodesRequest}
-          openReviewsRequest={openReviewsRequest}
-          openDanmakuRequest={openDanmakuRequest}
-          immersive={immersive}
-          onEnterVertical={canReenter ? reenter : undefined}
-        />
+        // 外壳提前挂载仅用于展示；首次决策仍拥有播放目标，完成前冻结面板操作。
+        <fieldset
+          disabled={startupLocked}
+          className='contents [&_button:disabled]:cursor-not-allowed [&_button:disabled]:opacity-50'
+        >
+          <EpisodeSelector
+            totalEpisodes={totalEpisodes}
+            episodes_titles={detail?.episodes_titles || []}
+            value={currentEpisodeIndex + 1}
+            episodeProgress={episodeProgress}
+            onChange={onEpisodeChange}
+            onSourceChange={onSourceChange}
+            currentSource={currentSource}
+            currentId={currentId}
+            sourcePlaybackDisplay={sourcePlaybackDisplay}
+            videoTitle={videoTitle}
+            searchKeyword={searchTitle}
+            availableSources={availableSources}
+            sourceSearchLoading={sourceSearchLoading}
+            sourceSearchError={sourceSearchError}
+            precomputedVideoInfo={precomputedVideoInfo}
+            detail={detail}
+            detailLoading={detailLoading}
+            videoYear={videoYear}
+            favorited={favorited}
+            favoriteStatus={favoriteStatus}
+            onToggleFavorite={onToggleFavorite}
+            videoCover={videoCover}
+            videoDoubanId={videoDoubanId}
+            onSourceDetailFetched={onSourceDetailFetched}
+            onAddSources={onAddSources}
+            onDanmakuReload={onDanmakuReload}
+            onDanmakuHeatmapChange={onDanmakuHeatmapChange}
+            openSourcesRequest={openSourcesRequest}
+            openEpisodesRequest={openEpisodesRequest}
+            openReviewsRequest={openReviewsRequest}
+            openDanmakuRequest={openDanmakuRequest}
+            immersive={immersive}
+            onEnterVertical={canReenter ? reenter : undefined}
+          />
+        </fieldset>
       }
     />
   );

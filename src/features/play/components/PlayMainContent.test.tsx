@@ -5,6 +5,7 @@ import {
   buildLoadingTimeoutMessage,
   PlayMainContent,
 } from '@/features/play/components/PlayMainContent';
+import PlayPageLoading from '@/features/play/components/PlayPageLoading';
 import {
   beginVodStartupProgress,
   clearVodStartupProgress,
@@ -17,6 +18,11 @@ import {
   getVodSourceAttempt,
 } from '@/features/play/lib/vodPlaybackIntent';
 import type { SearchResult } from '@/lib/types';
+
+jest.mock('next/navigation', () => ({
+  usePathname: () => '/play',
+  useSearchParams: () => new URLSearchParams('title=测试视频'),
+}));
 
 jest.mock('@/features/play/lib/vodHlsRuntime', () => ({
   ...jest.requireActual('@/features/play/lib/vodHlsRuntime'),
@@ -67,9 +73,15 @@ jest.mock('@/features/play/components/EpisodeSelector', () => ({
   default: ({
     detailLoading,
     sourcePlaybackDisplay,
+    onSourceChange,
+    onChange,
+    onSourceDetailFetched,
   }: {
     detailLoading: boolean;
     sourcePlaybackDisplay: SourcePlaybackDisplay;
+    onSourceChange: (source: string, id: string, title: string) => void;
+    onChange: (episode: number) => void;
+    onSourceDetailFetched?: (detail: SearchResult) => void;
   }) => (
     <div
       data-detail-loading={detailLoading}
@@ -77,6 +89,21 @@ jest.mock('@/features/play/components/EpisodeSelector', () => ({
       data-status={sourcePlaybackDisplay.status}
     >
       EpisodeSelector
+      <button
+        type='button'
+        onClick={() => onSourceChange('b', 'b-id', '测试视频')}
+      >
+        换源
+      </button>
+      <button type='button' onClick={() => onChange(1)}>
+        选集
+      </button>
+      <button
+        type='button'
+        onClick={() => onSourceDetailFetched?.({} as SearchResult)}
+      >
+        重新测速
+      </button>
     </div>
   ),
 }));
@@ -193,6 +220,74 @@ describe('PlayMainContent', () => {
     jest.useRealTimers();
     window.matchMedia = originalMatchMedia;
     global.ResizeObserver = originalResizeObserver;
+  });
+
+  it('首次决策完成前冻结换源、选集与测速操作，媒体缓冲期间已恢复可用', () => {
+    const props = {
+      ...createBaseProps(),
+      isVideoLoading: true,
+      onSourceDetailFetched: jest.fn(),
+    };
+    const { rerender } = render(
+      <PlayMainContent {...props} currentEpisodeIndex={-1} />,
+    );
+    const controls = ['换源', '选集', '重新测速'].map((name) =>
+      screen.getByRole('button', { name }),
+    );
+    for (const control of controls) {
+      expect(control).toBeDisabled();
+      control.click();
+    }
+    expect(props.onSourceChange).not.toHaveBeenCalled();
+    expect(props.onEpisodeChange).not.toHaveBeenCalled();
+    expect(props.onSourceDetailFetched).not.toHaveBeenCalled();
+
+    rerender(<PlayMainContent {...props} />);
+    for (const control of controls) {
+      expect(control).toBeEnabled();
+      control.click();
+    }
+    expect(props.onSourceChange).toHaveBeenCalledTimes(1);
+    expect(props.onEpisodeChange).toHaveBeenCalledTimes(1);
+    expect(props.onSourceDetailFetched).toHaveBeenCalledTimes(1);
+  });
+
+  it('路由回退交接后，搜索、准备与媒体加载复用持续可见的播放器遮罩', () => {
+    const props = {
+      ...createBaseProps(),
+      isVideoLoading: true,
+      videoLoadingStage: 'initing' as const,
+    };
+    const { container, rerender } = render(<PlayPageLoading />);
+    const fallback = container.querySelector('[data-player-overlay]');
+    expect(fallback).toHaveClass('opacity-100');
+    expect(fallback).not.toHaveClass('animate-overlay-in');
+    expect(screen.getByRole('status')).toHaveTextContent('正在搜索播放源');
+
+    rerender(
+      <PlayMainContent
+        {...props}
+        detail={null}
+        detailLoading
+        currentEpisodeIndex={-1}
+        startupMessage='正在搜索播放源...'
+      />,
+    );
+    const overlay = container.querySelector('[data-player-overlay]');
+    const spinner = overlay?.querySelector('.ice-spinner');
+    expect(overlay).toHaveClass('opacity-100');
+    expect(overlay).not.toHaveClass('animate-overlay-in');
+    for (const startupMessage of ['正在准备播放...', undefined]) {
+      rerender(<PlayMainContent {...props} startupMessage={startupMessage} />);
+      expect(container.querySelector('[data-player-overlay]')).toBe(overlay);
+      expect(overlay?.querySelector('.ice-spinner')).toBe(spinner);
+      expect(overlay).not.toHaveAttribute('aria-hidden');
+    }
+
+    rerender(<PlayMainContent {...props} isVideoLoading={false} />);
+    expect(overlay).toHaveAttribute('aria-hidden', 'true');
+    act(() => jest.advanceTimersByTime(220));
+    expect(container.querySelector('[data-player-overlay]')).toBeNull();
   });
 
   it.each([

@@ -44,6 +44,7 @@ interface VerticalImmersiveOverlayProps {
   onSendDanmaku?: (text: string) => Promise<boolean>;
   isVideoLoading: boolean;
   hasBlockingOverlay: boolean;
+  startupLocked?: boolean;
   onEpisodeChange: (episodeIndex: number) => void;
   onOpenEpisodes: () => void;
   onOpenSources: () => void;
@@ -84,7 +85,7 @@ function prefersReducedMotion(): boolean {
 const TOP_BUTTON_CLASS =
   'pointer-events-auto flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-black/55 text-white ring-1 ring-white/10 transition-colors active:bg-black/75';
 const ACTION_BUTTON_CLASS =
-  'flex min-w-[44px] flex-col items-center gap-1 transition-transform active:scale-90';
+  'flex min-w-[44px] flex-col items-center gap-1 transition-transform active:scale-90 disabled:cursor-not-allowed disabled:opacity-50';
 const ACTION_ICON_SHADOW_CLASS = 'drop-shadow-[0_2px_4px_rgba(0,0,0,0.65)]';
 const ACTION_LABEL_CLASS =
   'text-[11px] font-medium tabular-nums text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]';
@@ -104,6 +105,7 @@ export function VerticalImmersiveOverlay({
   onSendDanmaku,
   isVideoLoading,
   hasBlockingOverlay,
+  startupLocked = false,
   onEpisodeChange,
   onOpenEpisodes,
   onOpenSources,
@@ -215,7 +217,7 @@ export function VerticalImmersiveOverlay({
     };
 
     const handleTouchStart = (event: TouchEvent) => {
-      if (event.touches.length !== 1) return;
+      if (startupLocked || event.touches.length !== 1) return;
       if (isSettingsOpen()) return;
       if (isGestureIgnoredTarget(event.target)) return;
       if (isTextInputFocused()) {
@@ -354,7 +356,7 @@ export function VerticalImmersiveOverlay({
       host.removeEventListener('touchcancel', handleTouchEnd);
       host.removeEventListener('click', handleClick);
     };
-  }, [artRef, artPlayerRef]);
+  }, [artRef, artPlayerRef, startupLocked]);
 
   const rawEpisodeTitle =
     currentEpisodeIndex >= 0
@@ -505,6 +507,7 @@ export function VerticalImmersiveOverlay({
             <button
               type='button'
               aria-label='换源'
+              disabled={startupLocked}
               onClick={(event) => {
                 event.stopPropagation();
                 onOpenSources();
@@ -521,6 +524,7 @@ export function VerticalImmersiveOverlay({
             <button
               type='button'
               aria-label='设置'
+              disabled={startupLocked}
               onClick={(event) => {
                 event.stopPropagation();
                 handleOpenSettings();
@@ -562,11 +566,12 @@ export function VerticalImmersiveOverlay({
               data-vertical-ignore-gesture
               data-vertical-episodes-bar
               aria-label={`选集，共 ${totalEpisodes} 集`}
+              disabled={startupLocked}
               onClick={(event) => {
                 event.stopPropagation();
                 onOpenEpisodes();
               }}
-              className='pointer-events-auto flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs text-white transition-colors active:bg-white/10'
+              className='pointer-events-auto flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs text-white transition-colors active:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50'
             >
               <span className='flex min-w-0 items-center gap-1.5 font-medium tabular-nums'>
                 <LayoutGrid className='h-3.5 w-3.5 shrink-0 text-white/80' />

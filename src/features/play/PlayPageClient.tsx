@@ -16,10 +16,7 @@ import {
   CompletionCard,
 } from '@/features/play/components/CompletionCard';
 import { PlayMainContent } from '@/features/play/components/PlayMainContent';
-import {
-  PlayErrorView,
-  PlayLoadingView,
-} from '@/features/play/components/PlayStateViews';
+import { PlayErrorView } from '@/features/play/components/PlayStateViews';
 import type { CurrentSourceVideoInfo } from '@/features/play/hooks/artPlayerTypes';
 import { useArtPlayer } from '@/features/play/hooks/useArtPlayer';
 import { useAuthRecovery } from '@/features/play/hooks/useAuthRecovery';
@@ -54,7 +51,7 @@ import {
 import { cancelNextEpisodePreload } from '@/features/play/lib/nextEpisodePreload';
 import { getVodStartupNow } from '@/features/play/lib/playerLoading';
 import { clearMatchingPlaybackCheckpoint } from '@/features/play/lib/playProgressRestore';
-import { startsInPlayerShell } from '@/features/play/lib/playStartup';
+import { hasStartupSource } from '@/features/play/lib/playStartup';
 import {
   holdBackgroundSourceProbes,
   releaseBackgroundSourceProbes,
@@ -238,9 +235,9 @@ function AuthenticatedPlayPageClient({
   );
 
   const totalEpisodes = detail?.episodes?.length || 0;
-  // 已知播放源的入口从第一帧起就渲染播放器外壳，由播放器内的加载态承接，避免整页加载与播放器之间切换
-  const [startupInPlayerShell] = useState(() =>
-    startsInPlayerShell(searchParams, pathname),
+  // 缩址后仍保留入口类型，搜索、历史恢复与媒体加载共用同一遮罩。
+  const [startupHasSource] = useState(() =>
+    hasStartupSource(searchParams, pathname),
   );
   const dismissSourceRecommendation = useCallback(() => {
     setSourceRecommendation(null);
@@ -647,6 +644,7 @@ function AuthenticatedPlayPageClient({
   // 选集中实际更新了集索引才开启新意图；同集和边界导航保留仍在运行的播放器。
   const handleEpisodeChangeRequest = useCallback(
     (episodeNumber: number) => {
+      if (loading) return;
       const previousIndex = currentEpisodeIndexRef.current;
       if (episodeNumber === previousIndex && startStateRef.current.parked) {
         void artPlayerRef.current?.play();
@@ -657,6 +655,7 @@ function AuthenticatedPlayPageClient({
         resetAutoSourceSwitch();
     },
     [
+      loading,
       handleEpisodeChange,
       resetAutoSourceSwitch,
       currentEpisodeIndexRef,
@@ -665,17 +664,29 @@ function AuthenticatedPlayPageClient({
     ],
   );
   const handlePreviousEpisodeRequest = useCallback(() => {
+    if (loading) return;
     const previousIndex = currentEpisodeIndexRef.current;
     handlePreviousEpisode();
     if (currentEpisodeIndexRef.current !== previousIndex)
       resetAutoSourceSwitch();
-  }, [handlePreviousEpisode, resetAutoSourceSwitch, currentEpisodeIndexRef]);
+  }, [
+    loading,
+    handlePreviousEpisode,
+    resetAutoSourceSwitch,
+    currentEpisodeIndexRef,
+  ]);
   const handleNextEpisodeRequest = useCallback(() => {
+    if (loading) return;
     const previousIndex = currentEpisodeIndexRef.current;
     handleNextEpisode();
     if (currentEpisodeIndexRef.current !== previousIndex)
       resetAutoSourceSwitch();
-  }, [handleNextEpisode, resetAutoSourceSwitch, currentEpisodeIndexRef]);
+  }, [
+    loading,
+    handleNextEpisode,
+    resetAutoSourceSwitch,
+    currentEpisodeIndexRef,
+  ]);
 
   usePlayMediaSession({
     artPlayerRef,
@@ -686,8 +697,8 @@ function AuthenticatedPlayPageClient({
           `第 ${currentEpisodeIndex + 1} 集`
         : null,
     videoCover: videoCover || detail?.poster || '',
-    hasPreviousEpisode: currentEpisodeIndex > 0,
-    hasNextEpisode: currentEpisodeIndex < totalEpisodes - 1,
+    hasPreviousEpisode: !loading && currentEpisodeIndex > 0,
+    hasNextEpisode: !loading && currentEpisodeIndex < totalEpisodes - 1,
     onPreviousEpisode: handlePreviousEpisodeRequest,
     onNextEpisode: handleNextEpisodeRequest,
   });
@@ -1139,7 +1150,14 @@ function AuthenticatedPlayPageClient({
         danmakuEnabled={Boolean(danmakuEnabled)}
         onToggleDanmaku={handleToggleDanmaku}
         onSendDanmaku={handleSendDanmaku}
-        isVideoLoading={isVideoLoading}
+        isVideoLoading={loading || isVideoLoading}
+        startupMessage={
+          loading && !startupHasSource
+            ? loadingStage === 'ready'
+              ? '正在准备播放...'
+              : loadingMessage
+            : undefined
+        }
         videoLoadingStage={videoLoadingStage}
         videoLoadingAttempt={videoLoadingAttempt}
         realtimeLoadSpeed={realtimeLoadSpeed}
@@ -1186,19 +1204,7 @@ function AuthenticatedPlayPageClient({
     </ExternalDanmakuContext.Provider>
   );
 
-  if (loading) {
-    if (startupInPlayerShell) {
-      return renderMainContent(null);
-    }
-
-    return (
-      <PlayLoadingView
-        loadingStage={loadingStage}
-        loadingMessage={loadingMessage}
-        onBack={goBack}
-      />
-    );
-  }
+  if (loading) return renderMainContent(null);
 
   if (error) {
     if (detail?.episodes?.length) {

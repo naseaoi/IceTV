@@ -137,6 +137,31 @@ describe('VerticalImmersiveOverlay', () => {
     };
   });
 
+  it('首次决策期间禁用换源、选集与设置，完成后恢复', () => {
+    const { props, rerender, cleanupHost } = renderOverlay({
+      startupLocked: true,
+    });
+    try {
+      for (const name of ['换源', '选集，共 10 集', '设置']) {
+        const button = screen.getByRole('button', { name });
+        expect(button).toBeDisabled();
+        fireEvent.click(button);
+      }
+      expect(props.onOpenSources).not.toHaveBeenCalled();
+      expect(props.onOpenEpisodes).not.toHaveBeenCalled();
+      rerender(<VerticalImmersiveOverlay {...props} startupLocked={false} />);
+      for (const name of ['换源', '选集，共 10 集', '设置']) {
+        expect(screen.getByRole('button', { name })).toBeEnabled();
+      }
+      fireEvent.click(screen.getByRole('button', { name: '换源' }));
+      fireEvent.click(screen.getByRole('button', { name: '选集，共 10 集' }));
+      expect(props.onOpenSources).toHaveBeenCalledTimes(1);
+      expect(props.onOpenEpisodes).toHaveBeenCalledTimes(1);
+    } finally {
+      cleanupHost();
+    }
+  });
+
   it('triggers favorite, reviews, and source actions from the right rail', () => {
     const { props, cleanupHost } = renderOverlay();
     try {

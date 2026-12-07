@@ -54,7 +54,6 @@ jest.mock('@/features/play/components/PlayMainContent', () => ({
 
 jest.mock('@/features/play/components/PlayStateViews', () => ({
   PlayErrorView: () => null,
-  PlayLoadingView: () => null,
 }));
 
 jest.mock('@/features/play/hooks/useArtPlayer', () => ({
