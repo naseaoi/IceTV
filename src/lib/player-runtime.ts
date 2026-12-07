@@ -483,6 +483,16 @@ export function bindPlayerHoverControls(artPlayer: unknown): () => void {
   let pointerIdle = false;
   let idleHideTimer: number | null = null;
 
+  // 打字时鼠标不动，焦点在控制栏内的文本框（弹幕发送框）期间不算闲置，移出播放器也不收起
+  const isTextEntryInPlayer = (target: EventTarget | null) =>
+    target instanceof HTMLElement &&
+    player.contains(target) &&
+    (target.isContentEditable ||
+      target instanceof HTMLTextAreaElement ||
+      (target instanceof HTMLInputElement &&
+        (target.type === 'text' || target.type === 'search')));
+  const isEditing = () => isTextEntryInPlayer(document.activeElement);
+
   const clearIdleHideTimer = () => {
     if (!idleHideTimer) return;
     window.clearTimeout(idleHideTimer);
@@ -509,7 +519,7 @@ export function bindPlayerHoverControls(artPlayer: unknown): () => void {
     idleHideTimer = window.setTimeout(() => {
       idleHideTimer = null;
       // 设置面板打开时停在面板上阅读不算闲置，与 ArtPlayer 自身的隐藏条件一致
-      if (!pointerInside || art.setting?.show) return;
+      if (!pointerInside || art.setting?.show || isEditing()) return;
       pointerIdle = true;
       hideControls();
     }, PLAYER_HOVER_CONTROLS_IDLE_HIDE_MS);
@@ -525,18 +535,39 @@ export function bindPlayerHoverControls(artPlayer: unknown): () => void {
     pointerInside = false;
     pointerIdle = false;
     clearIdleHideTimer();
-    hideControls();
+    if (!isEditing()) hideControls();
   };
 
+  const shouldKeepControls = () =>
+    (pointerInside && !pointerIdle) || isEditing();
+
   const handleControlState = (state: unknown) => {
-    if (state === false && pointerInside && !pointerIdle) {
+    if (state === false && shouldKeepControls()) {
       showControls();
     }
   };
 
   const handlePlayerTick = () => {
-    if (pointerInside && !pointerIdle) {
+    if (shouldKeepControls()) {
       showControls();
+    }
+  };
+
+  const handleFocusIn = (event: FocusEvent) => {
+    if (!isTextEntryInPlayer(event.target)) return;
+    clearIdleHideTimer();
+    pointerIdle = false;
+    showControls();
+  };
+
+  // 失焦后恢复正常收起：鼠标在播放器内重新计闲置，不在则立即收起
+  const handleFocusOut = (event: FocusEvent) => {
+    if (!isTextEntryInPlayer(event.target)) return;
+    if (isTextEntryInPlayer(event.relatedTarget)) return;
+    if (pointerInside) {
+      scheduleIdleHide();
+    } else {
+      hideControls();
     }
   };
 
@@ -550,6 +581,8 @@ export function bindPlayerHoverControls(artPlayer: unknown): () => void {
     player.removeEventListener('mouseenter', markPointerActive);
     player.removeEventListener('mousemove', markPointerActive);
     player.removeEventListener('mouseleave', handlePointerLeave);
+    player.removeEventListener('focusin', handleFocusIn);
+    player.removeEventListener('focusout', handleFocusOut);
     art.off?.('control', handleControlState);
     art.off?.('video:timeupdate', handlePlayerTick);
     art.off?.('destroy', cleanup);
@@ -558,6 +591,8 @@ export function bindPlayerHoverControls(artPlayer: unknown): () => void {
   player.addEventListener('mouseenter', markPointerActive);
   player.addEventListener('mousemove', markPointerActive);
   player.addEventListener('mouseleave', handlePointerLeave);
+  player.addEventListener('focusin', handleFocusIn);
+  player.addEventListener('focusout', handleFocusOut);
   art.on?.('control', handleControlState);
   art.on?.('video:timeupdate', handlePlayerTick);
   art.on?.('destroy', cleanup);

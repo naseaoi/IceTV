@@ -497,6 +497,56 @@ describe('player runtime hover controls', () => {
     expect(harness.settingVisible).toBe(true);
   });
 
+  it('keeps controls visible while typing in the danmaku input, then resumes idle hide after blur', () => {
+    const harness = createHoverControlsHarness();
+    const input = document.createElement('input');
+    harness.player.appendChild(input);
+    bindPlayerHoverControls(harness.art);
+
+    harness.player.dispatchEvent(new MouseEvent('mouseenter'));
+    input.focus();
+    jest.advanceTimersByTime(5_000);
+    harness.player.dispatchEvent(new MouseEvent('mouseleave'));
+    harness.setControlsVisible(false);
+
+    expect(harness.controlsVisible).toBe(true);
+
+    harness.player.dispatchEvent(new MouseEvent('mouseenter'));
+    input.blur();
+    jest.advanceTimersByTime(1_999);
+    expect(harness.controlsVisible).toBe(true);
+    jest.advanceTimersByTime(1);
+    expect(harness.controlsVisible).toBe(false);
+  });
+
+  it('hides controls when the danmaku input loses focus with the mouse outside', () => {
+    const harness = createHoverControlsHarness();
+    const input = document.createElement('input');
+    harness.player.appendChild(input);
+    bindPlayerHoverControls(harness.art);
+
+    harness.player.dispatchEvent(new MouseEvent('mouseenter'));
+    input.focus();
+    harness.player.dispatchEvent(new MouseEvent('mouseleave'));
+    input.blur();
+
+    expect(harness.controlsVisible).toBe(false);
+  });
+
+  it('still idle-hides controls when a non-text control keeps focus', () => {
+    const harness = createHoverControlsHarness();
+    const range = document.createElement('input');
+    range.type = 'range';
+    harness.player.appendChild(range);
+    bindPlayerHoverControls(harness.art);
+
+    harness.player.dispatchEvent(new MouseEvent('mouseenter'));
+    range.focus();
+    jest.advanceTimersByTime(2_000);
+
+    expect(harness.controlsVisible).toBe(false);
+  });
+
   it('removes setting hover listeners during cleanup', () => {
     const harness = createHoverControlsHarness({ finePointer: true });
     const cleanup = bindPlayerHoverControls(harness.art);
