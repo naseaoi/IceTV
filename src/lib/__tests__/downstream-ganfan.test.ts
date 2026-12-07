@@ -554,8 +554,40 @@ it('业务请求失败作废发布缓存，重新读取根地址后最多重试�
   expect(bytesMock).toHaveBeenCalledTimes(4);
 });
 
-it('缺失外层 field3 明确失败并仅重试一次', async () => {
+it('成功搜索省略 field3 时返回空结果，不重试且保留发布缓存', async () => {
   bytesMock.mockResolvedValue(Uint8Array.from(encode([[1, 200n]])).buffer);
+  await expect(adapter.searchFromGanfan(site, '无结果')).resolves.toEqual([]);
+  expect(bytesMock).toHaveBeenCalledTimes(1);
+  expect(jsonMock).toHaveBeenCalledTimes(1);
+
+  bytesMock.mockResolvedValue(searchResponse());
+  await expect(adapter.searchFromGanfan(site, '逐玉')).resolves.toHaveLength(1);
+  expect(bytesMock).toHaveBeenCalledTimes(2);
+  expect(jsonMock).toHaveBeenCalledTimes(1);
+});
+
+it.each(['detail', 'episode'] as const)(
+  '%s 缺失外层 field3 明确失败并仅重试一次',
+  async (entry) => {
+    bytesMock.mockResolvedValue(Uint8Array.from(encode([[1, 200n]])).buffer);
+    const pending =
+      entry === 'detail'
+        ? adapter.getDetailFromGanfan(site, '90185')
+        : adapter.resolveGanfanEpisodeUrlByPath(site, lazyPath);
+    await expect(pending).rejects.toThrow('接口响应无效');
+    expect(bytesMock).toHaveBeenCalledTimes(2);
+  },
+);
+
+it('搜索的 field3 类型错误仍明确失败', async () => {
+  bytesMock.mockResolvedValue(
+    Uint8Array.from(
+      encode([
+        [1, 200n],
+        [3, 0n],
+      ]),
+    ).buffer,
+  );
   await expect(adapter.searchFromGanfan(site, '逐玉')).rejects.toThrow(
     '接口响应无效',
   );

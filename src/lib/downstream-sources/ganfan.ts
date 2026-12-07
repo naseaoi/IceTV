@@ -275,6 +275,7 @@ async function requestGanfan(
   path: string,
   params: Record<string, string>,
   signal: AbortSignal,
+  options: { allowEmptyPayload?: boolean } = {},
 ): Promise<ProtoMessage> {
   for (let attempt = 0; attempt < 2; attempt++) {
     const origin = await getOrigin(signal);
@@ -291,6 +292,8 @@ async function requestGanfan(
       const outer = decodeGanfanProto(new Uint8Array(bytes));
       if (text(outer, 1) !== '200') throw new Error('干饭接口响应失败');
       const payload = outer.get(3)?.[0];
+      // 空搜索只返回成功码，省略空消息；详情与取址仍要求正文。
+      if (payload === undefined && options.allowEmptyPayload) return new Map();
       if (!Buffer.isBuffer(payload)) throw new Error('干饭接口响应无效');
       return decodeGanfanProto(payload);
     } catch (error) {
@@ -349,6 +352,7 @@ export async function searchFromGanfan(
         pagesize: '21',
       },
       signal,
+      { allowEmptyPayload: true },
     );
     const entries = messages(data, 1);
     const results = entries
