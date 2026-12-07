@@ -338,6 +338,106 @@ it('详情按 source_cn 分组保留线路和集序，m3u8/mp4 直出，其余�
   expect(bytesMock).toHaveBeenCalledTimes(1);
 });
 
+it('详情跳过云盘整条线路，其他线路与分组计数保持一致', async () => {
+  bytesMock.mockResolvedValue(
+    detailResponse([
+      episode('1', 'yunpan', 'P蓝光', 'opaque-cloud-one'),
+      episode('1', 'Ksvideo', '超级无敌4k', target.playUrl),
+      episode('2', 'yunpan', 'P蓝光', 'opaque-cloud-two'),
+    ]),
+  );
+  const detail = await adapter.getDetailFromGanfan(site, '90185');
+  expect(detail.episode_groups).toEqual([{ label: '超级无敌4k', count: 1 }]);
+  expect(detail.episodes).toEqual([buildLazyEpisodeUrl('ganfan', lazyPath)]);
+  expect(detail.episodes_titles).toEqual(['1']);
+  expect(bytesMock).toHaveBeenCalledTimes(1);
+});
+
+it('跳过云盘后无剧集时沿用无可用剧集错误', async () => {
+  bytesMock.mockResolvedValue(
+    detailResponse([episode('1', 'yunpan', 'P蓝光', 'opaque-cloud')]),
+  );
+  await expect(adapter.getDetailFromGanfan(site, '90185')).rejects.toThrow(
+    '干饭暂无可用剧集',
+  );
+});
+
+it('可靠线路优先，混合成败线路与单集直链排后，各组内部集序保持原样', async () => {
+  bytesMock.mockResolvedValue(
+    detailResponse([
+      episode('1', 'bfzym3u8', 'B超高清', 'https://cdn.example/one.m3u8'),
+      episode('2', 'RRSP', '人人', 'rrsp-two'),
+      episode('1', 'Ksvideo', '超级无敌4k', target.playUrl),
+      episode('1', 'hongguo', '蓝光原画', 'hongguo-one'),
+      episode('1', 'RRSP', '人人', 'rrsp-one'),
+      episode('2', 'Ksvideo', '超级无敌4k', 'opaque-two'),
+      episode('2', 'hongguo', '蓝光原画', 'hongguo-two'),
+      episode('9', 'zijianm3u8', '自建', 'self-hosted-nine'),
+    ]),
+  );
+  const detail = await adapter.getDetailFromGanfan(site, '90185');
+  expect(detail.episode_groups).toEqual([
+    { label: '超级无敌4k', count: 2 },
+    { label: '自建', count: 1 },
+    { label: '人人', count: 2 },
+    { label: '蓝光原画', count: 2 },
+    { label: 'B超高清', count: 1 },
+  ]);
+  expect(detail.episodes_titles).toEqual([
+    '1',
+    '2',
+    '9',
+    '2',
+    '1',
+    '1',
+    '2',
+    '1',
+  ]);
+  expect(
+    detail.episodes.slice(0, -1).map((url) => {
+      const path = parseLazyEpisodeUrl(url)!.path;
+      return JSON.parse(Buffer.from(path.slice(6), 'base64url').toString())
+        .playUrl;
+    }),
+  ).toEqual([
+    target.playUrl,
+    'opaque-two',
+    'self-hosted-nine',
+    'rrsp-two',
+    'rrsp-one',
+    'hongguo-one',
+    'hongguo-two',
+  ]);
+  expect(detail.episodes.at(-1)).toBe('https://cdn.example/one.m3u8');
+});
+
+it('仅有单集直链组时保留该组', async () => {
+  bytesMock.mockResolvedValue(
+    detailResponse([
+      episode('1', 'bfzym3u8', 'B超高清', 'https://cdn.example/one.m3u8'),
+      episode('1', 'yunpan', 'P蓝光', 'opaque-cloud'),
+    ]),
+  );
+  const detail = await adapter.getDetailFromGanfan(site, '90185');
+  expect(detail.episode_groups).toEqual([{ label: 'B超高清', count: 1 }]);
+  expect(detail.episodes).toEqual(['https://cdn.example/one.m3u8']);
+});
+
+it('单集作品的直链组保持上游顺序', async () => {
+  bytesMock.mockResolvedValue(
+    detailResponse([
+      episode('正片', 'bfzym3u8', 'B超高清', 'https://cdn.example/one.m3u8'),
+      episode('正片', 'Ksvideo', '超级无敌4k', target.playUrl),
+    ]),
+  );
+  const detail = await adapter.getDetailFromGanfan(site, '90185');
+  expect(detail.episode_groups).toEqual([
+    { label: 'B超高清', count: 1 },
+    { label: '超级无敌4k', count: 1 },
+  ]);
+  expect(detail.episodes[0]).toBe('https://cdn.example/one.m3u8');
+});
+
 it('详情跳过无法取址的剧集，交付的每个懒地址都能被解析', async () => {
   bytesMock.mockResolvedValue(
     detailResponse([

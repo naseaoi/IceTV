@@ -398,13 +398,18 @@ export async function getDetailFromGanfan(
     );
     const detail = result(site, data, id, true);
     if (!detail.title) throw new Error('干饭详情响应无效');
-    const groups = new Map<string, Array<{ title: string; url: string }>>();
+    const groups = new Map<
+      string,
+      Array<{ title: string; url: string; source: string; direct: boolean }>
+    >();
     for (const entry of messages(data, 29)) {
       const title = normalizeInlineText(text(entry, 2));
       const playUrl = text(entry, 4);
       const vodPlayFrom = text(entry, 9);
       const label = normalizeInlineText(text(entry, 10)) || vodPlayFrom;
       if (!title || !playUrl || !vodPlayFrom || !label) continue;
+      // 云盘取址只回显不透明标识，客户端二次解析协议尚未接入。
+      if (vodPlayFrom === 'yunpan') continue;
       const direct = httpUrl(playUrl);
       let url: string;
       if (direct && /\.(?:m3u8|mp4)$/i.test(direct.pathname)) {
@@ -416,12 +421,34 @@ export async function getDetailFromGanfan(
         url = buildLazyEpisodeUrl('ganfan', path);
       }
       const group = groups.get(label) ?? [];
-      group.push({ title, url });
+      group.push({
+        title,
+        url,
+        source: vodPlayFrom,
+        direct: url === direct?.href,
+      });
       groups.set(label, group);
     }
     if (!groups.size) throw new Error('干饭暂无可用剧集');
+    // 部分目标无法解析的线路保留为备选；多集作品中混入的单集直链组让出默认起播位置。
+    const multiEpisode = [...groups.values()].some(
+      (episodes) => episodes.length > 1,
+    );
+    const orderedGroups = [...groups].map(([label, episodes]) => ({
+      label,
+      episodes,
+      priority:
+        multiEpisode && episodes.length === 1 && episodes[0].direct
+          ? 2
+          : episodes.some(
+                ({ source }) => source === 'hongguo' || source === 'RRSP',
+              )
+            ? 1
+            : 0,
+    }));
+    orderedGroups.sort((a, b) => a.priority - b.priority);
     detail.episode_groups = [];
-    for (const [label, episodes] of groups) {
+    for (const { label, episodes } of orderedGroups) {
       detail.episode_groups.push({ label, count: episodes.length });
       detail.episodes.push(...episodes.map((episode) => episode.url));
       detail.episodes_titles.push(...episodes.map((episode) => episode.title));
