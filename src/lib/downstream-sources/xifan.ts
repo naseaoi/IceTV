@@ -18,6 +18,7 @@ const PLAYBACK_SOURCES = [
   { id: '2', code: 'CS' },
   { id: '5', code: 'xfy2' },
   { id: '4', code: 'xfxf1' },
+  { id: '1', code: 'AL' },
 ] as const;
 
 type JsonObject = Record<string, unknown>;
@@ -140,7 +141,7 @@ export async function getDetailFromXifan(
     throw new Error('稀饭详情响应无效');
   }
   const sources = data.sources.map(object);
-  // 优先 CS，其次旧番主线，最后新番主线；始终只选择一条有剧集的线路。
+  // 保持 CS、旧番、新番的优先级；三者均无剧集时才用 AL 兜底。
   const source = PLAYBACK_SOURCES.map((supported) =>
     sources.find(
       (item) =>

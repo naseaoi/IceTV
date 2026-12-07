@@ -149,6 +149,7 @@ it('详情优先备用线路并生成带集号的懒地址，不提前取播放�
     response({
       anime,
       sources: [
+        { id: 1, code: 'AL', episodes: [episode] },
         { id: 4, code: 'xfxf1', episodes: [episode] },
         { id: 5, code: 'xfy2', episodes: [episode, { ...episode, id: 999 }] },
         { id: 2, code: 'CS', episodes: [episode] },
@@ -178,6 +179,7 @@ it.each(
     response({
       anime,
       sources: [
+        { id: 1, code: 'AL', episodes: [episode] },
         { id: 4, code: 'xfxf1', episodes: [episode] },
         ...otherSources,
         { id: 5, code: 'xfy2', episodes: [episode] },
@@ -195,7 +197,8 @@ it.each(
 it.each(
   [
     [],
-    [{ id: 1, code: 'AL', episodes: [episode] }],
+    [{ id: 1, code: 'AL', episodes: [] }],
+    [{ id: 2, code: 'AL', episodes: [episode] }],
     [{ id: 2, code: 'CS', episodes: [] }],
     [{ id: 5, code: 'xfy2', episodes: [] }],
     [{ id: 5, code: 'CS', episodes: [episode] }],
@@ -214,6 +217,7 @@ it('仅新番主线有剧集时生成该线路的懒地址', async () => {
     response({
       anime,
       sources: [
+        { id: 1, code: 'AL', episodes: [episode] },
         { id: 2, code: 'CS', episodes: [] },
         { id: 5, code: 'xfy2', episodes: [] },
         { id: 4, code: 'xfxf1', episodes: [episode] },
@@ -226,6 +230,33 @@ it('仅新番主线有剧集时生成该线路的懒地址', async () => {
   ]);
   expect(detail.episodes_titles).toEqual(['第1集']);
 });
+
+it.each([false, true])(
+  '前三条线路均无剧集时才用 AL 兜底（保留空线路=%s）',
+  async (includeEmpty) => {
+    (global.fetch as jest.Mock).mockResolvedValueOnce(
+      response({
+        anime,
+        sources: [
+          { id: 1, code: 'AL', episodes: [episode] },
+          ...(includeEmpty
+            ? [
+                { id: 2, code: 'CS', episodes: [] },
+                { id: 5, code: 'xfy2', episodes: [] },
+                { id: 4, code: 'xfxf1', episodes: [] },
+              ]
+            : []),
+        ],
+      }),
+    );
+    const detail = await getDetailFromApi(site, '26');
+    expect(detail.episodes).toEqual([
+      'icetv-lazy://xifan/anime/26/episode/329/source/1',
+    ]);
+    expect(detail.episodes_titles).toEqual(['第1集']);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+  },
+);
 
 it('解析选择同一备用线路，拒绝上游自动回落到主线的地址', async () => {
   const fetchMock = global.fetch as jest.Mock;
@@ -275,8 +306,9 @@ it('解析选择同一备用线路，拒绝上游自动回落到主线的地址'
 it.each([
   [5, 'xfy2'],
   [4, 'xfxf1'],
+  [1, 'AL'],
 ])(
-  '解析主线 %s/%s 时保留签名，只接受编号与代码一致的候选',
+  '解析签名线路 %s/%s 时保留签名，只接受编号与代码一致的候选',
   async (sourceId, sourceCode) => {
     const fetchMock = global.fetch as jest.Mock;
     const path = `/anime/26/episode/329/source/${sourceId}`;
@@ -322,27 +354,38 @@ it.each([
   },
 );
 
-it.each([-60, 20])('拒绝已过期或剩余 %s 秒的主线地址', async (remaining) => {
-  (global.fetch as jest.Mock).mockResolvedValueOnce(
-    response({
-      ok: true,
-      candidates: [
-        {
-          source_id: 5,
-          source_code: 'xfy2',
-          url: `https://play.xfvod.pro:8088/1.mp4?sign=example&t=${Math.floor(Date.now() / 1000) + remaining}`,
-        },
-      ],
-    }),
-  );
-  await expect(
-    resolveXifanEpisodeUrlByPath(site, '/anime/26/episode/329/source/5'),
-  ).rejects.toThrow('播放地址即将过期');
-});
+it.each([
+  [5, 'xfy2', -60],
+  [5, 'xfy2', 20],
+  [1, 'AL', -60],
+  [1, 'AL', 20],
+])(
+  '拒绝线路 %s/%s 已过期或剩余 %s 秒的地址',
+  async (sourceId, sourceCode, remaining) => {
+    (global.fetch as jest.Mock).mockResolvedValueOnce(
+      response({
+        ok: true,
+        candidates: [
+          {
+            source_id: sourceId,
+            source_code: sourceCode,
+            url: `https://play.xfvod.pro:8088/1.mp4?sign=example&t=${Math.floor(Date.now() / 1000) + Number(remaining)}`,
+          },
+        ],
+      }),
+    );
+    await expect(
+      resolveXifanEpisodeUrlByPath(
+        site,
+        `/anime/26/episode/329/source/${sourceId}`,
+      ),
+    ).rejects.toThrow('播放地址即将过期');
+  },
+);
 
 it('未接入的线路在回源前被拒绝', async () => {
   await expect(
-    resolveXifanEpisodeUrlByPath(site, '/anime/26/episode/329/source/1'),
+    resolveXifanEpisodeUrlByPath(site, '/anime/26/episode/329/source/99'),
   ).rejects.toThrow('无效的稀饭播放线路');
   expect(global.fetch).not.toHaveBeenCalled();
 });
