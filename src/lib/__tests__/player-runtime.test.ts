@@ -609,6 +609,39 @@ describe('player runtime mobile controls', () => {
     expect(isPlayerFastForwarding(harness.art)).toBe(false);
   });
 
+  it('keeps fast forward through finger drift and hides the drift from the seek gesture', () => {
+    const harness = createMobileControlsHarness();
+    const gestureMove = jest.fn();
+    harness.video.addEventListener('touchmove', gestureMove);
+    bindPlayerMobileControls(harness.art);
+
+    harness.video.dispatchEvent(createTouchEvent('touchstart', 10, 10));
+    harness.video.dispatchEvent(createTouchEvent('touchmove', 14, 12));
+    jest.advanceTimersByTime(PLAYER_LONG_PRESS_FAST_FORWARD_MS);
+    harness.video.dispatchEvent(createTouchEvent('touchmove', 60, 30));
+
+    expect(gestureMove).not.toHaveBeenCalled();
+    expect(harness.playbackRate).toBe(3);
+
+    document.dispatchEvent(createTouchEvent('touchend'));
+
+    expect(harness.playbackRate).toBe(1);
+  });
+
+  it('hands a drag before the long press threshold to the seek gesture', () => {
+    const harness = createMobileControlsHarness();
+    const gestureMove = jest.fn();
+    harness.video.addEventListener('touchmove', gestureMove);
+    bindPlayerMobileControls(harness.art);
+
+    harness.video.dispatchEvent(createTouchEvent('touchstart', 10, 10));
+    harness.video.dispatchEvent(createTouchEvent('touchmove', 40, 10));
+    jest.advanceTimersByTime(PLAYER_LONG_PRESS_FAST_FORWARD_MS);
+
+    expect(gestureMove).toHaveBeenCalledTimes(1);
+    expect(harness.playbackRate).toBe(1);
+  });
+
   it('keeps temporary fast forward available while locked', () => {
     const harness = createMobileControlsHarness();
     harness.art.isLock = true;

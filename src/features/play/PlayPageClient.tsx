@@ -1,5 +1,6 @@
 'use client';
 
+import type Artplayer from 'artplayer';
 import { usePathname, useSearchParams } from 'next/navigation';
 import {
   useCallback,
@@ -243,9 +244,19 @@ function AuthenticatedPlayPageClient({
     setSourceRecommendation(null);
   }, [setSourceRecommendation]);
 
+  const [artPlayer, setArtPlayer] = useState<Artplayer | null>(null);
+  const [fullscreenIntent, setFullscreenIntent] = useState(false);
+  const toggleFullscreenIntent = useCallback(() => {
+    setFullscreenIntent((prev) => !prev);
+  }, []);
+  const clearFullscreenIntent = useCallback(() => {
+    setFullscreenIntent(false);
+  }, []);
+
   const cleanupPlayer = useCallback(() => {
     const player = artPlayerRef.current;
     artPlayerRef.current = null;
+    setArtPlayer(null);
     if (player) {
       try {
         if (player.video) {
@@ -472,8 +483,8 @@ function AuthenticatedPlayPageClient({
     const player = artPlayerRef.current;
     if (player) {
       // 卡片挂在 body 上，全屏时会被播放器盖住
-      player.fullscreen = false;
-      player.fullscreenWeb = false;
+      if (player.fullscreen) player.fullscreen = false;
+      if (player.fullscreenWeb) player.fullscreenWeb = false;
     }
   }, [artPlayerRef]);
   const closeCompletion = useCallback(() => setCompletionTarget(null), []);
@@ -483,8 +494,8 @@ function AuthenticatedPlayPageClient({
     const player = artPlayerRef.current;
     if (player) {
       // 换源面板在播放器外，全屏时看不到
-      player.fullscreen = false;
-      player.fullscreenWeb = false;
+      if (player.fullscreen) player.fullscreen = false;
+      if (player.fullscreenWeb) player.fullscreenWeb = false;
     }
     setIsEpisodeSelectorCollapsed(false);
     setOpenSourcesRequest((value) => value + 1);
@@ -711,6 +722,7 @@ function AuthenticatedPlayPageClient({
       handlePreviousEpisode: handlePreviousEpisodeRequest,
       handleNextEpisode: handleNextEpisodeRequest,
     },
+    onToggleFallbackFullscreen: toggleFullscreenIntent,
   });
 
   const lastResolvedLazyEpisodeRef = useRef<{
@@ -1029,6 +1041,8 @@ function AuthenticatedPlayPageClient({
     onPlaybackUrlForbidden: handlePlaybackUrlForbidden,
     onLastEpisodeNearEnd: handleLastEpisodeNearEnd,
     onLastEpisodeEnded: handleLastEpisodeEnded,
+    onToggleFallbackFullscreen: toggleFullscreenIntent,
+    onPlayerReady: setArtPlayer,
     onPlaybackStarted: useCallback(() => {
       ensureEpisodeProgressLoaded();
       const activeSource = currentSourceRef.current;
@@ -1147,6 +1161,9 @@ function AuthenticatedPlayPageClient({
         setIsEpisodeSelectorCollapsed={setIsEpisodeSelectorCollapsed}
         artRef={artRef}
         artPlayerRef={artPlayerRef}
+        artPlayer={artPlayer}
+        fullscreenIntent={fullscreenIntent}
+        onClearFullscreenIntent={clearFullscreenIntent}
         danmakuEnabled={Boolean(danmakuEnabled)}
         onToggleDanmaku={handleToggleDanmaku}
         onSendDanmaku={handleSendDanmaku}

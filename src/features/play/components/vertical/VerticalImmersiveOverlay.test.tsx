@@ -255,6 +255,10 @@ describe('VerticalImmersiveOverlay', () => {
       const sendButton = screen.getByRole('button', { name: '发送' });
       expect(input).toBeDisabled();
       expect(input).toHaveAttribute('placeholder', '弹幕已关闭');
+      expect(input).toHaveClass(
+        'text-xs',
+        'supports-[-webkit-touch-callout:none]:text-base',
+      );
       expect(sendButton).toBeDisabled();
     } finally {
       cleanupHost();
@@ -577,6 +581,31 @@ describe('VerticalImmersiveOverlay', () => {
       input.blur();
       fireEvent.click(video);
       expect(toggle).toHaveBeenCalledTimes(1);
+    } finally {
+      cleanupHost();
+    }
+  });
+
+  it('点击 Artplayer 控制栏全屏按钮进入沉浸时不误触单击暂停', async () => {
+    const { artEl, toggle, cleanupHost } = renderOverlay();
+    try {
+      const bottom = document.createElement('div');
+      bottom.className = 'art-bottom';
+      const control = document.createElement('div');
+      control.className = 'art-control art-control-fullscreen';
+      const icon = document.createElementNS(
+        'http://www.w3.org/2000/svg',
+        'svg',
+      );
+      control.appendChild(icon);
+      bottom.appendChild(control);
+      await act(async () => {
+        artEl.appendChild(bottom);
+      });
+
+      fireEvent.click(icon);
+      fireEvent.click(control);
+      expect(toggle).not.toHaveBeenCalled();
     } finally {
       cleanupHost();
     }

@@ -129,6 +129,10 @@ export function useArtPlayer(params: UseArtPlayerParams) {
           paramsRef.current.onLastEpisodeNearEnd?.() ?? false,
         onLastEpisodeEnded: (manual) =>
           paramsRef.current.onLastEpisodeEnded?.(manual),
+        onToggleFallbackFullscreen: latest.onToggleFallbackFullscreen
+          ? () => paramsRef.current.onToggleFallbackFullscreen?.()
+          : undefined,
+        onPlayerReady: (player) => paramsRef.current.onPlayerReady?.(player),
       },
       {
         loadingSessionRef,

@@ -212,6 +212,40 @@ describe('容器全屏能力与网页全屏入口', () => {
       }
     },
   );
+
+  it('无容器全屏且提供回调时，按钮点击、双击与 toggle 转发给回调而不直接改 fullscreenWeb', () => {
+    configureArtplayerStatics(Artplayer);
+    const onFallbackToggle = jest.fn();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const player = new Artplayer({
+      container,
+      url: '',
+      ...createArtPlayerConfig(),
+      controls: createPlayerFullscreenControls(onFallbackToggle),
+    });
+    const element = player.template.$player;
+    const button = element.querySelector<HTMLElement>(
+      '.art-control-fullscreen',
+    )!;
+    try {
+      button.click();
+      player.emit('dblclick', new MouseEvent('dblclick'));
+      togglePlayerFullscreen(player, onFallbackToggle);
+      expect(onFallbackToggle).toHaveBeenCalledTimes(3);
+      expect(player.fullscreenWeb).toBe(false);
+
+      // 支持容器全屏时忽略回退回调，仍切容器全屏
+      defineCapability('fullscreenEnabled', true);
+      const nativePlayer = { fullscreen: false, fullscreenWeb: false };
+      togglePlayerFullscreen(nativePlayer, onFallbackToggle);
+      expect(nativePlayer.fullscreen).toBe(true);
+      expect(onFallbackToggle).toHaveBeenCalledTimes(3);
+    } finally {
+      destroyArtPlayer(player);
+      container.remove();
+    }
+  });
 });
 
 describe('播放器显示语言', () => {

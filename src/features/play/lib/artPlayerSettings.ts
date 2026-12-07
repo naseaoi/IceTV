@@ -39,6 +39,7 @@ type ArtPlayerSettingsOptions = {
 
 type ArtPlayerControlsOptions = {
   handleNextEpisode: () => void;
+  onToggleFallbackFullscreen?: () => void;
 };
 
 const AD_BLOCK_ICON =
@@ -92,11 +93,12 @@ export function createArtPlayerSettings({
               resumeTimeRef.current = resumeTime;
               resumeModeRef.current = 'forced';
             }
-            const managedVideo = artPlayerRef.current.video;
+            const player = artPlayerRef.current;
+            artPlayerRef.current = null;
+            const managedVideo = player.video;
             runManagedVideoCleanup(managedVideo);
             destroyManagedHls(managedVideo);
-            destroyArtPlayer(artPlayerRef.current);
-            artPlayerRef.current = null;
+            destroyArtPlayer(player);
           }
           setBlockAdEnabled(newVal);
         } catch (error) {
@@ -211,9 +213,10 @@ export function syncNextEpisodeControl(
 
 export function createArtPlayerControls({
   handleNextEpisode,
+  onToggleFallbackFullscreen,
 }: ArtPlayerControlsOptions) {
   return [
-    ...createPlayerFullscreenControls(),
+    ...createPlayerFullscreenControls(onToggleFallbackFullscreen),
     {
       name: NEXT_EPISODE_CONTROL_NAME,
       position: 'left',

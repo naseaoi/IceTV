@@ -189,6 +189,8 @@ export async function initializeArtPlayer(
     onCurrentSourceVideoInfo,
     onLastEpisodeNearEnd,
     onLastEpisodeEnded,
+    onToggleFallbackFullscreen,
+    onPlayerReady,
   } = params;
   const {
     loadingSessionRef,
@@ -318,13 +320,7 @@ export async function initializeArtPlayer(
       (params.startStateRef.current.parked ||
         params.startStateRef.current.pendingDuration !== null);
 
-    const isWebkit =
-      typeof window !== 'undefined' &&
-      typeof (window as unknown as Record<string, unknown>)
-        .webkitConvertPointFromNodeToPage === 'function';
-
     if (
-      !isWebkit &&
       artPlayerRef.current &&
       // art.url 读的是 video.src，MSE 下是 blob: 地址；option.url 才是上次交给播放器的地址
       artPlayerRef.current.option.url !== playbackUrl &&
@@ -360,6 +356,8 @@ export async function initializeArtPlayer(
         reusedPlayer,
         reusedPlayer.switchUrl(playbackUrl),
       );
+      // Artplayer 只在 video.src 变化时写 option.url；iOS Safari ManagedMediaSource 通过 <source> 挂载、video.src 恒为空，须显式同步每集身份
+      reusedPlayer.option.url = playbackUrl;
       // switch 内部会注册一次性的归零回调，这里紧随其后注册以立即纠正落点，
       // 避免等重试逻辑生效时出现可见的回跳。
       if (carriedResumeTarget !== null) {
@@ -475,6 +473,7 @@ export async function initializeArtPlayer(
       }),
       controls: createArtPlayerControls({
         handleNextEpisode,
+        onToggleFallbackFullscreen,
       }),
       contextmenu: createArtPlayerContextmenus(),
       ...(danmakuPlugin ? { plugins: [danmakuPlugin] } : {}),
@@ -484,6 +483,7 @@ export async function initializeArtPlayer(
     if (!player) {
       return;
     }
+    onPlayerReady?.(player);
     // 点播恢复统一由受管运行时处理，移除 Artplayer 延迟重设旧 URL 的内建重连。
     player.off('video:error');
     // 内置倍速设置在 ratechange 时按当前倍速查选项，快捷键 0.1 步进的倍速不在列表里会查到 null 并直接 check 崩溃

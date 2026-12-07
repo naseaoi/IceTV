@@ -64,10 +64,11 @@ export interface VerticalImmersiveConditionInput {
   viewportMatches: boolean;
   orientation: VideoOrientation | null;
   dismissed: boolean;
+  fullscreenIntent?: boolean;
 }
 
-export function shouldEnterVerticalImmersive(
-  input: VerticalImmersiveConditionInput,
+export function isAutoVerticalImmersive(
+  input: Omit<VerticalImmersiveConditionInput, 'fullscreenIntent'>,
 ): boolean {
   return (
     input.viewportMatches &&
@@ -76,12 +77,45 @@ export function shouldEnterVerticalImmersive(
   );
 }
 
+export function shouldEnterVerticalImmersive(
+  input: VerticalImmersiveConditionInput,
+): boolean {
+  return (
+    (input.viewportMatches && Boolean(input.fullscreenIntent)) ||
+    isAutoVerticalImmersive(input)
+  );
+}
+
 export function canReenterVerticalImmersive(
   input: VerticalImmersiveConditionInput,
 ): boolean {
   return (
-    input.viewportMatches && input.orientation === 'portrait' && input.dismissed
+    input.viewportMatches &&
+    !input.fullscreenIntent &&
+    input.orientation === 'portrait' &&
+    input.dismissed
   );
+}
+
+export function shouldUseWebFullscreen(input: {
+  viewportMatches: boolean;
+  fullscreenIntent: boolean;
+}): boolean {
+  return input.fullscreenIntent && !input.viewportMatches;
+}
+
+export interface ImmersiveExitAction {
+  clearFullscreenIntent: boolean;
+  dismissAutoImmersive: boolean;
+}
+
+export function resolveImmersiveExitAction(
+  input: VerticalImmersiveConditionInput,
+): ImmersiveExitAction {
+  return {
+    clearFullscreenIntent: Boolean(input.fullscreenIntent),
+    dismissAutoImmersive: isAutoVerticalImmersive(input),
+  };
 }
 
 export type VerticalSwipeLock = 'vertical' | 'horizontal' | null;

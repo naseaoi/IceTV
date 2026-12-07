@@ -98,4 +98,6 @@ export interface UseArtPlayerParams {
   onLastEpisodeNearEnd?: () => boolean;
   // 最后一集真正播完（含跳片尾停在结尾）或用户主动打开观影小结时调用
   onLastEpisodeEnded?: (manual?: boolean) => void;
+  onToggleFallbackFullscreen?: () => void;
+  onPlayerReady?: (player: Artplayer) => void;
 }

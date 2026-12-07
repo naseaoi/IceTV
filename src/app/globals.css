@@ -1307,6 +1307,18 @@ div[data-media-provider] video {
   background-color: #3d8dc6;
 }
 
+/* 允许中部弹幕栏随剩余空间收缩；input 默认 size=20 会抬高祖先 min-content 宽度，
+   在 iOS 16px 字号与横屏安全区下会把右侧退出全屏按钮挤出可视区 */
+.art-video-player .art-controls .art-controls-center,
+.art-video-player .art-controls-center .artplayer-plugin-danmuku {
+  min-width: 0;
+}
+
+.art-video-player .art-controls-center .artplayer-plugin-danmuku .apd-input {
+  width: 0;
+  min-width: 0;
+}
+
 /* 插件默认定宽 260px（全屏 400px），控制栏有余量时随之拉长 */
 .art-video-player .art-controls-center .artplayer-plugin-danmuku .apd-emitter {
   flex: 1 1 260px;
@@ -1324,6 +1336,76 @@ div[data-media-provider] video {
   .artplayer-plugin-danmuku
   .apd-emitter {
   max-width: 560px;
+}
+
+/* 手机横屏网页全屏避让两侧刘海安全区：保持紧凑按钮尺寸、隐藏次要控件并允许弹幕栏收缩，
+   确保最右侧退出全屏按钮始终完整可见，且不影响桌面布局 */
+@media (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
+  .art-video-player.art-fullscreen-web {
+    --art-control-height: 38px;
+    --art-control-icon-scale: 1;
+  }
+
+  .art-video-player.art-fullscreen-web .art-control-pip,
+  .art-video-player.art-fullscreen-web .art-control-screenshot,
+  .art-video-player.art-fullscreen-web .art-control-volume .art-volume-panel {
+    display: none !important;
+  }
+
+  .art-video-player.art-fullscreen-web .art-controls .art-controls-center {
+    padding: 0 6px;
+  }
+
+  .art-video-player.art-fullscreen-web
+    .art-controls-center
+    .artplayer-plugin-danmuku {
+    height: 32px;
+    gap: 8px;
+  }
+
+  .art-video-player.art-fullscreen-web
+    .art-controls-center
+    .artplayer-plugin-danmuku
+    .apd-config-icon,
+  .art-video-player.art-fullscreen-web
+    .art-controls-center
+    .artplayer-plugin-danmuku
+    .apd-toggle-off,
+  .art-video-player.art-fullscreen-web
+    .art-controls-center
+    .artplayer-plugin-danmuku
+    .apd-toggle-on {
+    width: 24px;
+    height: 24px;
+  }
+
+  .art-video-player.art-fullscreen-web
+    .art-controls-center
+    .artplayer-plugin-danmuku
+    .apd-emitter {
+    flex: 1 1 160px;
+    min-width: 110px;
+  }
+
+  .art-video-player.art-fullscreen-web
+    .art-controls-center
+    .artplayer-plugin-danmuku
+    .apd-send {
+    width: 46px;
+  }
+
+  .art-video-player.art-fullscreen-web
+    .art-controls-center
+    .artplayer-plugin-danmuku
+    .apd-config
+    .apd-config-panel,
+  .art-video-player.art-fullscreen-web
+    .art-controls-center
+    .artplayer-plugin-danmuku
+    .apd-style
+    .apd-style-panel {
+    padding-bottom: 34px;
+  }
 }
 
 /* 插件在普通播放器宽度 <512px 时把弹幕栏移到下方；全屏强制移回控制栏，须保留独立一行。 */
@@ -1344,11 +1426,23 @@ div[data-media-provider] video {
     flex: 0 0 100%;
     padding: 0;
   }
+
+  .art-video-player.art-fullscreen-web {
+    --ice-prompt-extra-row: var(--art-control-height);
+  }
 }
 
 .art-fullscreen .artplayer-plugin-danmuku .apd-input,
 .art-fullscreen-web .artplayer-plugin-danmuku .apd-input {
   font-size: 14px;
+}
+
+/* iOS 聚焦字号小于 16px 的输入框会放大页面，失焦后不还原 */
+@supports (-webkit-touch-callout: none) {
+  .art-video-player .artplayer-plugin-danmuku .apd-input,
+  .art-video-player .artplayer-plugin-danmuku .apd-input:focus {
+    font-size: 16px;
+  }
 }
 
 /* --- 弹幕设置与样式面板：与设置面板同款外观 ---
@@ -1371,6 +1465,23 @@ div[data-media-provider] video {
   .artplayer-plugin-danmuku
   .apd-style-panel {
   padding-bottom: 43px;
+  max-width: calc(100vw - 20px);
+}
+
+/* 移动端全屏控制栏较矮，收紧底边距以与设置面板底边对齐并留出更多面板高度 */
+.art-video-player.art-mobile.art-fullscreen
+  .artplayer-plugin-danmuku
+  .apd-config-panel,
+.art-video-player.art-mobile.art-fullscreen
+  .artplayer-plugin-danmuku
+  .apd-style-panel,
+.art-video-player.art-mobile.art-fullscreen-web
+  .artplayer-plugin-danmuku
+  .apd-config-panel,
+.art-video-player.art-mobile.art-fullscreen-web
+  .artplayer-plugin-danmuku
+  .apd-style-panel {
+  padding-bottom: 32px;
 }
 
 .art-video-player .artplayer-plugin-danmuku .apd-config .apd-config-panel {
@@ -1397,6 +1508,43 @@ div[data-media-provider] video {
   color: #e5e7eb;
   font-size: 13px;
   font-weight: 400;
+}
+
+/* 矮屏全屏（如手机横屏）下弹幕设置与样式面板可能高于可视区域，限高并在面板内滚动 */
+.art-video-player.art-fullscreen
+  .artplayer-plugin-danmuku
+  .apd-config
+  .apd-config-panel
+  .apd-config-panel-inner,
+.art-video-player.art-fullscreen-web
+  .artplayer-plugin-danmuku
+  .apd-config
+  .apd-config-panel
+  .apd-config-panel-inner,
+.art-video-player.art-fullscreen
+  .artplayer-plugin-danmuku
+  .apd-style
+  .apd-style-panel
+  .apd-style-panel-inner,
+.art-video-player.art-fullscreen-web
+  .artplayer-plugin-danmuku
+  .apd-style
+  .apd-style-panel
+  .apd-style-panel-inner {
+  max-height: calc(
+    100vh - var(--art-control-height) - 39px -
+      var(--ice-prompt-extra-row, 0px) - env(safe-area-inset-top) -
+      env(safe-area-inset-bottom)
+  );
+  max-height: calc(
+    100dvh - var(--art-control-height) - 39px -
+      var(--ice-prompt-extra-row, 0px) - env(safe-area-inset-top) -
+      env(safe-area-inset-bottom)
+  );
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 /* 分组标题（按类型屏蔽、模式、颜色）弱化，选项保持正文色 */
@@ -1505,6 +1653,47 @@ div[data-media-provider] video {
 
 .art-video-player .artplayer-plugin-danmuku .apd-colors .apd-color {
   border-radius: 4px;
+}
+
+/* 触屏或粗指针设备禁用 :hover 展开，避免 iOS 首帧错位闪烁及粘滞 hover 无法关闭；
+   显隐改由点击切换 .apd-panel-open，并只在内容区接收事件，透明底边距不拦截外部点击 */
+@media (hover: none), (pointer: coarse) {
+  .art-video-player
+    .artplayer-plugin-danmuku
+    .apd-config:hover
+    .apd-config-panel,
+  .art-video-player
+    .artplayer-plugin-danmuku
+    .apd-style:hover
+    .apd-style-panel {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .art-video-player
+    .artplayer-plugin-danmuku
+    .apd-config.apd-panel-open
+    .apd-config-panel,
+  .art-video-player
+    .artplayer-plugin-danmuku
+    .apd-style.apd-panel-open
+    .apd-style-panel {
+    opacity: 1;
+    pointer-events: none;
+  }
+
+  .art-video-player
+    .artplayer-plugin-danmuku
+    .apd-config.apd-panel-open
+    .apd-config-panel
+    .apd-config-panel-inner,
+  .art-video-player
+    .artplayer-plugin-danmuku
+    .apd-style.apd-panel-open
+    .apd-style-panel
+    .apd-style-panel-inner {
+    pointer-events: auto;
+  }
 }
 
 /* 热力图对齐进度条轨道 */
@@ -1710,7 +1899,7 @@ div[data-media-provider] video {
 .ice-player-prompt {
   position: absolute;
   z-index: 70;
-  bottom: 16px;
+  bottom: calc(16px + var(--ice-prompt-safe-bottom, 0px));
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1726,6 +1915,11 @@ div[data-media-provider] video {
   transition: bottom var(--art-transition-duration) ease;
 }
 
+/* 网页全屏底栏避让 Home 条，提示条同步上移 */
+.art-video-player.art-fullscreen-web {
+  --ice-prompt-safe-bottom: env(safe-area-inset-bottom);
+}
+
 .ice-player-prompt-start {
   left: var(--art-padding);
 }
@@ -1736,7 +1930,10 @@ div[data-media-provider] video {
 
 .art-video-player.art-control-show .ice-player-prompt,
 .art-video-player.art-hover .ice-player-prompt {
-  bottom: calc(var(--art-control-height) + var(--art-bottom-gap) + 28px);
+  bottom: calc(
+    var(--art-control-height) + var(--art-bottom-gap) + 28px +
+      var(--ice-prompt-safe-bottom, 0px) + var(--ice-prompt-extra-row, 0px)
+  );
 }
 
 .ice-player-prompt-text {
@@ -1769,14 +1966,17 @@ div[data-media-provider] video {
 }
 
 .art-video-player.art-mobile .ice-player-prompt {
-  bottom: 10px;
+  bottom: calc(10px + var(--ice-prompt-safe-bottom, 0px));
   gap: 2px;
   padding: 3px 3px 3px 10px;
   font-size: 12px;
 }
 
 .art-video-player.art-mobile.art-control-show .ice-player-prompt {
-  bottom: calc(var(--art-control-height) + var(--art-bottom-gap) + 16px);
+  bottom: calc(
+    var(--art-control-height) + var(--art-bottom-gap) + 16px +
+      var(--ice-prompt-safe-bottom, 0px) + var(--ice-prompt-extra-row, 0px)
+  );
 }
 
 .art-video-player.art-mobile .ice-player-prompt-action {

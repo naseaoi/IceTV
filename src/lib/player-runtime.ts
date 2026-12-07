@@ -737,7 +737,13 @@ export function bindPlayerMobileControls(
     }, PLAYER_LONG_PRESS_FAST_FORWARD_MS);
   };
 
-  const handleTouchMove = (event: TouchEvent) => {
+  // 捕获阶段先于 Artplayer 的拖动调进度（位移 2px 即按按下时刻的进度 seek）。
+  // iOS 按住时持续上报手指微漂移，不拦截会在长按中途被改成拖动进度。
+  const handleTouchMoveCapture = (event: TouchEvent) => {
+    if (fastForwardActive) {
+      event.stopPropagation();
+      return;
+    }
     if (!startTouch || event.touches.length !== 1) return;
 
     const touch = event.touches[0];
@@ -745,7 +751,10 @@ export function bindPlayerMobileControls(
       touch.clientX - startTouch.x,
       touch.clientY - startTouch.y,
     );
-    if (moved <= PLAYER_MOBILE_TOUCH_MOVE_THRESHOLD_PX) return;
+    if (moved <= PLAYER_MOBILE_TOUCH_MOVE_THRESHOLD_PX) {
+      event.stopPropagation();
+      return;
+    }
 
     finishFastForward();
   };
@@ -835,7 +844,10 @@ export function bindPlayerMobileControls(
 
   if (enableLongPressFastForward) {
     video.addEventListener('touchstart', handleTouchStart, passiveOptions);
-    video.addEventListener('touchmove', handleTouchMove, passiveOptions);
+    player.addEventListener('touchmove', handleTouchMoveCapture, {
+      capture: true,
+      passive: true,
+    });
     document.addEventListener('touchend', handleTouchEnd, passiveOptions);
     document.addEventListener('touchcancel', handleTouchEnd, passiveOptions);
     video.addEventListener('click', handleClickCapture, true);
@@ -872,7 +884,9 @@ export function bindPlayerMobileControls(
     }
     if (enableLongPressFastForward) {
       video.removeEventListener('touchstart', handleTouchStart, passiveOptions);
-      video.removeEventListener('touchmove', handleTouchMove, passiveOptions);
+      player.removeEventListener('touchmove', handleTouchMoveCapture, {
+        capture: true,
+      });
       document.removeEventListener('touchend', handleTouchEnd, passiveOptions);
       document.removeEventListener(
         'touchcancel',

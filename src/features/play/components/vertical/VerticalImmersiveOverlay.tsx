@@ -62,7 +62,7 @@ function isGestureIgnoredTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   return Boolean(
     target.closest(
-      '[data-vertical-ignore-gesture], [data-player-overlay], .ice-player-prompt, button, a, input, textarea',
+      '[data-vertical-ignore-gesture], [data-player-overlay], .ice-player-prompt, .art-bottom, .art-control, .art-settings, .art-contextmenus, .art-layer-lock, button, a, input, textarea',
     ),
   );
 }
@@ -655,7 +655,7 @@ export function VerticalImmersiveOverlay({
                     disabled={!danmakuEnabled}
                     aria-label='弹幕内容'
                     placeholder={danmakuEnabled ? '发条弹幕...' : '弹幕已关闭'}
-                    className='min-w-0 flex-1 border-0 bg-transparent p-0 pr-2 text-xs text-white placeholder:text-white/50 focus:outline-none focus:ring-0 disabled:cursor-not-allowed disabled:text-white/40 disabled:placeholder:text-white/40'
+                    className='min-w-0 flex-1 border-0 bg-transparent p-0 pr-2 text-xs text-white placeholder:text-white/50 focus:outline-none focus:ring-0 disabled:cursor-not-allowed disabled:text-white/40 disabled:placeholder:text-white/40 supports-[-webkit-touch-callout:none]:text-base'
                   />
                   <button
                     type='button'

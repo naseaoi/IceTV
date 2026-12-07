@@ -1,4 +1,5 @@
 import { act, renderHook } from '@testing-library/react';
+import type Artplayer from 'artplayer';
 
 import { saveDetailSnapshot } from '@/features/play/lib/detailSnapshot';
 import {
@@ -55,6 +56,37 @@ interface HookProps {
   title?: string;
   detail?: { type_name?: string } | null;
   portraitHint?: boolean;
+  fullscreenIntent?: boolean;
+  onClearFullscreenIntent?: () => void;
+  artPlayer?: Artplayer | null;
+  artPlayerRef?: { current: Artplayer | null };
+}
+
+function createMockArtPlayer() {
+  let fullscreenWeb = false;
+  const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
+  const player = {
+    isDestroy: false,
+    get fullscreenWeb() {
+      return fullscreenWeb;
+    },
+    set fullscreenWeb(value: boolean) {
+      fullscreenWeb = value;
+      listeners.get('fullscreenWeb')?.forEach((fn) => fn(value));
+    },
+    on(event: string, fn: (...args: unknown[]) => void) {
+      let set = listeners.get(event);
+      if (!set) {
+        set = new Set();
+        listeners.set(event, set);
+      }
+      set.add(fn);
+    },
+    off(event: string, fn: (...args: unknown[]) => void) {
+      listeners.get(event)?.delete(fn);
+    },
+  };
+  return player as unknown as Artplayer;
 }
 
 describe('useVerticalImmersive', () => {
@@ -83,11 +115,15 @@ describe('useVerticalImmersive', () => {
       (props: HookProps) =>
         useVerticalImmersive({
           artRef,
+          artPlayerRef: props.artPlayerRef,
+          artPlayer: props.artPlayer,
           source: props.source ?? 'changzhang',
           id: props.id ?? '150135',
           title: props.title ?? '',
           detail: props.detail ?? null,
           portraitHint: props.portraitHint ?? false,
+          fullscreenIntent: props.fullscreenIntent,
+          onClearFullscreenIntent: props.onClearFullscreenIntent,
         }),
       { initialProps },
     );
@@ -299,5 +335,200 @@ describe('useVerticalImmersive', () => {
 
     rerender({ source: 'other', id: '200', title: '电影B' });
     expect(result.current.immersive).toBe(false);
+  });
+
+  describe('无容器全屏环境下的全屏意图同步', () => {
+    const originalExit = Object.getOwnPropertyDescriptor(
+      document,
+      'exitFullscreen',
+    );
+    const originalEnabled = Object.getOwnPropertyDescriptor(
+      document,
+      'fullscreenEnabled',
+    );
+
+    const setContainerFullscreen = (enabled: boolean) => {
+      Object.defineProperty(document, 'exitFullscreen', {
+        configurable: true,
+        value: jest.fn(),
+      });
+      Object.defineProperty(document, 'fullscreenEnabled', {
+        configurable: true,
+        value: enabled,
+      });
+    };
+
+    beforeEach(() => {
+      setContainerFullscreen(false);
+    });
+
+    afterEach(() => {
+      if (originalExit) {
+        Object.defineProperty(document, 'exitFullscreen', originalExit);
+      } else {
+        Reflect.deleteProperty(document, 'exitFullscreen');
+      }
+      if (originalEnabled) {
+        Object.defineProperty(document, 'fullscreenEnabled', originalEnabled);
+      } else {
+        Reflect.deleteProperty(document, 'fullscreenEnabled');
+      }
+    });
+
+    it('横版视频竖屏意图进沉浸，转横屏切网页全屏，转回竖屏回沉浸且不清除意图', () => {
+      const player = createMockArtPlayer();
+      const artPlayerRef = { current: player };
+      const onClearFullscreenIntent = jest.fn();
+      const { result, media, rerender } = setup(
+        {
+          artPlayer: player,
+          artPlayerRef,
+          fullscreenIntent: false,
+          onClearFullscreenIntent,
+        },
+        { viewport: true, width: 1920, height: 1080 },
+      );
+
+      expect(result.current.immersive).toBe(false);
+      expect(player.fullscreenWeb).toBe(false);
+
+      rerender({
+        artPlayer: player,
+        artPlayerRef,
+        fullscreenIntent: true,
+        onClearFullscreenIntent,
+      });
+      expect(result.current.immersive).toBe(true);
+      expect(player.fullscreenWeb).toBe(false);
+
+      // 竖→横：自动进网页全屏
+      act(() => media.setMatches(false));
+      expect(result.current.immersive).toBe(false);
+      expect(player.fullscreenWeb).toBe(true);
+      expect(onClearFullscreenIntent).not.toHaveBeenCalled();
+
+      // 横→竖：自动退网页全屏并回沉浸，不清除意图
+      act(() => media.setMatches(true));
+      expect(result.current.immersive).toBe(true);
+      expect(player.fullscreenWeb).toBe(false);
+      expect(onClearFullscreenIntent).not.toHaveBeenCalled();
+
+      // 沉浸中退出：只清意图，不写手动切回记录
+      act(() => result.current.switchToNormal());
+      expect(onClearFullscreenIntent).toHaveBeenCalledTimes(1);
+      rerender({
+        artPlayer: player,
+        artPlayerRef,
+        fullscreenIntent: false,
+        onClearFullscreenIntent,
+      });
+      expect(result.current.immersive).toBe(false);
+      expect(result.current.canReenter).toBe(false);
+    });
+
+    it('横屏网页全屏中外部退出时清除意图；销毁重建播放器时不清除并在新实例恢复网页全屏', () => {
+      const player1 = createMockArtPlayer();
+      const artPlayerRef: { current: Artplayer | null } = { current: player1 };
+      const onClearFullscreenIntent = jest.fn();
+      const { rerender } = setup(
+        {
+          artPlayer: player1,
+          artPlayerRef,
+          fullscreenIntent: true,
+          onClearFullscreenIntent,
+        },
+        { viewport: false, width: 1920, height: 1080 },
+      );
+
+      expect(player1.fullscreenWeb).toBe(true);
+
+      // 模拟 cleanupPlayer 销毁旧播放器：先置空 ref 再退网页全屏
+      act(() => {
+        artPlayerRef.current = null;
+        player1.fullscreenWeb = false;
+      });
+      expect(onClearFullscreenIntent).not.toHaveBeenCalled();
+
+      // 新播放器就绪后自动同步为网页全屏
+      const player2 = createMockArtPlayer();
+      artPlayerRef.current = player2;
+      rerender({
+        artPlayer: player2,
+        artPlayerRef,
+        fullscreenIntent: true,
+        onClearFullscreenIntent,
+      });
+      expect(player2.fullscreenWeb).toBe(true);
+
+      // 外部（如 Artplayer 自身）退出网页全屏时清除意图
+      act(() => {
+        player2.fullscreenWeb = false;
+      });
+      expect(onClearFullscreenIntent).toHaveBeenCalledTimes(1);
+    });
+
+    it('竖版视频手动切回后再凭意图进沉浸，退出只清意图且保留手动切回入口', () => {
+      const player = createMockArtPlayer();
+      const artPlayerRef = { current: player };
+      const onClearFullscreenIntent = jest.fn();
+      const { result, rerender } = setup(
+        {
+          artPlayer: player,
+          artPlayerRef,
+          fullscreenIntent: false,
+          onClearFullscreenIntent,
+        },
+        { viewport: true, width: 720, height: 1280 },
+      );
+
+      expect(result.current.immersive).toBe(true);
+      act(() => result.current.switchToNormal());
+      expect(result.current.immersive).toBe(false);
+      expect(result.current.canReenter).toBe(true);
+      expect(onClearFullscreenIntent).not.toHaveBeenCalled();
+
+      rerender({
+        artPlayer: player,
+        artPlayerRef,
+        fullscreenIntent: true,
+        onClearFullscreenIntent,
+      });
+      expect(result.current.immersive).toBe(true);
+      expect(result.current.canReenter).toBe(false);
+
+      act(() => result.current.switchToNormal());
+      expect(onClearFullscreenIntent).toHaveBeenCalledTimes(1);
+      rerender({
+        artPlayer: player,
+        artPlayerRef,
+        fullscreenIntent: false,
+        onClearFullscreenIntent,
+      });
+      expect(result.current.immersive).toBe(false);
+      expect(result.current.canReenter).toBe(true);
+    });
+
+    it('支持容器全屏时不干涉内置网页全屏', () => {
+      setContainerFullscreen(true);
+      const player = createMockArtPlayer();
+      player.fullscreenWeb = true;
+      const artPlayerRef = { current: player };
+      const onClearFullscreenIntent = jest.fn();
+      setup(
+        {
+          artPlayer: player,
+          artPlayerRef,
+          fullscreenIntent: false,
+          onClearFullscreenIntent,
+        },
+        { viewport: false, width: 1920, height: 1080 },
+      );
+
+      expect(player.fullscreenWeb).toBe(true);
+      act(() => {
+        player.fullscreenWeb = false;
+      });
+      expect(onClearFullscreenIntent).not.toHaveBeenCalled();
+    });
   });
 });

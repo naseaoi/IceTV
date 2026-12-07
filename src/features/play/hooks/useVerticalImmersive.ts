@@ -1,8 +1,10 @@
 'use client';
 
+import type Artplayer from 'artplayer';
 import {
   type RefObject,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -16,8 +18,10 @@ import {
   getVerticalImmersiveWorkKey,
   isPortraitVideo,
   isVerticalImmersiveViewport,
+  resolveImmersiveExitAction,
   resolveVideoOrientation,
   shouldEnterVerticalImmersive,
+  shouldUseWebFullscreen,
   VERTICAL_IMMERSIVE_MEDIA_QUERY,
 } from '@/features/play/lib/verticalImmersive';
 import {
@@ -26,21 +30,27 @@ import {
   rememberVideoOrientation,
 } from '@/features/play/lib/videoOrientationMemory';
 import { getContentKind } from '@/lib/content-kind';
+import { supportsContainerFullscreen } from '@/lib/player-utils';
 
 interface UseVerticalImmersiveOptions {
   artRef: RefObject<HTMLDivElement | null>;
+  artPlayerRef?: RefObject<Artplayer | null>;
+  artPlayer?: Artplayer | null;
   source: string;
   id: string;
   /** 作品标题，同一作品换源后沿用手动切换与方向 */
   title: string;
   detail: Parameters<typeof getContentKind>[0];
   portraitHint: boolean;
+  fullscreenIntent?: boolean;
+  onClearFullscreenIntent?: () => void;
 }
 
 export interface UseVerticalImmersiveResult {
   immersive: boolean;
   canReenter: boolean;
   exitManually: () => void;
+  switchToNormal: () => void;
   reenter: () => void;
 }
 
@@ -61,11 +71,15 @@ const readServerViewportMatches = () => false;
 
 export function useVerticalImmersive({
   artRef,
+  artPlayerRef,
+  artPlayer,
   source,
   id,
   title,
   detail,
   portraitHint,
+  fullscreenIntent = false,
+  onClearFullscreenIntent,
 }: UseVerticalImmersiveOptions): UseVerticalImmersiveResult {
   const workKey = getVerticalImmersiveWorkKey(source, id);
   const viewportMatches = useSyncExternalStore(
@@ -163,9 +177,64 @@ export function useVerticalImmersive({
     viewportMatches,
     orientation,
     dismissed: isDismissed,
+    fullscreenIntent,
   };
   const immersive = shouldEnterVerticalImmersive(conditionInput);
   const canReenter = canReenterVerticalImmersive(conditionInput);
+  const targetWebFullscreen = shouldUseWebFullscreen({
+    viewportMatches,
+    fullscreenIntent,
+  });
+
+  const activePlayer = artPlayer ?? artPlayerRef?.current ?? null;
+  const syncingWebFullscreenRef = useRef(false);
+  const onClearFullscreenIntentRef = useRef(onClearFullscreenIntent);
+  onClearFullscreenIntentRef.current = onClearFullscreenIntent;
+  const hasFullscreenIntentHandler = Boolean(onClearFullscreenIntent);
+
+  // 无容器全屏环境下，由全屏意图统一驱动横屏网页全屏；转屏与销毁同步不清除意图
+  useLayoutEffect(() => {
+    if (
+      !activePlayer ||
+      activePlayer.isDestroy ||
+      !hasFullscreenIntentHandler ||
+      supportsContainerFullscreen()
+    ) {
+      return;
+    }
+    if (activePlayer.fullscreenWeb === targetWebFullscreen) return;
+    syncingWebFullscreenRef.current = true;
+    try {
+      activePlayer.fullscreenWeb = targetWebFullscreen;
+    } finally {
+      syncingWebFullscreenRef.current = false;
+    }
+  }, [activePlayer, hasFullscreenIntentHandler, targetWebFullscreen]);
+
+  useEffect(() => {
+    if (
+      !activePlayer ||
+      activePlayer.isDestroy ||
+      !hasFullscreenIntentHandler ||
+      supportsContainerFullscreen()
+    ) {
+      return;
+    }
+    const handleFullscreenWeb = (active: boolean) => {
+      if (active || syncingWebFullscreenRef.current) return;
+      if (
+        (artPlayerRef && artPlayerRef.current !== activePlayer) ||
+        activePlayer.isDestroy
+      ) {
+        return;
+      }
+      onClearFullscreenIntentRef.current?.();
+    };
+    activePlayer.on('fullscreenWeb', handleFullscreenWeb);
+    return () => {
+      activePlayer.off('fullscreenWeb', handleFullscreenWeb);
+    };
+  }, [activePlayer, artPlayerRef, hasFullscreenIntentHandler]);
 
   const exitManually = () => {
     setDismissed((prev) => {
@@ -173,6 +242,16 @@ export function useVerticalImmersive({
       if (workKey) workKeys.add(workKey);
       return { workKeys, title };
     });
+  };
+
+  const switchToNormal = () => {
+    const action = resolveImmersiveExitAction(conditionInput);
+    if (action.clearFullscreenIntent) {
+      onClearFullscreenIntent?.();
+    }
+    if (action.dismissAutoImmersive) {
+      exitManually();
+    }
   };
 
   const reenter = () => {
@@ -183,6 +262,7 @@ export function useVerticalImmersive({
     immersive,
     canReenter,
     exitManually,
+    switchToNormal,
     reenter,
   };
 }

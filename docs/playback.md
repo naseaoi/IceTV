@@ -19,8 +19,13 @@
 
 - 容器全屏能力按 Artplayer 内部 screenfull 的 API 前缀选择顺序与对应 `document.*FullscreenEnabled` 判定。不支持容器全屏的环境（如 iPhone Safari / Chrome）通过共享自定义全屏按钮与快捷键进入网页全屏，保留弹幕和站内控件；只显示一个全屏入口。支持容器全屏的环境保持内置全屏行为。
 - 无容器全屏能力时关闭 `autoOrientation`：其网页全屏分支的 CSS 旋转不会随设备转动重算，且项目手势坐标按未旋转视口计算；画面随用户实际转屏调整。支持容器全屏时保留自动方向锁定。网页全屏控件单独避让刘海与 Home 条安全区。
+- 前后都是 hls 的换集必须复用同一播放器与 `<video>`：iOS WebKit 按单个媒体元素授予有声自动播放权限，新建元素上的连播 `play()` 会被拒，网页全屏也会先退出再重进。ManagedMediaSource 经 `<source>` 挂载、`video.src` 为空，Artplayer 不回写 `option.url`，复用换集后显式同步。网页全屏下播放器节点位于 `body`，读取当前视频用 `artPlayerRef.current.video`，不要只查 `artRef` 子树。
+- 点播页在无容器全屏环境以页面级全屏意图（`PlayPageClient` 的 `fullscreenIntent`）为唯一真相：全屏按钮与快捷键经 `togglePlayerFullscreen()` 的回调切换意图，不直接写 `fullscreenWeb`。视口匹配竖屏沉浸条件时进入竖屏沉浸布局（横版视频同样进入，`fullscreenWeb` 保持 false），横持时由 `useVerticalImmersive` 同步 `fullscreenWeb = true`。网页全屏会把播放器移到 `body`，与沉浸要求的 `artRef` 原位挂载冲突，两者不得叠用。转屏同步引起的 `fullscreenWeb` 变化不清除意图；用户退出网页全屏才清除。销毁播放器前先置空 `artPlayerRef.current`，否则 `destroyArtPlayer()` 退出网页全屏会误清意图，换集、换源与去广告重建因此保持全屏。Artplayer 的 `fullscreenWeb` setter 对相同值仍派发事件，写入前先判值。直播页不传回调，仍直接切换网页全屏。
 - Artplayer 5.4 的 `fullscreen` 属性在首次元数据事件后不可重新定义；自定义入口直接读写 `fullscreenWeb`，图标与提示订阅同一事件，退出与销毁沿用网页全屏生命周期。
-- 弹幕插件在普通播放器宽度小于默认阈值 512px 时把弹幕栏移到播放器下方，全屏却强制移回控制栏并跳过窄屏判断。网页全屏在同一窄视口范围内将弹幕栏独立成行、基础控件留在底行，避免发送框挤出退出按钮；升级插件或调整其宽度阈值时同步核对该样式。
+- 弹幕插件在普通播放器宽度小于默认阈值 512px 时把弹幕栏移到播放器下方，全屏却强制移回控制栏并跳过窄屏判断。网页全屏在同一窄视口范围内将弹幕栏独立成行、基础控件留在底行，避免发送框挤出退出按钮，播放器操作提示经 `--ice-prompt-extra-row` 多让一行；升级插件或调整其宽度阈值时同步核对该样式。
+- 控制栏中部弹幕栏的祖先链保留 `min-width: 0`、`.apd-input` 以 `width: 0` 配合插件的 `flex: 1` 收缩：输入框默认 `size` 会抬高 min-content，iOS 16px 字号加横屏安全区时把退出全屏按钮挤出屏幕。触屏手机横屏（`max-height: 500px` 且 `pointer: coarse`）网页全屏下隐藏画中画、截图与音量滑条并压缩弹幕栏。全屏下插件设置与样式面板的内容区按视口高度限高并在内部滚动，滚动区须与 `touch-panels.ts` 判定面板内点击的 `inner` 元素一致，否则滑动面板会被当作外部点击关闭。
+- iOS 聚焦字号小于 16px 的输入框会放大页面且失焦不还原。插件弹幕框（`globals.css` 的 `@supports (-webkit-touch-callout: none)`）与沉浸层发送框（`supports-[-webkit-touch-callout:none]:text-base`）只在 iOS 上用 16px，调整这两处字号时保留该下限。
+- 弹幕设置与样式面板在无悬停或粗指针触屏设备（`(hover: none), (pointer: coarse)`）上禁用插件的 `:hover` 展开，由 `bindDanmakuTouchPanels()` 点击切换 `.apd-panel-open` 并在显示前同步写入横向偏移，避免 iOS 首帧错位闪烁与粘滞 hover 无法关闭；同一时间只开一个面板，点面板外区域、切换全屏或隐藏控制栏时关闭，鼠标设备保持原有悬停展开。
 
 ## 直播频道与候选线路
 
@@ -137,7 +142,7 @@
 
 - 模式值两边不同：dandanplay `1/2/3` 滚动、`5` 顶部、`4` 底部；artplayer 插件 `0` 滚动、`1` 顶部、`2` 底部。颜色上游是十进制整数，插件要 CSS 字符串。**直接透传会让顶部 / 底部弹幕静默错位**，一律走 `normalize.ts`。
 - `p` 字段 4 段时颜色在第 3 位，8/9 段时在第 4 位，取错只是颜色不对不会报错。
-- 换集时播放器可能**复用实例**（非 webkit + 前后都是 hls），此时插件不会自行重新调用加载器，必须显式 `reloadDanmaku()`。去广告开关会 `destroy()` 重建，走的是另一条路。
+- 换集时播放器可能**复用实例**（前后都是 hls，含 WebKit），此时插件不会自行重新调用加载器，必须显式 `reloadDanmaku()`。去广告开关会 `destroy()` 重建，走的是另一条路。
 - 弹幕行位由 `lane.ts` 在主线程计算：经补丁新增的 `getDanmuTop` 选项接管插件 worker 里的分配算法，从上往下取第一个不会追尾的位置。插件原算法优先找完全空着的行，弹幕稀疏时排成斜线。升级插件时须重新确认补丁里的钩子仍生效，否则静默退回原算法。
 - 补丁接管插件的投放调度，使每帧的放置开销不随密度增长：放不下的弹幕间隔 `RETRY_INTERVAL` 毫秒重试，偏离当前时间超过 `READY_TIMEOUT` 秒后退回等待态（回看时仍会出现）；每帧放置受 `FRAME_BUDGET` 毫秒预算约束；放置前先按字号和文本宽度下界（只计汉字、假名与全角 ASCII，其余字符按 0，估大会误拒能放下的弹幕）调用 `getDanmuTop` 预判，没有位置就跳过 DOM 插入与重排；在屏几何每帧只读一次；状态集合用 `Set`，换状态为 O(1)；`await` 之后校验循环代次，旧循环不再写入。原插件让放不下的弹幕每帧重试并逐条强制重排，密度超过屏幕容量后主线程被占满、弹幕越积越晚，这是单集条数上限曾压在 3000 的原因。本人刚发送的弹幕经 `emit(danmu, { priority: true })` 不受超时与预算限制，没有空行时允许重叠，但仍沿用插件的 `currentTime + 0.5` 入队，暂停时要恢复播放才出现；历史本人弹幕也带边框，不能用 `border` 判断。`play` 与 `playing` 都会启动渲染循环，补丁只保留最新一条。升级插件时须重新验证这些调度改动。
 - 数字字号以播放器高度 600px 为基准，实际字号为 `round(基准值 × clamp(clientHeight / 600, 0.7, 1.5))`，再沿用插件的 12px 下限与播放器高度上限；常量位于插件补丁 `Danmuku.FONT_SIZE_REFERENCE_HEIGHT` / `FONT_SIZE_MIN_SCALE` / `FONT_SIZE_MAX_SCALE`。设置滑块与本地偏好始终读写 `option.fontSize` 基准值，滑块范围在 `plugin.ts` 用 `DANMAKU_FONT_SIZE_RANGE` 覆盖插件默认的 12–120；百分比字号沿用原逻辑。播放器尺寸变化只影响新上屏弹幕，在屏弹幕保持字号与行位直到离场，避让按各自实际 DOM 宽高计算。设置里改字号时，补丁的 `applyFontSize()` 就地更新在屏弹幕的字号（保留行位与剩余时长，滚动弹幕按新宽度重算终点），原插件在此处调用 `reset()` 清屏。
@@ -207,13 +212,14 @@
 - 触屏竖持（`(pointer: coarse) and (orientation: portrait)`，不限宽度，平板竖持同样进入，横持留在普通播放页）且判定为竖版视频时进入沉浸；`PlayerPageLayout` 只切换 `data-player-video` 的容器类与 `data-immersive` 属性，标题区与侧栏保持挂载并用 `hidden` 隐藏。**`artRef` 节点必须保留在原父元素下、不得换父元素或移入 portal**，否则 ArtPlayer 实例会被重建或播放中断。
 - 视频方向在元数据到达前就要定下，否则先以普通页加载再跳进沉浸。`useVerticalImmersive` 按优先级取：当前源实测（`videoHeight > videoWidth`）→ `videoOrientationMemory.ts` 按 source+id 记住的实测方向 → 同标题上一源的实测（换源时沿用）→ URL 入口提示或详情 / 快照分类为短剧、漫剧（`getContentKind`）。方向记忆只存实测，读取只认带 `measured: 1` 的条目。短剧、漫剧频道与搜索结果卡片经 `portrait=1` 参数传递提示，播放页挂载时读取一次，缩址后由页面状态保留；入口提示与详情分类同属弱信号。详情未提交且没有实测记忆与入口提示时，同步读本机详情快照取得分类。入口缺少记忆、提示与快照时，先以普通布局挂载播放器外壳，详情或实测到达后再判定。视口匹配只经 `useSyncExternalStore` 读取，服务端快照为不匹配，水合首帧与服务端一致。
 - 实测只在 `loadedmetadata` / `resize` 或换了 `<video>` 元素时读取：换源时 source/id 先变，旧元素上残留的宽高不能记到新源名下。
-- 左上返回走 `useBackNavigation`，回到进入播放页的来源页；右上切到普通播放页。手动切回按 source+id 与标题记录，同一作品换源后仍保持普通页；普通页手机操作行在收藏右侧、平板标题行各有一个竖屏入口，仅在当前视频判定为竖版且被手动切回时显示。
+- 左上返回走 `useBackNavigation`，回到进入播放页的来源页；右上切到普通播放页，由 `resolveImmersiveExitAction()` 分流：由全屏意图带来的沉浸只清除意图，不写手动切回记录；竖版视频自动沉浸照常记录。手动切回按 source+id 与标题记录，同一作品换源后仍保持普通页；普通页手机操作行在收藏右侧、平板标题行各有一个竖屏入口，仅在当前视频判定为竖版且被手动切回时显示。
 - 沉浸期间 `EpisodeSelector` 收到 `immersive`，打开请求不再要求手机宽度，`MobileSheet` 以 `allowWide` 在平板宽度下显示且不因宽屏自动关闭；退出沉浸时若视口已是宽屏则关闭面板。
 - 右侧竖排操作列依次放收藏、评价、换源与设置（白色实心图标加投影，收藏复用 `FavoriteHeartButton`，已收藏为红心并带粒子动效）；换源、选集、评价与弹幕设置均复用侧栏 `EpisodeSelector` 的 `MobileSheet`（经 `createPortal` 挂到 `document.body`、`z-[1200]`，高于沉浸层 `z-[1050]`），由 `openSourcesRequest` / `openEpisodesRequest` / `openReviewsRequest` / `openDanmakuRequest` 触发，打开面板时均保持沉浸不退出。
+- 沉浸层没有插件自带的弹幕设置面板入口，弹幕面板仅在 `immersive` 时于顶部渲染「显示」设置组（`DanmakuDisplaySettings`，`PlayMainContent` 把 `artPlayer` 状态经 `EpisodeSelector` 传入）。它不另存状态：读取插件 `option`、写入走 `config()`、订阅 `artplayerPluginDanmuku:config` 刷新，字号与不透明度持久化沿用 `bindDanmakuSettingPersistence()`；档位与范围直接取 `plugin.ts` 覆盖的 `MARGIN.steps` / `SPEED.steps` / `FONT_SIZE`，不复制常量。`config()` 不刷新插件面板滑块与 `$player.dataset.danmukuMode*`（按类型屏蔽靠后者经 CSS 生效），写入后须 `api.mount(option.mount)` 触发插件 `reset()` 同步，漏掉时屏蔽静默失效。
 - 设置复用 ArtPlayer 自带设置面板，不另做一份设置逻辑。按钮在播放器外，ArtPlayer 在 `document` 点击时把播放器外的点击当作失焦并关闭面板，所以要等本次点击派发完（`setTimeout 0`）再设 `setting.show`。`.art-video-player` 带 `isolation: isolate`，面板压不过沉浸层和加载、错误等状态遮罩（`data-player-overlay`），`globals.css` 在面板打开时把两者一并隐藏，并把面板改为带遮罩的底部抽屉；点遮罩由 ArtPlayer 失焦关闭，面板打开期间沉浸层不响应滑动切集与单击暂停。
 - 底部自下而上依次为弹幕栏（`ENABLE_DANMAKU` 开启时显示，承接 `safe-area-inset-bottom`）、选集栏（单集时隐藏）、进度条与左下信息区。左下信息区高度随标题行数变化，续播等播放器操作提示在沉浸模式下移到顶栏、夹在返回与切换按钮之间，换源建议提示下移到顶栏下方。弹幕栏含弹幕开关、弹幕设置及（`ENABLE_USER_DANMAKU` 开启时的）发送框；发送经 `attach.ts` 的 `emitUserDanmaku()` 复用插件的 `beforeEmit` 校验与上报，并通过 `api.emit(..., { priority: true })` 带边框本地回显，不另写发送请求逻辑。
 - `useBodyScrollLock` 按活跃锁计数管理 `html.style.overflow`，沉浸模式与 `MobileSheet` 叠加锁定后关闭面板仍保持沉浸且页面不滚动。
-- 滑动与播放器手势分工：仅当单指纵向位移超过横向且超过锁定阈值时才接管并阻止默认滚动以跟手切集；横向拖动与触屏长按 3 倍速仍交给 `<video>` 与 `bindPlayerMobileControls()` 处理（进入 3 倍速后本次触摸不再接管纵向切集）；从按钮、输入框、进度条、遮罩和播放器操作提示开始的触摸或输入框获得焦点时不触发滑动切集与单击暂停，`MobileSheet` 位于 `body` 上，其内触摸不会冒泡到播放器宿主。
+- 滑动与播放器手势分工：仅当单指纵向位移超过横向且超过锁定阈值时才接管并阻止默认滚动以跟手切集；横向拖动与触屏长按 3 倍速仍交给 `<video>` 与 `bindPlayerMobileControls()` 处理。后者在 `$player` 捕获阶段拦截 `touchmove`：长按生效前 10px 内的位移和生效后的全部位移不传给 Artplayer 的拖动调进度（它位移 2px 即按按下时刻的进度 seek，iOS 按住时持续上报手指微漂移），倍速只在松手时结束，本次触摸也不再接管纵向切集；从按钮、输入框、进度条、遮罩、播放器操作提示和 Artplayer 自身控件（`.art-bottom` 等）开始的触摸或输入框获得焦点时不触发滑动切集与单击暂停，`MobileSheet` 位于 `body` 上，其内触摸不会冒泡到播放器宿主。点控制栏全屏按钮会在同一次 click 冒泡途中挂载沉浸层，宿主的单击暂停若不排除 Artplayer 控件就会把视频暂停。
 
 ## 去广告
 

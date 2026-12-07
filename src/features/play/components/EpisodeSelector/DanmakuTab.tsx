@@ -3,11 +3,13 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 
 import { PLAYER_PANEL_INSET_CLASS } from '@/components/PlayerPanelTabBar';
+import { DanmakuDisplaySettings } from '@/features/play/components/EpisodeSelector/DanmakuDisplaySettings';
 import { DanmakuEpisodePicker } from '@/features/play/components/EpisodeSelector/DanmakuEpisodePicker';
 import { MyDanmakuList } from '@/features/play/components/EpisodeSelector/MyDanmakuList';
 import { OptionSwitchRow } from '@/features/play/components/EpisodeSelector/OptionSwitchRow';
 import { PanelActionButton } from '@/features/play/components/EpisodeSelector/PanelActionButton';
 import { SectionTitle } from '@/features/play/components/EpisodeSelector/SectionTitle';
+import type { PlayerWithPlugins } from '@/features/play/lib/danmaku/attach';
 import { ExternalDanmakuContext } from '@/features/play/lib/danmaku/external-context';
 import { getDanmakuReloadFeedback } from '@/features/play/lib/danmaku/reload-feedback';
 import type { DanmakuReloadHandler } from '@/features/play/lib/danmaku/types';
@@ -31,6 +33,8 @@ interface DanmakuTabProps {
   searchTitle: string;
   onReload?: DanmakuReloadHandler;
   onHeatmapChange?: (enabled: boolean) => void;
+  artPlayer?: PlayerWithPlugins | null;
+  showDisplaySettings?: boolean;
 }
 
 function formatOffset(offset: number): string {
@@ -47,6 +51,8 @@ export const DanmakuTab: React.FC<DanmakuTabProps> = ({
   searchTitle,
   onReload,
   onHeatmapChange,
+  artPlayer = null,
+  showDisplaySettings = false,
 }) => {
   const externalDanmakuEnabled = useContext(ExternalDanmakuContext);
   const [offset, setOffset] = useState(0);
@@ -156,8 +162,11 @@ export const DanmakuTab: React.FC<DanmakuTabProps> = ({
 
   return (
     <div
-      className={`flex min-h-0 flex-1 flex-col gap-5 overflow-hidden pb-4 pt-4 ${PLAYER_PANEL_INSET_CLASS}`}
+      className={`flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain pb-4 pt-4 ${PLAYER_PANEL_INSET_CLASS}`}
     >
+      {showDisplaySettings && artPlayer && (
+        <DanmakuDisplaySettings player={artPlayer} />
+      )}
       <div className='shrink-0 divide-y divide-gray-900/[0.06] overflow-hidden rounded-xl bg-gray-900/[0.03] dark:divide-white/[0.06] dark:bg-white/[0.04]'>
         <div className='flex min-h-12 items-center justify-between gap-3 px-3 py-2'>
           <span className='text-[13px] text-gray-700 dark:text-gray-200'>
@@ -230,7 +239,8 @@ export const DanmakuTab: React.FC<DanmakuTabProps> = ({
         )}
       </div>
 
-      <section className='flex min-h-0 flex-1 flex-col gap-2'>
+      {/* 矮屏（手机弹窗）下保底高度让匹配结果可见，不足时整页滚动 */}
+      <section className='flex min-h-80 flex-1 flex-col gap-2'>
         <SectionTitle
           as='h3'
           label={externalDanmakuEnabled ? '弹幕匹配' : '站内弹幕'}

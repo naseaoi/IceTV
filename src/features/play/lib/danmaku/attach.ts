@@ -16,6 +16,7 @@ import {
   type UserDanmakuTarget,
   loadDanmakuForEpisode,
 } from '@/features/play/lib/danmaku/resolve';
+import { bindDanmakuTouchPanels } from '@/features/play/lib/danmaku/touch-panels';
 import {
   type DanmakuItem,
   type DanmakuReloadResult,
@@ -95,7 +96,7 @@ type DanmakuConfigEvent = {
   visible?: unknown;
 };
 
-type PlayerWithPlugins = {
+export type PlayerWithPlugins = {
   constructor?: Function & { NOTICE_TIME?: number };
   currentTime?: number;
   notice?: { get show(): boolean | string; set show(message: string) };
@@ -107,6 +108,7 @@ type PlayerWithPlugins = {
   plugins?: Record<string, unknown>;
   controls?: Record<string, HTMLElement | undefined>;
   on?: (event: never, handler: (...args: never[]) => unknown) => unknown;
+  off?: (event: never, handler?: (...args: never[]) => unknown) => unknown;
 };
 
 type DanmakuEventBinder = (
@@ -499,6 +501,8 @@ export function bindDanmakuSettingPersistence(
     destroyed = true;
     unbindToggle();
   });
+
+  bindDanmakuTouchPanels(player);
 
   const syncHeatmapVisibility = () => {
     applyDanmakuHeatmapVisibility(player, options.enabledRef.current);

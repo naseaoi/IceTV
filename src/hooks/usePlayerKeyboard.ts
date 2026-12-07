@@ -42,6 +42,7 @@ interface UsePlayerKeyboardParams {
   episodeHandlers?: EpisodeHandlers;
   channelHandlers?: { previous: () => void; next: () => void };
   mode?: PlayerShortcutMode;
+  onToggleFallbackFullscreen?: () => void;
 }
 
 const FRAME_STEP_LOADING_GUARD_MS = 600;
@@ -113,11 +114,14 @@ export function usePlayerKeyboard({
   episodeHandlers,
   channelHandlers,
   mode = 'vod',
+  onToggleFallbackFullscreen,
 }: UsePlayerKeyboardParams) {
   const episodeHandlersRef = useRef(episodeHandlers);
   episodeHandlersRef.current = episodeHandlers;
   const channelHandlersRef = useRef(channelHandlers);
   channelHandlersRef.current = channelHandlers;
+  const onToggleFallbackFullscreenRef = useRef(onToggleFallbackFullscreen);
+  onToggleFallbackFullscreenRef.current = onToggleFallbackFullscreen;
 
   useEffect(() => {
     interface SeekForwardHoldState {
@@ -309,7 +313,7 @@ export function usePlayerKeyboard({
     const toggleFullscreen = () => {
       const player = artPlayerRef.current;
       if (!player) return;
-      togglePlayerFullscreen(player);
+      togglePlayerFullscreen(player, onToggleFallbackFullscreenRef.current);
     };
 
     const switchEpisode = (direction: 1 | -1): boolean => {

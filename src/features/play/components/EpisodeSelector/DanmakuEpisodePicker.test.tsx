@@ -5,6 +5,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react';
+import { StrictMode } from 'react';
 
 import { DanmakuEpisodePicker } from '@/features/play/components/EpisodeSelector/DanmakuEpisodePicker';
 import {
@@ -302,4 +303,17 @@ it('搜索失败展示重试，Enter 在途不重复提交', async () => {
   expect(screen.queryByText('未找到匹配结果')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '重试' }));
   await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(2));
+});
+
+it('StrictMode 双挂载后仍能完成首次搜索并展示候选', async () => {
+  render(
+    <StrictMode>
+      <DanmakuEpisodePicker {...props} />
+    </StrictMode>,
+  );
+
+  expect(
+    await screen.findByRole('button', { name: '返回源列表' }),
+  ).toBeInTheDocument();
+  expect(screen.queryByText('搜索中')).toBeNull();
 });

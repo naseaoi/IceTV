@@ -1043,4 +1043,34 @@ describe('PlayMainContent', () => {
 
     expect(onRetryPlayback).toHaveBeenCalledTimes(1);
   });
+
+  it('网页全屏将 video 移到 body 时仍按 artPlayerRef 跟踪起播进展', () => {
+    const onLoadingTimeout = jest.fn(() => false);
+    const bodyVideo = document.createElement('video');
+    document.body.appendChild(bodyVideo);
+    try {
+      const artPlayerRef = {
+        current: { video: bodyVideo },
+      } as unknown as Parameters<typeof PlayMainContent>[0]['artPlayerRef'];
+      render(
+        <PlayMainContent
+          {...createBaseProps()}
+          artPlayerRef={artPlayerRef}
+          isVideoLoading
+          onLoadingTimeout={onLoadingTimeout}
+        />,
+      );
+      const progress = beginVodStartupProgress(bodyVideo, 'source-a');
+      act(() => {
+        jest.advanceTimersByTime(10_000);
+      });
+      progress.lastProgressAt = performance.now();
+      act(() => {
+        jest.advanceTimersByTime(10_000);
+      });
+      expect(onLoadingTimeout).not.toHaveBeenCalled();
+    } finally {
+      bodyVideo.remove();
+    }
+  });
 });

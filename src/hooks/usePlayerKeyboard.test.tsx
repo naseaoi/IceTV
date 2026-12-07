@@ -263,6 +263,53 @@ describe('usePlayerKeyboard', () => {
     },
   );
 
+  it.each([false, true])(
+    'uses onToggleFallbackFullscreen only when container fullscreen is unavailable (enabled=%s)',
+    (enabled) => {
+      const originalEnabled = Object.getOwnPropertyDescriptor(
+        document,
+        'fullscreenEnabled',
+      );
+      const originalExit = Object.getOwnPropertyDescriptor(
+        document,
+        'exitFullscreen',
+      );
+      Object.defineProperty(document, 'fullscreenEnabled', {
+        configurable: true,
+        value: enabled,
+      });
+      Object.defineProperty(document, 'exitFullscreen', {
+        configurable: true,
+        value: jest.fn(),
+      });
+      try {
+        const { artPlayerRef, player } = createPlayerHarness();
+        const onToggleFallbackFullscreen = jest.fn();
+        renderHook(() =>
+          usePlayerKeyboard({
+            artPlayerRef,
+            onToggleFallbackFullscreen,
+          }),
+        );
+
+        dispatchShortcut('Enter');
+
+        expect(player.fullscreen).toBe(enabled);
+        expect(player.fullscreenWeb).toBe(false);
+        expect(onToggleFallbackFullscreen).toHaveBeenCalledTimes(
+          enabled ? 0 : 1,
+        );
+      } finally {
+        if (originalEnabled)
+          Object.defineProperty(document, 'fullscreenEnabled', originalEnabled);
+        else Reflect.deleteProperty(document, 'fullscreenEnabled');
+        if (originalExit)
+          Object.defineProperty(document, 'exitFullscreen', originalExit);
+        else Reflect.deleteProperty(document, 'exitFullscreen');
+      }
+    },
+  );
+
   it('keeps the default VOD timeline shortcuts unchanged on short press', () => {
     const { artPlayerRef, player } = createPlayerHarness();
     renderHook(() => usePlayerKeyboard({ artPlayerRef }));

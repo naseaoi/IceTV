@@ -1,3 +1,4 @@
+import type Artplayer from 'artplayer';
 import {
   ArrowLeftRight,
   Heart,
@@ -169,6 +170,7 @@ interface EpisodeSelectorProps {
   onAddSources?: (newSources: SearchResult[]) => void;
   onDanmakuReload?: DanmakuReloadHandler;
   onDanmakuHeatmapChange?: (enabled: boolean) => void;
+  artPlayer?: Artplayer | null;
   /** 递增时打开换源面板（播放失败提示里的「选择其他源」或竖屏沉浸换源） */
   openSourcesRequest?: number;
   /** 递增时打开选集面板（竖屏沉浸底部选集栏） */
@@ -240,6 +242,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   onAddSources,
   onDanmakuReload,
   onDanmakuHeatmapChange,
+  artPlayer = null,
   openSourcesRequest = 0,
   openEpisodesRequest = 0,
   openReviewsRequest = 0,
@@ -579,7 +582,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
     </div>
   );
 
-  const renderDanmakuTab = () => (
+  const renderDanmakuTab = (showDisplaySettings: boolean) => (
     <DanmakuTab
       source={currentSource ?? ''}
       videoId={currentId ?? ''}
@@ -587,6 +590,8 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
       searchTitle={detail?.title || videoTitle || ''}
       onReload={onDanmakuReload}
       onHeatmapChange={onDanmakuHeatmapChange}
+      artPlayer={artPlayer}
+      showDisplaySettings={showDisplaySettings}
     />
   );
 
@@ -762,7 +767,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
             onClose={() => setMobileSheet(null)}
           >
             <div className='flex h-[60dvh] flex-col overflow-hidden'>
-              {renderDanmakuTab()}
+              {renderDanmakuTab(immersive)}
             </div>
           </MobileSheet>
         )}
@@ -833,7 +838,9 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
             </div>
           )}
           {desktopTab === 'sources' && renderSourcesTab()}
-          {danmakuEnabled && desktopTab === 'danmaku' && renderDanmakuTab()}
+          {danmakuEnabled &&
+            desktopTab === 'danmaku' &&
+            renderDanmakuTab(false)}
           {desktopTab === 'reviews' && renderReviewsTab()}
         </PlayerPanelContent>
       </div>

@@ -206,18 +206,21 @@ export function supportsContainerFullscreen(): boolean {
 
 export function togglePlayerFullscreen(
   player: Pick<Artplayer, 'fullscreen' | 'fullscreenWeb'>,
+  onFallbackToggle?: () => void,
 ): void {
   if (supportsContainerFullscreen()) {
     player.fullscreen = !player.fullscreen;
+  } else if (onFallbackToggle) {
+    onFallbackToggle();
   } else {
     player.fullscreenWeb = !player.fullscreenWeb;
   }
 }
 
 /** 无容器全屏能力时替代内置按钮，保留弹幕与站内控件。 */
-export function createPlayerFullscreenControls(): NonNullable<
-  Option['controls']
-> {
+export function createPlayerFullscreenControls(
+  onFallbackToggle?: () => void,
+): NonNullable<Option['controls']> {
   if (supportsContainerFullscreen()) return [];
 
   return [
@@ -227,7 +230,7 @@ export function createPlayerFullscreenControls(): NonNullable<
       index: 70,
       html: '',
       click() {
-        togglePlayerFullscreen(this);
+        togglePlayerFullscreen(this, onFallbackToggle);
       },
       mounted(element) {
         // icons 的 getter 每次创建新 DOM，与内置控件一样直接挂载即可。
@@ -247,7 +250,7 @@ export function createPlayerFullscreenControls(): NonNullable<
         };
         // 桌面 UA 的无全屏环境也走同一入口；移动端双击仍由项目手势处理。
         const onDoubleClick = () => {
-          if (!utils.isMobile) togglePlayerFullscreen(this);
+          if (!utils.isMobile) togglePlayerFullscreen(this, onFallbackToggle);
         };
         this.on('fullscreenWeb', sync);
         this.on('dblclick', onDoubleClick);

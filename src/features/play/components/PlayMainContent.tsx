@@ -53,6 +53,9 @@ interface PlayMainContentProps {
   setIsEpisodeSelectorCollapsed: (collapsed: boolean) => void;
   artRef: RefObject<HTMLDivElement | null>;
   artPlayerRef?: RefObject<Artplayer | null>;
+  artPlayer?: Artplayer | null;
+  fullscreenIntent?: boolean;
+  onClearFullscreenIntent?: () => void;
   danmakuEnabled?: boolean;
   onToggleDanmaku?: () => void;
   onSendDanmaku?: (text: string) => Promise<boolean>;
@@ -262,6 +265,9 @@ export function PlayMainContent(props: PlayMainContentProps) {
     setIsEpisodeSelectorCollapsed,
     artRef,
     artPlayerRef,
+    artPlayer,
+    fullscreenIntent,
+    onClearFullscreenIntent,
     danmakuEnabled = false,
     onToggleDanmaku,
     onSendDanmaku,
@@ -338,9 +344,14 @@ export function PlayMainContent(props: PlayMainContentProps) {
   const startupLocked = detailLoading || currentEpisodeIndex < 0;
 
   useEffect(() => {
+    // 网页全屏会把播放器节点移到 body，优先从实例读取 video，避免监控失盲
+    const resolveActiveVideo = () =>
+      (artPlayerRef?.current?.video as HTMLVideoElement | undefined) ??
+      artRef.current?.querySelector('video') ??
+      null;
     if (!isVideoLoading || playbackError || startupLocked) {
       // 换集、重试后到新运行时登记进度前，video 上仍挂着上一轮的进度，按它计时会把已播时长算成起播耗时
-      const video = artRef.current?.querySelector('video');
+      const video = resolveActiveVideo();
       settledStartupProgressRef.current = video
         ? getVodStartupProgress(video)
         : null;
@@ -359,14 +370,13 @@ export function PlayMainContent(props: PlayMainContentProps) {
     let lastCheckAt = effectStartedAt;
     let wasWaiting = false;
     let wasRecovering: boolean | null = null;
-    let lastMediaTime =
-      artRef.current?.querySelector('video')?.currentTime ?? 0;
+    let lastMediaTime = resolveActiveVideo()?.currentTime ?? 0;
     let lastRuntimeProgressAt: number | null = null;
     let expiredProgress: ReturnType<typeof getVodStartupProgress> = null;
     const intent = playbackIntentRef?.current;
     const timer = setInterval(() => {
       if (intent !== playbackIntentRef?.current || document.hidden) return;
-      const video = artRef.current?.querySelector('video');
+      const video = resolveActiveVideo();
       const runtimeProgress = video ? getVodStartupProgress(video) : null;
       const attempt = playbackIntentRef?.current.activeSource;
       const now = getVodStartupNow();
@@ -455,6 +465,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
     }, VOD_STARTUP_PROGRESS_POLL_MS);
     return () => clearInterval(timer);
   }, [
+    artPlayerRef,
     artRef,
     currentSource,
     loadingAttemptKey,
@@ -479,16 +490,19 @@ export function PlayMainContent(props: PlayMainContentProps) {
     return () => window.clearTimeout(timer);
   }, [sourceRecommendation, playbackError]);
 
-  const { immersive, canReenter, exitManually, reenter } = useVerticalImmersive(
-    {
+  const { immersive, canReenter, switchToNormal, reenter } =
+    useVerticalImmersive({
       artRef,
+      artPlayerRef,
+      artPlayer,
       source: currentSource,
       id: currentId,
       title: videoTitle,
       detail,
       portraitHint,
-    },
-  );
+      fullscreenIntent,
+      onClearFullscreenIntent,
+    });
   const goBack = useBackNavigation('/');
   const isMobileViewport = useIsMobileViewport();
 
@@ -540,7 +554,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
         ) : undefined
       }
       immersive={immersive}
-      onSwitchToNormal={exitManually}
+      onSwitchToNormal={switchToNormal}
       immersiveOverlay={
         <VerticalImmersiveOverlay
           artRef={artRef}
@@ -566,7 +580,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
           onOpenReviews={handleOpenReviews}
           onOpenDanmakuSettings={handleOpenDanmakuSettings}
           onBack={goBack}
-          onSwitchToNormal={exitManually}
+          onSwitchToNormal={switchToNormal}
         />
       }
       mobilePanelAlwaysVisible
@@ -680,6 +694,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
             onAddSources={onAddSources}
             onDanmakuReload={onDanmakuReload}
             onDanmakuHeatmapChange={onDanmakuHeatmapChange}
+            artPlayer={artPlayer}
             openSourcesRequest={openSourcesRequest}
             openEpisodesRequest={openEpisodesRequest}
             openReviewsRequest={openReviewsRequest}

@@ -1673,7 +1673,7 @@ describe('initializeArtPlayer 拉流控制', () => {
       );
     });
 
-    it('WebKit 换集重建播放器，原生媒体事件可驱动起播门禁', async () => {
+    it('WebKit 下 HLS 换集复用播放器与 video，ManagedMediaSource 同步更新 option.url 并驱动起播与续集连播', async () => {
       const key = 'webkitConvertPointFromNodeToPage';
       const previous = Object.getOwnPropertyDescriptor(window, key);
       Object.defineProperty(window, key, {
@@ -1681,27 +1681,52 @@ describe('initializeArtPlayer 拉流控制', () => {
         value: () => undefined,
       });
       try {
-        const { params, player, rerender } = await mountHook();
+        const threeEpisodeDetail: SearchResult = {
+          ...DETAIL,
+          episodes: [
+            EPISODE_1,
+            EPISODE_2,
+            'https://cdn.example/ep3/index.m3u8',
+          ],
+          episodes_titles: ['第1集', '第2集', '第3集'],
+        };
+        const params = createParams();
+        params.detail = threeEpisodeDetail;
+        params.detailRef.current = threeEpisodeDetail;
+        params.totalEpisodes = threeEpisodeDetail.episodes.length;
+        params.autoPlayNextEnabled = true;
+        params.autoPlayNextEnabledRef.current = true;
+        const { player, rerender } = await mountHook(params);
+        const video = player.video;
+        // 模拟 iOS Safari ManagedMediaSource：video.src 恒为空，Artplayer switchUrl 不会回写 option.url
+        player.url = '';
+        player.switchUrl.mockImplementation((url: string) => {
+          player.option.customType.m3u8(video, url);
+          return Promise.resolve();
+        });
         params.currentEpisodeIndexRef.current = 1;
         rerender({ ...params, videoUrl: EPISODE_2, currentEpisodeIndex: 1 });
         await act(flushMicrotasks);
-        expect(player.switchUrl).not.toHaveBeenCalled();
-        expect(MockArtplayer.instances).toHaveLength(2);
-        const nextPlayer = MockArtplayer.instances[1];
-        const video = nextPlayer.video;
-        createdVideos.push(video);
-        video.pause = jest.fn();
-        video.play = jest.fn(() => Promise.resolve());
-        nextPlayer.option.customType.m3u8(video, EPISODE_2);
+        expect(params.cleanupPlayer).not.toHaveBeenCalled();
+        expect(MockArtplayer.instances).toHaveLength(1);
+        expect(player.switchUrl).toHaveBeenCalledWith(EPISODE_2);
+        expect(player.video).toBe(video);
+        expect(player.option.url).toBe(EPISODE_2);
         expect(video.autoplay).toBe(false);
+        video.play = jest.fn(() => Promise.resolve());
         makeFirstFrameReady(video, 0, 0.36);
-        nextPlayer.emit('video:canplay');
+        player.emit('video:canplay');
         expect(video.play).not.toHaveBeenCalled();
         makeFirstFrameReady(video);
-        nextPlayer.emit('video:progress');
+        player.emit('video:progress');
         await act(flushMicrotasks);
         expect(video.play).toHaveBeenCalledTimes(1);
         expect(video.autoplay).toBe(true);
+        // 第 2 集结束后仍能正常触发自动连播进入第 3 集
+        player.duration = 120;
+        player.currentTime = 120;
+        player.emit('video:ended');
+        expect(params.handleNextEpisode).toHaveBeenCalledTimes(1);
       } finally {
         if (previous) Object.defineProperty(window, key, previous);
         else Reflect.deleteProperty(window, key);
