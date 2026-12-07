@@ -28,6 +28,7 @@ import {
   SEEK_STEP_SECONDS,
   VOLUME_STEP,
 } from '@/lib/player-shortcuts';
+import { togglePlayerFullscreen } from '@/lib/player-utils';
 
 interface EpisodeHandlers {
   detailRef: MutableRefObject<{ episodes: unknown[] } | null>;
@@ -308,7 +309,7 @@ export function usePlayerKeyboard({
     const toggleFullscreen = () => {
       const player = artPlayerRef.current;
       if (!player) return;
-      player.fullscreen = !player.fullscreen;
+      togglePlayerFullscreen(player);
     };
 
     const switchEpisode = (direction: 1 | -1): boolean => {

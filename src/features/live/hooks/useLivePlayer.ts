@@ -44,6 +44,7 @@ import {
   createArtPlayerConfig,
   createHlsConfig,
   createHlsFatalRecoveryController,
+  createPlayerFullscreenControls,
   destroyArtPlayer,
   ensureVideoSource,
 } from '@/lib/player-utils';
@@ -680,6 +681,7 @@ export function useLivePlayer({
           }),
           type,
           customType,
+          controls: createPlayerFullscreenControls(),
           contextmenu: createArtPlayerContextmenus(),
         });
         const player = artPlayerRef.current;

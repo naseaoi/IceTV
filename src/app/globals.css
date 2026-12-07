@@ -1326,6 +1326,26 @@ div[data-media-provider] video {
   max-width: 560px;
 }
 
+/* 插件在普通播放器宽度 <512px 时把弹幕栏移到下方；全屏强制移回控制栏，须保留独立一行。 */
+@media (max-width: 511px) {
+  .art-video-player.art-fullscreen-web .art-controls {
+    height: auto;
+    flex-wrap: wrap;
+  }
+
+  .art-video-player.art-fullscreen-web .art-controls .art-controls-left,
+  .art-video-player.art-fullscreen-web .art-controls .art-controls-center,
+  .art-video-player.art-fullscreen-web .art-controls .art-controls-right {
+    height: var(--art-control-height);
+  }
+
+  .art-video-player.art-fullscreen-web .art-controls .art-controls-center {
+    order: -1;
+    flex: 0 0 100%;
+    padding: 0;
+  }
+}
+
 .art-fullscreen .artplayer-plugin-danmuku .apd-input,
 .art-fullscreen-web .artplayer-plugin-danmuku .apd-input {
   font-size: 14px;
@@ -1893,6 +1913,28 @@ div[data-media-provider] video {
 .art-video-player.art-fullscreen,
 .art-video-player.art-fullscreen-web {
   border-radius: 0 !important;
+}
+
+/* 网页全屏保留刘海与 Home 条安全区，视频画面仍铺满播放器。 */
+.art-video-player.art-fullscreen-web:not(.art-lock) .art-bottom {
+  padding-right: calc(var(--art-padding) + env(safe-area-inset-right));
+  padding-bottom: env(safe-area-inset-bottom);
+  padding-left: calc(var(--art-padding) + env(safe-area-inset-left));
+}
+
+.art-video-player.art-fullscreen-web .art-layer-lock {
+  right: calc(var(--art-padding) + env(safe-area-inset-right)) !important;
+}
+
+.art-video-player.art-fullscreen-web .art-settings {
+  right: calc(var(--art-padding) + env(safe-area-inset-right));
+  bottom: calc(
+    var(--art-control-height) + 27px + env(safe-area-inset-bottom)
+  ) !important;
+  max-height: calc(
+    100% - var(--art-control-height) - 35px - env(safe-area-inset-top) -
+      env(safe-area-inset-bottom)
+  ) !important;
 }
 
 /* --- 手机竖屏沉浸播放：隐藏内置控制栏与锁屏/暂停按钮，保留弹幕、文字提示与操作提示 --- */

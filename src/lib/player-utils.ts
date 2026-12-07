@@ -1,3 +1,6 @@
+import type Artplayer from 'artplayer';
+import type { Option } from 'artplayer';
+
 import { SPINNER_MARKUP } from '@/components/Spinner';
 import { getDocumentDisplayLanguage } from '@/lib/display-language';
 import { toDisplayText } from '@/lib/display-text';
@@ -184,6 +187,80 @@ export function createHlsConfig(overrides?: HlsConfigOverrides) {
 // Artplayer 配置工厂
 // ---------------------------------------------------------------------------
 
+export function supportsContainerFullscreen(): boolean {
+  if (typeof document === 'undefined') return false;
+  // 与 Artplayer 5.4 的 screenfull 一致：先按退出 API 选前缀，再读对应的 enabled。
+  const fullscreenApis = [
+    ['exitFullscreen', 'fullscreenEnabled'],
+    ['webkitExitFullscreen', 'webkitFullscreenEnabled'],
+    ['webkitCancelFullScreen', 'webkitCancelFullScreen'],
+    ['mozCancelFullScreen', 'mozFullScreenEnabled'],
+    ['msExitFullscreen', 'msFullscreenEnabled'],
+  ] as const;
+  const currentDocument = document as unknown as Record<string, unknown>;
+  for (const [exit, enabled] of fullscreenApis) {
+    if (exit in currentDocument) return Boolean(currentDocument[enabled]);
+  }
+  return false;
+}
+
+export function togglePlayerFullscreen(
+  player: Pick<Artplayer, 'fullscreen' | 'fullscreenWeb'>,
+): void {
+  if (supportsContainerFullscreen()) {
+    player.fullscreen = !player.fullscreen;
+  } else {
+    player.fullscreenWeb = !player.fullscreenWeb;
+  }
+}
+
+/** 无容器全屏能力时替代内置按钮，保留弹幕与站内控件。 */
+export function createPlayerFullscreenControls(): NonNullable<
+  Option['controls']
+> {
+  if (supportsContainerFullscreen()) return [];
+
+  return [
+    {
+      name: 'fullscreen',
+      position: 'right',
+      index: 70,
+      html: '',
+      click() {
+        togglePlayerFullscreen(this);
+      },
+      mounted(element) {
+        // icons 的 getter 每次创建新 DOM，与内置控件一样直接挂载即可。
+        const enterIcon = this.icons.fullscreenOn;
+        const exitIcon = this.icons.fullscreenOff;
+        element.append(enterIcon, exitIcon);
+        const { utils } = this.constructor as typeof Artplayer;
+        const sync = () => {
+          const active = this.fullscreenWeb;
+          enterIcon.style.display = active ? 'none' : 'inline-flex';
+          exitIcon.style.display = active ? 'inline-flex' : 'none';
+          const label = this.i18n.get(
+            active ? 'Exit Fullscreen' : 'Fullscreen',
+          );
+          utils.tooltip(element, label);
+          element.setAttribute('aria-label', label);
+        };
+        // 桌面 UA 的无全屏环境也走同一入口；移动端双击仍由项目手势处理。
+        const onDoubleClick = () => {
+          if (!utils.isMobile) togglePlayerFullscreen(this);
+        };
+        this.on('fullscreenWeb', sync);
+        this.on('dblclick', onDoubleClick);
+        this.once('destroy', () => {
+          this.off('fullscreenWeb', sync);
+          this.off('dblclick', onDoubleClick);
+        });
+        sync();
+      },
+    },
+  ];
+}
+
 export interface ArtPlayerConfigOverrides {
   isLive?: boolean;
   muted?: boolean;
@@ -215,6 +292,7 @@ function createArtPlayerLanguageConfig() {
  */
 export function createArtPlayerConfig(overrides?: ArtPlayerConfigOverrides) {
   const { moreVideoAttr: extraVideoAttr, ...rest } = overrides || {};
+  const containerFullscreen = supportsContainerFullscreen();
 
   return {
     volume: 0.7,
@@ -227,8 +305,8 @@ export function createArtPlayerConfig(overrides?: ArtPlayerConfigOverrides) {
     loop: false,
     flip: false,
     aspectRatio: false,
-    fullscreen: true,
-    fullscreenWeb: true,
+    fullscreen: containerFullscreen,
+    fullscreenWeb: containerFullscreen,
     subtitleOffset: false,
     miniProgressBar: false,
     mutex: true,
@@ -239,7 +317,8 @@ export function createArtPlayerConfig(overrides?: ArtPlayerConfigOverrides) {
     theme: '#5fa8d8',
     ...createArtPlayerLanguageConfig(),
     hotkey: false,
-    autoOrientation: true,
+    // 网页全屏的 CSS 旋转不随实际转屏重算，且会错置项目手势坐标。
+    autoOrientation: containerFullscreen,
     lock: true,
     moreVideoAttr: {
       crossOrigin: 'anonymous',
@@ -265,12 +344,15 @@ export function configureArtplayerStatics(Artplayer: {
   USE_RAF: boolean;
   FULLSCREEN_WEB_IN_BODY: boolean;
   MOBILE_DBCLICK_PLAY: boolean;
+  DBCLICK_FULLSCREEN?: boolean;
   PLAYBACK_RATE?: number[];
 }) {
   Artplayer.USE_RAF = false;
   Artplayer.FULLSCREEN_WEB_IN_BODY = true;
   // 移动端双击由 bindPlayerMobileControls 接管（两侧快退快进、中间切换播放）
   Artplayer.MOBILE_DBCLICK_PLAY = false;
+  // 内建桌面双击直接写 fullscreen；无容器全屏时由自定义控件接管该事件。
+  Artplayer.DBCLICK_FULLSCREEN = supportsContainerFullscreen();
 }
 
 // ---------------------------------------------------------------------------

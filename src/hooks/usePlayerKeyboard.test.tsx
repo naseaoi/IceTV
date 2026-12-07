@@ -80,6 +80,7 @@ function createPlayerHarness(
       notice.show = `倍速: ${value === 1 ? '正常' : `${value}x`}`;
     },
     fullscreen: false,
+    fullscreenWeb: false,
     playing: options.playing ?? true,
     isDestroy: false,
     notice,
@@ -214,21 +215,53 @@ describe('usePlayerKeyboard', () => {
     expect(episodeEvent.defaultPrevented).toBe(false);
   });
 
-  it('keeps live-safe shortcuts enabled', () => {
-    const { artPlayerRef, player } = createPlayerHarness();
-    renderHook(() => usePlayerKeyboard({ artPlayerRef, mode: 'live' }));
+  it.each([false, true])(
+    'keeps live-safe shortcuts enabled (container fullscreen: %s)',
+    (enabled) => {
+      const originalEnabled = Object.getOwnPropertyDescriptor(
+        document,
+        'fullscreenEnabled',
+      );
+      const originalExit = Object.getOwnPropertyDescriptor(
+        document,
+        'exitFullscreen',
+      );
+      Object.defineProperty(document, 'fullscreenEnabled', {
+        configurable: true,
+        value: enabled,
+      });
+      Object.defineProperty(document, 'exitFullscreen', {
+        configurable: true,
+        value: jest.fn(),
+      });
+      try {
+        const { artPlayerRef, player } = createPlayerHarness();
+        renderHook(() => usePlayerKeyboard({ artPlayerRef, mode: 'live' }));
 
-    const playEvent = dispatchShortcut(' ');
-    const volumeEvent = dispatchShortcut('ArrowUp');
-    const fullscreenEvent = dispatchShortcut('Enter');
+        const playEvent = dispatchShortcut(' ');
+        const volumeEvent = dispatchShortcut('ArrowUp');
+        const fullscreenEvent = dispatchShortcut('Enter');
 
-    expect(player.toggle).toHaveBeenCalledTimes(1);
-    expect(player.volume).toBe(0.6);
-    expect(player.fullscreen).toBe(true);
-    expect(playEvent.defaultPrevented).toBe(true);
-    expect(volumeEvent.defaultPrevented).toBe(true);
-    expect(fullscreenEvent.defaultPrevented).toBe(true);
-  });
+        expect(player.toggle).toHaveBeenCalledTimes(1);
+        expect(player.volume).toBe(0.6);
+        expect(player.fullscreen).toBe(enabled);
+        expect(player.fullscreenWeb).toBe(!enabled);
+        expect(playEvent.defaultPrevented).toBe(true);
+        expect(volumeEvent.defaultPrevented).toBe(true);
+        expect(fullscreenEvent.defaultPrevented).toBe(true);
+        dispatchShortcut('Enter');
+        expect(player.fullscreen).toBe(false);
+        expect(player.fullscreenWeb).toBe(false);
+      } finally {
+        if (originalEnabled)
+          Object.defineProperty(document, 'fullscreenEnabled', originalEnabled);
+        else Reflect.deleteProperty(document, 'fullscreenEnabled');
+        if (originalExit)
+          Object.defineProperty(document, 'exitFullscreen', originalExit);
+        else Reflect.deleteProperty(document, 'exitFullscreen');
+      }
+    },
+  );
 
   it('keeps the default VOD timeline shortcuts unchanged on short press', () => {
     const { artPlayerRef, player } = createPlayerHarness();

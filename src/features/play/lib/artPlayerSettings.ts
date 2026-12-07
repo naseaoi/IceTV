@@ -13,7 +13,11 @@ import {
   runManagedVideoCleanup,
 } from '@/lib/player-runtime';
 import { OPEN_PLAYER_SHORTCUTS_EVENT } from '@/lib/player-shortcuts';
-import { destroyArtPlayer, formatTime } from '@/lib/player-utils';
+import {
+  createPlayerFullscreenControls,
+  destroyArtPlayer,
+  formatTime,
+} from '@/lib/player-utils';
 import { showToast } from '@/lib/toast';
 import type { SkipConfig } from '@/lib/types';
 import { getErrorMessage } from '@/lib/user-facing-error';
@@ -209,6 +213,7 @@ export function createArtPlayerControls({
   handleNextEpisode,
 }: ArtPlayerControlsOptions) {
   return [
+    ...createPlayerFullscreenControls(),
     {
       name: NEXT_EPISODE_CONTROL_NAME,
       position: 'left',
