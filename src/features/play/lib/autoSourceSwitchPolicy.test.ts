@@ -1,6 +1,7 @@
 import type { VideoQualityInfo } from '@/features/play/hooks/usePlayPageState';
 import {
   buildAutoSwitchSourceKey,
+  deprioritizeFailedMediaUrls,
   getQualityRank,
   getSpeedTier,
   parseLoadSpeedKBps,
@@ -221,6 +222,33 @@ describe('auto source switch policy', () => {
     });
 
     expect(candidates).toEqual([offset]);
+  });
+
+  it('moves candidates whose target episode reuses a failed media URL to the end', () => {
+    const current = createSource('a', ['第1集', '第2集']);
+    const mirror = createSource('b', ['第2集'], {
+      episodes: ['https://a/1.m3u8'],
+    });
+    const other = createSource('c', ['第1集', '第2集']);
+    const otherEpisodeMatch = createSource('d', ['第1集', '第2集'], {
+      episodes: ['https://a/1.m3u8', 'https://d/1.m3u8'],
+    });
+
+    const ordered = deprioritizeFailedMediaUrls(
+      [mirror, other, otherEpisodeMatch],
+      new Set(['https://a/1.m3u8']),
+      current,
+      1,
+    );
+
+    expect(ordered.map((candidate) => candidate.source)).toEqual([
+      'c',
+      'd',
+      'b',
+    ]);
+    expect(
+      deprioritizeFailedMediaUrls([mirror, other], new Set(), current, 1),
+    ).toEqual([mirror, other]);
   });
 
   it('ranks measured fast sources first and failed probes last', () => {

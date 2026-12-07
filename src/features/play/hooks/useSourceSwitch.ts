@@ -21,6 +21,7 @@ import type {
 import {
   AUTO_SOURCE_SWITCH_MAX_ATTEMPTS,
   buildAutoSwitchSourceKey,
+  deprioritizeFailedMediaUrls,
   rankAutoSwitchCandidates,
   selectAutoSwitchCandidates,
 } from '@/features/play/lib/autoSourceSwitchPolicy';
@@ -223,6 +224,7 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
   } = options;
 
   const autoSwitchFailedKeysRef = useRef<Set<string>>(new Set());
+  const autoSwitchFailedMediaUrlsRef = useRef<Set<string>>(new Set());
   const pendingAutoSwitchRef = useRef<{
     intent: VodPlaybackIntent;
     reason: string;
@@ -257,6 +259,7 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
     pendingAutoSwitchRef.current = null;
     resourceDeferredIntentRef.current = null;
     autoSwitchFailedKeysRef.current = new Set();
+    autoSwitchFailedMediaUrlsRef.current = new Set();
     playbackIntentRef.current = createVodPlaybackIntent();
     pendingPlaybackNoticeRef.current = null;
     setSourceSwitchTarget(null);
@@ -868,6 +871,11 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
 
       const failedKeys = autoSwitchFailedKeysRef.current;
       failedKeys.add(buildAutoSwitchSourceKey(curSource, curId));
+      const failedMediaUrl =
+        detailRef.current?.episodes?.[currentEpisodeIndexRef.current];
+      if (failedMediaUrl) {
+        autoSwitchFailedMediaUrlsRef.current.add(failedMediaUrl);
+      }
       if (
         playbackIntentRef.current.attempts >= AUTO_SOURCE_SWITCH_MAX_ATTEMPTS
       ) {
@@ -882,17 +890,22 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
           currentEpisodeIndexRef.current,
         ),
       });
-      const [target] = rankAutoSwitchCandidates(
-        selectAutoSwitchCandidates({
-          availableSources,
-          excludedKeys: failedKeys,
-          referenceDetail: episodeAnchor.detail,
-          referenceEpisodeIndex: episodeAnchor.episodeIndex,
-        }),
-        precomputedVideoInfo,
-        readSourcePlaybackStats(),
-        Date.now(),
-        peekSourceSelectionContext(),
+      const [target] = deprioritizeFailedMediaUrls(
+        rankAutoSwitchCandidates(
+          selectAutoSwitchCandidates({
+            availableSources,
+            excludedKeys: failedKeys,
+            referenceDetail: episodeAnchor.detail,
+            referenceEpisodeIndex: episodeAnchor.episodeIndex,
+          }),
+          precomputedVideoInfo,
+          readSourcePlaybackStats(),
+          Date.now(),
+          peekSourceSelectionContext(),
+        ),
+        autoSwitchFailedMediaUrlsRef.current,
+        episodeAnchor.detail,
+        episodeAnchor.episodeIndex,
       );
       if (!target) {
         if (!sourceSearchLoading) return false;

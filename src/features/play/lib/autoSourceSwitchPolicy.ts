@@ -183,6 +183,29 @@ export function selectAutoSwitchCandidates({
   });
 }
 
+// 多个采集站常转载同一 CDN 地址；目标集地址与本次已失败地址相同的候选排到最后。
+// 只排后不排除：各源播放模式不同，同一地址经服务器中转仍可能可播。
+export function deprioritizeFailedMediaUrls(
+  candidates: readonly SearchResult[],
+  failedMediaUrls: ReadonlySet<string>,
+  referenceDetail: SearchResult | null,
+  referenceEpisodeIndex: number,
+): SearchResult[] {
+  if (failedMediaUrls.size === 0) return [...candidates];
+  const fresh: SearchResult[] = [];
+  const repeated: SearchResult[] = [];
+  for (const candidate of candidates) {
+    const { index } = resolveEpisodeTargetIndex(
+      referenceDetail,
+      referenceEpisodeIndex,
+      candidate,
+    );
+    const url = candidate.episodes?.[index];
+    (url && failedMediaUrls.has(url) ? repeated : fresh).push(candidate);
+  }
+  return [...fresh, ...repeated];
+}
+
 // 近期作品级失败先排后，其次是有效测速失败；其余沿用共用的已测候选比较规则。
 export function rankAutoSwitchCandidates(
   candidates: readonly SearchResult[],
