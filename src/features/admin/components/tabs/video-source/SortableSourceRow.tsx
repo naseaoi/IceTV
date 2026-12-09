@@ -37,6 +37,9 @@ import {
   SOURCE_ROW_TRAILING_CLASS,
   SOURCE_USAGE_COUNT_CLASS,
   SOURCE_USAGE_VALUE_CLASS,
+  SourceQualitySkeleton,
+  SourceRoutesSkeleton,
+  SourceUsageSkeleton,
 } from './sourceRowColumns';
 
 export type SourceValidationStatus = {
@@ -78,6 +81,10 @@ interface SortableSourceRowProps {
   isHighlighted?: boolean;
   healthDays: number;
   sourceUsage?: SourceUsageItem | null;
+  // 对应统计尚未返回：显示该列骨架，不把「—」当成无数据
+  isHealthLoading?: boolean;
+  isRouteStatsLoading?: boolean;
+  isUsageLoading?: boolean;
   isProxyModeLoading: boolean;
   isSortingDisabled?: boolean;
   isToggleLoading: boolean;
@@ -106,6 +113,9 @@ export function SortableSourceRow({
   isHighlighted = false,
   healthDays,
   sourceUsage = null,
+  isHealthLoading = false,
+  isRouteStatsLoading = false,
+  isUsageLoading = false,
   isProxyModeLoading,
   isSortingDisabled = false,
   isToggleLoading,
@@ -252,53 +262,68 @@ export function SortableSourceRow({
           data-source-column='quality'
           className={SOURCE_ROW_COLUMNS.quality}
         >
-          <SourceHealthStatus
-            item={sourceHealth}
-            alert={sourceAlert}
-            days={healthDays}
-            name={source.name}
-            playFailures={sourceRouteStats?.playFailures}
-          />
+          {isHealthLoading ? (
+            <SourceQualitySkeleton />
+          ) : (
+            <SourceHealthStatus
+              item={sourceHealth}
+              alert={sourceAlert}
+              days={healthDays}
+              name={source.name}
+              playFailures={sourceRouteStats?.playFailures}
+            />
+          )}
         </div>
         <div
           data-source-column='usage'
           className={SOURCE_ROW_COLUMNS.usage}
-          title={usageTitle}
+          title={isUsageLoading ? undefined : usageTitle}
         >
-          <div
-            className={`${SOURCE_USAGE_VALUE_CLASS} ${sourceUsage ? 'text-gray-900 dark:text-gray-100' : HEALTH_SCORE_CLASS.insufficient}`}
-          >
-            {usageSummary}
-          </div>
-          {sourceUsage && (
-            <div className={SOURCE_USAGE_COUNT_CLASS}>
-              {sourceUsage.userCount} 人
-            </div>
+          {isUsageLoading ? (
+            <SourceUsageSkeleton />
+          ) : (
+            <>
+              <div
+                className={`${SOURCE_USAGE_VALUE_CLASS} ${sourceUsage ? 'text-gray-900 dark:text-gray-100' : HEALTH_SCORE_CLASS.insufficient}`}
+              >
+                {usageSummary}
+              </div>
+              {sourceUsage && (
+                <div className={SOURCE_USAGE_COUNT_CLASS}>
+                  {sourceUsage.userCount} 人
+                </div>
+              )}
+            </>
           )}
         </div>
         <div
           data-source-column='routes'
           className={SOURCE_ROW_COLUMNS.routes}
-          title={routeDetails}
+          title={isRouteStatsLoading ? undefined : routeDetails}
           aria-label='线路成功率'
+          aria-busy={isRouteStatsLoading || undefined}
         >
-          {[
-            sourceRouteStats?.browser,
-            sourceRouteStats?.server,
-            sourceRouteStats?.serverFallback,
-          ].map((stats, index) => {
-            const rate = stats?.successRate ?? null;
-            const value = rate === null ? '—' : `${Math.round(rate * 100)}%`;
-            return (
-              <span
-                key={SOURCE_ROUTE_LABELS[index]}
-                aria-label={`${SOURCE_ROUTE_LABELS[index]} ${value}`}
-                className={`${SOURCE_ROW_COLUMNS.routeRate} text-xs tabular-nums ${rate === null ? HEALTH_SCORE_CLASS.insufficient : rate < 0.5 ? HEALTH_SCORE_CLASS.poor : 'text-gray-500 dark:text-gray-400'}`}
-              >
-                {value}
-              </span>
-            );
-          })}
+          {isRouteStatsLoading ? (
+            <SourceRoutesSkeleton />
+          ) : (
+            [
+              sourceRouteStats?.browser,
+              sourceRouteStats?.server,
+              sourceRouteStats?.serverFallback,
+            ].map((stats, index) => {
+              const rate = stats?.successRate ?? null;
+              const value = rate === null ? '—' : `${Math.round(rate * 100)}%`;
+              return (
+                <span
+                  key={SOURCE_ROUTE_LABELS[index]}
+                  aria-label={`${SOURCE_ROUTE_LABELS[index]} ${value}`}
+                  className={`${SOURCE_ROW_COLUMNS.routeRate} text-xs tabular-nums ${rate === null ? HEALTH_SCORE_CLASS.insufficient : rate < 0.5 ? HEALTH_SCORE_CLASS.poor : 'text-gray-500 dark:text-gray-400'}`}
+                >
+                  {value}
+                </span>
+              );
+            })
+          )}
         </div>
         <div data-source-column='mode' className={SOURCE_ROW_COLUMNS.mode}>
           <Select
