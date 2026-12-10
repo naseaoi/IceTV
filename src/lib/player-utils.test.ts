@@ -139,6 +139,33 @@ describe('容器全屏能力与网页全屏入口', () => {
     expect(supportsContainerFullscreen()).toBe(false);
   });
 
+  it.each([
+    ['iPad 桌面 UA', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', 5],
+    ['iPad 移动 UA', 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X)', 5],
+    ['iPhone', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', 5],
+  ])('%s 即使支持元素全屏也走网页全屏', (_, userAgent, maxTouchPoints) => {
+    jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue(userAgent);
+    Object.defineProperty(navigator, 'maxTouchPoints', {
+      configurable: true,
+      value: maxTouchPoints,
+    });
+    defineCapability('fullscreenEnabled', true);
+    try {
+      expect(supportsContainerFullscreen()).toBe(false);
+      expect(createPlayerFullscreenControls()).toHaveLength(1);
+    } finally {
+      Reflect.deleteProperty(navigator, 'maxTouchPoints');
+    }
+  });
+
+  it('Mac 桌面无触控时保留容器全屏', () => {
+    jest
+      .spyOn(navigator, 'userAgent', 'get')
+      .mockReturnValue('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)');
+    defineCapability('fullscreenEnabled', true);
+    expect(supportsContainerFullscreen()).toBe(true);
+  });
+
   it.each([false, true])(
     '真实播放器（直播=%s）只显示一个入口并同步进入、退出与销毁',
     (isLive) => {

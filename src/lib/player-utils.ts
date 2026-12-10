@@ -187,8 +187,20 @@ export function createHlsConfig(overrides?: HlsConfigOverrides) {
 // Artplayer 配置工厂
 // ---------------------------------------------------------------------------
 
+// iPadOS 默认发 Mac 桌面 UA，靠多点触控区分
+function isAppleTouchDevice(): boolean {
+  const { userAgent, maxTouchPoints } = navigator;
+  return (
+    /iPad|iPhone|iPod/.test(userAgent) ||
+    (/Macintosh/.test(userAgent) && maxTouchPoints > 1)
+  );
+}
+
 export function supportsContainerFullscreen(): boolean {
   if (typeof document === 'undefined') return false;
+  // iOS / iPadOS 的元素全屏带系统缩放动画：退出时先把全屏态内容缩回原位，再闪现进入全屏时截下的页面快照，
+  // 页面无从干预，与 iPhone 一样改走网页全屏硬切
+  if (isAppleTouchDevice()) return false;
   // 与 Artplayer 5.4 的 screenfull 一致：先按退出 API 选前缀，再读对应的 enabled。
   const fullscreenApis = [
     ['exitFullscreen', 'fullscreenEnabled'],

@@ -113,7 +113,7 @@ export async function createDanmakuPlugin({
     },
     danmuku: loadItems,
     speed: 7.5,
-    margin: [10, '25%'],
+    margin: [10, '75%'],
     opacity,
     fontSize,
     mode: 0,

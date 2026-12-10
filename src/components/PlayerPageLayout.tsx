@@ -158,7 +158,7 @@ export function PlayerPageLayout({
             className={
               immersive
                 ? 'fixed inset-0 z-[1050] h-dvh w-full bg-black'
-                : 'relative aspect-video max-h-[38dvh] w-full flex-shrink-0 split:aspect-auto split:h-full split:max-h-none split:min-w-0 split:flex-1 phone-landscape:aspect-auto phone-landscape:max-h-none phone-landscape:min-h-0 phone-landscape:flex-1'
+                : 'relative aspect-video w-full flex-shrink-0 split:aspect-auto split:h-full split:min-w-0 split:flex-1 phone-landscape:aspect-auto phone-landscape:min-h-0 phone-landscape:flex-1'
             }
           >
             <div data-theme-transition='live' className='absolute inset-0'>

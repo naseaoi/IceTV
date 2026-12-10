@@ -81,10 +81,39 @@ function leastCrowded(
   return best;
 }
 
-// 顶部和滚动弹幕从上往下、底部弹幕从下往上，取第一个放得下的位置。
-// 插件原逻辑优先找完全空着的行，弹幕稀疏时会逐行下移排成斜线，留空上方已腾出的行。
+// 滚动弹幕在放得下的位置里取同行前车尾部空间最大的，空行之间随机挑：
+// 稀疏时铺满所选显示区域，密集时优先填最宽松的行。按顺序取空行会排成斜线，固定取最上方的行会让显示区域形同虚设
+function roomiest(
+  candidates: number[],
+  request: DanmakuTopRequest,
+  peers: VisibleDanmaku[],
+  random: () => number,
+): number | undefined {
+  const { target } = request;
+  let best: number[] = [];
+  let bestRoom = -Infinity;
+  for (const top of candidates) {
+    let room = Infinity;
+    for (const item of peers) {
+      if (overlapsVertically(item, top, target.height)) {
+        room = Math.min(room, item.right);
+      }
+    }
+    if (room > bestRoom) {
+      best = [top];
+      bestRoom = room;
+    } else if (room === bestRoom) {
+      best.push(top);
+    }
+  }
+  if (best.length === 0) return undefined;
+  return best[Math.min(best.length - 1, Math.floor(random() * best.length))];
+}
+
+// 滚动弹幕在显示区域内铺开，见 roomiest；顶部弹幕从上往下、底部弹幕从下往上取第一个放得下的位置。
 export function resolveDanmakuTop(
   request: DanmakuTopRequest,
+  random: () => number = Math.random,
 ): number | undefined {
   const { target, marginTop } = request;
   const maxTop = request.clientHeight - request.marginBottom;
@@ -105,12 +134,31 @@ export function resolveDanmakuTop(
         marginTop,
         ...peers.flatMap((item) => [item.top, item.top + item.height]),
       ];
+  if (target.mode === 0 && target.height > 0) {
+    for (
+      let top = marginTop + target.height;
+      top + target.height <= maxTop;
+      top += target.height
+    ) {
+      anchors.push(top);
+    }
+  }
   const candidates = [...new Set(anchors)]
     .filter((top) => top >= marginTop && top + target.height <= maxTop)
     .sort((a, b) => (fromBottom ? b - a : a - b));
 
   if (candidates.length === 0) {
     return fromBottom ? maxTop - target.height : marginTop;
+  }
+
+  if (target.mode === 0) {
+    const fitting = candidates.filter((candidate) =>
+      fits(candidate, request, peers),
+    );
+    if (fitting.length > 0 || request.antiOverlap) {
+      return roomiest(fitting, request, peers, random);
+    }
+    return leastCrowded(candidates, request, peers);
   }
 
   const top = candidates.find((candidate) => fits(candidate, request, peers));
