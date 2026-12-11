@@ -6,6 +6,7 @@ import {
   Info,
   KeyRound,
   Languages,
+  MonitorSmartphone,
   Palette,
   Shield,
   SlidersHorizontal,
@@ -42,7 +43,14 @@ import {
 } from '@/lib/display-language';
 import { CURRENT_VERSION } from '@/lib/version';
 
-type Panel = 'profile' | 'local' | 'password' | 'version' | 'logout' | null;
+type Panel =
+  | 'profile'
+  | 'local'
+  | 'password'
+  | 'version'
+  | 'logout'
+  | 'logoutAll'
+  | null;
 
 const GROUP_CLASS =
   'divide-y divide-gray-200/70 overflow-hidden rounded-2xl bg-white text-gray-900 ring-1 ring-gray-900/[0.06] dark:divide-white/[0.06] dark:bg-gray-900 dark:text-gray-100 dark:ring-white/[0.06]';
@@ -191,7 +199,7 @@ export function SettingsPageClient() {
   const router = useRouter();
   const { session } = useAuthSession();
   const hasUpdate = useHasUpdate();
-  const { loggingOut, handleLogout } = useLogout();
+  const { loggingOut, handleLogout, handleLogoutAllDevices } = useLogout();
   const [panel, setPanel] = useState<Panel>(null);
   const close = () => setPanel(null);
 
@@ -267,6 +275,11 @@ export function SettingsPageClient() {
                 trailing={<AdminAlertBadge />}
               />
             )}
+            <ActionRow
+              icon={MonitorSmartphone}
+              label='退出所有设备'
+              onClick={() => setPanel('logoutAll')}
+            />
           </div>
         )}
 
@@ -316,7 +329,17 @@ export function SettingsPageClient() {
         confirmDisabled={loggingOut}
         danger
         onClose={close}
-        onConfirm={() => void handleLogout()}
+        onConfirm={handleLogout}
+      />
+      <ConfirmModal
+        isOpen={panel === 'logoutAll'}
+        title='退出所有设备'
+        message='所有设备上的登录都会失效，包括当前设备。'
+        confirmText={loggingOut ? '退出中…' : '全部退出'}
+        confirmDisabled={loggingOut}
+        danger
+        onClose={close}
+        onConfirm={handleLogoutAllDevices}
       />
     </PageLayout>
   );

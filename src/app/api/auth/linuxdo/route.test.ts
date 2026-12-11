@@ -29,7 +29,7 @@ const mockDb = {
   bindOAuthIdentity: jest.fn(),
   unbindOAuthIdentity: jest.fn(),
   updateOAuthProviderUsername: jest.fn(),
-  getUserAccess: jest.fn(),
+  getUserSessionAccess: jest.fn(),
   checkUserExist: jest.fn(),
   registerUser: jest.fn(),
   recordUserActivity: jest.fn(),
@@ -147,7 +147,10 @@ describe('LinuxDo 路由', () => {
     mockConfig.UserConfig.RequireInviteCode = false;
     mockDb.getOAuthIdentity.mockResolvedValue(null);
     mockDb.getUserOAuthIdentity.mockResolvedValue(null);
-    mockDb.getUserAccess.mockResolvedValue({ role: 'user', banned: false });
+    mockDb.getUserSessionAccess.mockResolvedValue({
+      access: { role: 'user', banned: false },
+      sessionKey: 'linuxdo-session-key',
+    });
     mockDb.checkUserExist.mockResolvedValue(true);
     mockDb.bindOAuthIdentity.mockResolvedValue('bound');
     mockDb.unbindOAuthIdentity.mockResolvedValue(true);
@@ -297,7 +300,12 @@ describe('LinuxDo 路由', () => {
     expectError(await finish(), 'linuxdo_not_bound');
     mockDb.getOAuthIdentity.mockResolvedValue({ username: 'localuser' });
     const response = await finish('?redirect=%2Ffavorites');
-    expect(response.cookies.get('auth')).toBeDefined();
+    expect(
+      JSON.parse(decodeURIComponent(response.cookies.get('auth')!.value)),
+    ).toMatchObject({
+      username: 'localuser',
+      sessionKey: 'linuxdo-session-key',
+    });
     expect(mockDb.recordUserActivity).toHaveBeenCalledWith(
       'localuser',
       expect.any(Number),
@@ -309,7 +317,10 @@ describe('LinuxDo 路由', () => {
   });
   it('被封禁账号没有登录会话', async () => {
     mockDb.getOAuthIdentity.mockResolvedValue({ username: 'localuser' });
-    mockDb.getUserAccess.mockResolvedValue({ role: 'user', banned: true });
+    mockDb.getUserSessionAccess.mockResolvedValue({
+      access: { role: 'user', banned: true },
+      sessionKey: 'linuxdo-session-key',
+    });
     const response = await finish();
     expectError(response, 'linuxdo_banned');
     expect(response.cookies.get('auth')).toBeUndefined();

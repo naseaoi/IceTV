@@ -52,6 +52,7 @@ import { announcementContract } from './__fixtures__/announcement-contract';
 import { inviteCodeBatchContract } from './__fixtures__/invite-code-contract';
 import { oauthIdentityContract } from './__fixtures__/oauth-identity-contract';
 import { userDanmakuContract } from './__fixtures__/user-danmaku-contract';
+import { assertUserSessionAccess } from './__fixtures__/user-session-contract';
 import {
   videoReview,
   videoReviewContract,
@@ -1477,6 +1478,17 @@ it('atomically accumulates case-sensitive category health buckets and purges by 
   const storage = new LocalSqliteStorage(':memory:');
   try {
     await assertCategoryHealthStorage(storage);
+  } finally {
+    (
+      storage as unknown as { db: import('better-sqlite3').Database }
+    ).db.close();
+  }
+});
+
+it('SQLite 可撤销会话存储契约', async () => {
+  const storage = new LocalSqliteStorage(':memory:');
+  try {
+    await assertUserSessionAccess(storage);
   } finally {
     (
       storage as unknown as { db: import('better-sqlite3').Database }

@@ -55,6 +55,7 @@ import { resetMysqlTestData } from './__fixtures__/mysql-test-data';
 import { oauthIdentityContract } from './__fixtures__/oauth-identity-contract';
 import { assertTrackingCalendar } from './__fixtures__/tracking-calendar-contract';
 import { userDanmakuContract } from './__fixtures__/user-danmaku-contract';
+import { assertUserSessionAccess } from './__fixtures__/user-session-contract';
 import {
   assertActivityAndReportPagination,
   assertFollowPagination,
@@ -1733,4 +1734,53 @@ describeLive('MySQL 追剧周历契约（真实实例）', () => {
   it('候选范围、隔离、去重、集刻度与上限', async () => {
     await assertTrackingCalendar(storage);
   }, 30_000);
+});
+
+describeLive('MySQL 可撤销会话（真实实例）', () => {
+  let storage: MySqlStorage;
+  beforeEach(async () => {
+    storage = new MySqlStorage(liveUrl);
+    await resetMysqlTestData(storage);
+  });
+  afterEach(async () => {
+    await resetMysqlTestData(storage);
+    await (
+      storage as unknown as { pool: import('mysql2/promise').Pool }
+    ).pool.end();
+  });
+  it('新账号、轮换、改密与站长无行契约', async () => {
+    await assertUserSessionAccess(storage);
+  });
+  it('已有表幂等加列，存量及回填行使用空密钥', async () => {
+    await storage.registerUser('legacy', 'password');
+    await storage.registerUser('backfill', 'password');
+    const impl = storage as unknown as {
+      pool: import('mysql2/promise').Pool;
+      initializeSchema(): Promise<void>;
+    };
+    await impl.pool.execute(
+      "DELETE FROM user_access WHERE username = 'backfill'",
+    );
+    await impl.pool.execute('ALTER TABLE user_access DROP COLUMN session_key');
+    await impl.initializeSchema();
+    expect((await storage.getUserSessionAccess('legacy'))?.sessionKey).toBe('');
+    expect((await storage.getUserSessionAccess('backfill'))?.sessionKey).toBe(
+      '',
+    );
+    const [columns] = await impl.pool.query<
+      import('mysql2/promise').RowDataPacket[]
+    >("SHOW FULL COLUMNS FROM user_access LIKE 'session_key'");
+    expect(columns[0]).toMatchObject({
+      Type: 'varchar(64)',
+      Collation: 'ascii_bin',
+      Null: 'NO',
+      Default: '',
+    });
+    await storage.rotateUserSessionKey('legacy');
+    const key = (await storage.getUserSessionAccess('legacy'))!.sessionKey;
+    await impl.initializeSchema();
+    expect((await storage.getUserSessionAccess('legacy'))?.sessionKey).toBe(
+      key,
+    );
+  });
 });

@@ -1,6 +1,9 @@
 /** @jest-environment node */
 
 import Database from 'better-sqlite3';
+import { mkdtempSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import path from 'path';
 
 import { LocalSqliteStorage } from '@/lib/sqlite.db';
 import { SqliteUserAccessStore } from '@/lib/sqlite-user-access';
@@ -134,4 +137,45 @@ describe('user access invariants and transactional updates', () => {
       ]),
     );
   });
+});
+
+it('SQLite 已有表加列幂等，保留存量与回填行的空密钥', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'icetv-session-migration-'));
+  const filename = path.join(dir, 'legacy.db');
+  let storage = new LocalSqliteStorage(filename);
+  let sql = (storage as unknown as { db: Database.Database }).db;
+  try {
+    await storage.registerUser('legacy', 'password');
+    await storage.registerUser('backfill', 'password');
+    sql.prepare("DELETE FROM user_access WHERE username = 'backfill'").run();
+    sql.exec('ALTER TABLE user_access DROP COLUMN session_key');
+    sql.close();
+    storage = new LocalSqliteStorage(filename);
+    sql = (storage as unknown as { db: Database.Database }).db;
+    expect((await storage.getUserSessionAccess('legacy'))?.sessionKey).toBe('');
+    expect((await storage.getUserSessionAccess('backfill'))?.sessionKey).toBe(
+      '',
+    );
+    expect(sql.pragma('table_info(user_access)')).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: 'session_key',
+          type: 'TEXT',
+          notnull: 1,
+          dflt_value: "''",
+        }),
+      ]),
+    );
+    await storage.rotateUserSessionKey('legacy');
+    const key = (await storage.getUserSessionAccess('legacy'))!.sessionKey;
+    sql.close();
+    storage = new LocalSqliteStorage(filename);
+    sql = (storage as unknown as { db: Database.Database }).db;
+    expect((await storage.getUserSessionAccess('legacy'))?.sessionKey).toBe(
+      key,
+    );
+  } finally {
+    if (sql.open) sql.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

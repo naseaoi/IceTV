@@ -903,6 +903,18 @@ class DbManager {
     );
   }
 
+  async getUserSessionAccess(
+    ...args: Parameters<IStorage['getUserSessionAccess']>
+  ) {
+    return (await this.getStorage()).getUserSessionAccess(...args);
+  }
+
+  async rotateUserSessionKey(
+    ...args: Parameters<IStorage['rotateUserSessionKey']>
+  ) {
+    return (await this.getStorage()).rotateUserSessionKey(...args);
+  }
+
   async getUserAccess(...args: Parameters<IStorage['getUserAccess']>) {
     return (await this.getStorage()).getUserAccess(...args);
   }

@@ -387,7 +387,8 @@ async function attachSession(
 ) {
   if (normalizeUsername(username) === normalizeUsername(getOwnerUsername()))
     throw new LinuxDoError('linuxdo_owner_forbidden', 403);
-  const access = await db.getUserAccess(username);
+  const sessionAccess = await db.getUserSessionAccess(username);
+  const access = sessionAccess?.access;
   if (!access || !(await db.checkUserExist(username)))
     throw new LinuxDoError('linuxdo_user_missing', 403);
   if (access.banned) throw new LinuxDoError('linuxdo_banned', 403);
@@ -397,6 +398,7 @@ async function attachSession(
     await generateAuthCookie(
       access.role === 'admin' ? 'admin' : 'user',
       username,
+      sessionAccess!.sessionKey,
     ),
   );
   await Promise.all([

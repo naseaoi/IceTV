@@ -10,10 +10,11 @@ export type AuthCookiePayload = {
   expiresAt?: number;
   role?: AuthRole;
   sessionType?: 'account';
+  sessionKey?: string;
 };
 
 const SESSION_HOUR_MS = 60 * 60 * 1000;
-const DEFAULT_SESSION_TTL_HOURS = 24 * 7;
+const DEFAULT_SESSION_TTL_HOURS = 24 * 30;
 const PERMANENT_SESSION_EXPIRES_AT = Date.parse('2099-12-31T23:59:59.999Z');
 
 // Secure 只跟随实际协议：浏览器拒收普通 HTTP（localhost 除外）下的 Secure Cookie，
@@ -68,6 +69,7 @@ export function getSignatureData(
   sessionType: AuthCookiePayload['sessionType'],
   expiresAt: number,
   username?: string,
+  sessionKey?: string,
 ): string {
   if (sessionType !== 'account') {
     throw new Error('账号会话类型无效');
@@ -77,7 +79,10 @@ export function getSignatureData(
     throw new Error('账号会话缺少用户名');
   }
 
-  return `${username}:${expiresAt}`;
+  // 空密钥兼容升级前的 Cookie；用户名禁止冒号，附加密钥后的格式仍无歧义。
+  return sessionKey
+    ? `${username}:${expiresAt}:${sessionKey}`
+    : `${username}:${expiresAt}`;
 }
 
 export function shouldRefreshSession(
@@ -93,11 +98,10 @@ export function shouldRefreshSession(
     return currentExpiresAt < PERMANENT_SESSION_EXPIRES_AT;
   }
 
-  const remainingMs = currentExpiresAt - now;
   const nextTtlMs = nextExpiresAt - now;
   const refreshThresholdMs = Math.min(24 * SESSION_HOUR_MS, nextTtlMs / 3);
 
-  return remainingMs <= refreshThresholdMs;
+  return nextExpiresAt - currentExpiresAt >= refreshThresholdMs;
 }
 
 let _cachedSecret: string | null = null;

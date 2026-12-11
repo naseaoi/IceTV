@@ -18,11 +18,14 @@ export const ROLE_TEXT: Record<string, string> = {
   user: '用户',
 };
 
-export async function logout() {
+export async function logout(options?: { allDevices?: boolean }) {
   try {
     const response = await fetch('/api/logout', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      ...(options?.allDevices
+        ? { body: JSON.stringify({ allDevices: true }) }
+        : {}),
     });
     if (!response.ok) {
       const data = await response.json().catch(() => null);
@@ -43,18 +46,20 @@ export async function logout() {
 export function useLogout() {
   const [loggingOut, setLoggingOut] = useState(false);
   const pending = useRef(false);
-  const handleLogout = async () => {
+  const runLogout = async (options?: { allDevices?: boolean }) => {
     if (pending.current) return;
     pending.current = true;
     setLoggingOut(true);
     try {
-      await logout();
+      await logout(options);
     } finally {
       pending.current = false;
       setLoggingOut(false);
     }
   };
-  return { loggingOut, handleLogout };
+  const handleLogout = () => runLogout();
+  const handleLogoutAllDevices = () => runLogout({ allDevices: true });
+  return { loggingOut, handleLogout, handleLogoutAllDevices };
 }
 
 export function buildLoginHref(): string {

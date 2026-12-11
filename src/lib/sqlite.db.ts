@@ -608,7 +608,22 @@ export class LocalSqliteStorage implements IStorage {
       this.db.exec(statement);
     for (const statement of listSchema('sqlite')) this.db.exec(statement);
     for (const statement of socialSchema('sqlite')) this.db.exec(statement);
-    for (const statement of userAccessSchema('sqlite')) this.db.exec(statement);
+    runWithBusyRetry('维护 SQLite 用户会话结构', () => {
+      this.db
+        .transaction(() => {
+          for (const statement of userAccessSchema('sqlite'))
+            this.db.exec(statement);
+          const accessColumns = this.db.pragma('table_info(user_access)') as {
+            name: string;
+          }[];
+          if (!accessColumns.some((column) => column.name === 'session_key')) {
+            this.db.exec(
+              "ALTER TABLE user_access ADD COLUMN session_key TEXT NOT NULL DEFAULT ''",
+            );
+          }
+        })
+        .immediate();
+    });
     this.db.exec(
       'CREATE INDEX IF NOT EXISTS idx_review_author_public_time ON video_reviews (username, is_public, first_published_at)',
     );
@@ -2844,6 +2859,7 @@ export class LocalSqliteStorage implements IStorage {
           )
           .run(hashed, username, old.password);
         if (!result.changes) throw new Error('密码已变化，请重试');
+        new SqliteUserAccessStore(this.db).rotateSessionKey(username);
         if (admin) {
           const event = noticeInsert(
             'sqlite',
@@ -2866,6 +2882,20 @@ export class LocalSqliteStorage implements IStorage {
   ): Promise<void> {
     if (!this.deleteManagedUser(userName, undefined, permissions))
       throw new Error('用户权限已变化，请刷新后重试');
+  }
+
+  async getUserSessionAccess(username: string) {
+    return new SqliteUserAccessStore(this.db).getSessionAccess(username);
+  }
+
+  async rotateUserSessionKey(
+    username: string,
+    onlyRole?: 'user',
+  ): Promise<boolean> {
+    return new SqliteUserAccessStore(this.db).rotateSessionKey(
+      username,
+      onlyRole,
+    );
   }
 
   async getUserAccess(username: string) {

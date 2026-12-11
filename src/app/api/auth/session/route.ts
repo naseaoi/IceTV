@@ -13,6 +13,7 @@ type SessionReason =
   | 'ok'
   | 'missing_cookie'
   | 'session_expired'
+  | 'session_revoked'
   | 'invalid_signature'
   | 'missing_signature'
   | 'missing_username'
@@ -68,7 +69,12 @@ export async function GET(request: NextRequest) {
     }
 
     const isValidSignature = await verifyAuthSignature(
-      getSignatureData('account', authInfo.expiresAt, authInfo.username),
+      getSignatureData(
+        'account',
+        authInfo.expiresAt,
+        authInfo.username,
+        authInfo.sessionKey,
+      ),
       authInfo.signature,
     );
 
@@ -80,12 +86,19 @@ export async function GET(request: NextRequest) {
       );
     }
 
+    const username = normalizeUsername(authInfo.username);
+    const sessionAccess = await db.getUserSessionAccess(username);
+    if (
+      sessionAccess &&
+      (authInfo.sessionKey ?? '') !== sessionAccess.sessionKey
+    ) {
+      return await sessionResponse(false, 'session_revoked', username);
+    }
     if (authInfo.username === ownerUsername) {
       return await sessionResponse(true, 'ok', authInfo.username, 'owner');
     }
 
-    const username = normalizeUsername(authInfo.username);
-    const user = await db.getUserAccess(username);
+    const user = sessionAccess?.access;
 
     if (!user) {
       return await sessionResponse(false, 'user_not_found', username);

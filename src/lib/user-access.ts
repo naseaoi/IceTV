@@ -1,3 +1,5 @@
+import { randomBytes } from 'crypto';
+
 import { getOwnerUsername } from '@/lib/env.server';
 import { normalizeUsername } from '@/lib/username';
 import type { AdminConfig } from '@/types/admin';
@@ -49,7 +51,7 @@ export function userAccessSchema(dialect: 'sqlite' | 'mysql'): string[] {
     ? ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin'
     : '';
   return [
-    `CREATE TABLE IF NOT EXISTS user_access (username ${text} PRIMARY KEY, role VARCHAR(16) NOT NULL DEFAULT 'user', banned INTEGER NOT NULL DEFAULT 0, enabled_apis TEXT NULL, updated_at BIGINT NOT NULL, ${mysql ? 'INDEX' : ''} ${mysql ? 'idx_user_access_role (role, username), INDEX idx_user_access_banned (banned, username)' : 'CHECK (banned IN (0, 1))'})${suffix}`,
+    `CREATE TABLE IF NOT EXISTS user_access (username ${text} PRIMARY KEY, role VARCHAR(16) NOT NULL DEFAULT 'user', banned INTEGER NOT NULL DEFAULT 0, enabled_apis TEXT NULL, session_key ${mysql ? 'VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin' : 'TEXT'} NOT NULL DEFAULT '', updated_at BIGINT NOT NULL, ${mysql ? 'INDEX' : ''} ${mysql ? 'idx_user_access_role (role, username), INDEX idx_user_access_banned (banned, username)' : 'CHECK (banned IN (0, 1))'})${suffix}`,
     `CREATE TABLE IF NOT EXISTS user_group_members (username ${text} NOT NULL, group_name ${text} NOT NULL, position INTEGER NOT NULL, PRIMARY KEY(username, group_name)${mysql ? ', INDEX idx_user_group_members_group (group_name, username)' : ''})${suffix}`,
     ...(mysql
       ? []
@@ -63,7 +65,7 @@ export function userAccessSchema(dialect: 'sqlite' | 'mysql'): string[] {
 
 export function userAccessValues(
   user: UserAccess,
-): [string, string, number, string | null, number] {
+): [string, string, number, string | null, number, string] {
   const effective = effectiveUserAccess(user);
   return [
     effective.username,
@@ -73,6 +75,9 @@ export function userAccessValues(
       ? JSON.stringify(effective.enabledApis)
       : null,
     Date.now(),
+    // 仅新行生效（冲突更新不改密钥）。站长没有 users 行，权限首次落行时
+    // 保持空密钥，否则其现有会话会被这次写入撤销。
+    effective.role === 'owner' ? '' : randomBytes(16).toString('hex'),
   ];
 }
 
@@ -136,7 +141,7 @@ export function removedAccessReferences(
 
 export const USER_ACCESS_UPSERT = {
   sqlite:
-    'INSERT INTO user_access (username, role, banned, enabled_apis, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(username) DO UPDATE SET role = excluded.role, banned = excluded.banned, enabled_apis = excluded.enabled_apis, updated_at = excluded.updated_at',
+    'INSERT INTO user_access (username, role, banned, enabled_apis, updated_at, session_key) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(username) DO UPDATE SET role = excluded.role, banned = excluded.banned, enabled_apis = excluded.enabled_apis, updated_at = excluded.updated_at',
   mysql:
-    'INSERT INTO user_access (username, role, banned, enabled_apis, updated_at) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE role = VALUES(role), banned = VALUES(banned), enabled_apis = VALUES(enabled_apis), updated_at = VALUES(updated_at)',
+    'INSERT INTO user_access (username, role, banned, enabled_apis, updated_at, session_key) VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE role = VALUES(role), banned = VALUES(banned), enabled_apis = VALUES(enabled_apis), updated_at = VALUES(updated_at)',
 };

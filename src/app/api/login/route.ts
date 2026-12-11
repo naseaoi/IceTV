@@ -241,7 +241,12 @@ export async function POST(req: NextRequest) {
       safeEqual(password, ownerPassword)
     ) {
       const response = NextResponse.json({ ok: true });
-      const authPayload = await generateAuthCookie('owner', rawUsername);
+      const sessionAccess = await db.getUserSessionAccess(username);
+      const authPayload = await generateAuthCookie(
+        'owner',
+        rawUsername,
+        sessionAccess!.sessionKey,
+      );
       setAuthCookies(response, req, authPayload);
       clearLoginFailures(rateLimitState.buckets);
       await Promise.all([
@@ -259,11 +264,13 @@ export async function POST(req: NextRequest) {
     }
 
     try {
-      const userExists = await db.checkUserExist(username);
-      const pass = userExists
+      // 先取会话密钥再验密码：改密事务同时轮换密钥，旧密码在改密并发中通过时
+      // 拿到的必是旧密钥，签出的会话随即被 Guard 拒绝。
+      const sessionAccess = await db.getUserSessionAccess(username);
+      const pass = sessionAccess
         ? await db.verifyUser(username, password)
         : (await verifyPassword(password, DUMMY_PASSWORD_HASH)).match;
-      if (!pass) {
+      if (!pass || !sessionAccess) {
         markLoginFailure(rateLimitState.buckets);
         return NextResponse.json(
           { error: '用户名或密码错误' },
@@ -271,8 +278,8 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const user = await db.getUserAccess(username);
-      if (user && user.banned) {
+      const user = sessionAccess.access;
+      if (user.banned) {
         return NextResponse.json(
           {
             error: '账号已被封禁，请联系管理员',
@@ -285,8 +292,9 @@ export async function POST(req: NextRequest) {
 
       const response = NextResponse.json({ ok: true });
       const authPayload = await generateAuthCookie(
-        user?.role || 'user',
+        user.role === 'admin' ? 'admin' : 'user',
         username,
+        sessionAccess.sessionKey,
       );
       setAuthCookies(response, req, authPayload);
       clearLoginFailures(rateLimitState.buckets);

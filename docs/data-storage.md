@@ -35,6 +35,13 @@
 - 后台用户操作复用 `src/features/admin/services/userActions.ts`，不在 `route.ts` 里重新展开权限与用户组逻辑。后台用户列表走 `/api/admin/user` 的 SQL 游标分页，全部匹配批量操作提交筛选与排除项；`/api/admin/config` 仅返回用户总数。
 - 用户筛选的 `role=banned` 跨管理员与普通用户匹配封禁账号，`role=admin|user` 包含各自角色的全部封禁状态；站长始终豁免封禁。具体用户组用 `group` 原名，未分组用独立的 `ungrouped=true`，两者互斥；未分组按 `user_group_members` 无记录判定，包含没有组成员记录的站长。列表、计数、游标范围与全部匹配选择共用这些条件。
 
+## 登录会话
+
+- `auth` Cookie 携带到期时间与签名，默认 30 天（`AUTH_SESSION_TTL_HOURS`）。`src/proxy.ts` 在距上次签发满 min(24 小时, 有效期 1/3) 时续满，有效期即允许的连续未访问时长。
+- 撤销靠 `user_access.session_key`：签名数据含该密钥，Guard（`requireActiveUserFromAuthInfo`）与 `/api/auth/session` 每次请求与库中值比对，站长同样查库。改密码（改密事务内）、退出所有设备、后台强制下线经 `rotateUserSessionKey()` 轮换密钥。proxy 不查库，已撤销的 Cookie 仍会被续期，但过不了 Guard；新增鉴权入口须走 Guard，只验签不算登录校验。管理员强制下线带角色条件轮换（目标仍为普通用户才写入），防止读后被并发提升。登录先读密钥再验密码，改密并发时签出的只能是旧密钥。
+- 新建行写随机密钥（站长例外：没有 users 行，权限首次落行写空串，否则其现有会话被撤销），`USER_ACCESS_UPSERT` 的冲突更新不改密钥；存量行为空串，与升级前不含密钥的 Cookie 匹配（空密钥时签名数据保持旧格式）。删号后同名重注册得到新密钥，旧 Cookie 失效。
+- 密钥只经 `getUserSessionAccess()` 返回，不进入 `UserAccess`，避免经后台接口下发。
+
 ## 邀请码
 
 - 邀请码定义与用量的唯一真相源是 `invite_codes`，配置 JSON 仅保留注册开关。后台列表走 `/api/admin/invite-codes` 的 SQL 游标分页，注册摘要走 COUNT。「未使用」指用量为 0 且仍有效的码，用于继续发放；已过期的零用量码归入「已过期」。列表与计数共用筛选条件，游标绑定筛选。

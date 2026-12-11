@@ -1083,6 +1083,12 @@ export interface IStorage extends ListStore, ViewingHappinessStore {
     userName: string,
     guard?: import('@/lib/user-access').UserAccessGuard,
   ): Promise<void>;
+  getUserSessionAccess(username: string): Promise<{
+    access: import('@/lib/user-access').UserAccess;
+    sessionKey: string;
+  } | null>;
+  // onlyRole 给出时仅在目标当前角色匹配时轮换，返回是否轮换
+  rotateUserSessionKey(username: string, onlyRole?: 'user'): Promise<boolean>;
   getUserAccess(
     username: string,
   ): Promise<import('@/lib/user-access').UserAccess | null>;

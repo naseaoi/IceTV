@@ -68,9 +68,15 @@ export function setAuthCookies(
 export async function generateAuthCookie(
   role: AuthRole,
   username: string,
+  sessionKey: string,
 ): Promise<LoginAuthCookiePayload> {
   const expiresAt = getSessionExpiresAt();
-  const signatureData = getSignatureData('account', expiresAt, username);
+  const signatureData = getSignatureData(
+    'account',
+    expiresAt,
+    username,
+    sessionKey,
+  );
   const signature = await generateSignature(
     signatureData,
     getAuthSigningSecret(),
@@ -82,5 +88,6 @@ export async function generateAuthCookie(
     signature,
     expiresAt,
     sessionType: 'account',
+    ...(sessionKey ? { sessionKey } : {}),
   };
 }

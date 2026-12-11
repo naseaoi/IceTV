@@ -36,6 +36,7 @@ jest.mock('@/lib/config', () => ({
 jest.mock('@/lib/db', () => ({
   db: {
     getUserAccess: jest.fn(),
+    rotateUserSessionKey: jest.fn(),
     updateUserAccess: jest.fn(),
     deleteUser: jest.fn(),
     createInviteCodes: jest.fn(),
@@ -970,4 +971,67 @@ describe('后台凭证与注册通道写入', () => {
       ]);
     },
   );
+});
+
+describe('强制下线权限', () => {
+  beforeEach(() => {
+    const config = makeConfig(['owner', 'manager', 'operator', 'alice']);
+    config.UserConfig.Users![0].role = 'owner';
+    config.UserConfig.Users![1].role = 'admin';
+    config.UserConfig.Users![2].role = 'admin';
+    mockGetConfig.mockResolvedValue(config);
+    (db.rotateUserSessionKey as jest.Mock).mockResolvedValue(true);
+  });
+  it.each([
+    ['admin', 'alice'],
+    ['owner', 'alice'],
+    ['owner', 'manager'],
+  ] as const)(
+    '%s 可撤销 %s 会话且保持配置原样',
+    async (operatorRole, targetUsername) => {
+      const result = await handleAdminUserAction({
+        operatorUsername: 'operator',
+        operatorRole,
+        body: { action: 'revokeSessions', targetUsername },
+      });
+      expect(result.body).toEqual({ ok: true });
+      expect(db.rotateUserSessionKey).toHaveBeenCalledWith(
+        targetUsername,
+        operatorRole === 'owner' ? undefined : 'user',
+      );
+      expect(mockSaveConfig).not.toHaveBeenCalled();
+      expect(db.updateUserAccess).not.toHaveBeenCalled();
+    },
+  );
+  it.each([
+    ['admin', 'manager', 403, '仅站长可强制管理员下线'],
+    ['owner', 'owner', 400, '无法操作站长'],
+    ['admin', 'owner', 403, '仅站长可操作站长账号'],
+    ['admin', 'operator', 400, '无法对自己进行此操作'],
+    ['owner', 'missing', 404, '目标用户不存在'],
+    ['owner', '', 400, '缺少目标用户名'],
+  ] as const)(
+    '%s 操作 %s 返回明确错误',
+    async (operatorRole, targetUsername, status, error) => {
+      const result = await handleAdminUserAction({
+        operatorUsername: 'operator',
+        operatorRole,
+        body: { action: 'revokeSessions', targetUsername },
+      });
+      expect(result).toMatchObject({ status, body: { error } });
+      expect(db.rotateUserSessionKey).not.toHaveBeenCalled();
+    },
+  );
+  it('目标在读取后被提升为管理员时返回冲突', async () => {
+    (db.rotateUserSessionKey as jest.Mock).mockResolvedValueOnce(false);
+    const result = await handleAdminUserAction({
+      operatorUsername: 'operator',
+      operatorRole: 'admin',
+      body: { action: 'revokeSessions', targetUsername: 'alice' },
+    });
+    expect(result).toMatchObject({
+      status: 409,
+      body: { error: '用户权限已变化，请刷新后重试' },
+    });
+  });
 });
