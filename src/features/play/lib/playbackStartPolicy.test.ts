@@ -7,7 +7,10 @@ import {
   resolveEpisodeSwitchResumeTime,
 } from './playbackStartPolicy';
 
-function detail(count: number, grouped = false): SearchResult {
+function detail(
+  count: number,
+  kind?: SearchResult['episode_group_kind'],
+): SearchResult {
   return {
     id: 'id',
     source: 'src',
@@ -17,8 +20,9 @@ function detail(count: number, grouped = false): SearchResult {
     poster: '',
     episodes: Array.from({ length: count }, (_, i) => `${i}`),
     episodes_titles: [],
-    ...(grouped
+    ...(kind
       ? {
+          episode_group_kind: kind,
           episode_groups: [
             { label: '甲', count: 2 },
             { label: '乙', count: 2 },
@@ -183,13 +187,62 @@ describe('起播决策矩阵', () => {
     ).toMatchObject({ kind: 'play', episodeIndex: 5 });
   });
 
-  it('分组源只在组内判断下一集与已知集数', () => {
-    const grouped = detail(4, true);
+  it('旧快照仅在识别为季时跨组推进，未知分组仍可在组内连播', () => {
+    const grouped = detail(4, 'seasons');
+    delete grouped.episode_group_kind;
+    grouped.episodes = grouped.episodes.map(
+      (id) => `https://cdn.example/${id}.mp4`,
+    );
+    expect(getNextPlaybackEpisode(grouped, 0)).toBe(1);
     expect(getNextPlaybackEpisode(grouped, 1)).toBeNull();
-    expect(getNextPlaybackEpisode(grouped, 2)).toBe(3);
+    grouped.episodes[0] = 'icetv-lazy://xgcartoon/video/show/ep1.html';
+    expect(getNextPlaybackEpisode(grouped, 1)).toBe(2);
+  });
+
+  it('本季已知集数多于快照时先等刷新，确认本季完整才跨季续播', () => {
+    const grouped = detail(4, 'seasons');
+    expect(getNextPlaybackEpisode(grouped, 1)).toBe(2);
     const options = {
       target: {
         episodeIndex: 1,
+        resumeTime: 1198,
+        recordDuration: 1200,
+        knownEpisodeCount: 3,
+      },
+      detail: grouped,
+      autoPlayNext: true,
+      refreshing: true,
+      nextResumeTime: 300,
+    };
+    expect(decidePlaybackStart(options)).toEqual({ kind: 'wait' });
+    const parked = { kind: 'park', episodeIndex: 1, resumeTime: 1198 };
+    expect(decidePlaybackStart({ ...options, autoPlayNext: false })).toEqual(
+      parked,
+    );
+    expect(decidePlaybackStart({ ...options, refreshing: false })).toEqual(
+      parked,
+    );
+    expect(decidePlaybackStart({ ...options, waitExpired: true })).toEqual(
+      parked,
+    );
+    expect(
+      decidePlaybackStart({
+        ...options,
+        target: { ...options.target, knownEpisodeCount: 2 },
+      }),
+    ).toMatchObject({ kind: 'play', episodeIndex: 2, resumeTime: 300 });
+  });
+
+  it.each([
+    ['lines', 1],
+    ['seasons', 3],
+  ] as const)('%s 播放末集停住，按组内已知集数判断是否等待', (kind, index) => {
+    const grouped = detail(4, kind);
+    expect(getNextPlaybackEpisode(grouped, index)).toBeNull();
+    expect(getNextPlaybackEpisode(grouped, 2)).toBe(3);
+    const options = {
+      target: {
+        episodeIndex: index,
         resumeTime: 1198,
         recordDuration: 1200,
         knownEpisodeCount: 3,
@@ -202,5 +255,11 @@ describe('起播决策矩阵', () => {
     expect(decidePlaybackStart({ ...options, waitExpired: true }).kind).toBe(
       'park',
     );
+    expect(
+      decidePlaybackStart({
+        ...options,
+        target: { ...options.target, knownEpisodeCount: 2 },
+      }),
+    ).toEqual({ kind: 'park', episodeIndex: index, resumeTime: 1198 });
   });
 });

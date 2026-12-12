@@ -4,6 +4,7 @@ import type { UseArtPlayerParams } from '@/features/play/hooks/artPlayerTypes';
 import { useArtPlayer } from '@/features/play/hooks/useArtPlayer';
 import { initializeArtPlayer } from '@/features/play/hooks/useArtPlayer.init';
 import { reloadDanmaku } from '@/features/play/lib/danmaku/attach';
+import { scheduleNextEpisodePreload } from '@/features/play/lib/nextEpisodePreload';
 import {
   getSnapshot,
   resetProbes,
@@ -1003,20 +1004,65 @@ describe('initializeArtPlayer 拉流控制', () => {
       expect(params.onLastEpisodeEnded).not.toHaveBeenCalled();
     });
 
-    it('同组末集即使后面还有其他分组也可提示', async () => {
+    it('线路末集即使后面还有其他线路也可提示，连播和预载都停住', async () => {
       const params = completionParams();
+      params.autoPlayNextEnabledRef.current = true;
       params.detailRef.current = {
         ...DETAIL,
+        episode_group_kind: 'lines',
         episode_groups: [
           { label: '原声', count: 1 },
           { label: '配音', count: 1 },
         ],
       };
       const { player } = await nearEnd(params);
+      expect(scheduleNextEpisodePreload).toHaveBeenLastCalledWith(
+        expect.objectContaining({ nextEpisodeUrl: null }),
+      );
       expect(player.template.$player.textContent).toContain('本片即将看完');
       player.emit('video:ended');
+      expect(params.handleNextEpisode).not.toHaveBeenCalled();
       expect(params.onLastEpisodeEnded).toHaveBeenCalledTimes(1);
     });
+
+    it.each(['ended', 'threshold', 'outro'])(
+      '季末 %s 预载并连播下一季，不提示全片完结',
+      async (reason) => {
+        const params = createParams();
+        params.autoPlayNextEnabledRef.current = true;
+        params.onLastEpisodeNearEnd = jest.fn().mockReturnValue(true);
+        params.onLastEpisodeEnded = jest.fn();
+        params.detailRef.current = {
+          ...DETAIL,
+          episode_group_kind: 'seasons',
+          episode_groups: [
+            { label: '第一季', count: 1 },
+            { label: '第二季', count: 1 },
+          ],
+        };
+        const { player } = await nearEnd(params);
+        expect(scheduleNextEpisodePreload).toHaveBeenLastCalledWith(
+          expect.objectContaining({ nextEpisodeUrl: EPISODE_2 }),
+        );
+        expect(params.onLastEpisodeNearEnd).not.toHaveBeenCalled();
+        const outro = reason === 'outro';
+        params.skipConfigRef.current = {
+          enable: outro,
+          intro_time: 0,
+          outro_time: -60,
+        };
+        player.currentTime = outro ? 935 : 995;
+        player.emit('video:timeupdate');
+        expect(player.template.$player.textContent).toContain(
+          '下一集 · 5 秒后播放',
+        );
+        jest.advanceTimersByTime(2000);
+        player.currentTime = outro ? 941 : 999.8;
+        player.emit(reason === 'ended' ? 'video:ended' : 'video:timeupdate');
+        expect(params.handleNextEpisode).toHaveBeenCalledTimes(1);
+        expect(params.onLastEpisodeEnded).not.toHaveBeenCalled();
+      },
+    );
 
     it('运行时释放立即隐藏，旧按钮无法打开新源的卡片', async () => {
       const { player, params, video } = await nearEnd();
@@ -1191,6 +1237,7 @@ describe('initializeArtPlayer 拉流控制', () => {
         series_status: kind === 'ongoing' ? 'ongoing' : 'ended',
         ...(kind === 'group-last'
           ? {
+              episode_group_kind: 'lines' as const,
               episode_groups: [
                 { label: '原声', count: 1 },
                 { label: '配音', count: 1 },
@@ -1352,6 +1399,48 @@ describe('initializeArtPlayer 拉流控制', () => {
     player.emit('video:timeupdate');
     player.emit('video:waiting');
     expect(params.handlePlaybackStatsEvent).not.toHaveBeenCalled();
+  });
+
+  it('西瓜分片排队时仅在缓冲耗尽后提示限流，恢复播放即收起', async () => {
+    const params = createParams();
+    params.detail = params.detailRef.current = { ...DETAIL, source: 'xigua' };
+    params.onPlaybackStarted = jest.fn();
+    const { player, video, hls } = await setupPlayer(params);
+    Object.defineProperty(video, 'paused', { value: false, writable: true });
+    emitPlaying(player);
+    const Loader = hls.config.loader as new (config: unknown) => MockLoader;
+    for (const sn of [1, 2]) {
+      new Loader({}).load(
+        { url: `https://xgct-video.bzcdn.net/${sn}.ts` },
+        { loadPolicy: { errorRetry: null } },
+        {},
+      );
+    }
+    expect(params.setIsVideoLoading).not.toHaveBeenCalledWith(true);
+
+    Object.defineProperty(video, 'readyState', {
+      configurable: true,
+      value: HTMLMediaElement.HAVE_CURRENT_DATA,
+    });
+    video.dispatchEvent(new Event('waiting'));
+    expect(params.setIsVideoLoading).not.toHaveBeenCalledWith(true);
+    video.currentTime = 10;
+    Object.defineProperty(video, 'paused', { value: true });
+    video.dispatchEvent(new Event('waiting'));
+    expect(params.setIsVideoLoading).not.toHaveBeenCalledWith(true);
+    Object.defineProperty(video, 'paused', { value: false });
+    video.dispatchEvent(new Event('waiting'));
+    expect(params.setIsVideoLoading).toHaveBeenLastCalledWith(true);
+    expect(params.setRealtimeLoadSpeed).toHaveBeenLastCalledWith(
+      '源站限流，稍后自动重试',
+    );
+    expect(hls.startLoad).not.toHaveBeenCalled();
+
+    makeFirstFrameReady(video, 10, 20);
+    player.emit('video:playing');
+    expect(params.setIsVideoLoading).toHaveBeenLastCalledWith(false);
+    expect(params.setRealtimeLoadSpeed).toHaveBeenLastCalledWith('');
+    expect(params.onPlaybackStarted).toHaveBeenCalledTimes(1);
   });
 
   it.each(['hls', 'native'])(

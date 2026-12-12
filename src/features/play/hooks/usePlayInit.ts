@@ -792,17 +792,20 @@ export function usePlayInit({
       snapshot: SearchResult,
     ) => {
       const promise = fetchDetailData(source, id);
-      historyRestoreGateRef.current.detailRefresh = {
+      const refresh: NonNullable<HistoryRestoreGate['detailRefresh']> = {
         key: `${source}+${id}`,
         promise: promise
           .then((fresh) => (fresh.episodes?.length ? fresh : null))
           .catch(() => null),
       };
+      historyRestoreGateRef.current.detailRefresh = refresh;
       void promise
         .then((fresh) => {
           if (signal.aborted) return;
           if (!fresh.episodes || fresh.episodes.length === 0) return;
           if (!hasDetailContentChange(snapshot, fresh)) return;
+          // 进度可能在同一轮返回，先让起播决策看到尚未同步到 detailRef 的分组。
+          refresh.fresh = fresh;
           // 历史恢复可能已按快照的分组结构定下集索引，换成新详情时须同步换算，否则分组源会退到上一集
           if (
             currentSourceRef.current === source &&

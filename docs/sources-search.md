@@ -82,6 +82,8 @@
 
 ## 特殊源注册与逐集解析
 
+- 分组详情随 `episode_groups` 标注 `episode_group_kind`：干饭的 `source_cn` 与 Giri 的字幕、音轨版本属于线路（`lines`），西瓜卡通的 `volume-title` 属于季或卷（`seasons`）。展示集数与切换进度的规则见[播放](playback.md#进度保存)。
+
 特殊源统一注册于 `src/lib/downstream-sources/registry.server.ts`：站点识别、搜索、可选详情、可选逐集解析、可选分类能力与 quick 搜索快照起播能力共用一份声明。搜索、后台检测、详情、逐集解析和 quick 均按注册表分派；未声明详情函数时沿用普通 CMS 详情及配置的详情页回退。`canStartFromSearch` 表示允许跳过详情等待，候选仍须通过 quick 的字段与媒体地址检查；它与是否支持逐集解析分开声明，天涯的批量详情搜索结果允许直接起播。适配器搜索失败时抛出带具体原因的 Error（状态码、超时、底层错误类型，多入口逐个列出，不含关键词与完整地址），父级取消与 `ResourceLimitError` 原样抛出（多入口回退时父级取消也可返回空数组）；由 `searchSpecialSource()` 统一转为 `SearchSourceUnavailableError`，原因留给 `[search.failure]` 日志。
 
 接入新特殊源按以下清单完成：

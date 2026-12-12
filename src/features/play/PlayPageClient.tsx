@@ -50,6 +50,7 @@ import {
   resolveLazyEpisodeUrl,
 } from '@/features/play/lib/lazyEpisode';
 import { cancelNextEpisodePreload } from '@/features/play/lib/nextEpisodePreload';
+import { getNextPlaybackEpisode } from '@/features/play/lib/playbackStartPolicy';
 import { getVodStartupNow } from '@/features/play/lib/playerLoading';
 import { clearMatchingPlaybackCheckpoint } from '@/features/play/lib/playProgressRestore';
 import { hasStartupSource } from '@/features/play/lib/playStartup';
@@ -709,7 +710,8 @@ function AuthenticatedPlayPageClient({
         : null,
     videoCover: videoCover || detail?.poster || '',
     hasPreviousEpisode: !loading && currentEpisodeIndex > 0,
-    hasNextEpisode: !loading && currentEpisodeIndex < totalEpisodes - 1,
+    hasNextEpisode:
+      !loading && getNextPlaybackEpisode(detail, currentEpisodeIndex) !== null,
     onPreviousEpisode: handlePreviousEpisodeRequest,
     onNextEpisode: handleNextEpisodeRequest,
   });

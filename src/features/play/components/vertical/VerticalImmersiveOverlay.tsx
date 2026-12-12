@@ -36,6 +36,7 @@ interface VerticalImmersiveOverlayProps {
   totalEpisodes: number;
   episodesTitles: string[];
   currentEpisodeIndex: number;
+  nextEpisodeIndex: number | null;
   favorited: boolean;
   favoriteStatus?: 'loading' | 'error';
   onToggleFavorite: () => void;
@@ -97,6 +98,7 @@ export function VerticalImmersiveOverlay({
   totalEpisodes,
   episodesTitles,
   currentEpisodeIndex,
+  nextEpisodeIndex,
   favorited,
   favoriteStatus,
   onToggleFavorite,
@@ -138,12 +140,12 @@ export function VerticalImmersiveOverlay({
 
   const latestRef = useRef({
     currentEpisodeIndex,
-    totalEpisodes,
+    nextEpisodeIndex,
     onEpisodeChange,
   });
   latestRef.current = {
     currentEpisodeIndex,
-    totalEpisodes,
+    nextEpisodeIndex,
     onEpisodeChange,
   };
 
@@ -266,10 +268,9 @@ export function VerticalImmersiveOverlay({
       lastY = touch.clientY;
       lastTime = now;
 
-      const { currentEpisodeIndex: epIndex, totalEpisodes: total } =
+      const { currentEpisodeIndex: epIndex, nextEpisodeIndex: next } =
         latestRef.current;
-      const atBoundary =
-        (dy > 0 && epIndex <= 0) || (dy < 0 && epIndex >= total - 1);
+      const atBoundary = (dy > 0 && epIndex <= 0) || (dy < 0 && next === null);
       const offsetY = atBoundary ? dy * EDGE_RUBBER_BAND_FACTOR : dy;
 
       artEl.style.transition = 'none';
@@ -302,7 +303,7 @@ export function VerticalImmersiveOverlay({
 
       const {
         currentEpisodeIndex: epIndex,
-        totalEpisodes: total,
+        nextEpisodeIndex: next,
         onEpisodeChange: switchTo,
       } = latestRef.current;
 
@@ -317,13 +318,13 @@ export function VerticalImmersiveOverlay({
         return;
       }
 
-      if (epIndex >= total - 1) {
+      if (next === null) {
         snapBack();
         showTimedArtNotice(artPlayerRef?.current ?? null, '已是最后一集');
         return;
       }
       clearTransform();
-      switchTo(epIndex + 1);
+      switchTo(next);
     };
 
     const handleClick = (event: MouseEvent) => {

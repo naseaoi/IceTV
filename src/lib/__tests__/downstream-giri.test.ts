@@ -275,6 +275,7 @@ describe('downstream giri JSON API', () => {
           'https://akua.girigirilove.com/chs/02/playlist.m3u8',
         ],
         episodes_titles: ['01', '02', '01', '02'],
+        episode_group_kind: 'lines',
         episode_groups: [
           { label: '繁中', count: 2 },
           { label: '简中', count: 2 },

@@ -339,7 +339,11 @@ export function peekHistoryRestoreEpisodeIndex(
 // 起播等历史恢复写好续播的集与时间再放行；起播前提前发起的播放记录读取交给这次恢复复用
 export interface HistoryRestoreGate {
   startDecision?: Promise<void>;
-  detailRefresh?: { key: string; promise: Promise<SearchResult | null> };
+  detailRefresh?: {
+    key: string;
+    promise: Promise<SearchResult | null>;
+    fresh?: SearchResult;
+  };
   playRecords: Promise<Record<string, PlayRecord>> | null;
   settledKey: string;
   listeners: Set<(key: string) => void>;
@@ -686,7 +690,21 @@ export function usePlayProgress({
         const snapshot = detailRef.current!;
         let activeDetail = snapshot;
         let resolvedTarget = target;
-        const refresh = historyRestoreGate.detailRefresh;
+        const refresh =
+          historyRestoreGate.detailRefresh?.key === restoreKey
+            ? historyRestoreGate.detailRefresh
+            : undefined;
+        const adoptDetail = (fresh: SearchResult) => {
+          activeDetail = fresh;
+          resolvedTarget = {
+            ...target,
+            episodeIndex: remapEpisodeIndexToDetail(
+              snapshot,
+              fresh,
+              target.episodeIndex,
+            ),
+          };
+        };
         const player = artPlayerRef.current;
         const activeEpisodeIndex = currentEpisodeIndexRef.current;
         const options = () => ({
@@ -699,7 +717,7 @@ export function usePlayProgress({
               : undefined,
           autoPlayNext:
             autoPlayNextEnabledRef?.current ?? readAutoPlayNextEnabled(),
-          refreshing: !player && refresh?.key === restoreKey,
+          refreshing: !player && !!refresh,
         });
         let decision = decidePlaybackStart(options());
         if (decision.kind === 'wait') {
@@ -713,67 +731,65 @@ export function usePlayProgress({
           const fresh = await waiting;
           clearTimeout(timer);
           if (!isCurrent()) return;
-          if (fresh) {
-            activeDetail = fresh;
-            resolvedTarget = {
-              ...target,
-              episodeIndex: remapEpisodeIndexToDetail(
-                snapshot,
-                fresh,
-                target.episodeIndex,
-              ),
-            };
-          }
+          if (fresh) adoptDetail(fresh);
           decision = decidePlaybackStart({
             ...options(),
             refreshing: false,
             waitExpired: !fresh,
           });
         }
-        if (decision.kind === 'wait') return;
+        if (
+          !record &&
+          decision.kind === 'play' &&
+          decision.episodeIndex !== resolvedTarget.episodeIndex
+        ) {
+          const key = generateStorageKey(requestedSource, requestedId);
+          const read = readPlayRecordsForPlayback([key]);
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const waiting = Promise.race([
+            read.catch(() => null),
+            new Promise<null>((resolve) => {
+              timer = setTimeout(() => resolve(null), START_DETAIL_WAIT_MS);
+            }),
+          ]);
+          const records = await waiting;
+          clearTimeout(timer);
+          if (!isCurrent()) return;
+          // 等进度时前一季可能增集，先按新详情定位原集，再决定下一集及其进度键。
+          const latest =
+            detailRef.current !== snapshot ? detailRef.current : refresh?.fresh;
+          if (latest && latest !== activeDetail) {
+            adoptDetail(latest);
+            decision = decidePlaybackStart({ ...options(), refreshing: false });
+          }
+          record = records?.[key];
+          if (records) {
+            onPlayRecordLoadedRef.current?.(key, record);
+          } else {
+            decision = {
+              kind: 'park',
+              episodeIndex: resolvedTarget.episodeIndex,
+              resumeTime: resolvedTarget.resumeTime,
+            };
+          }
+        }
         if (
           decision.kind === 'play' &&
           decision.episodeIndex !== resolvedTarget.episodeIndex
         ) {
           const next = decision.episodeIndex;
           const nextKey = buildEpisodeProgressKeys(activeDetail)[next];
-          if (!record) {
-            const key = generateStorageKey(requestedSource, requestedId);
-            const read = readPlayRecordsForPlayback([key]);
-            let timer: ReturnType<typeof setTimeout> | undefined;
-            const waiting = Promise.race([
-              read.catch(() => null),
-              new Promise<null>((resolve) => {
-                timer = setTimeout(() => resolve(null), START_DETAIL_WAIT_MS);
-              }),
-            ]);
-            const records = await waiting;
-            clearTimeout(timer);
-            if (!isCurrent()) return;
-            record = records?.[key];
-            if (records) {
-              onPlayRecordLoadedRef.current?.(key, record);
-            } else {
-              decision = {
-                kind: 'park',
-                episodeIndex: resolvedTarget.episodeIndex,
-                resumeTime: resolvedTarget.resumeTime,
-              };
-            }
-          }
-          if (decision.kind === 'play') {
-            const entry =
-              record?.episode_progress?.find((item) => item.k === nextKey) ??
-              getEpisodeEntryRef.current?.(next);
-            decision = decidePlaybackStart({
-              ...options(),
-              refreshing: false,
-              nextResumeTime: resolveEpisodeProgressResumeTime(
-                entry,
-                skipConfigRef?.current,
-              ),
-            });
-          }
+          const entry =
+            record?.episode_progress?.find((item) => item.k === nextKey) ??
+            getEpisodeEntryRef.current?.(next);
+          decision = decidePlaybackStart({
+            ...options(),
+            refreshing: false,
+            nextResumeTime: resolveEpisodeProgressResumeTime(
+              entry?.k === nextKey ? entry : undefined,
+              skipConfigRef?.current,
+            ),
+          });
         }
         if (decision.kind === 'wait' || !isCurrent()) return;
         applyRestoreState({ ...decision, resumeMode: target.resumeMode });

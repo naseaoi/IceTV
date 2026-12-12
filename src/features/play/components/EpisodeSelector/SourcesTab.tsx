@@ -52,6 +52,7 @@ import {
   EMPTY_SOURCE_SELECTION_CONTEXT,
 } from '@/features/play/lib/sourceRoutePreference';
 import { peekSourceSelectionContext } from '@/features/play/lib/sourceSelectionContext';
+import { getDisplayEpisodeCount } from '@/lib/episode-groups';
 import { collapseSourcesForDisplay } from '@/lib/source-bundle';
 import { normalizeWorkTitle } from '@/lib/source-match';
 import {
@@ -717,10 +718,7 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
               quality !== 'MP4'
                 ? quality
                 : '';
-            const episodeCount = Math.max(
-              source.episodes.length,
-              source.episodes_titles?.length || 0,
-            );
+            const episodeCount = getDisplayEpisodeCount(source);
             const showTitle =
               !!source.title &&
               normalizeWorkTitle(source.title) !==
@@ -988,12 +986,7 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
           new Set(availableSources.map((s) => `${s.source}-${s.id}`))
         }
         currentEpisodeCount={
-          activeDetail
-            ? Math.max(
-                activeDetail.episodes.length,
-                activeDetail.episodes_titles?.length || 0,
-              )
-            : undefined
+          activeDetail ? getDisplayEpisodeCount(activeDetail) : undefined
         }
         onConfirm={async (selected) => {
           setShowAddSourcesModal(false);

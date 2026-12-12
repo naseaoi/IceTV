@@ -661,6 +661,67 @@ describe('vodHlsRuntime 运行时释放', () => {
     },
   );
 
+  it('re-checks a stall that began during a 429 backoff once the backoff ends', async () => {
+    jest.useFakeTimers();
+    const runtime = setupRuntime();
+    let capturedConfig: any;
+    let capturedCallbacks: any;
+    class RetryLoader {
+      load(_context: unknown, config: unknown, callbacks: unknown) {
+        capturedConfig = config;
+        capturedCallbacks = callbacks;
+      }
+      getResponseHeader(name: string) {
+        return name === 'retry-after' ? '2' : null;
+      }
+      abort() {}
+    }
+    runtime.options.playbackIntentRef = {
+      current: createVodPlaybackIntent(),
+    };
+    runtime.options.adBlockingHlsLoader = RetryLoader;
+    runtime.options.blockAdEnabledRef.current = true;
+    const video = createVideo();
+    await runtime.load(video, EPISODE_1);
+    const hls = getFakeHls(video);
+    runtime.options.loadingSessionRef.current.playbackStartNotified = true;
+    // 卡在距下一缓冲段 0.8 秒的空洞前，且媒体已缺少后续帧。
+    const ranges: Array<[number, number]> = [
+      [0, 10],
+      [10.8, 60],
+    ];
+    Object.defineProperties(video, {
+      paused: { value: false },
+      readyState: { value: HTMLMediaElement.HAVE_CURRENT_DATA },
+      buffered: {
+        value: {
+          length: ranges.length,
+          start: (i: number) => ranges[i][0],
+          end: (i: number) => ranges[i][1],
+        },
+      },
+    });
+    video.currentTime = 10;
+    video.dispatchEvent(new Event('playing'));
+    const Loader = hls.config.loader as typeof RetryLoader;
+    new Loader().load(
+      { url: 'https://cdn.example/segment.ts' },
+      { loadPolicy: { errorRetry: null } },
+      { onSuccess: () => undefined },
+    );
+    const retry = capturedConfig.loadPolicy.errorRetry;
+    expect(retry.shouldRetry(retry, 0, false, { code: 429 }, false)).toBe(true);
+    expect(isVodRuntimeWaitingForResource(video)).toBe(true);
+    video.dispatchEvent(new Event('waiting'));
+    jest.advanceTimersByTime(PLAYBACK_STALL_CONFIRMATION_DELAY_MS);
+    expect(video.currentTime).toBe(10);
+
+    capturedCallbacks.onSuccess({ data: '' }, {}, {}, null);
+    expect(isVodRuntimeWaitingForResource(video)).toBe(false);
+    jest.advanceTimersByTime(PLAYBACK_STALL_CONFIRMATION_DELAY_MS);
+    expect(video.currentTime).toBeCloseTo(10.85);
+  });
+
   it.each([false, true])(
     '429 retries preserve playbackStarted=%s and only pause an active startup budget',
     async (started) => {
@@ -687,7 +748,14 @@ describe('vodHlsRuntime 运行时释放', () => {
       await runtime.load(video, EPISODE_1);
       const hls = getFakeHls(video);
       runtime.options.loadingSessionRef.current.playbackStartNotified = started;
-      if (started) video.dispatchEvent(new Event('playing'));
+      if (started) {
+        Object.defineProperties(video, {
+          paused: { value: false },
+          readyState: { value: HTMLMediaElement.HAVE_ENOUGH_DATA },
+          buffered: { value: { length: 1, start: () => 0, end: () => 60 } },
+        });
+        video.dispatchEvent(new Event('playing'));
+      }
       const initialProgress = getVodStartupProgress(video);
       const Loader = hls.config.loader as typeof RetryLoader;
       const loader = new Loader();
@@ -712,8 +780,23 @@ describe('vodHlsRuntime 运行时释放', () => {
         ).toBe(true);
         expect(isVodRuntimeWaitingForResource(video)).toBe(true);
         video.dispatchEvent(new Event('waiting'));
+        if (started) {
+          video.currentTime += 2;
+          video.dispatchEvent(new Event('timeupdate'));
+        }
         jest.advanceTimersByTime(2000);
         getVodStartupProgress(video);
+      }
+      if (started) {
+        expect(runtime.setIsVideoLoading).not.toHaveBeenCalledWith(true);
+        expect(runtime.setRealtimeLoadSpeed).not.toHaveBeenCalledWith(
+          '源站限流，稍后自动重试',
+        );
+      } else {
+        expect(runtime.setIsVideoLoading).toHaveBeenLastCalledWith(true);
+        expect(runtime.setRealtimeLoadSpeed).toHaveBeenCalledWith(
+          '源站限流，稍后自动重试',
+        );
       }
       expect(getVodStartupProgress(video)).toBe(initialProgress);
       expect(getVodStartupProgress(video)?.playbackStarted).toBe(started);

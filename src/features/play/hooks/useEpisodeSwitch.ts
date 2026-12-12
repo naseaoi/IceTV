@@ -11,9 +11,14 @@ import type {
   VideoLoadingStage,
 } from '@/features/play/hooks/usePlayPageState';
 import { shouldInheritCrossGroupProgress } from '@/features/play/lib/episodeGroups';
-import type { SourceSwitchEpisodeAnchor } from '@/features/play/lib/episodeResumePolicy';
-import { resolveSourceSwitchCurrentPlayTime } from '@/features/play/lib/episodeResumePolicy';
-import { resolveEpisodeSwitchResumeTime } from '@/features/play/lib/playbackStartPolicy';
+import {
+  type SourceSwitchEpisodeAnchor,
+  resolveActivePlayTime,
+} from '@/features/play/lib/episodeResumePolicy';
+import {
+  getNextPlaybackEpisode,
+  resolveEpisodeSwitchResumeTime,
+} from '@/features/play/lib/playbackStartPolicy';
 import type { ResumeMode } from '@/features/play/lib/resumePlayback';
 import type { EpisodeProgressEntry } from '@/lib/episode-progress';
 import type { SearchResult, SkipConfig } from '@/lib/types';
@@ -84,7 +89,7 @@ export function useEpisodeSwitch({
         return;
       }
 
-      // giri 不同分组之间切换同一集时继承当前播放时间点，须在保存离开集、重置时间之前取
+      // 同一集切换线路时继承实时位置，须在保存离开集、重置时间之前取
       const crossGroup = shouldInheritCrossGroupProgress(
         d,
         currentEpisodeIndexRef.current,
@@ -92,7 +97,8 @@ export function useEpisodeSwitch({
       );
       const crossGroupResumeTime = crossGroup
         ? Math.floor(
-            resolveSourceSwitchCurrentPlayTime({
+            resolveActivePlayTime({
+              targetEpisodePending: clearTargetEpisodeProgressRef.current,
               playerCurrentTime: artPlayerRef.current?.currentTime || 0,
               pendingResumeTime: resumeTimeRef.current,
               stableCurrentTime: stableCurrentTimeRef.current,
@@ -103,8 +109,8 @@ export function useEpisodeSwitch({
       // 保存会同步更新本地每集进度表，之后再查目标集；跨分组的同一集仍以正在看的位置为准
       doSaveCurrentProgress(
         true,
-        !crossGroup &&
-          targetEpisodeIndex === currentEpisodeIndexRef.current + 1,
+        targetEpisodeIndex ===
+          getNextPlaybackEpisode(d, currentEpisodeIndexRef.current),
       );
       const inheritedResumeTime = resolveEpisodeSwitchResumeTime({
         crossGroupResumeTime,
@@ -160,8 +166,12 @@ export function useEpisodeSwitch({
   }, [switchEpisode, currentEpisodeIndexRef]);
 
   const handleNextEpisode = useCallback(() => {
-    switchEpisode(currentEpisodeIndexRef.current + 1);
-  }, [switchEpisode, currentEpisodeIndexRef]);
+    const next = getNextPlaybackEpisode(
+      detailRef.current,
+      currentEpisodeIndexRef.current,
+    );
+    if (next !== null) switchEpisode(next);
+  }, [switchEpisode, detailRef, currentEpisodeIndexRef]);
 
   return {
     switchEpisode,

@@ -392,12 +392,14 @@ export function createVodM3u8Loader({
         rateLimitWaitAt = getVodStartupNow();
         vodRuntimeResourceWaits.add(video);
         clearStallConfirmation();
-        setIsVideoLoading(true);
-        setRealtimeLoadSpeed('源站限流，稍后自动重试');
+        showRateLimitIfBlocked();
       } else {
         accountRateLimitWait();
         rateLimitWaitAt = null;
         if (resourceWaitAt === null) vodRuntimeResourceWaits.delete(video);
+        // 退避期间的 waiting 不走卡顿恢复，浏览器未必再派发，结束时补一次确认。
+        if (loadingSessionRef.current.playbackStartNotified)
+          tryRecoverPlaybackStall('waiting');
       }
     }
     let cancelForbiddenRefresh: (() => void) | null = null;
@@ -805,7 +807,27 @@ export function createVodM3u8Loader({
       }, PLAYBACK_STALL_CONFIRMATION_DELAY_MS);
     };
 
+    // 分片退避可能早于缓冲耗尽，也可能始终只影响后台补缓冲。
+    function showRateLimitIfBlocked() {
+      if (
+        loadingSessionRef.current.playbackStartNotified &&
+        (video.paused ||
+          video.ended ||
+          video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA ||
+          resolvePlaybackStallDecision(video.currentTime, getBufferedRanges())
+            .action !== 'load')
+      ) {
+        return;
+      }
+      setIsVideoLoading(true);
+      setRealtimeLoadSpeed('源站限流，稍后自动重试');
+    }
+
     const onWaiting = () => {
+      if (rateLimitWaitAt !== null) {
+        showRateLimitIfBlocked();
+        return;
+      }
       tryRecoverPlaybackStall('waiting');
     };
     const onStalled = () => {

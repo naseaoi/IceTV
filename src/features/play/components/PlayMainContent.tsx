@@ -23,6 +23,7 @@ import type {
 import { useVerticalImmersive } from '@/features/play/hooks/useVerticalImmersive';
 import type { DanmakuReloadHandler } from '@/features/play/lib/danmaku/types';
 import type { EpisodeProgressView } from '@/features/play/lib/episodeProgress';
+import { getNextPlaybackEpisode } from '@/features/play/lib/playbackStartPolicy';
 import {
   type VodStartupProgress,
   describeVodStartupState,
@@ -563,6 +564,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
           totalEpisodes={totalEpisodes}
           episodesTitles={detail?.episodes_titles || []}
           currentEpisodeIndex={currentEpisodeIndex}
+          nextEpisodeIndex={getNextPlaybackEpisode(detail, currentEpisodeIndex)}
           favorited={favorited}
           favoriteStatus={favoriteStatus}
           onToggleFavorite={onToggleFavorite}

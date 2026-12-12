@@ -16,6 +16,18 @@ function detail(overrides: Partial<SearchResult> = {}): SearchResult {
 }
 
 describe('hasDetailContentChange', () => {
+  it('后台刷新补齐分组语义时更新详情', () => {
+    const prev = detail({
+      episode_groups: [
+        { label: 'A', count: 1 },
+        { label: 'B', count: 1 },
+      ],
+    });
+    expect(
+      hasDetailContentChange(prev, { ...prev, episode_group_kind: 'lines' }),
+    ).toBe(true);
+  });
+
   it('详情晚到补上短剧分类时视为内容变化', () => {
     expect(
       hasDetailContentChange(detail(), detail({ class: '短剧,古装' })),

@@ -110,6 +110,35 @@ describe('SourcesTab source sorting', () => {
     expect(screen.getByText('暂无可用的换源')).toBeInTheDocument();
   });
 
+  it('多线路电影隐藏集数，剧集按最长线路显示集数', () => {
+    const movie = createSource({
+      episodes: ['a', 'b'],
+      episodes_titles: ['正片', '正片'],
+      episode_groups: [
+        { label: 'A', count: 1 },
+        { label: 'B', count: 1 },
+      ],
+      episode_group_kind: 'lines',
+    });
+    const props = { sourceSearchLoading: false, sourceSearchError: null };
+    const { rerender } = render(
+      <SourcesTab {...props} availableSources={[movie]} />,
+    );
+    expect(screen.getByText(movie.source_name)).toBeInTheDocument();
+    expect(screen.queryByText(/\d+ 集/)).toBeNull();
+    const series = {
+      ...movie,
+      episodes: ['a', 'b', 'c'],
+      episodes_titles: ['1', '1', '2'],
+      episode_groups: [
+        { label: 'A', count: 1 },
+        { label: 'B', count: 2 },
+      ],
+    };
+    rerender(<SourcesTab {...props} availableSources={[series]} />);
+    expect(screen.getByText(/\b2 集/)).toBeInTheDocument();
+  });
+
   it('换源测速一次并发 2 个源站', () => {
     expect(VIDEO_INFO_BATCH_SIZE).toBe(2);
   });

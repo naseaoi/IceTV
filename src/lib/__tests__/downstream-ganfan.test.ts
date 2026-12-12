@@ -376,6 +376,7 @@ it('可靠线路优先，混合成败线路与单集直链排后，各组内部�
     ]),
   );
   const detail = await adapter.getDetailFromGanfan(site, '90185');
+  expect(detail.episode_group_kind).toBe('lines');
   expect(detail.episode_groups).toEqual([
     { label: '超级无敌4k', count: 2 },
     { label: '自建', count: 1 },

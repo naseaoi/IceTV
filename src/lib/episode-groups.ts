@@ -1,4 +1,6 @@
-import type { EpisodeGroup } from '@/lib/types';
+import { isGirigiriUrl } from '@/lib/giri';
+import { parseLazyEpisodeUrl } from '@/lib/lazy-episodes';
+import type { EpisodeGroup, SearchResult } from '@/lib/types';
 
 export interface EpisodeGroupPosition {
   groupIndex: number;
@@ -101,6 +103,42 @@ export function hasUsableEpisodeGroups(
   totalEpisodes: number,
 ): groups is EpisodeGroup[] {
   return hasValidEpisodeGroups(groups, totalEpisodes) && groups.length >= 2;
+}
+
+export function getEpisodeGroupKind(
+  detail: Pick<SearchResult, 'episodes' | 'episode_group_kind'>,
+): NonNullable<SearchResult['episode_group_kind']> | 'unknown' {
+  if (detail.episode_group_kind) return detail.episode_group_kind;
+
+  // 旧快照缺少语义标记，干饭的直链和懒解析地址可能混排。
+  for (const url of detail.episodes ?? []) {
+    const kind = parseLazyEpisodeUrl(url)?.kind;
+    if (kind === 'xgcartoon') return 'seasons';
+    if (kind === 'ganfan' || kind === 'giri' || isGirigiriUrl(url)) {
+      return 'lines';
+    }
+  }
+  return 'unknown';
+}
+
+export function getDisplayEpisodeCount(
+  detail: Pick<
+    SearchResult,
+    'episodes' | 'episodes_titles' | 'episode_groups' | 'episode_group_kind'
+  >,
+): number {
+  const total = Math.max(
+    detail.episodes?.length || 0,
+    detail.episodes_titles?.length || 0,
+  );
+  const groups = detail.episode_groups;
+  if (
+    hasUsableEpisodeGroups(groups, total) &&
+    getEpisodeGroupKind(detail) === 'lines'
+  ) {
+    return groups.reduce((max, group) => Math.max(max, group.count), 0);
+  }
+  return total;
 }
 
 export function clampEpisodeIndex(

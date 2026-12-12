@@ -375,6 +375,7 @@ describe('downstream xgcartoon source', () => {
           'icetv-lazy://xgcartoon/video/test-cartoon/c3.html',
         ],
         episodes_titles: ['第01集', '第02集', '第01集'],
+        episode_group_kind: 'seasons',
         episode_groups: [
           { label: '第1季【全2集】', count: 2 },
           { label: '第2季【全1集】', count: 1 },

@@ -46,7 +46,10 @@ const GROUP_LABELS: Record<string, string> = {
 export function parseGirigiriPlaylists(
   playFrom: unknown,
   playUrl: unknown,
-): Pick<SearchResult, 'episodes' | 'episodes_titles' | 'episode_groups'> {
+): Pick<
+  SearchResult,
+  'episodes' | 'episodes_titles' | 'episode_groups' | 'episode_group_kind'
+> {
   if (typeof playFrom !== 'string' || typeof playUrl !== 'string') {
     throw new Error('girigiri 剧集响应无效');
   }
@@ -85,6 +88,9 @@ export function parseGirigiriPlaylists(
   return {
     episodes,
     episodes_titles: titles,
-    episode_groups: groups.length > 1 ? groups : undefined,
+    ...(groups.length > 1 && {
+      episode_groups: groups,
+      episode_group_kind: 'lines',
+    }),
   };
 }

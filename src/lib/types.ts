@@ -1339,6 +1339,7 @@ export interface SearchResult {
   douban_id?: number;
   related_sources?: SearchResult[];
   episode_groups?: EpisodeGroup[];
+  episode_group_kind?: 'lines' | 'seasons';
 }
 
 // 豆瓣数据结构

@@ -447,6 +447,7 @@ export async function getDetailFromGanfan(
             : 0,
     }));
     orderedGroups.sort((a, b) => a.priority - b.priority);
+    detail.episode_group_kind = 'lines';
     detail.episode_groups = [];
     for (const { label, episodes } of orderedGroups) {
       detail.episode_groups.push({ label, count: episodes.length });

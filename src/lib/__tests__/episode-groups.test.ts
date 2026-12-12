@@ -1,5 +1,7 @@
 import {
   areEpisodeGroupLabelsEquivalent,
+  getDisplayEpisodeCount,
+  getEpisodeGroupKind,
   hasUsableEpisodeGroups,
   remapEpisodeIndexToDetail,
   resolveEpisodeGroupPosition,
@@ -16,6 +18,71 @@ const GROUPS_13_13: EpisodeGroup[] = [
   { label: '繁中', count: 13 },
   { label: '简中', count: 13 },
 ];
+
+describe('getEpisodeGroupKind', () => {
+  it('显式语义优先于旧地址识别', () => {
+    expect(
+      getEpisodeGroupKind({
+        episodes: ['icetv-lazy://giri/playGV101-1-1/'],
+        episode_group_kind: 'seasons',
+      }),
+    ).toBe('seasons');
+    expect(
+      getEpisodeGroupKind({
+        episodes: ['https://cdn.example/a.mp4'],
+        episode_group_kind: 'lines',
+      }),
+    ).toBe('lines');
+  });
+
+  it('旧快照仅凭西瓜卡通懒地址识别季，普通直链保留未知语义', () => {
+    const direct = 'https://cdn.example/a.mp4';
+    expect(getEpisodeGroupKind({ episodes: [direct] })).toBe('unknown');
+    expect(
+      getEpisodeGroupKind({
+        episodes: [direct, 'icetv-lazy://xgcartoon/video/show/ep1.html'],
+      }),
+    ).toBe('seasons');
+  });
+
+  it.each([
+    'icetv-lazy://ganfan/play/abc',
+    'icetv-lazy://giri/playGV101-1-1/',
+    'https://ana.girigirilove.com/01.mp4',
+  ])('旧快照从混排地址识别线路：%s', (url) => {
+    expect(
+      getEpisodeGroupKind({ episodes: ['https://cdn.example/a.mp4', url] }),
+    ).toBe('lines');
+  });
+});
+
+describe('getDisplayEpisodeCount', () => {
+  const mixed = {
+    episodes: ['a', 'b', 'c', 'd', 'e', 'f'],
+    episodes_titles: ['正片', '1', '2', '3', '1', '2'],
+    episode_groups: [
+      { label: '高清4k', count: 1 },
+      { label: '繁中', count: 3 },
+      { label: '简中', count: 2 },
+    ],
+  };
+
+  it('混排线路取最大组集数，季和语义未知的分组保留总数', () => {
+    expect(
+      getDisplayEpisodeCount({ ...mixed, episode_group_kind: 'lines' }),
+    ).toBe(3);
+    expect(
+      getDisplayEpisodeCount({ ...mixed, episode_group_kind: 'seasons' }),
+    ).toBe(6);
+    expect(getDisplayEpisodeCount(mixed)).toBe(6);
+  });
+
+  it('未分组时兼容仅返回标题的搜索结果', () => {
+    expect(
+      getDisplayEpisodeCount({ episodes: [], episodes_titles: ['1', '2'] }),
+    ).toBe(2);
+  });
+});
 
 describe('hasUsableEpisodeGroups', () => {
   it('组集数之和与实际集数不一致时不可用', () => {

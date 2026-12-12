@@ -65,6 +65,93 @@ describe('resolveEpisodeGroupPosition', () => {
 });
 
 describe('shouldInheritCrossGroupProgress', () => {
+  it('七条单集线路之间切换继承进度，旧干饭快照也能识别', () => {
+    const detail = createGiriDetail({
+      source: 'movie',
+      episodes: Array.from(
+        { length: 7 },
+        (_, i) => `https://cdn.example/${i}.mp4`,
+      ),
+      episodes_titles: Array(7).fill('正片'),
+      episode_groups: Array.from({ length: 7 }, (_, i) => ({
+        label: `线路${i}`,
+        count: 1,
+      })),
+      episode_group_kind: 'lines',
+    });
+    expect(shouldInheritCrossGroupProgress(detail, 0, 6)).toBe(true);
+    delete detail.episode_group_kind;
+    expect(shouldInheritCrossGroupProgress(detail, 0, 6)).toBe(false);
+    detail.episodes[3] = 'icetv-lazy://ganfan/play/abc';
+    expect(shouldInheritCrossGroupProgress(detail, 0, 6)).toBe(true);
+  });
+
+  it.each([
+    ['第1集', '第2集', false],
+    ['第1集', 'EP01', true],
+    ['第1集', '正片', true],
+  ] as const)('单集线路 %s / %s 继承进度：%s', (from, to, expected) => {
+    const detail = createGiriDetail({
+      episode_group_kind: 'lines',
+      episodes: ['a', 'b'],
+      episodes_titles: [from, to],
+      episode_groups: [
+        { label: '甲', count: 1 },
+        { label: '乙', count: 1 },
+      ],
+    });
+    expect(shouldInheritCrossGroupProgress(detail, 0, 1)).toBe(expected);
+  });
+
+  it('等长线路中正片和特别篇同偏移也各用自己的进度', () => {
+    const detail = createGiriDetail({
+      episodes_titles: ['01', '02', 'SP', '01'],
+    });
+    expect(shouldInheritCrossGroupProgress(detail, 0, 2)).toBe(false);
+    expect(shouldInheritCrossGroupProgress(detail, 2, 0)).toBe(false);
+    expect(shouldInheritCrossGroupProgress(detail, 0, 3)).toBe(true);
+  });
+
+  it('线路缺集或倒序时按唯一集号继承，偏移相同但集号冲突时拒绝', () => {
+    const detail = createGiriDetail({
+      episode_group_kind: 'lines',
+      episode_groups: [
+        { label: 'A', count: 3 },
+        { label: 'B', count: 1 },
+      ],
+      episodes_titles: ['01', '第2集', '03', 'EP02'],
+    });
+    expect(shouldInheritCrossGroupProgress(detail, 1, 3)).toBe(true);
+    expect(shouldInheritCrossGroupProgress(detail, 0, 3)).toBe(false);
+  });
+
+  it.each([
+    ['01', '02', '02', '01'],
+    ['01', '02', '01', 'EP1'],
+    ['01', '第1集', '01', '02'],
+  ])('等长同偏移仍拒绝集号冲突或组内重号：%s %s / %s %s', (...titles) => {
+    const detail = createGiriDetail({ episodes_titles: titles });
+    expect(shouldInheritCrossGroupProgress(detail, 0, 2)).toBe(false);
+  });
+
+  it('集号不明且组长不同时，同偏移也不继承', () => {
+    const detail = createGiriDetail({
+      episode_groups: [
+        { label: 'A', count: 3 },
+        { label: 'B', count: 1 },
+      ],
+    });
+    expect(shouldInheritCrossGroupProgress(detail, 0, 3)).toBe(false);
+  });
+
+  it('跨季同号不继承', () => {
+    const detail = createGiriDetail({
+      episode_group_kind: 'seasons',
+      episodes_titles: ['01', '02', '01', '02'],
+    });
+    expect(shouldInheritCrossGroupProgress(detail, 0, 2)).toBe(false);
+  });
+
   it('giri 不同分组同一集时继承', () => {
     const detail = createGiriDetail();
     expect(shouldInheritCrossGroupProgress(detail, 0, 2)).toBe(true);
@@ -97,7 +184,7 @@ describe('shouldInheritCrossGroupProgress', () => {
     expect(shouldInheritCrossGroupProgress(detail, 0, 3)).toBe(false);
   });
 
-  it('非 giri 源不继承', () => {
+  it('未识别的分组不继承', () => {
     const detail = createGiriDetail({
       episodes: [
         'https://cdn.example/1.m3u8',

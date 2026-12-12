@@ -95,6 +95,7 @@ function renderOverlay(
     totalEpisodes: 10,
     episodesTitles: ['第1集', '第2集'],
     currentEpisodeIndex: 0,
+    nextEpisodeIndex: 1,
     favorited: false,
     onToggleFavorite: jest.fn(),
     danmakuEnabled: true,
@@ -135,6 +136,27 @@ describe('VerticalImmersiveOverlay', () => {
       ENABLE_DANMAKU: true,
       ENABLE_USER_DANMAKU: true,
     };
+  });
+
+  it('上滑在当前线路末集回弹，切到多季合集后可进入下一季', () => {
+    const { props, rerender, artEl, cleanupHost } = renderOverlay({
+      nextEpisodeIndex: null,
+    });
+    const swipeUp = () => {
+      const end = [{ clientX: 80, clientY: 50 }];
+      fireEvent.touchStart(artEl, { touches: [{ clientX: 80, clientY: 600 }] });
+      fireEvent.touchMove(artEl, { touches: end });
+      fireEvent.touchEnd(artEl, { changedTouches: end });
+    };
+    try {
+      swipeUp();
+      expect(props.onEpisodeChange).not.toHaveBeenCalled();
+      rerender(<VerticalImmersiveOverlay {...props} nextEpisodeIndex={1} />);
+      swipeUp();
+      expect(props.onEpisodeChange).toHaveBeenCalledWith(1);
+    } finally {
+      cleanupHost();
+    }
   });
 
   it('首次决策期间禁用换源、选集与设置，完成后恢复', () => {

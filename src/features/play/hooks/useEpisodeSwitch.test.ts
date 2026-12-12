@@ -44,7 +44,7 @@ function setup(table: Record<number, EpisodeProgressEntry>, episodeIndex = 3) {
       setCurrentEpisodeIndex: jest.fn(),
     } as Parameters<typeof useEpisodeSwitch>[0]),
   );
-  return { refs, save, switchEpisode: result.current.switchEpisode };
+  return { refs, save, ...result.current };
 }
 
 describe('useEpisodeSwitch 每集续播', () => {
@@ -57,6 +57,87 @@ describe('useEpisodeSwitch 每集续播', () => {
     expect(refs.resumeTimeRef.current).toBe(125);
     expect(refs.resumeModeRef.current).toBe('forced');
     expect(refs.playbackRequestModeRef.current).toBe('episode');
+  });
+
+  it('电影切换到相邻线路时，实时位置优先于该线路的旧进度', () => {
+    const { refs, save, switchEpisode } = setup(
+      {
+        1: { k: 'g:高清4k|i:a:1', t: 125, d: 5400, at: 1 },
+      },
+      0,
+    );
+    refs.detailRef.current = {
+      ...detail,
+      episodes: ['a', 'b'],
+      episodes_titles: ['正片', '正片'],
+      episode_group_kind: 'lines',
+      episode_groups: [
+        { label: '超级无敌4k', count: 1 },
+        { label: '高清4k', count: 1 },
+      ],
+    };
+    refs.artPlayerRef.current.currentTime = 240;
+    act(() => switchEpisode(1));
+    expect(save).toHaveBeenCalledWith(true, false);
+    expect(refs.resumeTimeRef.current).toBe(240);
+    expect(refs.resumeModeRef.current).toBe('forced');
+  });
+
+  it.each([0, 125])(
+    '切到第 2 集尚未起播就换线，沿用该集恢复点 %s 而非第 1 集残留时间',
+    (resumeTime) => {
+      const { refs, switchEpisode } = setup(
+        resumeTime
+          ? { 1: { k: 'g:甲|n:2', t: resumeTime, d: 1400, at: 1 } }
+          : {},
+        0,
+      );
+      refs.detailRef.current = {
+        ...detail,
+        episodes_titles: ['第1集', '第2集', '第1集', '第2集'],
+        episode_group_kind: 'lines',
+        episode_groups: [
+          { label: '甲', count: 2 },
+          { label: '乙', count: 2 },
+        ],
+      };
+      refs.artPlayerRef.current.currentTime = 240;
+      act(() => {
+        switchEpisode(1);
+        switchEpisode(3);
+      });
+      expect(refs.currentEpisodeIndexRef.current).toBe(3);
+      expect(refs.resumeTimeRef.current).toBe(resumeTime);
+    },
+  );
+
+  it('跨季的下一集按相邻集保存并读取新季自己的进度，换线只能手动选集', () => {
+    const { refs, save, handleNextEpisode, switchEpisode } = setup(
+      { 2: { k: 'g:乙|n:1', t: 125, d: 1400, at: 1 } },
+      1,
+    );
+    const grouped: SearchResult = {
+      ...detail,
+      episodes_titles: ['第1集', '第2集', '第1集', '第2集'],
+      episode_group_kind: 'lines',
+      episode_groups: [
+        { label: '甲', count: 2 },
+        { label: '乙', count: 2 },
+      ],
+    };
+    refs.detailRef.current = grouped;
+    act(() => handleNextEpisode());
+    expect(save).not.toHaveBeenCalled();
+    act(() => switchEpisode(2));
+    expect(save).toHaveBeenCalledWith(true, false);
+
+    refs.detailRef.current = { ...grouped, episode_group_kind: 'seasons' };
+    refs.currentEpisodeIndexRef.current = 1;
+    refs.resumeTimeRef.current = null;
+    act(() => handleNextEpisode());
+    expect(save).toHaveBeenLastCalledWith(true, true);
+    expect(refs.currentEpisodeIndexRef.current).toBe(2);
+    expect(refs.resumeTimeRef.current).toBe(125);
   });
 
   it('播到结尾的集与没有记录的集从头播', () => {

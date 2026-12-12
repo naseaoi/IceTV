@@ -251,8 +251,14 @@ export async function initializeArtPlayer(
     }
     preconnectForUrl(videoUrl);
 
+    const nextIndex = getNextPlaybackEpisode(
+      detailRef.current,
+      currentEpisodeIndex,
+    );
     const nextEpisodeUrl =
-      detailRef.current?.episodes?.[currentEpisodeIndex + 1] ?? null;
+      nextIndex === null
+        ? null
+        : (detailRef.current?.episodes[nextIndex] ?? null);
     const nextManifestPrefetchUrl =
       nextEpisodeUrl && isVodM3u8Url(nextEpisodeUrl)
         ? buildProxyUrl(nextEpisodeUrl)
