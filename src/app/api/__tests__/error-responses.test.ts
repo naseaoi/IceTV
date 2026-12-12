@@ -13,6 +13,7 @@ import {
 import { startCronTask } from '@/lib/cron/runner';
 import { getCachedDetail } from '@/lib/detail-cache';
 import { resolveGirigiriEpisodePlayUrlByPath } from '@/lib/downstream-sources/giri';
+import { NoPlayableEpisodesError } from '@/lib/downstream-sources/shared';
 import { requireServerProxyQuota } from '@/lib/server-proxy-guard';
 import { validateProxyUrlForRequest } from '@/lib/url-guard';
 
@@ -135,6 +136,22 @@ it.each([
     expect(response.status).toBe(500);
     expect(await response.json()).toMatchObject({ error: message });
     expect(console.error).toHaveBeenCalledWith(expect.any(String), error);
+  },
+);
+
+it.each([
+  ['detail', getCachedDetail, detailGet],
+  ['episode', resolveGirigiriEpisodePlayUrlByPath, episodeGet],
+] as const)(
+  '%s returns a private 404 for a title with no playable episodes',
+  async (_name, dependency, handler) => {
+    const error = new NoPlayableEpisodesError('girigiri 暂无可播放剧集');
+    (dependency as jest.Mock).mockRejectedValueOnce(error);
+    const response = await handler(request());
+    expect(response.status).toBe(404);
+    expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(await response.json()).toEqual({ error: error.message });
+    expect(console.error).not.toHaveBeenCalled();
   },
 );
 

@@ -450,16 +450,7 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
             !!detail.episodes && resolved.index < detail.episodes.length;
           const targetIndex = inRange ? resolved.index : 0;
           const preserveProgress = inRange && resolved.preserveProgress;
-          return {
-            targetIndex,
-            preserveProgress,
-            rejected:
-              !detail.episodes?.length ||
-              (!preserveProgress &&
-                (isAutoSwitch ||
-                  (!clearTargetEpisodeProgress &&
-                    episodeAnchor.episodeIndex > 0))),
-          };
+          return { targetIndex, preserveProgress };
         };
         // 普通源的候选与详情接口共用同一剧集解析，已能确认同一集时先起播，详情改为提交后后台刷新；
         // 懒解析源的搜索结果与详情的剧集结构可能不同，仍先等详情
@@ -579,17 +570,30 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
           return;
         }
 
-        const { targetIndex, preserveProgress, rejected } =
+        const { targetIndex, preserveProgress } =
           resolveSwitchTarget(newDetail);
+        // 详情明确不存在时，测速留下的旧剧集不能作为回退。
+        const detailUnavailable =
+          detailFailure === 'notFound' || !newDetail.episodes?.length;
+        const rejectMissingEpisode =
+          !preserveProgress &&
+          (isAutoSwitch ||
+            (!clearTargetEpisodeProgress && episodeAnchor.episodeIndex > 0));
 
-        if (rejected) {
+        if (detailUnavailable || rejectMissingEpisode) {
           setSourceSwitchTarget({
             source: newSource,
             id: newId,
             status: 'failed',
           });
-          if (!newDetail.episodes?.length)
+          if (detailUnavailable)
             writeSourcePlaybackFailure(newSource, newId, detailFailure);
+          if (detailUnavailable || isAutoSwitch) {
+            reportVodPlaybackOutcome(intent, newSource, false, newId, {
+              stage: 'detail',
+              kind: detailUnavailable ? detailFailure : 'notFound',
+            });
+          }
           // 候选按搜索结果预筛过，拉到完整详情后仍缺目标集时换下一个，不能自动跳到别的集
           if (isAutoSwitch) {
             autoSwitchFailedKeysRef.current.add(
@@ -597,10 +601,6 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
             );
             // 本次换源到此结束，放开进行中标记才能接着尝试下一个候选
             sourceSwitchInFlightRef.current = false;
-            reportVodPlaybackOutcome(intent, newSource, false, newId, {
-              stage: 'detail',
-              kind: newDetail.episodes?.length ? 'notFound' : detailFailure,
-            });
             if (!tryAutoSwitchSourceRef.current('missing-episode')) {
               setIsVideoLoading(false);
               setRealtimeLoadSpeed('');
@@ -610,12 +610,6 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
             return;
           }
 
-          if (!newDetail.episodes?.length) {
-            reportVodPlaybackOutcome(intent, newSource, false, newId, {
-              stage: 'detail',
-              kind: detailFailure,
-            });
-          }
           const targetEpisodeNumber = episodeAnchor.episodeIndex + 1;
           const notice = `该源没有第 ${targetEpisodeNumber} 集，已保留当前播放`;
           if (artPlayerRef.current) {

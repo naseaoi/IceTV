@@ -880,11 +880,9 @@ export function usePlayInit({
         if (typeof navigator !== 'undefined' && navigator.onLine === false) {
           return { status: 'offline' };
         }
-        console.error('获取视频详情失败:', err);
-        detailFailureKinds.set(
-          JSON.stringify([source, id]),
-          classifySourceProbeFailure(err),
-        );
+        const kind = classifySourceProbeFailure(err);
+        if (kind !== 'notFound') console.error('获取视频详情失败:', err);
+        detailFailureKinds.set(JSON.stringify([source, id]), kind);
         return { status: 'failed' };
       }
     };
@@ -1402,18 +1400,19 @@ export function usePlayInit({
         return;
       }
 
-      const matchedTarget =
+      const candidateSources = sourcesInfo.filter((source) => {
+        if (!failedDetailKeys.has(getSourceKey(source))) return true;
+        const kind = detailFailureKinds.get(
+          JSON.stringify([source.source, source.id]),
+        );
+        return kind !== 'notFound' && !!source.episodes?.length;
+      });
+      const target =
         requestedSource && requestedId && !preferRequested
-          ? sourcesInfo.find(
+          ? candidateSources.find(
               (source) =>
                 source.source === requestedSource && source.id === requestedId,
             )
-          : undefined;
-      const target =
-        matchedTarget &&
-        (!failedDetailKeys.has(requestedKey) ||
-          (matchedTarget.episodes?.length ?? 0) > 0)
-          ? matchedTarget
           : undefined;
       const replacingUnavailableSource = !!(
         requestedSource &&
@@ -1429,11 +1428,6 @@ export function usePlayInit({
       ) {
         reportDetailFailure(requestedSource, requestedId);
       }
-      const candidateSources = sourcesInfo.filter(
-        (source) =>
-          !failedDetailKeys.has(getSourceKey(source)) ||
-          (source.episodes?.length ?? 0) > 0,
-      );
       if (candidateSources.length === 0) {
         failInit('当前源加载失败');
         return;

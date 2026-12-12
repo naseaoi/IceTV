@@ -6,6 +6,7 @@ import {
   resolveGirigiriEpisodePlayUrlByPath,
   searchFromGirigiri,
 } from '@/lib/downstream-sources/giri';
+import { NoPlayableEpisodesError } from '@/lib/downstream-sources/shared';
 import { ResourceLimitError } from '@/lib/server-resource-errors';
 
 jest.mock('@/lib/config', () => ({
@@ -295,17 +296,28 @@ describe('downstream giri JSON API', () => {
     },
   );
 
+  it('详情分组匹配且各线路均为空时报告无剧集', async () => {
+    (global.fetch as jest.Mock).mockResolvedValue(
+      jsonResponse({ code: 1, info: { ...detailItem, vod_play_url: '$$$' } }),
+    );
+    await expect(getDetailFromGirigiri(site, '26879')).rejects.toBeInstanceOf(
+      NoPlayableEpisodesError,
+    );
+  });
+
   it.each([
     { code: 0, info: detailItem },
     { code: 1, info: {} },
-    { code: 1, info: { ...detailItem, vod_id: 1 } },
+    { code: 1, info: { ...detailItem, vod_id: 1, vod_play_url: '$$$' } },
     { code: 1, info: { ...detailItem, vod_name: {} } },
     { code: 1, info: { ...detailItem, vod_play_url: null } },
+    { code: 1, info: { ...detailItem, vod_play_url: '' } },
+    { code: 1, info: { ...detailItem, vod_play_url: 'bad$$$bad' } },
   ])('详情错误响应显式失败 %p', async (payload) => {
     (global.fetch as jest.Mock).mockResolvedValue(jsonResponse(payload));
-    await expect(getDetailFromGirigiri(site, '26879')).rejects.toThrow(
-      'girigiri',
-    );
+    const result = getDetailFromGirigiri(site, '26879');
+    await expect(result).rejects.toThrow('girigiri');
+    await expect(result).rejects.not.toBeInstanceOf(NoPlayableEpisodesError);
   });
 });
 

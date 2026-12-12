@@ -9,6 +9,7 @@ import {
   resolveJinpaiEpisodeUrlByPath,
   searchFromJinpai,
 } from '@/lib/downstream-sources/jinpai';
+import { NoPlayableEpisodesError } from '@/lib/downstream-sources/shared';
 import { parseLazyEpisodeUrl } from '@/lib/lazy-episodes';
 import { ResourceLimitError } from '@/lib/server-resource-errors';
 import { validateProxyUrlForRequest } from '@/lib/url-guard';
@@ -240,15 +241,25 @@ it('详情按 sort 排序、保留特辑名、补数字集名且只返回一条�
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 
+it('详情剧集列表为空时报告无剧集', async () => {
+  fetchMock.mockResolvedValue(
+    response(payload({ ...detail, episodeList: [] })),
+  );
+  await expect(getDetailFromJinpai(site, '143020')).rejects.toBeInstanceOf(
+    NoPlayableEpisodesError,
+  );
+});
+
 it.each([
-  { ...detail, vodId: 3 },
+  { ...detail, vodId: 3, episodeList: [] },
   { ...detail, vodName: '' },
   { ...detail, episodeList: null },
-  { ...detail, episodeList: [] },
   { ...detail, episodeList: [null, { ...episode, sort: -1 }] },
-])('详情拒绝身份错误或无可用剧集 %#', async (data) => {
+])('详情身份错误或剧集结构异常时报告上游错误 %#', async (data) => {
   fetchMock.mockResolvedValue(response(payload(data)));
-  await expect(getDetailFromJinpai(site, '143020')).rejects.toThrow();
+  const result = getDetailFromJinpai(site, '143020');
+  await expect(result).rejects.toThrow('金牌');
+  await expect(result).rejects.not.toBeInstanceOf(NoPlayableEpisodesError);
 });
 
 it('详情拒绝伦理分类', async () => {

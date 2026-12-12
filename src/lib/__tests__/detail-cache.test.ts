@@ -1,5 +1,6 @@
 import type { ApiSite } from '@/lib/config';
 import { getDetailFromApi } from '@/lib/downstream';
+import { NoPlayableEpisodesError } from '@/lib/downstream-sources/shared';
 import type { SearchResult } from '@/lib/types';
 
 jest.mock('@/lib/downstream', () => ({
@@ -90,10 +91,17 @@ describe('detail-cache', () => {
     expect(mockGetDetailFromApi).toHaveBeenNthCalledWith(2, otherSite, 'abc');
   });
 
-  it('回源失败不写入缓存', async () => {
-    mockGetDetailFromApi.mockRejectedValueOnce(new Error('boom'));
+  it('并发消费者收到原始无剧集错误，后续请求重新回源', async () => {
+    const error = new NoPlayableEpisodesError('girigiri 暂无可播放剧集');
+    mockGetDetailFromApi.mockRejectedValueOnce(error);
 
-    await expect(getCachedDetail(site, 'abc')).rejects.toThrow('boom');
+    await Promise.all([
+      expect(
+        getCachedDetail(site, 'abc', new AbortController().signal),
+      ).rejects.toBe(error),
+      expect(getCachedDetail(site, 'abc')).rejects.toBe(error),
+    ]);
+    expect(mockGetDetailFromApi).toHaveBeenCalledTimes(1);
     await expect(getCachedDetail(site, 'abc')).resolves.toEqual(
       makeDetail('abc'),
     );

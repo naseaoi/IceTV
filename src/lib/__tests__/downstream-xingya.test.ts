@@ -45,6 +45,7 @@ const detail = {
   theaters: [{ ...episode, id: 103741, num: 2 }, episode],
 };
 let adapter: typeof import('@/lib/downstream-sources/xingya');
+let NoPlayableEpisodesError: typeof import('@/lib/downstream-sources/shared').NoPlayableEpisodesError;
 let fetchMock: jest.Mock;
 
 function response(data: unknown) {
@@ -85,6 +86,8 @@ function deferred<T>() {
 beforeEach(() => {
   jest.isolateModules(() => {
     adapter = require('@/lib/downstream-sources/xingya');
+    NoPlayableEpisodesError =
+      require('@/lib/downstream-sources/shared').NoPlayableEpisodesError;
   });
   fetchMock = jest.fn();
   global.fetch = fetchMock;
@@ -342,10 +345,9 @@ it('详情按集号排序，采用作品标题，仅返回懒地址而不泄露�
 });
 
 it.each([
-  { ...detail, id: 123 },
+  { ...detail, id: 123, theaters: [] },
   { ...detail, title: '' },
   { ...detail, theaters: null },
-  { ...detail, theaters: [] },
   { ...detail, theaters: [null] },
   { ...detail, theaters: [{ ...episode, parent_id: 123 }] },
   { ...detail, theaters: [{ ...episode, num: 0 }] },
@@ -356,7 +358,23 @@ it.each([
   fetchMock
     .mockResolvedValueOnce(loginResponse())
     .mockResolvedValueOnce(detailResponse(invalid));
-  await expect(adapter.getDetailFromXingya(site, '546')).rejects.toThrow();
+  const result = adapter.getDetailFromXingya(site, '546');
+  await expect(result).rejects.toThrow('星芽');
+  await expect(result).rejects.not.toBeInstanceOf(NoPlayableEpisodesError);
+});
+
+it('作品剧集列表为空时，详情与逐集取址均报告无可用剧集', async () => {
+  fetchMock
+    .mockResolvedValueOnce(loginResponse())
+    .mockImplementation(async () =>
+      detailResponse({ ...detail, theaters: [] }),
+    );
+  const result = adapter.getDetailFromXingya(site, '546');
+  await expect(result).rejects.toBeInstanceOf(NoPlayableEpisodesError);
+  await expect(result).rejects.toThrow('星芽暂无可用剧集');
+  await expect(
+    adapter.resolveXingyaEpisodeUrlByPath(site, lazyPath),
+  ).rejects.toBeInstanceOf(NoPlayableEpisodesError);
 });
 
 it('同作品并发取址合并详情回源，HTTP 升级 HTTPS，后续调用重新获取签名', async () => {

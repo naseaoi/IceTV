@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { URL } from 'node:url';
 
 import type { ApiSite } from '@/lib/config';
 import { parseSeriesStatus } from '@/lib/series-status';
@@ -6,7 +7,11 @@ import type { SearchResult } from '@/lib/types';
 import { cleanHtmlTags, normalizeInlineText } from '@/lib/utils';
 
 import { requestSourceJson } from './request.server';
-import { matchesSiteHost, toAbsoluteUrl } from './shared';
+import {
+  matchesSiteHost,
+  NoPlayableEpisodesError,
+  toAbsoluteUrl,
+} from './shared';
 
 const API_ORIGIN = 'https://api.olelive.com';
 // 实测搜索返回的 upload/vod/... 相对路径在该静态域返回 200 image/jpeg。
@@ -182,7 +187,7 @@ export async function getDetailFromOlevod(
   for (const value of data.urls) {
     const episode = object(value);
     const url = text(episode?.url);
-    if (!/^https?:\/\//i.test(url)) continue;
+    if (!/^https?:\/\//i.test(url) || !URL.canParse(url)) continue;
     // index 是列表序号而非集号：长篇动漫从「第904集」起列，综艺用日期或特辑名。
     const number = positiveId(episode?.index);
     episodes.push(url);
@@ -193,6 +198,13 @@ export async function getDetailFromOlevod(
   }
   const result = toSearchResult(site, data, episodes.length);
   if (!result || result.id !== id) throw new Error('欧乐详情响应无效');
-  if (episodes.length === 0) throw new Error('欧乐暂无可播放剧集');
+  if (!episodes.length) {
+    const allEmpty = data.urls.every((value) => {
+      const url = object(value)?.url;
+      return typeof url === 'string' && !url.trim();
+    });
+    if (!allEmpty) throw new Error('欧乐剧集响应无效');
+    throw new NoPlayableEpisodesError('欧乐暂无可播放剧集');
+  }
   return { ...result, episodes, episodes_titles: titles };
 }

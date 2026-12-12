@@ -7,6 +7,7 @@ import {
   BROWSER_HTML_HEADERS,
   getSiteOrigin,
   matchesSiteHost,
+  NoPlayableEpisodesError,
   toAbsoluteUrl,
 } from './shared';
 
@@ -115,7 +116,10 @@ export async function getDetailFromPpnix(
   const script = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)]
     .map((item) => item[1])
     .find((text) => /\binfoid\s*=\s*(\d+)\s*;/.exec(text)?.[1] === number);
-  const array = /\bm3u8\s*=\s*\[([^\]]*)\]/.exec(script ?? '')?.[1] ?? '';
+  if (!script) throw new Error('PPnix 缺少匹配作品编号的播放脚本');
+  const array = /\bm3u8\s*=\s*\[([^\]]*)\]\s*(?:;|$)/.exec(script)?.[1];
+  if (array === undefined) throw new Error('PPnix 播放参数结构无法识别');
+  if (!array.trim()) throw new NoPlayableEpisodesError('PPnix 暂无可播放剧集');
   let params = [
     ...new Set(
       array.split(',').flatMap((item) => {
@@ -143,7 +147,7 @@ export async function getDetailFromPpnix(
     episodes.push(url);
     episodesTitles.push(kind === 'movie' ? '正片' : `第${param}集`);
   }
-  if (episodes.length === 0) throw new Error('PPnix 暂无可播放剧集');
+  if (!episodes.length) throw new Error('PPnix 播放参数无效');
   return {
     id,
     title,

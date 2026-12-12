@@ -7,6 +7,7 @@ import {
   isPpnixSource,
   searchFromPpnix,
 } from '@/lib/downstream-sources/ppnix';
+import { NoPlayableEpisodesError } from '@/lib/downstream-sources/shared';
 import { ResourceLimitError } from '@/lib/server-resource-errors';
 
 installStreamPolyfills();
@@ -240,15 +241,27 @@ it.each([
   expect(global.fetch).not.toHaveBeenCalled();
 });
 
-it.each([
-  detail('tv', '1804', ''),
-  detail('tv', '999'),
-  detail('tv', '1804', "'javascript:alert(1)'"),
-])('无有效播放参数或作品编号错配时抛错', async (html) => {
-  (global.fetch as jest.Mock).mockResolvedValueOnce(new Response(html));
-  await expect(getDetailFromPpnix(site, 'tv-1804')).rejects.toThrow(
-    'PPnix 暂无可播放剧集',
+it('编号匹配且播放参数明确为空时报告无剧集', async () => {
+  (global.fetch as jest.Mock).mockResolvedValueOnce(
+    new Response(detail('tv', '1804', '  ')),
   );
+  const result = getDetailFromPpnix(site, 'tv-1804');
+  await expect(result).rejects.toBeInstanceOf(NoPlayableEpisodesError);
+  await expect(result).rejects.toThrow('PPnix 暂无可播放剧集');
+});
+
+it.each([
+  detail().split('<script>')[0],
+  detail('tv', '999', ''),
+  detail().replace('m3u8=', 'other='),
+  detail().replace(/m3u8=\[.*?\]/, 'm3u8=null'),
+  detail('tv', '1804', "'javascript:alert(1)'"),
+  detail('tv', '1804', "'1080P'"),
+])('播放脚本缺失、编号错配或参数全脏时报告上游错误 %#', async (html) => {
+  (global.fetch as jest.Mock).mockResolvedValueOnce(new Response(html));
+  const result = getDetailFromPpnix(site, 'tv-1804');
+  await expect(result).rejects.toThrow('PPnix');
+  await expect(result).rejects.not.toBeInstanceOf(NoPlayableEpisodesError);
 });
 
 it('详情结构无法识别时抛错', async () => {

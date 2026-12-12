@@ -1,3 +1,4 @@
+import { NoPlayableEpisodesError } from '@/lib/downstream-sources/shared';
 import {
   isGirigiriUrl,
   normalizeGirigiriHttpUrl,
@@ -111,6 +112,8 @@ describe('parseGirigiriPlaylists', () => {
   });
 
   it('没有可播放剧集时明确失败', () => {
-    expect(() => parseGirigiriPlaylists('cht', '')).toThrow('暂无可播放剧集');
+    expect(() => parseGirigiriPlaylists('cht', '')).toThrow(
+      NoPlayableEpisodesError,
+    );
   });
 });

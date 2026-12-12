@@ -1,6 +1,7 @@
 import { installStreamPolyfills } from '@/app/api/test-utils/stream-polyfills';
 import type { ApiSite } from '@/lib/config';
 import { getDetailFromApi, searchFirstPageFromApi } from '@/lib/downstream';
+import { NoPlayableEpisodesError } from '@/lib/downstream-sources/shared';
 import {
   isXifanSource,
   resolveXifanEpisodeUrlByPath,
@@ -207,9 +208,23 @@ it.each(
   (global.fetch as jest.Mock).mockResolvedValueOnce(
     response({ anime, sources }),
   );
-  await expect(getDetailFromApi(site, '26')).rejects.toThrow(
-    '稀饭暂无可用线路的剧集',
-  );
+  const detail = getDetailFromApi(site, '26');
+  await expect(detail).rejects.toThrow(NoPlayableEpisodesError);
+  await expect(detail).rejects.toThrow('稀饭暂无可用线路的剧集');
+});
+
+it.each([
+  { anime: { ...anime, id: 27 }, sources: [] },
+  { anime, sources: [{}] },
+  { anime, sources: [{ id: 2, code: 'CS', episodes: null }] },
+  { anime, sources: [{ id: 2, code: 'CS', episodes: [{}] }] },
+  { anime, sources: [{ id: 2, code: '', episodes: [] }] },
+  { anime, sources: [{ id: [], code: 'AL', episodes: [] }] },
+])('作品编号错配或线路、剧集结构异常时报告上游错误 %#', async (data) => {
+  (global.fetch as jest.Mock).mockResolvedValueOnce(response(data));
+  const result = getDetailFromApi(site, '26');
+  await expect(result).rejects.toThrow('稀饭');
+  await expect(result).rejects.not.toBeInstanceOf(NoPlayableEpisodesError);
 });
 
 it('仅新番主线有剧集时生成该线路的懒地址', async () => {

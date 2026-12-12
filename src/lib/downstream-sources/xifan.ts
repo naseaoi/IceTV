@@ -9,6 +9,7 @@ import { validateProxyUrlForRequest } from '@/lib/url-guard';
 import { cleanHtmlTags, normalizeInlineText } from '@/lib/utils';
 
 import { requestSourceJson } from './request.server';
+import { NoPlayableEpisodesError } from './shared';
 
 const API_ORIGIN = 'https://api.xifanacg.com';
 // 源站网页公开的 publishable key，仅用于游客 API，不是用户凭证。
@@ -146,13 +147,23 @@ export async function getDetailFromXifan(
     sources.find(
       (item) =>
         item.code === supported.code &&
-        String(item.id) === supported.id &&
+        parsePositiveId(item.id) === supported.id &&
         Array.isArray(item.episodes) &&
         item.episodes.length > 0,
     ),
   ).find((item) => item !== undefined);
   if (!source || !Array.isArray(source.episodes)) {
-    throw new Error('稀饭暂无可用线路的剧集');
+    if (
+      sources.some(
+        (item) =>
+          !parsePositiveId(item.id) ||
+          !text(item.code) ||
+          !Array.isArray(item.episodes),
+      )
+    ) {
+      throw new Error('稀饭线路响应无效');
+    }
+    throw new NoPlayableEpisodesError('稀饭暂无可用线路的剧集');
   }
   const sourceId = positiveId(source.id);
   const episodes = source.episodes.map(object);

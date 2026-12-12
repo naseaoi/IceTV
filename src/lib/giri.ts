@@ -1,3 +1,4 @@
+import { NoPlayableEpisodesError } from '@/lib/downstream-sources/shared';
 import type { SearchResult } from '@/lib/types';
 import { normalizeInlineText } from '@/lib/utils';
 
@@ -84,7 +85,8 @@ export function parseGirigiriPlaylists(
       count: entries.length,
     });
   });
-  if (episodes.length === 0) throw new Error('girigiri 暂无可播放剧集');
+  if (episodes.length === 0)
+    throw new NoPlayableEpisodesError('girigiri 暂无可播放剧集');
   return {
     episodes,
     episodes_titles: titles,
