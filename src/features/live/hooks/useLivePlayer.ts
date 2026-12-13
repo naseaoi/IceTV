@@ -190,6 +190,8 @@ function seekVideoToLiveEdge(
   if (!Number.isFinite(liveSyncPosition) || liveSyncPosition <= 0) {
     return false;
   }
+  // 已追上同步点也算完成对齐，避免后续清单更新再次定位。
+  if (liveSyncPosition <= video.currentTime) return true;
   try {
     video.currentTime = liveSyncPosition;
     return true;
@@ -517,10 +519,7 @@ export function useLivePlayer({
                 Number(hls.liveSyncPosition),
                 readBufferedRanges(video.buffered),
               );
-              if (
-                recoveryPosition !== null &&
-                Math.abs(recoveryPosition - video.currentTime) > 0.1
-              ) {
+              if (recoveryPosition !== null) {
                 video.currentTime = recoveryPosition;
               }
               if (!hls.loadingEnabled) {

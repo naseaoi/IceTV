@@ -522,7 +522,9 @@ describe('LinuxDo 路由', () => {
         linuxdo_state: cookie,
       }),
     );
-    expect(response.headers.get('location')).toBe('http://localhost/login');
+    expect(response.headers.get('location')).toBe(
+      'http://localhost/login?error=linuxdo_session_changed',
+    );
     expect(mockFetch).not.toHaveBeenCalled();
   });
   it('绑定查询与 auto_created 解绑保护', async () => {

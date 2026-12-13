@@ -41,6 +41,7 @@
 - 撤销靠 `user_access.session_key`：签名数据含该密钥，Guard（`requireActiveUserFromAuthInfo`）与 `/api/auth/session` 每次请求与库中值比对，站长同样查库。改密码（改密事务内）、退出所有设备、后台强制下线经 `rotateUserSessionKey()` 轮换密钥。proxy 不查库，已撤销的 Cookie 仍会被续期，但过不了 Guard；新增鉴权入口须走 Guard，只验签不算登录校验。管理员强制下线带角色条件轮换（目标仍为普通用户才写入），防止读后被并发提升。登录先读密钥再验密码，改密并发时签出的只能是旧密钥。
 - 新建行写随机密钥（站长例外：没有 users 行，权限首次落行写空串，否则其现有会话被撤销），`USER_ACCESS_UPSERT` 的冲突更新不改密钥；存量行为空串，与升级前不含密钥的 Cookie 匹配（空密钥时签名数据保持旧格式）。删号后同名重注册得到新密钥，旧 Cookie 失效。
 - 密钥只经 `getUserSessionAccess()` 返回，不进入 `UserAccess`，避免经后台接口下发。
+- 已登录（完整查库校验）访问 `/login` 时跳到 `safeLoginRedirect()` 校验后的 `redirect`，缺省或不安全回 `/`；LinuxDo 邀请步骤与已知错误码放行。仅 `Sec-Fetch-Dest: document` 的整页加载走服务端重定向，其余渲染整页跳转：客户端软导航不刷新根布局，服务端重定向后仍显示游客态；Next 会从 `headers()` 剥离 `rsc` 头，不能据此判断。
 
 ## 邀请码
 

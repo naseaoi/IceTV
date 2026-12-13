@@ -20,6 +20,23 @@ type LoginAuthCookiePayload = AuthCookiePayload & {
   expiresAt: number;
   sessionType: 'account';
 };
+
+export function safeLoginRedirect(
+  value: string | string[] | null | undefined,
+): string {
+  if (
+    typeof value !== 'string' ||
+    !value.startsWith('/') ||
+    value.startsWith('//') ||
+    /[\\\u0000- ]/.test(value)
+  )
+    return '/';
+  const url = new URL(value, 'http://local');
+  if (url.origin !== 'http://local' || url.pathname.startsWith('//'))
+    return '/';
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
 export async function recordLoginActivity(username: string): Promise<void> {
   try {
     await db.recordUserActivity(username, Date.now());
