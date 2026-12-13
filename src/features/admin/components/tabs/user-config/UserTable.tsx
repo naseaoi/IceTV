@@ -68,6 +68,7 @@ interface UserTableProps {
   onShowChangePassword: (username: string) => void;
   onSetAdmin: (username: string) => void;
   onRemoveAdmin: (username: string) => void;
+  onRevokeSessions: (username: string) => void;
   onBanUser: (username: string) => void;
   onUnbanUser: (username: string) => void;
   onDeleteUser: (username: string) => void;
@@ -108,6 +109,7 @@ export function UserTable({
   onShowChangePassword,
   onSetAdmin,
   onRemoveAdmin,
+  onRevokeSessions,
   onBanUser,
   onUnbanUser,
   onDeleteUser,
@@ -195,6 +197,11 @@ export function UserTable({
             if (canOperateUser(user, permissionContext)) {
               if (user.role !== 'owner') {
                 items.push(
+                  {
+                    label: '强制下线',
+                    onSelect: () => onRevokeSessions(user.username),
+                    disabled: isLoading(`revokeSessions_${user.username}`),
+                  },
                   user.banned
                     ? {
                         label: '解封用户',

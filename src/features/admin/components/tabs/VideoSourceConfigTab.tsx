@@ -158,6 +158,8 @@ const VideoSourceConfig = ({
     proxyFailures,
     playFailures,
     health: sourceHealth,
+    routeStatsLoaded,
+    healthLoaded,
     refresh: refreshSourceInsights,
   } = useSourceInsights(config, Boolean(config?.SourceConfig));
   const sourceUsage = useSourceUsage(Boolean(config?.SourceConfig));
@@ -226,7 +228,7 @@ const VideoSourceConfig = ({
       case 'usage':
         return sortByValueDesc(
           matched,
-          (item) => sourceUsage.get(item.key)?.watchSeconds ?? 0,
+          (item) => sourceUsage?.get(item.key)?.watchSeconds ?? 0,
         );
       case 'name':
         return sortByName(matched, (item) => item.name);
@@ -714,7 +716,10 @@ const VideoSourceConfig = ({
                   sourceAlert={sourceAlerts.get(source.key) || null}
                   isHighlighted={highlightedSourceKey === source.key}
                   healthDays={SOURCE_INSIGHT_DAYS}
-                  sourceUsage={sourceUsage.get(source.key) || null}
+                  sourceUsage={sourceUsage?.get(source.key) || null}
+                  isHealthLoading={!healthLoaded}
+                  isRouteStatsLoading={!routeStatsLoaded}
+                  isUsageLoading={sourceUsage === null}
                   isProxyModeLoading={isLoading(`proxyMode_${source.key}`)}
                   isToggleLoading={isLoading(`toggleSource_${source.key}`)}
                   isAdminOnlyLoading={isLoading(`adminOnly_${source.key}`)}

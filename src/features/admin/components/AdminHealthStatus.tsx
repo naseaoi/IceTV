@@ -262,13 +262,16 @@ export function AdminHealthStatus({
 export function AdminHealthDailyStrip<Status extends string>({
   daily,
   statuses,
+  aside,
 }: {
   daily: readonly { date: string; status: Status }[];
   statuses: Record<Status, { label: string; className: string }>;
+  /** 与图例同行右对齐的补充信息。 */
+  aside?: ReactNode;
 }) {
   return (
     <>
-      <div className='mt-3 flex gap-1' aria-label='逐日运行状态（UTC）'>
+      <div className='flex gap-1' aria-label='逐日运行状态（UTC）'>
         {daily.map((day) => {
           const status = statuses[day.status];
           return (
@@ -286,16 +289,21 @@ export function AdminHealthDailyStrip<Status extends string>({
           );
         })}
       </div>
-      <div className='mt-1 flex flex-wrap gap-x-2 text-[10px] text-gray-500 dark:text-gray-400'>
-        {(Object.keys(statuses) as Status[]).map((key) => {
-          const status = statuses[key];
-          return (
-            <span key={key} className='inline-flex items-center gap-1'>
-              <span className={`h-1.5 w-1.5 rounded-sm ${status.className}`} />
-              {status.label}
-            </span>
-          );
-        })}
+      <div className='mt-1 flex flex-wrap items-center justify-between gap-x-3'>
+        <div className='flex flex-wrap gap-x-2 text-[10px] text-gray-500 dark:text-gray-400'>
+          {(Object.keys(statuses) as Status[]).map((key) => {
+            const status = statuses[key];
+            return (
+              <span key={key} className='inline-flex items-center gap-1'>
+                <span
+                  className={`h-1.5 w-1.5 rounded-sm ${status.className}`}
+                />
+                {status.label}
+              </span>
+            );
+          })}
+        </div>
+        {aside}
       </div>
     </>
   );

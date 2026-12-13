@@ -95,6 +95,7 @@ function renderOverlay(
     totalEpisodes: 10,
     episodesTitles: ['第1集', '第2集'],
     currentEpisodeIndex: 0,
+    nextEpisodeIndex: 1,
     favorited: false,
     onToggleFavorite: jest.fn(),
     danmakuEnabled: true,
@@ -135,6 +136,52 @@ describe('VerticalImmersiveOverlay', () => {
       ENABLE_DANMAKU: true,
       ENABLE_USER_DANMAKU: true,
     };
+  });
+
+  it('上滑在当前线路末集回弹，切到多季合集后可进入下一季', () => {
+    const { props, rerender, artEl, cleanupHost } = renderOverlay({
+      nextEpisodeIndex: null,
+    });
+    const swipeUp = () => {
+      const end = [{ clientX: 80, clientY: 50 }];
+      fireEvent.touchStart(artEl, { touches: [{ clientX: 80, clientY: 600 }] });
+      fireEvent.touchMove(artEl, { touches: end });
+      fireEvent.touchEnd(artEl, { changedTouches: end });
+    };
+    try {
+      swipeUp();
+      expect(props.onEpisodeChange).not.toHaveBeenCalled();
+      rerender(<VerticalImmersiveOverlay {...props} nextEpisodeIndex={1} />);
+      swipeUp();
+      expect(props.onEpisodeChange).toHaveBeenCalledWith(1);
+    } finally {
+      cleanupHost();
+    }
+  });
+
+  it('首次决策期间禁用换源、选集与设置，完成后恢复', () => {
+    const { props, rerender, cleanupHost } = renderOverlay({
+      startupLocked: true,
+    });
+    try {
+      for (const name of ['换源', '选集，共 10 集', '设置']) {
+        const button = screen.getByRole('button', { name });
+        expect(button).toBeDisabled();
+        fireEvent.click(button);
+      }
+      expect(props.onOpenSources).not.toHaveBeenCalled();
+      expect(props.onOpenEpisodes).not.toHaveBeenCalled();
+      rerender(<VerticalImmersiveOverlay {...props} startupLocked={false} />);
+      for (const name of ['换源', '选集，共 10 集', '设置']) {
+        expect(screen.getByRole('button', { name })).toBeEnabled();
+      }
+      fireEvent.click(screen.getByRole('button', { name: '换源' }));
+      fireEvent.click(screen.getByRole('button', { name: '选集，共 10 集' }));
+      expect(props.onOpenSources).toHaveBeenCalledTimes(1);
+      expect(props.onOpenEpisodes).toHaveBeenCalledTimes(1);
+    } finally {
+      cleanupHost();
+    }
   });
 
   it('triggers favorite, reviews, and source actions from the right rail', () => {
@@ -230,6 +277,10 @@ describe('VerticalImmersiveOverlay', () => {
       const sendButton = screen.getByRole('button', { name: '发送' });
       expect(input).toBeDisabled();
       expect(input).toHaveAttribute('placeholder', '弹幕已关闭');
+      expect(input).toHaveClass(
+        'text-xs',
+        'supports-[-webkit-touch-callout:none]:text-base',
+      );
       expect(sendButton).toBeDisabled();
     } finally {
       cleanupHost();
@@ -552,6 +603,31 @@ describe('VerticalImmersiveOverlay', () => {
       input.blur();
       fireEvent.click(video);
       expect(toggle).toHaveBeenCalledTimes(1);
+    } finally {
+      cleanupHost();
+    }
+  });
+
+  it('点击 Artplayer 控制栏全屏按钮进入沉浸时不误触单击暂停', async () => {
+    const { artEl, toggle, cleanupHost } = renderOverlay();
+    try {
+      const bottom = document.createElement('div');
+      bottom.className = 'art-bottom';
+      const control = document.createElement('div');
+      control.className = 'art-control art-control-fullscreen';
+      const icon = document.createElementNS(
+        'http://www.w3.org/2000/svg',
+        'svg',
+      );
+      control.appendChild(icon);
+      bottom.appendChild(control);
+      await act(async () => {
+        artEl.appendChild(bottom);
+      });
+
+      fireEvent.click(icon);
+      fireEvent.click(control);
+      expect(toggle).not.toHaveBeenCalled();
     } finally {
       cleanupHost();
     }

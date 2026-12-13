@@ -27,13 +27,21 @@
 
 - 用户权限以 `user_access` 和 `user_group_members` 为唯一真相源；鉴权按归一化用户名查主键，运行时配置不携带 `Users`。配置读写剥离 `Users`，用户组定义 `Tags` 留在配置。普通用户的 Guard 每请求读取一次权限与有序组成员（两后端共用 LEFT JOIN 语义），通过 `ActiveUserInfo.userAccess` 将本次快照传给 `getAvailableApiSites()` 第三参；快照仅在当前请求内复用，其他请求重新读取角色、封禁与账号存在性。站长鉴权由环境账号决定，源过滤仍从存储读取其个人源与组权限。
 - `enabledApis` 为空数组时存为 `NULL`，含义是**不限制**而非禁止全部；没有有效个人源或组源列表时返回全部启用源。删除用户最后一个授权源会让其回落为全部可用。
-- 视频源 `adminOnly` 存在配置 JSON 的 `SourceConfig` 里，由 `getAvailableApiSites()` 统一过滤：普通用户和没有 `user_access` 行的用户名看不到，管理员与站长不受影响，再与 `enabledApis` / 用户组取交集。个人 `enabledApis` 非空时整体覆盖用户组（不与组取交集），多个组取并集；该优先级只在 `resolveSourceAccessRule()`（`src/lib/source-access.ts`）实现，后台用户列表的生效源数量同用此函数。不传用户名的内部调用（定时任务）返回通过 NSFW 策略的全部启用源。用户侧读取源列表一律经该函数，不直接遍历 `SourceConfig`。
+- 视频源 `adminOnly` 存在配置 JSON 的 `SourceConfig` 里，由 `getAvailableApiSites()` 统一过滤：普通用户和没有 `user_access` 行的用户名看不到，管理员与站长不受影响，再与 `enabledApis` / 用户组取交集。个人 `enabledApis` 非空时整体覆盖用户组（不与组取交集），多个组取并集；该优先级只在 `resolveSourceAccessRule()`（`src/lib/source-access.ts`）实现，后台用户列表的生效源数量同用此函数。不传用户名的内部调用（定时任务）返回通过 NSFW 策略的全部启用源；显式传 `null` 表示游客，使用普通用户默认可见源且跳过用户权限查库。用户侧读取源列表一律经该函数，不直接遍历 `SourceConfig`。
 - 视频源成人标记与订阅合并规则见[成人源与 NSFW](sources-search.md#成人源与-nsfw)。标记保存在配置 JSON，配置备份保留原字段，手动取消标记保存显式 `false`。
 - 新用户默认用户组 `UserConfig.DefaultUserGroup` 存在配置 JSON；`configSelfCheck()` 在其不对应任何 `Tags` 时清除，删组无需另行处理。注册与后台添加用户经 `registerUser()` 的 `userGroups` 参数在建号事务内写入组成员。
 - 每个 `users` 行必须有 `user_access` 行；建号同事务写入，初始化时补齐。站长角色和封禁豁免由环境变量决定，表仅保存其源权限和用户组。
 - 用户权限更新与批量操作在存储事务内复核角色；配置 CAS 同事务清理被删除组和源的用户引用，避免配置冲突后留下部分写入。配置权限通知以一次有序 LEFT JOIN 取得用户与组快照，在内存按清理后的引用计算新旧权限，保留空个人授权回落及组顺序。SQLite 复用预编译通知语句；MySQL 每批至多 500 条写入、合并或删除通知，全部批次仍和配置变更同事务提交，静默期合并口径见[管理处理与账号通知](messages-tracking.md#管理处理与账号通知)。
 - 后台用户操作复用 `src/features/admin/services/userActions.ts`，不在 `route.ts` 里重新展开权限与用户组逻辑。后台用户列表走 `/api/admin/user` 的 SQL 游标分页，全部匹配批量操作提交筛选与排除项；`/api/admin/config` 仅返回用户总数。
 - 用户筛选的 `role=banned` 跨管理员与普通用户匹配封禁账号，`role=admin|user` 包含各自角色的全部封禁状态；站长始终豁免封禁。具体用户组用 `group` 原名，未分组用独立的 `ungrouped=true`，两者互斥；未分组按 `user_group_members` 无记录判定，包含没有组成员记录的站长。列表、计数、游标范围与全部匹配选择共用这些条件。
+
+## 登录会话
+
+- `auth` Cookie 携带到期时间与签名，默认 30 天（`AUTH_SESSION_TTL_HOURS`）。`src/proxy.ts` 在距上次签发满 min(24 小时, 有效期 1/3) 时续满，有效期即允许的连续未访问时长。
+- 撤销靠 `user_access.session_key`：签名数据含该密钥，Guard（`requireActiveUserFromAuthInfo`）与 `/api/auth/session` 每次请求与库中值比对，站长同样查库。改密码（改密事务内）、退出所有设备、后台强制下线经 `rotateUserSessionKey()` 轮换密钥。proxy 不查库，已撤销的 Cookie 仍会被续期，但过不了 Guard；新增鉴权入口须走 Guard，只验签不算登录校验。管理员强制下线带角色条件轮换（目标仍为普通用户才写入），防止读后被并发提升。登录先读密钥再验密码，改密并发时签出的只能是旧密钥。
+- 新建行写随机密钥（站长例外：没有 users 行，权限首次落行写空串，否则其现有会话被撤销），`USER_ACCESS_UPSERT` 的冲突更新不改密钥；存量行为空串，与升级前不含密钥的 Cookie 匹配（空密钥时签名数据保持旧格式）。删号后同名重注册得到新密钥，旧 Cookie 失效。
+- 密钥只经 `getUserSessionAccess()` 返回，不进入 `UserAccess`，避免经后台接口下发。
+- 已登录（完整查库校验）访问 `/login` 时跳到 `safeLoginRedirect()` 校验后的 `redirect`，缺省或不安全回 `/`；LinuxDo 邀请步骤与已知错误码放行。仅 `Sec-Fetch-Dest: document` 的整页加载走服务端重定向，其余渲染整页跳转：客户端软导航不刷新根布局，服务端重定向后仍显示游客态；Next 会从 `headers()` 剥离 `rsc` 头，不能据此判断。
 
 ## 邀请码
 

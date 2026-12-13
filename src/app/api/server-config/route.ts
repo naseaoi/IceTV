@@ -13,7 +13,7 @@ import {
 } from '@/lib/douban-options';
 import { canUserWatchLive } from '@/lib/live-access.server';
 import { DEFAULT_RUNTIME_CONFIG } from '@/lib/runtime-config';
-import { parseSourceCategoryQuery } from '@/lib/source-category';
+import { filterPublicCustomCategories } from '@/lib/source-category';
 import { getStorageType } from '@/lib/storage-type';
 import { CURRENT_UPDATE_BRANCH, CURRENT_VERSION } from '@/lib/version';
 
@@ -27,31 +27,26 @@ export async function GET(request: NextRequest) {
     request.nextUrl.searchParams.get('fresh') === '1' &&
     (activeUser?.role === 'admin' || activeUser?.role === 'owner');
   const config = readFresh ? await getConfigFresh() : await getConfigForRead();
-  const publicConfig = await getPublicConfig();
+  const publicConfig = await getPublicConfig(config);
   const doubanProxyType = canReadSensitiveConfig
     ? normalizeSiteDoubanProxyType(config.SiteConfig.DoubanProxyType)
     : publicConfig.DoubanProxyType;
   const doubanImageProxyType = canReadSensitiveConfig
     ? normalizeSiteDoubanImageProxyType(config.SiteConfig.DoubanImageProxyType)
     : publicConfig.DoubanImageProxyType;
-  const accessibleSources = activeUser
-    ? new Set(
-        (
-          await getAvailableApiSites(
-            activeUser.username,
-            config,
-            activeUser.userAccess,
-          )
-        ).map((site) => site.key),
+  const accessibleSources = new Set(
+    (
+      await getAvailableApiSites(
+        activeUser?.username ?? null,
+        config,
+        activeUser?.userAccess,
       )
-    : null;
-  const customCategories = publicConfig.CustomCategories.filter(
-    (category) =>
-      category.type !== 'source' ||
-      accessibleSources === null ||
-      accessibleSources.has(
-        parseSourceCategoryQuery(category.query)?.sourceKey || '',
-      ),
+    ).map((site) => site.key),
+  );
+  const customCategories = filterPublicCustomCategories(
+    publicConfig.CustomCategories,
+    accessibleSources,
+    !activeUser,
   );
   const result = {
     SiteName: publicConfig.SiteName,

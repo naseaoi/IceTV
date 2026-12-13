@@ -111,6 +111,7 @@ export async function requireActiveUserFromAuthInfo(
     authInfo.sessionType,
     authInfo.expiresAt,
     authInfo.username,
+    authInfo.sessionKey,
   );
 
   const isValid = await verifyAuthSignature(signData, authInfo.signature);
@@ -125,17 +126,30 @@ export async function requireActiveUserFromAuthInfo(
 
   const cookieUsername = authInfo.username;
   const isOwner = cookieUsername === getOwnerUsername();
+  const username = normalizeUsername(cookieUsername);
+  const sessionAccess = await db.getUserSessionAccess(username);
+  if (
+    sessionAccess &&
+    (authInfo.sessionKey ?? '') !== sessionAccess.sessionKey
+  ) {
+    return {
+      response: NextResponse.json(
+        { error: unauthorizedMessage },
+        { status: unauthorizedStatus },
+      ),
+    };
+  }
   if (isOwner) {
     touchUserActivity(normalizeUsername(cookieUsername));
     return {
       username: cookieUsername,
       isOwner,
       role: 'owner',
+      userAccess: sessionAccess?.access,
     };
   }
 
-  const username = normalizeUsername(cookieUsername);
-  const user = await db.getUserAccess(username);
+  const user = sessionAccess?.access;
 
   if (!user) {
     return {

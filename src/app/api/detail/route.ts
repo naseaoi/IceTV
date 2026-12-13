@@ -4,6 +4,7 @@ import { withAuthenticatedSourceProbeBudget } from '@/features/play/lib/sourcePr
 import type { ActiveUserInfo } from '@/lib/api-auth';
 import { getAvailableApiSites, getConfigForRead } from '@/lib/config';
 import { getCachedDetail } from '@/lib/detail-cache';
+import { NoPlayableEpisodesError } from '@/lib/downstream-sources/shared';
 import { resourceLimitResponse } from '@/lib/server-resource-errors';
 
 export const runtime = 'nodejs';
@@ -48,6 +49,12 @@ async function handleGet(request: NextRequest, guardResult: ActiveUserInfo) {
   } catch (error) {
     const busy = resourceLimitResponse(error);
     if (busy) return busy;
+    if (error instanceof NoPlayableEpisodesError) {
+      return NextResponse.json(
+        { error: error.message },
+        { status: 404, headers: { 'Cache-Control': 'private, no-store' } },
+      );
+    }
     console.error('获取视频详情失败:', error);
     return NextResponse.json({ error: '获取视频详情失败' }, { status: 500 });
   }

@@ -2,10 +2,12 @@ import {
   canReenterVerticalImmersive,
   getVerticalImmersiveWorkKey,
   isPortraitVideo,
+  resolveImmersiveExitAction,
   resolveVerticalSwipeAction,
   resolveVerticalSwipeLock,
   resolveVideoOrientation,
   shouldEnterVerticalImmersive,
+  shouldUseWebFullscreen,
 } from './verticalImmersive';
 
 describe('verticalImmersive', () => {
@@ -101,6 +103,119 @@ describe('verticalImmersive', () => {
       expect(
         canReenterVerticalImmersive({ ...dismissed, orientation: 'landscape' }),
       ).toBe(false);
+    });
+
+    it('enters immersive on matching viewport when fullscreenIntent is true regardless of orientation or dismissal', () => {
+      expect(
+        shouldEnterVerticalImmersive({
+          viewportMatches: true,
+          orientation: 'landscape',
+          dismissed: false,
+          fullscreenIntent: true,
+        }),
+      ).toBe(true);
+      expect(
+        shouldEnterVerticalImmersive({
+          viewportMatches: true,
+          orientation: null,
+          dismissed: false,
+          fullscreenIntent: true,
+        }),
+      ).toBe(true);
+      expect(
+        shouldEnterVerticalImmersive({
+          viewportMatches: true,
+          orientation: 'portrait',
+          dismissed: true,
+          fullscreenIntent: true,
+        }),
+      ).toBe(true);
+      expect(
+        canReenterVerticalImmersive({
+          viewportMatches: true,
+          orientation: 'portrait',
+          dismissed: true,
+          fullscreenIntent: true,
+        }),
+      ).toBe(false);
+      expect(
+        shouldEnterVerticalImmersive({
+          viewportMatches: false,
+          orientation: 'landscape',
+          dismissed: false,
+          fullscreenIntent: true,
+        }),
+      ).toBe(false);
+    });
+  });
+
+  describe('shouldUseWebFullscreen & resolveImmersiveExitAction', () => {
+    it('uses web fullscreen only when fullscreenIntent is active on a non-portrait viewport', () => {
+      expect(
+        shouldUseWebFullscreen({
+          viewportMatches: false,
+          fullscreenIntent: true,
+        }),
+      ).toBe(true);
+      expect(
+        shouldUseWebFullscreen({
+          viewportMatches: true,
+          fullscreenIntent: true,
+        }),
+      ).toBe(false);
+      expect(
+        shouldUseWebFullscreen({
+          viewportMatches: false,
+          fullscreenIntent: false,
+        }),
+      ).toBe(false);
+    });
+
+    it('clears only fullscreenIntent for intent-driven immersive and keeps manual dismissal for auto-immersive', () => {
+      expect(
+        resolveImmersiveExitAction({
+          viewportMatches: true,
+          orientation: 'landscape',
+          dismissed: false,
+          fullscreenIntent: true,
+        }),
+      ).toEqual({
+        clearFullscreenIntent: true,
+        dismissAutoImmersive: false,
+      });
+      expect(
+        resolveImmersiveExitAction({
+          viewportMatches: true,
+          orientation: 'portrait',
+          dismissed: true,
+          fullscreenIntent: true,
+        }),
+      ).toEqual({
+        clearFullscreenIntent: true,
+        dismissAutoImmersive: false,
+      });
+      expect(
+        resolveImmersiveExitAction({
+          viewportMatches: true,
+          orientation: 'portrait',
+          dismissed: false,
+          fullscreenIntent: false,
+        }),
+      ).toEqual({
+        clearFullscreenIntent: false,
+        dismissAutoImmersive: true,
+      });
+      expect(
+        resolveImmersiveExitAction({
+          viewportMatches: true,
+          orientation: 'portrait',
+          dismissed: false,
+          fullscreenIntent: true,
+        }),
+      ).toEqual({
+        clearFullscreenIntent: true,
+        dismissAutoImmersive: true,
+      });
     });
   });
 

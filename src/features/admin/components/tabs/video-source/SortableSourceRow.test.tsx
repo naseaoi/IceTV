@@ -55,6 +55,9 @@ describe('SortableSourceRow', () => {
     sourceAlert = null as AdminSourceAlertDetail | null,
     isHighlighted = false,
     sourceUsage = null as SourceUsageItem | null,
+    isHealthLoading = false,
+    isRouteStatsLoading = false,
+    isUsageLoading = false,
   } = {}) {
     render(
       <ul>
@@ -65,6 +68,9 @@ describe('SortableSourceRow', () => {
           sourceRouteStats={sourceRouteStats}
           sourceHealth={sourceHealth}
           sourceUsage={sourceUsage}
+          isHealthLoading={isHealthLoading}
+          isRouteStatsLoading={isRouteStatsLoading}
+          isUsageLoading={isUsageLoading}
           sourceAlert={sourceAlert}
           isHighlighted={isHighlighted}
           healthDays={7}
@@ -170,7 +176,7 @@ describe('SortableSourceRow', () => {
       '25 上报者日 · 6 人',
       '2.0%',
       '1.2',
-      '分片直连 HLS',
+      '直连 HLS',
       '1.6%',
       '1.0',
       '未归因等待 2 分钟',
@@ -408,6 +414,23 @@ describe('SortableSourceRow', () => {
       '首选直连 3/4 · 首选代理 1/1',
     );
   });
+  it('统计未返回时对应列显示骨架而不是无数据', () => {
+    renderRow({
+      isHealthLoading: true,
+      isRouteStatsLoading: true,
+      isUsageLoading: true,
+    });
+    const row = screen.getByRole('listitem');
+    expect(
+      screen.queryByRole('button', { name: /测试源运行状态/ }),
+    ).not.toBeInTheDocument();
+    for (const key of ['quality', 'usage', 'routes']) {
+      const cell = row.querySelector(`[data-source-column="${key}"]`)!;
+      expect(cell).not.toHaveTextContent('—');
+      expect(cell.querySelector('.skeleton')).not.toBeNull();
+    }
+  });
+
   it('表头、实际行与骨架共用列宽和断点，缺失数据仍保留完整列', () => {
     renderRow();
     const header = render(<SourceColumnHeaders />);

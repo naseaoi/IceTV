@@ -38,6 +38,7 @@ const lazyPath = pathFor(target);
 const jsonMock = jest.mocked(requestSourceJson);
 const bytesMock = jest.mocked(requestSourceBytes);
 let adapter: typeof import('@/lib/downstream-sources/ganfan');
+let NoPlayableEpisodesError: typeof import('@/lib/downstream-sources/shared').NoPlayableEpisodesError;
 let ResourceLimit: typeof import('@/lib/server-resource-errors').ResourceLimitError;
 
 function encode(
@@ -146,6 +147,8 @@ beforeEach(() => {
   jest.clearAllMocks();
   jest.isolateModules(() => {
     adapter = require('@/lib/downstream-sources/ganfan');
+    NoPlayableEpisodesError =
+      require('@/lib/downstream-sources/shared').NoPlayableEpisodesError;
     ResourceLimit = require('@/lib/server-resource-errors').ResourceLimitError;
   });
   jest.spyOn(Date, 'now').mockReturnValue(now);
@@ -338,6 +341,136 @@ it('详情按 source_cn 分组保留线路和集序，m3u8/mp4 直出，其余�
   expect(bytesMock).toHaveBeenCalledTimes(1);
 });
 
+it('详情跳过云盘整条线路，其他线路与分组计数保持一致', async () => {
+  bytesMock.mockResolvedValue(
+    detailResponse([
+      episode('1', 'yunpan', 'P蓝光', 'opaque-cloud-one'),
+      episode('1', 'Ksvideo', '超级无敌4k', target.playUrl),
+      episode('2', 'yunpan', 'P蓝光', 'opaque-cloud-two'),
+    ]),
+  );
+  const detail = await adapter.getDetailFromGanfan(site, '90185');
+  expect(detail.episode_groups).toEqual([{ label: '超级无敌4k', count: 1 }]);
+  expect(detail.episodes).toEqual([buildLazyEpisodeUrl('ganfan', lazyPath)]);
+  expect(detail.episodes_titles).toEqual(['1']);
+  expect(bytesMock).toHaveBeenCalledTimes(1);
+});
+
+it('仅含云盘或明确空地址时报告无可用剧集', async () => {
+  bytesMock.mockResolvedValue(
+    detailResponse([
+      episode('1', 'yunpan', 'P蓝光', 'opaque-cloud'),
+      episode('1', 'Ksvideo', '超级无敌4k', ''),
+    ]),
+  );
+  const result = adapter.getDetailFromGanfan(site, '90185');
+  await expect(result).rejects.toBeInstanceOf(NoPlayableEpisodesError);
+  await expect(result).rejects.toThrow('干饭暂无可用剧集');
+});
+
+it.each([
+  () => [
+    encode([
+      [2, '1'],
+      [9, 'Ksvideo'],
+    ]),
+  ],
+  () => [
+    encode([
+      [2, '1'],
+      [4, 1n],
+      [9, 'Ksvideo'],
+    ]),
+  ],
+  () => [episode('1', 'Ksvideo', '超级无敌4k', 'x'.repeat(6001))],
+  () => [
+    episode('1', 'yunpan', 'P蓝光', 'opaque-cloud'),
+    episode('1', 'source.with.dot', '超级无敌4k', 'opaque'),
+  ],
+])('剧集字段或取址目标异常且无可用条目时报告上游错误 %#', async (entries) => {
+  bytesMock.mockResolvedValue(detailResponse(entries()));
+  const result = adapter.getDetailFromGanfan(site, '90185');
+  await expect(result).rejects.toThrow('干饭剧集响应无效');
+  await expect(result).rejects.not.toBeInstanceOf(NoPlayableEpisodesError);
+});
+
+it('可靠线路优先，混合成败线路与单集直链排后，各组内部集序保持原样', async () => {
+  bytesMock.mockResolvedValue(
+    detailResponse([
+      episode('1', 'bfzym3u8', 'B超高清', 'https://cdn.example/one.m3u8'),
+      episode('2', 'RRSP', '人人', 'rrsp-two'),
+      episode('1', 'Ksvideo', '超级无敌4k', target.playUrl),
+      episode('1', 'hongguo', '蓝光原画', 'hongguo-one'),
+      episode('1', 'RRSP', '人人', 'rrsp-one'),
+      episode('2', 'Ksvideo', '超级无敌4k', 'opaque-two'),
+      episode('2', 'hongguo', '蓝光原画', 'hongguo-two'),
+      episode('9', 'zijianm3u8', '自建', 'self-hosted-nine'),
+    ]),
+  );
+  const detail = await adapter.getDetailFromGanfan(site, '90185');
+  expect(detail.episode_group_kind).toBe('lines');
+  expect(detail.episode_groups).toEqual([
+    { label: '超级无敌4k', count: 2 },
+    { label: '自建', count: 1 },
+    { label: '人人', count: 2 },
+    { label: '蓝光原画', count: 2 },
+    { label: 'B超高清', count: 1 },
+  ]);
+  expect(detail.episodes_titles).toEqual([
+    '1',
+    '2',
+    '9',
+    '2',
+    '1',
+    '1',
+    '2',
+    '1',
+  ]);
+  expect(
+    detail.episodes.slice(0, -1).map((url) => {
+      const path = parseLazyEpisodeUrl(url)!.path;
+      return JSON.parse(Buffer.from(path.slice(6), 'base64url').toString())
+        .playUrl;
+    }),
+  ).toEqual([
+    target.playUrl,
+    'opaque-two',
+    'self-hosted-nine',
+    'rrsp-two',
+    'rrsp-one',
+    'hongguo-one',
+    'hongguo-two',
+  ]);
+  expect(detail.episodes.at(-1)).toBe('https://cdn.example/one.m3u8');
+});
+
+it('仅有单集直链组时保留该组', async () => {
+  bytesMock.mockResolvedValue(
+    detailResponse([
+      episode('1', 'bfzym3u8', 'B超高清', 'https://cdn.example/one.m3u8'),
+      episode('1', 'yunpan', 'P蓝光', 'opaque-cloud'),
+    ]),
+  );
+  const detail = await adapter.getDetailFromGanfan(site, '90185');
+  expect(detail.episode_groups).toEqual([{ label: 'B超高清', count: 1 }]);
+  expect(detail.episodes).toEqual(['https://cdn.example/one.m3u8']);
+});
+
+it('单集作品的直链组保持上游顺序', async () => {
+  bytesMock.mockResolvedValue(
+    detailResponse([
+      episode('正片', 'bfzym3u8', 'B超高清', 'https://cdn.example/one.m3u8'),
+      episode('正片', 'Ksvideo', '超级无敌4k', target.playUrl),
+    ]),
+  );
+  const detail = await adapter.getDetailFromGanfan(site, '90185');
+  expect(detail.episode_groups).toEqual([
+    { label: 'B超高清', count: 1 },
+    { label: '超级无敌4k', count: 1 },
+  ]);
+  expect(detail.episodes[0]).toBe('https://cdn.example/one.m3u8');
+});
+
 it('详情跳过无法取址的剧集，交付的每个懒地址都能被解析', async () => {
   bytesMock.mockResolvedValue(
     detailResponse([
@@ -368,13 +501,13 @@ it('详情缺失标题、剧集或作品编号时明确失败', async () => {
   );
   expect(bytesMock).not.toHaveBeenCalled();
   bytesMock.mockResolvedValueOnce(response(encode([])));
-  await expect(adapter.getDetailFromGanfan(site, '90185')).rejects.toThrow(
-    '详情响应无效',
-  );
+  const invalid = adapter.getDetailFromGanfan(site, '90185');
+  await expect(invalid).rejects.toThrow('详情响应无效');
+  await expect(invalid).rejects.not.toBeInstanceOf(NoPlayableEpisodesError);
   bytesMock.mockResolvedValueOnce(detailResponse([]));
-  await expect(adapter.getDetailFromGanfan(site, '90185')).rejects.toThrow(
-    '暂无可用剧集',
-  );
+  await expect(
+    adapter.getDetailFromGanfan(site, '90185'),
+  ).rejects.toBeInstanceOf(NoPlayableEpisodesError);
 });
 
 it('懒路径白名单拒绝越界长度、转义、填充和路径分隔符', () => {
@@ -536,7 +669,149 @@ it('并发首次搜索合并发布请求，十分钟后重新读取', async () =
   expect(jsonMock).toHaveBeenCalledTimes(2);
 });
 
-it('业务请求失败作废发布缓存，重新读取根地址后最多重试一次', async () => {
+it('首次读取发布地址超时原样失败，不发业务请求', async () => {
+  const timeout = new Error('干饭发布地址请求超时');
+  jsonMock.mockRejectedValueOnce(timeout);
+  await expect(adapter.searchFromGanfan(site, '逐玉')).rejects.toBe(timeout);
+  expect(bytesMock).not.toHaveBeenCalled();
+});
+
+describe('干饭发布地址过期刷新', () => {
+  const expiredAt = now + 10 * 60 * 1000;
+
+  beforeEach(async () => {
+    await adapter.searchFromGanfan(site, '逐玉');
+    jest.mocked(Date.now).mockReturnValue(expiredAt);
+    jsonMock.mockClear();
+    bytesMock.mockClear();
+  });
+
+  it('刷新超时用旧入口取详情，退避三十秒后恢复刷新并切换新入口', async () => {
+    jsonMock
+      .mockRejectedValueOnce(new Error('干饭发布地址请求超时'))
+      .mockResolvedValueOnce({ domain: 'https://new-api.example' });
+    bytesMock.mockResolvedValueOnce(detailResponse());
+    await expect(
+      adapter.getDetailFromGanfan(site, '90185'),
+    ).resolves.toMatchObject({
+      title: '逐玉',
+    });
+    jest.mocked(Date.now).mockReturnValue(expiredAt + 29_999);
+    await adapter.searchFromGanfan(site, '逐玉');
+    expect(jsonMock).toHaveBeenCalledTimes(1);
+    jest.mocked(Date.now).mockReturnValue(expiredAt + 30_000);
+    await adapter.searchFromGanfan(site, '逐玉');
+    expect(jsonMock).toHaveBeenCalledTimes(2);
+    expect(bytesMock.mock.calls.map((call) => call[1])).toEqual([
+      `${origin}/api/proto/v5/drama/getDetail`,
+      `${origin}/api/proto/v5/drama/search`,
+      'https://new-api.example/api/proto/v5/drama/search',
+    ]);
+  });
+
+  it.each(['无效', '不可用'])('刷新返回%s域名时只请求旧入口', async (kind) => {
+    if (kind === '无效') {
+      jsonMock.mockResolvedValueOnce({ domain: 'not-a-url' });
+    } else {
+      jsonMock.mockResolvedValueOnce({ domain: 'http://127.0.0.1' });
+      jest.mocked(validateProxyUrlForRequest).mockResolvedValueOnce({
+        ok: false,
+        reason: 'Blocked destination',
+      });
+    }
+    await expect(adapter.searchFromGanfan(site, '逐玉')).resolves.toHaveLength(
+      1,
+    );
+    expect(jsonMock).toHaveBeenCalledTimes(1);
+    expect(bytesMock.mock.calls[0][1]).toBe(
+      `${origin}/api/proto/v5/drama/search`,
+    );
+  });
+
+  it('连续失败与退避均不能延长一小时的陈旧上限', async () => {
+    const failure = new Error('干饭发布地址请求失败 (ECONNRESET)');
+    jsonMock.mockRejectedValue(failure);
+    await adapter.searchFromGanfan(site, '逐玉');
+    const staleUntil = expiredAt + 60 * 60 * 1000;
+    jest.mocked(Date.now).mockReturnValue(staleUntil - 1);
+    await adapter.searchFromGanfan(site, '逐玉');
+    jest.mocked(Date.now).mockReturnValue(staleUntil);
+    await expect(adapter.searchFromGanfan(site, '逐玉')).rejects.toBe(failure);
+    expect(jsonMock).toHaveBeenCalledTimes(3);
+    expect(bytesMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('发布与业务各耗时十秒后总预算耗尽，停止刷新和重试', async () => {
+    jest.mocked(Date.now).mockRestore();
+    jest.useFakeTimers().setSystemTime(expiredAt);
+    jsonMock.mockImplementationOnce(async () => {
+      jest.advanceTimersByTime(10_000);
+      throw new Error('干饭发布地址请求超时');
+    });
+    bytesMock.mockImplementationOnce(async () => {
+      jest.advanceTimersByTime(10_000);
+      throw new Error('干饭请求超时');
+    });
+    await expect(adapter.searchFromGanfan(site, '逐玉')).rejects.toThrow(
+      '干饭请求超时',
+    );
+    expect(bytesMock.mock.calls[0][2]?.signal?.aborted).toBe(true);
+    expect(jsonMock).toHaveBeenCalledTimes(1);
+    expect(bytesMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('陈旧入口业务失败时跳过退避重读，重读失败沿用旧入口重试', async () => {
+    jsonMock.mockRejectedValue(new Error('干饭发布地址请求失败 (ECONNRESET)'));
+    bytesMock.mockRejectedValueOnce(new Error('干饭请求失败 (502)'));
+    const results = await adapter.searchFromGanfan(site, '逐玉');
+    expect(results).toHaveLength(1);
+    expect(bytesMock.mock.calls.map((call) => call[1])).toEqual([
+      `${origin}/api/proto/v5/drama/search`,
+      `${origin}/api/proto/v5/drama/search`,
+    ]);
+    jest.mocked(Date.now).mockReturnValue(expiredAt + 29_999);
+    await adapter.searchFromGanfan(site, '逐玉');
+    expect(jsonMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('陈旧入口业务失败时跳过退避重读，重读成功用新入口重试', async () => {
+    jsonMock
+      .mockRejectedValueOnce(new Error('干饭发布地址请求超时'))
+      .mockResolvedValueOnce({ domain: 'https://new-api.example' });
+    bytesMock.mockRejectedValueOnce(new Error('干饭请求失败 (502)'));
+    await adapter.searchFromGanfan(site, '逐玉');
+    expect(jsonMock).toHaveBeenCalledTimes(2);
+    expect(bytesMock.mock.calls.map((call) => call[1])).toEqual([
+      `${origin}/api/proto/v5/drama/search`,
+      'https://new-api.example/api/proto/v5/drama/search',
+    ]);
+  });
+
+  it('发布请求触发资源限额时原样抛出，不回退也不退避', async () => {
+    const limit = new ResourceLimit();
+    jsonMock.mockRejectedValueOnce(limit);
+    await expect(adapter.searchFromGanfan(site, '逐玉')).rejects.toBe(limit);
+    expect(bytesMock).not.toHaveBeenCalled();
+    await adapter.searchFromGanfan(site, '逐玉');
+    expect(jsonMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('取消只退出当前等待，其他消费者仍共享本次刷新和回退', async () => {
+    jsonMock.mockRejectedValueOnce(new Error('干饭发布地址请求超时'));
+    const parent = new AbortController();
+    const first = adapter.searchFromGanfan(site, '逐玉', parent.signal);
+    const second = adapter.searchFromGanfan(site, '逐玉');
+    const reason = new Error('cancelled');
+    parent.abort(reason);
+    await expect(first).rejects.toBe(reason);
+    await expect(second).resolves.toHaveLength(1);
+    expect(jsonMock).toHaveBeenCalledTimes(1);
+    expect(jsonMock.mock.calls[0][2]?.signal?.aborted).toBe(false);
+    expect(bytesMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+it('业务请求失败强制刷新发布地址，重新读取根地址后最多重试一次', async () => {
   jsonMock
     .mockResolvedValueOnce({ domain: origin })
     .mockResolvedValueOnce({ domain: 'https://new-api.example' });
@@ -554,8 +829,40 @@ it('业务请求失败作废发布缓存，重新读取根地址后最多重试�
   expect(bytesMock).toHaveBeenCalledTimes(4);
 });
 
-it('缺失外层 field3 明确失败并仅重试一次', async () => {
+it('成功搜索省略 field3 时返回空结果，不重试且保留发布缓存', async () => {
   bytesMock.mockResolvedValue(Uint8Array.from(encode([[1, 200n]])).buffer);
+  await expect(adapter.searchFromGanfan(site, '无结果')).resolves.toEqual([]);
+  expect(bytesMock).toHaveBeenCalledTimes(1);
+  expect(jsonMock).toHaveBeenCalledTimes(1);
+
+  bytesMock.mockResolvedValue(searchResponse());
+  await expect(adapter.searchFromGanfan(site, '逐玉')).resolves.toHaveLength(1);
+  expect(bytesMock).toHaveBeenCalledTimes(2);
+  expect(jsonMock).toHaveBeenCalledTimes(1);
+});
+
+it.each(['detail', 'episode'] as const)(
+  '%s 缺失外层 field3 明确失败并仅重试一次',
+  async (entry) => {
+    bytesMock.mockResolvedValue(Uint8Array.from(encode([[1, 200n]])).buffer);
+    const pending =
+      entry === 'detail'
+        ? adapter.getDetailFromGanfan(site, '90185')
+        : adapter.resolveGanfanEpisodeUrlByPath(site, lazyPath);
+    await expect(pending).rejects.toThrow('接口响应无效');
+    expect(bytesMock).toHaveBeenCalledTimes(2);
+  },
+);
+
+it('搜索的 field3 类型错误仍明确失败', async () => {
+  bytesMock.mockResolvedValue(
+    Uint8Array.from(
+      encode([
+        [1, 200n],
+        [3, 0n],
+      ]),
+    ).buffer,
+  );
   await expect(adapter.searchFromGanfan(site, '逐玉')).rejects.toThrow(
     '接口响应无效',
   );

@@ -23,6 +23,7 @@ import type {
 import { useVerticalImmersive } from '@/features/play/hooks/useVerticalImmersive';
 import type { DanmakuReloadHandler } from '@/features/play/lib/danmaku/types';
 import type { EpisodeProgressView } from '@/features/play/lib/episodeProgress';
+import { getNextPlaybackEpisode } from '@/features/play/lib/playbackStartPolicy';
 import {
   type VodStartupProgress,
   describeVodStartupState,
@@ -53,10 +54,14 @@ interface PlayMainContentProps {
   setIsEpisodeSelectorCollapsed: (collapsed: boolean) => void;
   artRef: RefObject<HTMLDivElement | null>;
   artPlayerRef?: RefObject<Artplayer | null>;
+  artPlayer?: Artplayer | null;
+  fullscreenIntent?: boolean;
+  onClearFullscreenIntent?: () => void;
   danmakuEnabled?: boolean;
   onToggleDanmaku?: () => void;
   onSendDanmaku?: (text: string) => Promise<boolean>;
   isVideoLoading: boolean;
+  startupMessage?: string;
   videoLoadingStage: VideoLoadingStage;
   videoLoadingAttempt: number;
   realtimeLoadSpeed: string;
@@ -138,6 +143,7 @@ function OpenSourcesButton({ onOpenSources }: { onOpenSources: () => void }) {
 function PlayLoadingOverlay({
   visible,
   loadingTimedOut,
+  startupMessage,
   videoLoadingStage,
   realtimeLoadSpeed,
   timeoutSeconds,
@@ -147,6 +153,7 @@ function PlayLoadingOverlay({
 }: {
   visible: boolean;
   loadingTimedOut: boolean;
+  startupMessage?: string;
   videoLoadingStage: VideoLoadingStage;
   realtimeLoadSpeed: string;
   timeoutSeconds: number;
@@ -183,8 +190,9 @@ function PlayLoadingOverlay({
       visible={visible}
       zClassName='z-[500]'
       loading
-      title={stageConfig.title}
-      message={detail}
+      animateEnter={false}
+      title={startupMessage || stageConfig.title}
+      message={startupMessage ? undefined : detail}
     />
   );
 }
@@ -258,10 +266,14 @@ export function PlayMainContent(props: PlayMainContentProps) {
     setIsEpisodeSelectorCollapsed,
     artRef,
     artPlayerRef,
+    artPlayer,
+    fullscreenIntent,
+    onClearFullscreenIntent,
     danmakuEnabled = false,
     onToggleDanmaku,
     onSendDanmaku,
     isVideoLoading,
+    startupMessage,
     videoLoadingStage,
     videoLoadingAttempt,
     authRecoveryVisible,
@@ -333,9 +345,14 @@ export function PlayMainContent(props: PlayMainContentProps) {
   const startupLocked = detailLoading || currentEpisodeIndex < 0;
 
   useEffect(() => {
+    // 网页全屏会把播放器节点移到 body，优先从实例读取 video，避免监控失盲
+    const resolveActiveVideo = () =>
+      (artPlayerRef?.current?.video as HTMLVideoElement | undefined) ??
+      artRef.current?.querySelector('video') ??
+      null;
     if (!isVideoLoading || playbackError || startupLocked) {
       // 换集、重试后到新运行时登记进度前，video 上仍挂着上一轮的进度，按它计时会把已播时长算成起播耗时
-      const video = artRef.current?.querySelector('video');
+      const video = resolveActiveVideo();
       settledStartupProgressRef.current = video
         ? getVodStartupProgress(video)
         : null;
@@ -354,14 +371,13 @@ export function PlayMainContent(props: PlayMainContentProps) {
     let lastCheckAt = effectStartedAt;
     let wasWaiting = false;
     let wasRecovering: boolean | null = null;
-    let lastMediaTime =
-      artRef.current?.querySelector('video')?.currentTime ?? 0;
+    let lastMediaTime = resolveActiveVideo()?.currentTime ?? 0;
     let lastRuntimeProgressAt: number | null = null;
     let expiredProgress: ReturnType<typeof getVodStartupProgress> = null;
     const intent = playbackIntentRef?.current;
     const timer = setInterval(() => {
       if (intent !== playbackIntentRef?.current || document.hidden) return;
-      const video = artRef.current?.querySelector('video');
+      const video = resolveActiveVideo();
       const runtimeProgress = video ? getVodStartupProgress(video) : null;
       const attempt = playbackIntentRef?.current.activeSource;
       const now = getVodStartupNow();
@@ -450,6 +466,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
     }, VOD_STARTUP_PROGRESS_POLL_MS);
     return () => clearInterval(timer);
   }, [
+    artPlayerRef,
     artRef,
     currentSource,
     loadingAttemptKey,
@@ -474,16 +491,19 @@ export function PlayMainContent(props: PlayMainContentProps) {
     return () => window.clearTimeout(timer);
   }, [sourceRecommendation, playbackError]);
 
-  const { immersive, canReenter, exitManually, reenter } = useVerticalImmersive(
-    {
+  const { immersive, canReenter, switchToNormal, reenter } =
+    useVerticalImmersive({
       artRef,
+      artPlayerRef,
+      artPlayer,
       source: currentSource,
       id: currentId,
       title: videoTitle,
       detail,
       portraitHint,
-    },
-  );
+      fullscreenIntent,
+      onClearFullscreenIntent,
+    });
   const goBack = useBackNavigation('/');
   const isMobileViewport = useIsMobileViewport();
 
@@ -535,7 +555,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
         ) : undefined
       }
       immersive={immersive}
-      onSwitchToNormal={exitManually}
+      onSwitchToNormal={switchToNormal}
       immersiveOverlay={
         <VerticalImmersiveOverlay
           artRef={artRef}
@@ -544,6 +564,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
           totalEpisodes={totalEpisodes}
           episodesTitles={detail?.episodes_titles || []}
           currentEpisodeIndex={currentEpisodeIndex}
+          nextEpisodeIndex={getNextPlaybackEpisode(detail, currentEpisodeIndex)}
           favorited={favorited}
           favoriteStatus={favoriteStatus}
           onToggleFavorite={onToggleFavorite}
@@ -554,13 +575,14 @@ export function PlayMainContent(props: PlayMainContentProps) {
           hasBlockingOverlay={Boolean(
             playbackError || authRecoveryVisible || loadingTimedOut,
           )}
+          startupLocked={startupLocked}
           onEpisodeChange={onEpisodeChange}
           onOpenEpisodes={handleOpenEpisodes}
           onOpenSources={onOpenSources}
           onOpenReviews={handleOpenReviews}
           onOpenDanmakuSettings={handleOpenDanmakuSettings}
           onBack={goBack}
-          onSwitchToNormal={exitManually}
+          onSwitchToNormal={switchToNormal}
         />
       }
       mobilePanelAlwaysVisible
@@ -569,6 +591,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
           <PlayLoadingOverlay
             visible={isVideoLoading && !playbackError}
             loadingTimedOut={loadingTimedOut}
+            startupMessage={startupMessage}
             videoLoadingStage={videoLoadingStage}
             realtimeLoadSpeed={loadingStatusText}
             timeoutSeconds={
@@ -616,7 +639,8 @@ export function PlayMainContent(props: PlayMainContentProps) {
               <div className='mt-1.5 flex items-center gap-3'>
                 <button
                   type='button'
-                  className='inline-flex items-center gap-1 font-medium text-brand-300 hover:text-brand-200'
+                  disabled={startupLocked}
+                  className='inline-flex items-center gap-1 font-medium text-brand-300 hover:text-brand-200 disabled:cursor-not-allowed disabled:opacity-50'
                   onClick={() => {
                     const { source, id, title } = sourceRecommendation;
                     onDismissSourceRecommendationRef.current?.();
@@ -639,41 +663,48 @@ export function PlayMainContent(props: PlayMainContentProps) {
         </>
       }
       rightPanel={
-        <EpisodeSelector
-          totalEpisodes={totalEpisodes}
-          episodes_titles={detail?.episodes_titles || []}
-          value={currentEpisodeIndex + 1}
-          episodeProgress={episodeProgress}
-          onChange={onEpisodeChange}
-          onSourceChange={onSourceChange}
-          currentSource={currentSource}
-          currentId={currentId}
-          sourcePlaybackDisplay={sourcePlaybackDisplay}
-          videoTitle={videoTitle}
-          searchKeyword={searchTitle}
-          availableSources={availableSources}
-          sourceSearchLoading={sourceSearchLoading}
-          sourceSearchError={sourceSearchError}
-          precomputedVideoInfo={precomputedVideoInfo}
-          detail={detail}
-          detailLoading={detailLoading}
-          videoYear={videoYear}
-          favorited={favorited}
-          favoriteStatus={favoriteStatus}
-          onToggleFavorite={onToggleFavorite}
-          videoCover={videoCover}
-          videoDoubanId={videoDoubanId}
-          onSourceDetailFetched={onSourceDetailFetched}
-          onAddSources={onAddSources}
-          onDanmakuReload={onDanmakuReload}
-          onDanmakuHeatmapChange={onDanmakuHeatmapChange}
-          openSourcesRequest={openSourcesRequest}
-          openEpisodesRequest={openEpisodesRequest}
-          openReviewsRequest={openReviewsRequest}
-          openDanmakuRequest={openDanmakuRequest}
-          immersive={immersive}
-          onEnterVertical={canReenter ? reenter : undefined}
-        />
+        // 外壳提前挂载仅用于展示；首次决策仍拥有播放目标，完成前冻结面板操作。
+        <fieldset
+          disabled={startupLocked}
+          className='contents [&_button:disabled]:cursor-not-allowed [&_button:disabled]:opacity-50'
+        >
+          <EpisodeSelector
+            totalEpisodes={totalEpisodes}
+            episodes_titles={detail?.episodes_titles || []}
+            value={currentEpisodeIndex + 1}
+            episodeProgress={episodeProgress}
+            onChange={onEpisodeChange}
+            onSourceChange={onSourceChange}
+            currentSource={currentSource}
+            currentId={currentId}
+            sourcePlaybackDisplay={sourcePlaybackDisplay}
+            videoTitle={videoTitle}
+            searchKeyword={searchTitle}
+            availableSources={availableSources}
+            sourceSearchLoading={sourceSearchLoading}
+            sourceSearchError={sourceSearchError}
+            precomputedVideoInfo={precomputedVideoInfo}
+            detail={detail}
+            detailLoading={detailLoading}
+            videoYear={videoYear}
+            favorited={favorited}
+            favoriteStatus={favoriteStatus}
+            onToggleFavorite={onToggleFavorite}
+            videoCover={videoCover}
+            videoDoubanId={videoDoubanId}
+            onSourceDetailFetched={onSourceDetailFetched}
+            onAddSources={onAddSources}
+            onDanmakuReload={onDanmakuReload}
+            onDanmakuHeatmapChange={onDanmakuHeatmapChange}
+            artPlayer={artPlayer}
+            openSourcesRequest={openSourcesRequest}
+            openEpisodesRequest={openEpisodesRequest}
+            openReviewsRequest={openReviewsRequest}
+            openDanmakuRequest={openDanmakuRequest}
+            immersive={immersive}
+            onEnterVertical={canReenter ? reenter : undefined}
+          />
+        </fieldset>
       }
     />
   );

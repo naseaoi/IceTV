@@ -1,7 +1,9 @@
 import { render, screen } from '@testing-library/react';
+import type { ReactNode } from 'react';
 
 import DoubanCustomSelector from '@/components/DoubanCustomSelector';
-import { DoubanFilterLoading } from '@/features/douban/components/DoubanFilterBar';
+import { PAGE_VIEWPORT_CLASS } from '@/components/page-container';
+import { DoubanPageLoading } from '@/features/douban/components/DoubanPageLoading';
 import {
   type CustomCategory,
   getCustomDefaultSecondary,
@@ -22,6 +24,7 @@ import {
   getSourceSecondaryOptions,
   isSourceParentEmpty,
 } from '@/features/douban/lib/source-category-feed';
+import { sanitizeCustomCategoriesForGuest } from '@/lib/source-category';
 
 const shortDramas: CustomCategory[] = [
   {
@@ -41,6 +44,26 @@ const shortDramas: CustomCategory[] = [
 ];
 
 let mockCategories: CustomCategory[] = shortDramas;
+let mockAuthStatus: 'authenticated' | 'guest' = 'authenticated';
+let lastActivePath: string | undefined;
+
+jest.mock('@/components/AuthProvider', () => ({
+  useAuthSession: () => ({ session: { status: mockAuthStatus } }),
+}));
+
+jest.mock('@/components/PageLayout', () => ({
+  __esModule: true,
+  default: ({
+    children,
+    activePath,
+  }: {
+    children: ReactNode;
+    activePath?: string;
+  }) => {
+    lastActivePath = activePath;
+    return children;
+  },
+}));
 
 jest.mock('@/components/RuntimeConfigProvider', () => ({
   useRuntimeConfig: () => ({ CUSTOM_CATEGORIES: mockCategories }),
@@ -61,6 +84,8 @@ describe('源站频道筛选', () => {
   afterEach(() => {
     global.fetch = originalFetch;
     mockCategories = shortDramas;
+    mockAuthStatus = 'authenticated';
+    lastActivePath = undefined;
   });
 
   it('已知空父分类默认选首个子分类，骨架与真实筛选选项和高亮一致', async () => {
@@ -115,7 +140,7 @@ describe('源站频道筛选', () => {
     const restored = getInitialFeedQuery('custom', categories);
     expect(restored.secondary).toBe('47');
     const { rerender } = render(
-      <DoubanFilterLoading type='custom' categoryId={primary} />,
+      <DoubanPageLoading type='custom' categoryId={primary} />,
     );
     const loadingSelection = activeLabels();
     expect(loadingSelection).toEqual(['甲资源', '都市']);
@@ -222,8 +247,96 @@ describe('源站频道筛选', () => {
     });
     rememberFeedQuery(query);
 
-    render(<DoubanFilterLoading type='custom' categoryId='source:alpha:5' />);
+    render(<DoubanPageLoading type='custom' categoryId='source:alpha:5' />);
 
     expect(activeLabels()).toEqual(['乙资源', '全部']);
   });
+
+  it.each([
+    [
+      '游客频道链接',
+      'source:短剧',
+      '/login?redirect=%2Fdouban%3Ftype%3Dcustom%26c%3Dsource%253A%25E7%259F%25AD%25E5%2589%25A7',
+    ],
+    [
+      '分享源站链接',
+      'source:alpha:5',
+      '/login?redirect=%2Fdouban%3Ftype%3Dcustom%26c%3Dsource%253Aalpha%253A5',
+    ],
+  ])(
+    '游客经%s访问独立源站分类页加载态时不渲染筛选栏与卡片骨架，直接展示登录提示',
+    (_label, categoryId, expectedLoginHref) => {
+      mockAuthStatus = 'guest';
+      mockCategories = sanitizeCustomCategoriesForGuest(shortDramas);
+
+      const { container } = render(
+        <DoubanPageLoading type='custom' categoryId={categoryId} />,
+      );
+
+      expect(
+        container.querySelector('[data-nav-subbar]'),
+      ).not.toBeInTheDocument();
+      expect(
+        container.querySelector('[data-douban-feed-loading]'),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText('甲资源')).not.toBeInTheDocument();
+      expect(screen.queryByText('乙资源')).not.toBeInTheDocument();
+      expect(screen.queryByText('全部')).not.toBeInTheDocument();
+      expect(screen.getByText('需要登录')).toBeInTheDocument();
+      expect(
+        screen.getByText('需要登录').parentElement?.parentElement
+          ?.parentElement,
+      ).toHaveClass(...PAGE_VIEWPORT_CLASS.split(' '));
+      expect(screen.getByRole('link', { name: '前往登录' })).toHaveAttribute(
+        'href',
+        expectedLoginHref,
+      );
+    },
+  );
+
+  it('游客在合并自定义分类页（服务端净化后）看不到源站名与源站二级「全部」，但保留豆瓣与分类入口', () => {
+    const merged: CustomCategory[] = sanitizeCustomCategoriesForGuest([
+      { name: '科幻', type: 'movie', query: '科幻', channel: false },
+      { ...shortDramas[0], channel: false },
+      { ...shortDramas[1], channel: false },
+    ]);
+    render(
+      <DoubanCustomSelector
+        customCategories={merged}
+        standalone={false}
+        canAccessSources={false}
+        primarySelection='source:短剧'
+        secondarySelection=''
+        onPrimaryChange={ignore}
+        onSecondaryChange={ignore}
+      />,
+    );
+
+    expect(screen.getByText('电影')).toBeInTheDocument();
+    expect(screen.getByText('短剧')).toBeInTheDocument();
+    expect(screen.queryByText('甲资源')).not.toBeInTheDocument();
+    expect(screen.queryByText('乙资源')).not.toBeInTheDocument();
+    expect(screen.queryByText('全部')).not.toBeInTheDocument();
+  });
+
+  it.each(['source:alpha:5', 'source:beta:46', 'source:短剧'])(
+    '登录用户在加载态下访问 %s 仍显示源站列表、卡片骨架并高亮组内首条顶栏入口',
+    (categoryId) => {
+      mockAuthStatus = 'authenticated';
+      mockCategories = shortDramas;
+
+      const { container } = render(
+        <DoubanPageLoading type='custom' categoryId={categoryId} />,
+      );
+
+      expect(container.querySelector('[data-nav-subbar]')).toBeInTheDocument();
+      expect(
+        container.querySelector('[data-douban-feed-loading]'),
+      ).toBeInTheDocument();
+      expect(screen.getByText('甲资源')).toBeInTheDocument();
+      expect(screen.getByText('乙资源')).toBeInTheDocument();
+      expect(screen.queryByText('需要登录')).not.toBeInTheDocument();
+      expect(lastActivePath).toBe('/douban?type=custom&c=source%3Aalpha%3A5');
+    },
+  );
 });

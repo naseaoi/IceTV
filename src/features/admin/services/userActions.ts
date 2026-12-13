@@ -38,6 +38,7 @@ import { assertValidUsername, normalizeUsername } from '@/lib/username';
 const ACTIONS = [
   'add',
   'ban',
+  'revokeSessions',
   'unban',
   'setAdmin',
   'cancelAdmin',
@@ -355,6 +356,21 @@ async function runAdminUserAction(
           undefined,
           userGroup ? [userGroup as string] : undefined,
         );
+        return actionResponse({ ok: true });
+      }
+      case 'revokeSessions': {
+        if (!targetEntry)
+          return actionResponse({ error: '目标用户不存在' }, 404);
+        if (isTargetAdmin && operatorRole !== 'owner') {
+          return actionResponse({ error: '仅站长可强制管理员下线' }, 403);
+        }
+        // 管理员只能操作普通用户：角色条件随写入复核，防止读后被并发提升
+        const rotated = await db.rotateUserSessionKey(
+          targetUsername!,
+          operatorRole === 'owner' ? undefined : 'user',
+        );
+        if (!rotated)
+          return actionResponse({ error: '用户权限已变化，请刷新后重试' }, 409);
         return actionResponse({ ok: true });
       }
       case 'ban': {

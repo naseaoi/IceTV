@@ -1,6 +1,9 @@
 import type { TrackingCalendarItem } from '@/features/continue-watching/lib/tracking-calendar';
 import { favoriteTrackingSql } from '@/features/favorites/lib/favorite-tracking';
-import { getPlayRecordEpisodeDisplay } from '@/lib/play-records';
+import {
+  getPlayRecordEpisodeDisplay,
+  getPlayRecordResumeGroup,
+} from '@/lib/play-records';
 import {
   buildTrackingSql,
   MYSQL_TRACKING_DIALECT,
@@ -37,6 +40,10 @@ export function trackingCalendarSql(dialect: 'sqlite' | 'mysql'): string {
     FROM favorites f WHERE f.username = ? AND ${favorite.eligible}
   ) calendar_entries ORDER BY activity_at DESC, entry_key DESC LIMIT 200`;
 }
+function finiteNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
 export function trackingCalendarItems(
   rows: TrackingCalendarRow[],
 ): TrackingCalendarItem[] {
@@ -44,12 +51,11 @@ export function trackingCalendarItems(
     const parsed = parseStorageKey(row.entry_key);
     if (!parsed) return [];
     const value = JSON.parse(row.entry_json) as PlayRecord | Favorite;
-    const progress =
-      row.origin === 'record'
-        ? getPlayRecordEpisodeDisplay(value as PlayRecord)
-        : null;
+    const record = row.origin === 'record' ? (value as PlayRecord) : null;
+    const progress = record ? getPlayRecordEpisodeDisplay(record) : null;
     const total = progress?.totalEpisodes ?? value.total_episodes;
     const detectedAt = value.update_detected_at;
+    const resumeGroup = record ? getPlayRecordResumeGroup(record) : undefined;
     return [
       {
         key: row.entry_key,
@@ -70,6 +76,21 @@ export function trackingCalendarItems(
             ? detectedAt
             : null,
         airWeekday: null,
+        sourceName: value.source_name ?? '',
+        ongoing: record?.series_status === 'ongoing',
+        trackingPinned: value.tracking_enabled === true,
+        activityAt: finiteNumber(value.save_time) ?? 0,
+        resume: record
+          ? {
+              episodeIndex: Math.max(0, (finiteNumber(record.index) ?? 1) - 1),
+              ...(resumeGroup ? { group: resumeGroup } : {}),
+              playTime: Math.max(
+                0,
+                Math.floor(finiteNumber(record.play_time) ?? 0),
+              ),
+              totalTime: Math.max(0, finiteNumber(record.total_time) ?? 0),
+            }
+          : null,
       },
     ];
   });

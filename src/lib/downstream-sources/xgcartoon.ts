@@ -367,7 +367,10 @@ export async function getDetailFromXgcartoon(
     episodes_titles: episodesTitles,
     source: apiSite.key,
     source_name: apiSite.name,
-    episode_groups: episodeGroups.length > 1 ? episodeGroups : undefined,
+    ...(episodeGroups.length > 1 && {
+      episode_groups: episodeGroups,
+      episode_group_kind: 'seasons',
+    }),
     class: className,
     year: 'unknown',
     desc,

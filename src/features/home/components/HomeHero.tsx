@@ -20,6 +20,7 @@ import {
 import {
   type HomeHeroItem,
   HERO_ITEM_LIMIT,
+  isBackdropHero,
 } from '@/features/home/lib/home-hero';
 import { useIsMobileViewport } from '@/hooks/useIsMobileViewport';
 import {
@@ -30,11 +31,6 @@ import {
 import { buildTmdbImageUrl } from '@/lib/tmdb-image';
 
 const ROTATE_INTERVAL_MS = 8000;
-
-// 服务端只在整组都有横图时下发 backdrop，否则整组沿用海报版式
-function isBackdropHero(items: HomeHeroItem[]): boolean {
-  return items.length > 0 && items.every((item) => Boolean(item.backdrop));
-}
 
 // 横图加载失败时隐藏该层，露出页面底色，不显示无图占位
 function useFailedBackdrops() {
@@ -47,8 +43,8 @@ function useFailedBackdrops() {
 // 横图四边淡出交给 mask 透明度而非叠底色，暗图在浅色底上不会被叠出灰雾。
 // 横纵各一道无平台的钟形渐变相交，相乘后等透明度线近似椭圆，不出现方角
 const DESKTOP_BACKDROP_MASK = [
-  'linear-gradient(to right, transparent, rgba(0,0,0,.08) 10%, rgba(0,0,0,.26) 20%, rgba(0,0,0,.55) 30%, rgba(0,0,0,.84) 40%, rgba(0,0,0,.98) 50%, rgba(0,0,0,.99) 60%, rgba(0,0,0,.84) 70%, rgba(0,0,0,.51) 80%, rgba(0,0,0,.2) 90%, transparent)',
-  'linear-gradient(to bottom, transparent, rgba(0,0,0,.21) 10%, rgba(0,0,0,.56) 20%, rgba(0,0,0,.9) 30%, #000 40%, rgba(0,0,0,.97) 50%, rgba(0,0,0,.82) 60%, rgba(0,0,0,.57) 70%, rgba(0,0,0,.32) 80%, rgba(0,0,0,.14) 90%, transparent)',
+  'linear-gradient(to right, transparent, rgba(0,0,0,.12) 10%, rgba(0,0,0,.38) 20%, rgba(0,0,0,.72) 30%, rgba(0,0,0,.95) 40%, #000 50%, #000 60%, rgba(0,0,0,.95) 70%, rgba(0,0,0,.68) 80%, rgba(0,0,0,.3) 90%, transparent)',
+  'linear-gradient(to bottom, transparent, rgba(0,0,0,.31) 10%, rgba(0,0,0,.73) 20%, rgba(0,0,0,.97) 30%, #000 40%, #000 50%, rgba(0,0,0,.94) 60%, rgba(0,0,0,.74) 70%, rgba(0,0,0,.46) 80%, rgba(0,0,0,.21) 90%, transparent)',
 ].join(', ');
 const DESKTOP_BACKDROP_MASK_STYLE = {
   maskImage: DESKTOP_BACKDROP_MASK,
@@ -57,6 +53,16 @@ const DESKTOP_BACKDROP_MASK_STYLE = {
   WebkitMaskComposite: 'source-in',
 } as const;
 // 真实 Hero 与骨架共用的几何类，骨架行高由同一字号行高撑出
+// 横图右缘与内容列对齐，和左侧留白对称
+const DESKTOP_BACKDROP_FRAME_CLASS =
+  'absolute inset-y-0 right-0 w-full lg:w-[80%]';
+// 只在文字列下铺底色保证可读，不延伸到画面主体
+const DESKTOP_BACKDROP_SCRIM_CLASS =
+  'absolute inset-0 bg-gradient-to-r from-gray-50 from-15% via-gray-50/60 via-35% to-transparent to-50% dark:from-gray-950 dark:via-gray-950/60';
+const DESKTOP_BACKDROP_THUMB_CLASS = 'aspect-video w-20 rounded-md xl:w-28';
+const DESKTOP_POSTER_THUMB_CLASS = 'aspect-[2/3] rounded-md';
+const DESKTOP_THUMBS_CLASS =
+  'relative z-10 hidden shrink-0 items-end gap-2 self-end pb-10 lg:flex';
 const DESKTOP_HERO_COVER_CLASS =
   'aspect-[2/3] w-48 shrink-0 rounded-xl lg:w-56';
 const HERO_TEXT_COLUMN_CLASS = 'min-w-0 max-w-2xl flex-1 pb-1';
@@ -323,7 +329,6 @@ function DesktopBackdropBackground({
 
   return (
     <>
-      {/* 横图右缘与内容列对齐，和左侧留白对称 */}
       <div className={`${PAGE_CONTAINER_CLASS} absolute inset-0`}>
         <div className='relative h-full'>
           {items.map((item, index) => {
@@ -333,7 +338,7 @@ function DesktopBackdropBackground({
               <div
                 key={item.id}
                 style={DESKTOP_BACKDROP_MASK_STYLE}
-                className={`absolute inset-y-0 right-0 w-full transition-[opacity,transform] duration-1000 ease-out motion-reduce:transition-none lg:w-[80%] ${
+                className={`${DESKTOP_BACKDROP_FRAME_CLASS} transition-[opacity,transform] duration-1000 ease-out motion-reduce:transition-none ${
                   active ? 'scale-100 opacity-100' : 'scale-[1.03] opacity-0'
                 }`}
               >
@@ -351,8 +356,7 @@ function DesktopBackdropBackground({
           })}
         </div>
       </div>
-      {/* 只在文字列下铺底色保证可读，不延伸到画面主体 */}
-      <div className='absolute inset-0 bg-gradient-to-r from-gray-50 from-15% via-gray-50/60 via-35% to-transparent to-50% dark:from-gray-950 dark:via-gray-950/60' />
+      <div className={DESKTOP_BACKDROP_SCRIM_CLASS} />
     </>
   );
 }
@@ -475,7 +479,7 @@ function DesktopHero({
 
         {count > 1 && (
           <div
-            className='relative z-10 hidden shrink-0 items-end gap-2 self-end pb-10 lg:flex'
+            className={DESKTOP_THUMBS_CLASS}
             role='tablist'
             aria-label='切换精选'
           >
@@ -490,7 +494,7 @@ function DesktopHero({
                   aria-selected={active}
                   aria-label={item.title}
                   onClick={select}
-                  className={`relative aspect-video w-20 overflow-hidden rounded-md shadow-lg shadow-black/20 transition-[opacity,box-shadow] duration-300 xl:w-28 ${
+                  className={`${DESKTOP_BACKDROP_THUMB_CLASS} relative overflow-hidden shadow-lg shadow-black/20 transition-[opacity,box-shadow] duration-300 ${
                     active
                       ? 'opacity-100 ring-2 ring-white/90 dark:ring-white/80'
                       : 'opacity-55 hover:opacity-90'
@@ -522,7 +526,7 @@ function DesktopHero({
                   aria-selected={active}
                   aria-label={item.title}
                   onClick={select}
-                  className={`relative aspect-[2/3] overflow-hidden rounded-md transition-all duration-300 ${
+                  className={`${DESKTOP_POSTER_THUMB_CLASS} relative overflow-hidden transition-all duration-300 ${
                     active
                       ? 'w-14 opacity-100 ring-2 ring-brand-400 ring-offset-2 ring-offset-gray-50 dark:ring-offset-gray-950'
                       : 'w-11 opacity-50 hover:opacity-90'
@@ -729,17 +733,33 @@ export function HomeHero({
   );
 }
 
-export function HomeHeroSkeleton() {
+// backdrop 与真实 Hero 的横图版式对应：无竖版封面，背景为横图区域，缩略图为横图比例
+export function HomeHeroSkeleton({ backdrop = false }: { backdrop?: boolean }) {
   return (
     <>
       <section
         aria-hidden='true'
         className='relative -mt-16 hidden overflow-hidden md:block'
       >
+        {backdrop && (
+          <div className='absolute inset-0'>
+            <div className={`${PAGE_CONTAINER_CLASS} absolute inset-0`}>
+              <div className='relative h-full'>
+                <div
+                  style={DESKTOP_BACKDROP_MASK_STYLE}
+                  className={`skeleton ${DESKTOP_BACKDROP_FRAME_CLASS}`}
+                />
+              </div>
+            </div>
+            <div className={DESKTOP_BACKDROP_SCRIM_CLASS} />
+          </div>
+        )}
         <div className={DESKTOP_HERO_CONTAINER_CLASS}>
           <div className='relative h-full min-w-0 flex-1'>
             <div className={SLIDE_CLASS}>
-              <div className={`skeleton ${DESKTOP_HERO_COVER_CLASS}`} />
+              {!backdrop && (
+                <div className={`skeleton ${DESKTOP_HERO_COVER_CLASS}`} />
+              )}
               <div className={HERO_TEXT_COLUMN_CLASS}>
                 <SkeletonText
                   className={DESKTOP_HERO_TEXT.label}
@@ -780,11 +800,15 @@ export function HomeHeroSkeleton() {
               </div>
             </div>
           </div>
-          <div className='relative hidden shrink-0 items-end gap-2 self-end pb-10 lg:flex'>
+          <div className={DESKTOP_THUMBS_CLASS}>
             {Array.from({ length: HERO_ITEM_LIMIT }, (_, index) => (
               <div
                 key={index}
-                className={`skeleton aspect-[2/3] rounded-md ${index === 0 ? 'w-14' : 'w-11'}`}
+                className={`skeleton ${
+                  backdrop
+                    ? DESKTOP_BACKDROP_THUMB_CLASS
+                    : `${DESKTOP_POSTER_THUMB_CLASS} ${index === 0 ? 'w-14' : 'w-11'}`
+                }`}
               />
             ))}
           </div>

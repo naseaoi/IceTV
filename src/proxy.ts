@@ -104,6 +104,7 @@ export async function proxy(request: NextRequest) {
     authInfo.sessionType,
     authInfo.expiresAt,
     authInfo.username,
+    authInfo.sessionKey,
   );
   const isValid = await verifyAuthSignature(signatureData, authInfo.signature);
 
@@ -122,7 +123,12 @@ export async function proxy(request: NextRequest) {
   }
 
   const nextSignature = await generateSignature(
-    getSignatureData(authInfo.sessionType, nextExpiresAt, authInfo.username),
+    getSignatureData(
+      authInfo.sessionType,
+      nextExpiresAt,
+      authInfo.username,
+      authInfo.sessionKey,
+    ),
     signingSecret,
   );
 

@@ -9,7 +9,11 @@ import { validateProxyUrlForRequest } from '@/lib/url-guard';
 import { cleanHtmlTags, normalizeInlineText } from '@/lib/utils';
 
 import { requestSourceJson } from './request.server';
-import { createTimedAbortController, matchesSiteHost } from './shared';
+import {
+  createTimedAbortController,
+  matchesSiteHost,
+  NoPlayableEpisodesError,
+} from './shared';
 
 const KNOWN_HOSTS = ['y2s52n7.com', 'hkybqufgh.com'];
 // 公开 App 协议常量，与用户凭据无关。
@@ -144,6 +148,8 @@ export async function getDetailFromJinpai(
   if (!result || result.id !== id || !Array.isArray(data.episodeList)) {
     throw new Error('金牌详情响应无效');
   }
+  if (!data.episodeList.length)
+    throw new NoPlayableEpisodesError('金牌暂无可用剧集');
   const entries: Array<{ id: string; title: string; sort: number }> = [];
   const seen = new Set<string>();
   for (const value of data.episodeList) {
@@ -168,8 +174,8 @@ export async function getDetailFromJinpai(
       sort,
     });
   }
+  if (!entries.length) throw new Error('金牌剧集响应无效');
   entries.sort((a, b) => a.sort - b.sort);
-  if (!entries.length) throw new Error('金牌暂无可用剧集');
   result.episodes = entries.map((item) =>
     buildLazyEpisodeUrl('jinpai', `/vod/${id}/episode/${item.id}`),
   );

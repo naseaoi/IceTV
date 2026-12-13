@@ -91,6 +91,7 @@ jest.mock('@/lib/db', () => ({
     getLiveSourceChannelCounts: jest.fn().mockResolvedValue({}),
     countAnnouncements: jest.fn().mockResolvedValue(0),
     getUserAccess: jest.fn(),
+    getUserSessionAccess: jest.fn(),
     getAdminUserPage: jest.fn(),
     countInviteCodes: jest.fn().mockResolvedValue(0),
     countActiveInviteCodes: jest.fn().mockResolvedValue(0),
@@ -244,6 +245,12 @@ describe('admin api auth guard regression', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     process.env.NEXT_PUBLIC_STORAGE_TYPE = 'localdb';
+    (db.getUserSessionAccess as jest.Mock).mockImplementation(
+      async (username) => {
+        const access = await db.getUserAccess(username);
+        return access ? { access, sessionKey: '' } : null;
+      },
+    );
     mockedGetOwnerUsername.mockReturnValue('owner-1');
     mockedGetOwnerPassword.mockReturnValue('owner-secret');
     mockedVerifyAuthSignature.mockResolvedValue(true);

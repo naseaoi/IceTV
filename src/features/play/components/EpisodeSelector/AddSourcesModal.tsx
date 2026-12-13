@@ -8,6 +8,7 @@ import {
   MODAL_TITLE_CLASS,
 } from '@/components/modals/modal-styles';
 import ModalShell from '@/components/modals/ModalShell';
+import { getDisplayEpisodeCount } from '@/lib/episode-groups';
 import { getVerticalScrollMaskStyle } from '@/lib/scroll-edge-fade';
 import { SearchResult } from '@/lib/types';
 
@@ -93,10 +94,7 @@ const AddSourcesContent: React.FC<Omit<AddSourcesModalProps, 'isOpen'>> = ({
     () =>
       candidates.map((candidate) => {
         const key = `${candidate.source}-${candidate.id}`;
-        const episodeCount = Math.max(
-          candidate.episodes.length,
-          candidate.episodes_titles?.length || 0,
-        );
+        const episodeCount = getDisplayEpisodeCount(candidate);
         const isExisting = existingKeys.has(key);
         const episodeDiff = currentEpisodeCount
           ? Math.abs(episodeCount - currentEpisodeCount)

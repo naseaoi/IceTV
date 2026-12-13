@@ -9,7 +9,8 @@ const appVersion = resolveAppVersion({
 const nextConfig = {
   output: 'standalone',
   reactStrictMode: true,
-  allowedDevOrigins: ['127.0.0.1', 'localhost'],
+  // 允许局域网设备（如手机）访问开发服务器，否则开发资源被拦截、页面无法水合
+  allowedDevOrigins: ['127.0.0.1', 'localhost', '192.168.*.*'],
   // next dev 检测到 AI 代理时会往 AGENTS.md 追加英文规则块；等效规则已写入 AGENTS.md
   agentRules: false,
   // 纯 ESM 包，next/jest 只转译此处列出的依赖

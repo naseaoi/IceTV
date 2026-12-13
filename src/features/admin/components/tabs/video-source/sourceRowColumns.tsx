@@ -65,43 +65,59 @@ export function SourceColumnHeaders() {
   );
 }
 
+// 各统计列的骨架内容：整表骨架与实际行在该列数据返回前共用
+export function SourceQualitySkeleton() {
+  return (
+    <div className={HEALTH_SCORE_BLOCK_CLASS} aria-hidden='true'>
+      <SkeletonText
+        className={HEALTH_SCORE_NUMBER_CLASS}
+        barClassName='h-3.5 w-full rounded'
+      />
+      <span className={HEALTH_MINI_STRIP_CLASS}>
+        {Array.from({ length: 7 }, (_, index) => (
+          <span key={index} className={`skeleton ${HEALTH_MINI_DAY_CLASS}`} />
+        ))}
+      </span>
+    </div>
+  );
+}
+
+export function SourceUsageSkeleton() {
+  return (
+    <>
+      <SkeletonText
+        className={`${SOURCE_USAGE_VALUE_CLASS} justify-end`}
+        barClassName='h-3.5 w-3/4 rounded'
+      />
+      <SkeletonText
+        className={`${SOURCE_USAGE_COUNT_CLASS} justify-end`}
+        barClassName='h-3 w-1/2 rounded'
+      />
+    </>
+  );
+}
+
+export function SourceRoutesSkeleton() {
+  return SOURCE_ROUTE_LABELS.map((label) => (
+    <SkeletonText
+      key={label}
+      className={`${SOURCE_ROW_COLUMNS.routeRate} justify-end text-xs tabular-nums`}
+      barClassName='h-3 w-3/4 rounded'
+    />
+  ));
+}
+
 export function SourceColumnSkeleton() {
   return (
     <div className={SOURCE_ROW_TRAILING_CLASS} aria-hidden='true'>
       <div data-source-column='quality' className={SOURCE_ROW_COLUMNS.quality}>
-        <div className={HEALTH_SCORE_BLOCK_CLASS}>
-          <SkeletonText
-            className={HEALTH_SCORE_NUMBER_CLASS}
-            barClassName='h-3.5 w-full rounded'
-          />
-          <span className={HEALTH_MINI_STRIP_CLASS}>
-            {Array.from({ length: 7 }, (_, index) => (
-              <span
-                key={index}
-                className={`skeleton ${HEALTH_MINI_DAY_CLASS}`}
-              />
-            ))}
-          </span>
-        </div>
+        <SourceQualitySkeleton />
       </div>
       <div data-source-column='usage' className={SOURCE_ROW_COLUMNS.usage}>
-        <SkeletonText
-          className={`${SOURCE_USAGE_VALUE_CLASS} justify-end`}
-          barClassName='h-3.5 w-3/4 rounded'
-        />
-        <SkeletonText
-          className={`${SOURCE_USAGE_COUNT_CLASS} justify-end`}
-          barClassName='h-3 w-1/2 rounded'
-        />
+        <SourceUsageSkeleton />
       </div>
       <div data-source-column='routes' className={SOURCE_ROW_COLUMNS.routes}>
-        {SOURCE_ROUTE_LABELS.map((label) => (
-          <SkeletonText
-            key={label}
-            className={`${SOURCE_ROW_COLUMNS.routeRate} justify-end text-xs tabular-nums`}
-            barClassName='h-3 w-3/4 rounded'
-          />
-        ))}
+        <SourceRoutesSkeleton />
       </div>
       <div
         data-source-column='mode'

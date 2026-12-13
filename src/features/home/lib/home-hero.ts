@@ -17,6 +17,11 @@ export interface HomeHeroItem extends DoubanItem, HomeHeroMeta {
 }
 
 export const HERO_ITEM_LIMIT = 5;
+
+// 服务端只在整组都有横图时下发 backdrop，否则整组沿用海报版式
+export function isBackdropHero(items: HomeHeroItem[]): boolean {
+  return items.length > 0 && items.every((item) => Boolean(item.backdrop));
+}
 export const HERO_BACKDROP_CANDIDATE_LIMIT = 10;
 export const HERO_MIN_BACKDROP_ITEMS = 3;
 const HERO_MIN_RATE = 7;

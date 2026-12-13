@@ -17,7 +17,11 @@ import { validateProxyUrlForRequest } from '@/lib/url-guard';
 import { cleanHtmlTags, normalizeInlineText } from '@/lib/utils';
 
 import { requestSourceBytes, requestSourceJson } from './request.server';
-import { createTimedAbortController, matchesSiteHost } from './shared';
+import {
+  createTimedAbortController,
+  matchesSiteHost,
+  NoPlayableEpisodesError,
+} from './shared';
 
 const PUBLISH_HOST = 'xpgandroid03-1372779881.cos.ap-beijing.myqcloud.com';
 const PUBLISH_URL = `https://${PUBLISH_HOST}/app_xpg_android.txt`;
@@ -32,11 +36,14 @@ const APP_NAME = '小苹果';
 const VERSION = '1.0.0.3';
 const V_APP = '1003';
 const ORIGIN_TTL_MS = 10 * 60 * 1000;
+// 发布服务短时故障时，过期入口最多再用一小时；连续失败只推迟刷新，不延长上限。
+const ORIGIN_MAX_STALE_MS = 6 * ORIGIN_TTL_MS;
+const ORIGIN_RETRY_MS = 30_000;
 const TIMEOUT_MS = 20_000;
 
 type ProtoValue = bigint | Buffer;
 type ProtoMessage = Map<number, ProtoValue[]>;
-type Origin = { url: string; expiresAt: number };
+type Origin = { url: string; refreshAt: number; staleUntil: number };
 type PlayTarget = { vodPlayFrom: string; playUrl: string };
 let deviceId: string | undefined;
 let cachedOrigin: Origin | undefined;
@@ -242,29 +249,53 @@ function httpUrl(raw: string): URL | null {
   }
 }
 
+async function readPublishedOrigin(signal: AbortSignal): Promise<string> {
+  const data = await requestSourceJson('干饭发布地址', PUBLISH_URL, { signal });
+  const domain =
+    data && typeof data === 'object' && !Array.isArray(data)
+      ? (data as Record<string, unknown>).domain
+      : undefined;
+  const url = typeof domain === 'string' ? httpUrl(domain) : null;
+  if (!url || domain !== url.origin)
+    throw new Error('干饭发布地址返回的域名无效');
+  const validation = await validateProxyUrlForRequest(url.origin, { signal });
+  if (!validation.ok) throw new Error('干饭发布地址返回的域名不可用');
+  return url.origin;
+}
+
+async function refreshOrigin(): Promise<Origin> {
+  try {
+    const url = await withBudget(readPublishedOrigin);
+    const refreshAt = Date.now() + ORIGIN_TTL_MS;
+    cachedOrigin = {
+      url,
+      refreshAt,
+      staleUntil: refreshAt + ORIGIN_MAX_STALE_MS,
+    };
+  } catch (error) {
+    const now = Date.now();
+    // 业务失败触发的强制刷新也可回退，陈旧上限始终以最后一次发布成功为准。
+    if (
+      error instanceof ResourceLimitError ||
+      !cachedOrigin ||
+      now >= cachedOrigin.staleUntil
+    ) {
+      throw error;
+    }
+    cachedOrigin.refreshAt = Math.min(
+      now + ORIGIN_RETRY_MS,
+      cachedOrigin.staleUntil,
+    );
+  }
+  return cachedOrigin;
+}
+
 function getOrigin(signal: AbortSignal): Promise<Origin> {
   return waitForSharedLoad(() => {
-    if (cachedOrigin && cachedOrigin.expiresAt > Date.now())
+    if (cachedOrigin && cachedOrigin.refreshAt > Date.now())
       return Promise.resolve(cachedOrigin);
     // 发布地址加载独立计时；单个搜索取消只退出等待，不影响其他消费者。
-    originInflight ??= withBudget(async (sharedSignal) => {
-      const data = await requestSourceJson('干饭发布地址', PUBLISH_URL, {
-        signal: sharedSignal,
-      });
-      const domain =
-        data && typeof data === 'object' && !Array.isArray(data)
-          ? (data as Record<string, unknown>).domain
-          : undefined;
-      const url = typeof domain === 'string' ? httpUrl(domain) : null;
-      if (!url || domain !== url.origin)
-        throw new Error('干饭发布地址返回的域名无效');
-      const validation = await validateProxyUrlForRequest(url.origin, {
-        signal: sharedSignal,
-      });
-      if (!validation.ok) throw new Error('干饭发布地址返回的域名不可用');
-      cachedOrigin = { url: url.origin, expiresAt: Date.now() + ORIGIN_TTL_MS };
-      return cachedOrigin;
-    }).finally(() => {
+    originInflight ??= refreshOrigin().finally(() => {
       originInflight = undefined;
     });
     return originInflight;
@@ -275,6 +306,7 @@ async function requestGanfan(
   path: string,
   params: Record<string, string>,
   signal: AbortSignal,
+  options: { allowEmptyPayload?: boolean } = {},
 ): Promise<ProtoMessage> {
   for (let attempt = 0; attempt < 2; attempt++) {
     const origin = await getOrigin(signal);
@@ -291,12 +323,14 @@ async function requestGanfan(
       const outer = decodeGanfanProto(new Uint8Array(bytes));
       if (text(outer, 1) !== '200') throw new Error('干饭接口响应失败');
       const payload = outer.get(3)?.[0];
+      // 空搜索只返回成功码，省略空消息；详情与取址仍要求正文。
+      if (payload === undefined && options.allowEmptyPayload) return new Map();
       if (!Buffer.isBuffer(payload)) throw new Error('干饭接口响应无效');
       return decodeGanfanProto(payload);
     } catch (error) {
       if (signal.aborted || error instanceof ResourceLimitError) throw error;
-      // 迟到的失败只作废自己使用的版本，不清除并发请求刚刷新的根地址。
-      if (cachedOrigin === origin) cachedOrigin = undefined;
+      // 只强制刷新本次使用的版本，保留旧入口供发布服务同时故障时回退。
+      if (cachedOrigin === origin) cachedOrigin.refreshAt = 0;
       if (attempt === 1) throw error;
     }
   }
@@ -349,6 +383,7 @@ export async function searchFromGanfan(
         pagesize: '21',
       },
       signal,
+      { allowEmptyPayload: true },
     );
     const entries = messages(data, 1);
     const results = entries
@@ -394,13 +429,29 @@ export async function getDetailFromGanfan(
     );
     const detail = result(site, data, id, true);
     if (!detail.title) throw new Error('干饭详情响应无效');
-    const groups = new Map<string, Array<{ title: string; url: string }>>();
+    const groups = new Map<
+      string,
+      Array<{ title: string; url: string; source: string; direct: boolean }>
+    >();
+    let invalidEpisode = false;
     for (const entry of messages(data, 29)) {
       const title = normalizeInlineText(text(entry, 2));
-      const playUrl = text(entry, 4);
-      const vodPlayFrom = text(entry, 9);
+      const rawUrl = entry.get(4)?.[0];
+      const rawSource = entry.get(9)?.[0];
+      if (!title || !Buffer.isBuffer(rawUrl) || !Buffer.isBuffer(rawSource)) {
+        invalidEpisode = true;
+        continue;
+      }
+      const playUrl = rawUrl.toString();
+      const vodPlayFrom = rawSource.toString();
       const label = normalizeInlineText(text(entry, 10)) || vodPlayFrom;
-      if (!title || !playUrl || !vodPlayFrom || !label) continue;
+      if (!vodPlayFrom.trim()) {
+        invalidEpisode = true;
+        continue;
+      }
+      if (!playUrl) continue;
+      // 云盘取址只回显不透明标识，客户端二次解析协议尚未接入。
+      if (vodPlayFrom === 'yunpan') continue;
       const direct = httpUrl(playUrl);
       let url: string;
       if (direct && /\.(?:m3u8|mp4)$/i.test(direct.pathname)) {
@@ -408,16 +459,45 @@ export async function getDetailFromGanfan(
       } else {
         const target = toPlayTarget(vodPlayFrom, playUrl);
         const path = target && lazyPath(target);
-        if (!path) continue;
+        if (!path) {
+          invalidEpisode = true;
+          continue;
+        }
         url = buildLazyEpisodeUrl('ganfan', path);
       }
       const group = groups.get(label) ?? [];
-      group.push({ title, url });
+      group.push({
+        title,
+        url,
+        source: vodPlayFrom,
+        direct: url === direct?.href,
+      });
       groups.set(label, group);
     }
-    if (!groups.size) throw new Error('干饭暂无可用剧集');
+    if (!groups.size) {
+      if (invalidEpisode) throw new Error('干饭剧集响应无效');
+      throw new NoPlayableEpisodesError('干饭暂无可用剧集');
+    }
+    // 部分目标无法解析的线路保留为备选；多集作品中混入的单集直链组让出默认起播位置。
+    const multiEpisode = [...groups.values()].some(
+      (episodes) => episodes.length > 1,
+    );
+    const orderedGroups = [...groups].map(([label, episodes]) => ({
+      label,
+      episodes,
+      priority:
+        multiEpisode && episodes.length === 1 && episodes[0].direct
+          ? 2
+          : episodes.some(
+                ({ source }) => source === 'hongguo' || source === 'RRSP',
+              )
+            ? 1
+            : 0,
+    }));
+    orderedGroups.sort((a, b) => a.priority - b.priority);
+    detail.episode_group_kind = 'lines';
     detail.episode_groups = [];
-    for (const [label, episodes] of groups) {
+    for (const { label, episodes } of orderedGroups) {
       detail.episode_groups.push({ label, count: episodes.length });
       detail.episodes.push(...episodes.map((episode) => episode.url));
       detail.episodes_titles.push(...episodes.map((episode) => episode.title));

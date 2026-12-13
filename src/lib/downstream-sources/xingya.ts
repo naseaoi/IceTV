@@ -11,7 +11,11 @@ import { validateProxyUrlForRequest } from '@/lib/url-guard';
 import { cleanHtmlTags, normalizeInlineText } from '@/lib/utils';
 
 import { requestSourceJson } from './request.server';
-import { createTimedAbortController, matchesSiteHost } from './shared';
+import {
+  createTimedAbortController,
+  matchesSiteHost,
+  NoPlayableEpisodesError,
+} from './shared';
 
 const API_ORIGIN = 'https://app.whjzjx.cn';
 const LOGIN_URL = 'https://u.shytkjgs.com/user/v1/account/login';
@@ -291,6 +295,8 @@ async function loadDetail(
   ) {
     throw new Error('星芽详情响应无效');
   }
+  if (!data.theaters.length)
+    throw new NoPlayableEpisodesError('星芽暂无可用剧集');
   return data;
 }
 
@@ -325,7 +331,6 @@ export async function getDetailFromXingya(
     const data = await loadDetail(dramaId, signal);
     const result = toSearchResult(site, data)!;
     const entries = episodes(data);
-    if (!entries.length) throw new Error('星芽暂无可用剧集');
     result.class = Array.isArray(data.class_two)
       ? data.class_two
           .map((item) => text(object(item).class_name))

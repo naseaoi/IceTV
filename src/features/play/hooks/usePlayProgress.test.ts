@@ -16,6 +16,7 @@ import {
 } from '@/features/play/hooks/usePlayProgress';
 import {
   clearMatchingPlaybackCheckpoint,
+  readMatchingPlaybackCheckpoint,
   recordExplicitPlaybackSeek,
 } from '@/features/play/lib/playProgressRestore';
 import { PLAY_CHECKPOINT_KEY } from '@/features/play/lib/playTypes';
@@ -460,6 +461,43 @@ describe('usePlayProgress helpers', () => {
     expect(mockedSavePlayRecord).not.toHaveBeenCalled();
   });
 
+  it('单组详情保存进度仍携带组身份', async () => {
+    await saveCurrentPlayProgress(
+      { current: { currentTime: 120, duration: 1500 } } as any,
+      { current: 'source-a' },
+      { current: 'id-a' },
+      { current: '番剧A' },
+      {
+        current: {
+          ...detail,
+          episode_groups: [{ label: 'Ksvideo', count: 12 }],
+        },
+      },
+      { current: 2 },
+      { current: 120 },
+      { current: false },
+      {
+        current: {
+          inFlight: false,
+          pending: new Map(),
+          lastSavedFingerprint: null,
+        },
+      },
+      { current: 0 },
+      '番剧A',
+    );
+    expect(mockedSavePlayRecord).toHaveBeenCalledWith(
+      'source-a',
+      'id-a',
+      expect.objectContaining({
+        index: 3,
+        group_index: 3,
+        group_total: 12,
+        group_label: 'Ksvideo',
+      }),
+    );
+  });
+
   it('保存进度携带当前详情的作品状态', async () => {
     await saveCurrentPlayProgress(
       { current: { currentTime: 120, duration: 1500 } } as any,
@@ -542,6 +580,165 @@ describe('usePlayProgress helpers', () => {
     );
 
     expect(sessionStorage.getItem(PLAY_CHECKPOINT_KEY)).toBeNull();
+  });
+
+  it.each([false, true])(
+    'checkpoint 保存组身份并跨重排/删组（%s）恢复同一集时间',
+    (single) => {
+      savePlaybackCheckpoint(
+        { current: 'source-a' },
+        { current: 'id-a' },
+        { current: 12 },
+        { current: '番剧A' },
+        { current: { currentTime: 886.4 } } as any,
+        { current: 886 },
+        { current: false },
+        undefined,
+        {
+          ...detail,
+          episodes: Array.from({ length: 22 }, (_, i) => `${i}`),
+          episode_groups: [
+            { label: 'hongguo', count: 10 },
+            { label: 'Ksvideo', count: 12 },
+          ],
+        },
+      );
+      const checkpoint = readMatchingPlaybackCheckpoint(
+        { current: 'source-a' },
+        { current: 'id-a' },
+      );
+      expect(checkpoint).toMatchObject({
+        episodeIndex: 12,
+        group_index: 3,
+        group_total: 12,
+        group_label: 'Ksvideo',
+      });
+      expect(
+        resolvePlaybackRestoreCandidate({
+          checkpoint,
+          episodeCount: single ? 12 : 22,
+          episodeGroups: single
+            ? [{ label: 'Ksvideo', count: 12 }]
+            : [
+                { label: 'Ksvideo', count: 12 },
+                { label: 'hongguo', count: 10 },
+              ],
+          record: {
+            title: '番剧A',
+            source_name: '源A',
+            year: '2024',
+            cover: '',
+            index: 13,
+            total_episodes: 22,
+            group_index: 3,
+            group_total: 12,
+            group_label: 'Ksvideo',
+            play_time: 600,
+            total_time: 1500,
+            save_time: 1,
+          },
+        }),
+      ).toEqual({
+        source: 'checkpoint',
+        episodeIndex: 2,
+        resumeTime: 886,
+        resumeMode: 'forced',
+      });
+    },
+  );
+
+  it('旧格式 checkpoint 较新也不能压过已确认的分组记录身份', () => {
+    expect(
+      resolvePlaybackRestoreCandidate({
+        checkpoint: {
+          source: 'source-a',
+          id: 'id-a',
+          episodeIndex: 12,
+          currentTime: 886,
+          title: '番剧A',
+          saveTime: 2000,
+        },
+        record: {
+          title: '番剧A',
+          source_name: '源A',
+          year: '2024',
+          cover: '',
+          index: 13,
+          total_episodes: 22,
+          group_index: 3,
+          group_total: 12,
+          group_label: 'Ksvideo',
+          play_time: 600,
+          total_time: 1500,
+          save_time: 1000,
+        },
+        episodeCount: 22,
+        episodeGroups: [
+          { label: 'Ksvideo', count: 12 },
+          { label: 'hongguo', count: 10 },
+        ],
+      }),
+    ).toEqual({
+      source: 'history',
+      episodeIndex: 2,
+      resumeTime: 600,
+      resumeMode: 'history',
+    });
+  });
+
+  it('单组 checkpoint 仍保存标签，后续加回前置线路能够定位', () => {
+    savePlaybackCheckpoint(
+      { current: 'source-a' },
+      { current: 'id-a' },
+      { current: 2 },
+      { current: '番剧A' },
+      { current: { currentTime: 886 } } as any,
+      { current: 886 },
+      { current: false },
+      undefined,
+      { ...detail, episode_groups: [{ label: 'Ksvideo', count: 12 }] },
+    );
+    const checkpoint = readMatchingPlaybackCheckpoint(
+      { current: 'source-a' },
+      { current: 'id-a' },
+    );
+    expect(
+      resolvePlaybackRestoreCandidate({
+        checkpoint,
+        episodeCount: 22,
+        episodeGroups: [
+          { label: 'hongguo', count: 10 },
+          { label: 'Ksvideo', count: 12 },
+        ],
+      }),
+    ).toMatchObject({ episodeIndex: 12, resumeTime: 886 });
+  });
+
+  it('存储不可用时 checkpoint 读取与清理安全退回无记录', () => {
+    const get = jest
+      .spyOn(Storage.prototype, 'getItem')
+      .mockImplementation(() => {
+        throw new Error('blocked');
+      });
+    const remove = jest
+      .spyOn(Storage.prototype, 'removeItem')
+      .mockImplementation(() => {
+        throw new Error('blocked');
+      });
+    expect(
+      readMatchingPlaybackCheckpoint(
+        { current: 'source-a' },
+        { current: 'id-a' },
+      ),
+    ).toBeNull();
+    expect(() =>
+      clearMatchingPlaybackCheckpoint(
+        { current: 'source-a' },
+        { current: 'id-a' },
+      ),
+    ).not.toThrow();
+    get.mockRestore();
+    remove.mockRestore();
   });
 
   it('已起播时正常写入 checkpoint', () => {

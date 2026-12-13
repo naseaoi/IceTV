@@ -849,6 +849,19 @@ export class MySqlStorage implements IStorage {
         }
       }
     }
+    const [accessColumns] = await this.pool.query<RowDataPacket[]>(
+      "SHOW COLUMNS FROM user_access LIKE 'session_key'",
+    );
+    if (!accessColumns.length) {
+      try {
+        await this.pool.execute(
+          "ALTER TABLE user_access ADD COLUMN session_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT ''",
+        );
+      } catch (error) {
+        if ((error as { code?: string }).code !== 'ER_DUP_FIELDNAME')
+          throw error;
+      }
+    }
     const [cacheColumns] = await this.pool.query<RowDataPacket[]>(
       "SHOW COLUMNS FROM shared_cache LIKE 'value_bytes'",
     );
@@ -2723,6 +2736,9 @@ export class MySqlStorage implements IStorage {
         'UPDATE users SET password = ?, password_set = 1 WHERE username = ?',
         [hashed, username],
       );
+      await new MysqlUserAccessStore(connection, true).rotateSessionKey(
+        username,
+      );
       if (admin) {
         const event = noticeInsert(
           'mysql',
@@ -2744,6 +2760,22 @@ export class MySqlStorage implements IStorage {
   ): Promise<void> {
     if (!(await this.deleteManagedUser(userName, undefined, permissions)))
       throw new Error('用户权限已变化，请刷新后重试');
+  }
+
+  async getUserSessionAccess(username: string) {
+    await this.ensureInitialized();
+    return new MysqlUserAccessStore(this.pool).getSessionAccess(username);
+  }
+
+  async rotateUserSessionKey(
+    username: string,
+    onlyRole?: 'user',
+  ): Promise<boolean> {
+    await this.ensureInitialized();
+    return new MysqlUserAccessStore(this.pool).rotateSessionKey(
+      username,
+      onlyRole,
+    );
   }
 
   async getUserAccess(username: string) {

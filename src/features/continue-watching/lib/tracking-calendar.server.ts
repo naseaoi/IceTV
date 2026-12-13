@@ -11,9 +11,9 @@ import { normalizeWorkTitle, normalizeWorkYear } from '@/lib/source-match';
 
 import {
   type TrackingCalendarItem,
-  type TrackingStripSeed,
-  isTrackingStripItem,
-  sortTrackingStrip,
+  type TrackingListSeed,
+  isTrackingListItem,
+  sortTrackingList,
 } from './tracking-calendar';
 
 // 页面首屏等待日历的上限：共享缓存命中即刻返回，冷启动超时则先只给有更新的作品
@@ -52,27 +52,27 @@ export function matchCalendarWeekdays(
   });
 }
 
-function toStripItems(
+function toListItems(
   items: TrackingCalendarItem[],
   calendar: BangumiCalendarData[] | null,
 ): TrackingCalendarItem[] {
-  return sortTrackingStrip(
+  return sortTrackingList(
     (calendar ? matchCalendarWeekdays(items, calendar) : items).filter(
-      isTrackingStripItem,
+      isTrackingListItem,
     ),
   );
 }
 
-export interface TrackingStripResult {
+export interface TrackingListResult {
   items: TrackingCalendarItem[];
   // false 表示日历未在等待上限内返回，播出日可能缺失，客户端应重新请求
   complete: boolean;
 }
 
-export async function getTrackingStrip(
+export async function getTrackingList(
   username: string,
   { bangumiWaitMs }: { bangumiWaitMs?: number } = {},
-): Promise<TrackingStripResult> {
+): Promise<TrackingListResult> {
   const items = await db.getTrackingCalendarItems(username);
   if (!items.length) return { items: [], complete: true };
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -87,10 +87,10 @@ export async function getTrackingStrip(
               timer = setTimeout(() => resolve(null), bangumiWaitMs);
             }),
           ]);
-    return { items: toStripItems(items, result), complete: result !== null };
+    return { items: toListItems(items, result), complete: result !== null };
   } catch (error) {
     console.warn('追更播出日加载失败', error);
-    return { items: toStripItems(items, null), complete: true };
+    return { items: toListItems(items, null), complete: true };
   } finally {
     clearTimeout(timer);
   }
@@ -98,7 +98,7 @@ export async function getTrackingStrip(
 
 // 路由骨架用：追更会在播放页、卡片菜单与定时刷新中变化，计数 cookie 跟不上，所以每次实时查库；
 // 不等待上游，日历未缓存时只计有更新的作品
-export async function getTrackingStripSkeletonCount(
+export async function getTrackingListSkeletonCount(
   limit: number,
 ): Promise<number> {
   const authCookie = (await cookies()).get('auth')?.value;
@@ -108,7 +108,7 @@ export async function getTrackingStripSkeletonCount(
   try {
     const items = await db.getTrackingCalendarItems(session.username);
     return Math.min(
-      toStripItems(items, peekBangumiCalendarData()).length,
+      toListItems(items, peekBangumiCalendarData()).length,
       limit,
     );
   } catch (error) {
@@ -117,20 +117,20 @@ export async function getTrackingStripSkeletonCount(
   }
 }
 
-const EMPTY_SEED: TrackingStripSeed = {
+const EMPTY_SEED: TrackingListSeed = {
   items: [],
   complete: false,
   fetchedAt: 0,
 };
 
-export async function getTrackingStripPageData(): Promise<TrackingStripSeed> {
+export async function getTrackingListPageData(): Promise<TrackingListSeed> {
   const authCookie = (await cookies()).get('auth')?.value;
   if (!authCookie) return EMPTY_SEED;
   const session = await getServerAuthSession(authCookie);
   if (session.status !== 'authenticated') return EMPTY_SEED;
   try {
     const fetchedAt = Date.now();
-    const result = await getTrackingStrip(session.username, {
+    const result = await getTrackingList(session.username, {
       bangumiWaitMs: PAGE_BANGUMI_WAIT_MS,
     });
     return { ...result, fetchedAt };

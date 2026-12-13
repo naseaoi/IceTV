@@ -2,22 +2,27 @@
 
 import type { NextRequest } from 'next/server';
 
+import { installCryptoPolyfill } from '@/app/api/test-utils/crypto-polyfill';
 import { installWebPolyfills } from '@/app/api/test-utils/web-polyfills';
 
 installWebPolyfills();
+installCryptoPolyfill();
 
 const mockGetUserAccess = jest.fn();
-const mockCheckUserExist = jest.fn();
 const mockVerifyUser = jest.fn();
 const mockGetConfig = jest.fn();
 const mockVerifyPassword = jest.fn();
 
 jest.mock('@/lib/db', () => ({
   db: {
-    getUserAccess: (...args: unknown[]) => mockGetUserAccess(...args),
-    checkUserExist: (...args: unknown[]) => mockCheckUserExist(...args),
+    getUserSessionAccess: (...args: unknown[]) => mockGetUserAccess(...args),
+    recordUserActivity: jest.fn(),
     verifyUser: (...args: unknown[]) => mockVerifyUser(...args),
   },
+}));
+
+jest.mock('@/lib/list-count-seed.server', () => ({
+  seedListCountCookies: jest.fn(),
 }));
 
 jest.mock('@/lib/config', () => ({
@@ -38,6 +43,11 @@ jest.mock('@/lib/signing-secret.server', () => ({
 }));
 
 const { POST } = require('./route') as typeof import('./route');
+
+const EXISTING_USER = {
+  access: { role: 'user', banned: false },
+  sessionKey: 'existing-session-key',
+};
 
 function createLoginRequest(
   username: string,
@@ -63,7 +73,7 @@ describe('login route enumeration hardening', () => {
   });
 
   it('does not reveal banned state before password verification succeeds', async () => {
-    mockCheckUserExist.mockResolvedValue(true);
+    mockGetUserAccess.mockResolvedValue(EXISTING_USER);
     mockVerifyUser.mockResolvedValue(false);
 
     const response = await POST(
@@ -77,9 +87,12 @@ describe('login route enumeration hardening', () => {
   });
 
   it('凭据正确的封禁账号返回结构化状态且不签发会话', async () => {
-    mockCheckUserExist.mockResolvedValue(true);
+    mockGetUserAccess.mockResolvedValue(EXISTING_USER);
     mockVerifyUser.mockResolvedValue(true);
-    mockGetUserAccess.mockResolvedValue({ banned: true });
+    mockGetUserAccess.mockResolvedValue({
+      access: { banned: true },
+      sessionKey: 'test-session-key',
+    });
     const response = await POST(
       createLoginRequest('verified-banned-user', 'correct-password'),
     );
@@ -93,7 +106,7 @@ describe('login route enumeration hardening', () => {
   });
 
   it('uses a dummy password verification for missing users', async () => {
-    mockCheckUserExist.mockResolvedValue(false);
+    mockGetUserAccess.mockResolvedValue(null);
 
     const response = await POST(createLoginRequest('missing-user', 'password'));
 
@@ -114,7 +127,7 @@ describe('login route rate limiting', () => {
   });
 
   it('locks a username after repeated failures across rotating ip headers', async () => {
-    mockCheckUserExist.mockResolvedValue(true);
+    mockGetUserAccess.mockResolvedValue(EXISTING_USER);
     mockVerifyUser.mockResolvedValue(false);
 
     for (let i = 0; i < 30; i++) {
@@ -137,7 +150,7 @@ describe('login route rate limiting', () => {
   });
 
   it('keeps other usernames unaffected by a locked username bucket', async () => {
-    mockCheckUserExist.mockResolvedValue(true);
+    mockGetUserAccess.mockResolvedValue(EXISTING_USER);
     mockVerifyUser.mockResolvedValue(false);
 
     const response = await POST(
@@ -147,5 +160,70 @@ describe('login route rate limiting', () => {
     );
 
     expect(response.status).toBe(401);
+  });
+});
+
+describe('登录签发可撤销会话', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockGetUserAccess.mockResolvedValue(EXISTING_USER);
+    mockVerifyUser.mockResolvedValue(true);
+  });
+  it.each(['owner', 'new-user'])(
+    '%s 登录把当前会话密钥写入签名且仅写入 HttpOnly Cookie',
+    async (username) => {
+      mockGetUserAccess.mockResolvedValue({
+        access: { username, role: 'user' },
+        sessionKey: 'current-session-key',
+      });
+      const response = await POST(
+        createLoginRequest(
+          username,
+          username === 'owner' ? 'owner-pass' : 'password',
+        ),
+      );
+      expect(response.status).toBe(200);
+      const auth = JSON.parse(
+        decodeURIComponent(response.cookies.get('auth')!.value),
+      );
+      expect(auth.sessionKey).toBe('current-session-key');
+      expect(response.cookies.get('auth')!.httpOnly).toBe(true);
+      const { verifySignature, getSignatureData } =
+        await import('@/lib/auth.server');
+      expect(
+        await verifySignature(
+          getSignatureData(
+            'account',
+            auth.expiresAt,
+            username,
+            auth.sessionKey,
+          ),
+          auth.signature,
+          'auth-secret',
+        ),
+      ).toBe(true);
+      expect(response.cookies.get('auth_meta')!.value).not.toContain(
+        'sessionKey',
+      );
+    },
+  );
+  it('先读会话密钥再验密码，改密并发时只能签出已失效的旧密钥', async () => {
+    mockGetUserAccess.mockResolvedValue(EXISTING_USER);
+    const response = await POST(createLoginRequest('racing-user', 'password'));
+    expect(response.status).toBe(200);
+    expect(mockGetUserAccess.mock.invocationCallOrder[0]).toBeLessThan(
+      mockVerifyUser.mock.invocationCallOrder[0],
+    );
+  });
+  it('存量空密钥会话维持旧 Cookie 格式', async () => {
+    mockGetUserAccess.mockResolvedValue({
+      access: { username: 'legacy-user', role: 'user' },
+      sessionKey: '',
+    });
+    const response = await POST(createLoginRequest('legacy-user', 'password'));
+    expect(response.status).toBe(200);
+    expect(
+      JSON.parse(decodeURIComponent(response.cookies.get('auth')!.value)),
+    ).not.toHaveProperty('sessionKey');
   });
 });

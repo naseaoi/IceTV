@@ -68,14 +68,14 @@ describe('HomeRouteLoading', () => {
   it('renders the cached home immediately without first mounting skeletons', () => {
     mockGetHomeClientSnapshot.mockReturnValue(snapshot);
 
-    render(<HomeRouteLoading continueWatchingCount={3} />);
+    render(<HomeRouteLoading continueWatchingCount={3} heroBackdrop={false} />);
 
     expect(screen.getByTestId('cached-home')).toHaveTextContent('Cached movie');
     expect(mockSkeletonRender).not.toHaveBeenCalled();
   });
 
   it('keeps the skeleton when no usable snapshot exists', () => {
-    render(<HomeRouteLoading continueWatchingCount={3} />);
+    render(<HomeRouteLoading continueWatchingCount={3} heroBackdrop={false} />);
 
     expect(screen.getByTestId('home-skeleton')).toBeInTheDocument();
     expect(screen.queryByTestId('cached-home')).not.toBeInTheDocument();
@@ -84,10 +84,24 @@ describe('HomeRouteLoading', () => {
     ).toHaveLength(40);
   });
 
+  it('uses the backdrop hero skeleton when the server predicts backdrops', () => {
+    const { container, rerender } = render(
+      <HomeRouteLoading continueWatchingCount={0} heroBackdrop />,
+    );
+    expect(container.querySelector('.aspect-\\[2\\/3\\]')).toBeNull();
+    expect(container.querySelectorAll('.aspect-video')).toHaveLength(5);
+
+    rerender(
+      <HomeRouteLoading continueWatchingCount={0} heroBackdrop={false} />,
+    );
+    expect(container.querySelector('.aspect-video')).toBeNull();
+    expect(container.querySelectorAll('.aspect-\\[2\\/3\\]')).toHaveLength(6);
+  });
+
   it('preserves server markup during hydration before restoring the browser snapshot', async () => {
     mockGetHomeClientSnapshot.mockReturnValue(snapshot);
     const serverHtml = renderToString(
-      <HomeRouteLoading continueWatchingCount={3} />,
+      <HomeRouteLoading continueWatchingCount={3} heroBackdrop={false} />,
     );
     expect(serverHtml).toContain('home-skeleton');
     expect(serverHtml).not.toContain('Cached movie');
@@ -96,7 +110,7 @@ describe('HomeRouteLoading', () => {
     const errors: unknown[] = [];
     const root = hydrateRoot(
       container,
-      <HomeRouteLoading continueWatchingCount={3} />,
+      <HomeRouteLoading continueWatchingCount={3} heroBackdrop={false} />,
       { onRecoverableError: (error) => errors.push(error) },
     );
 

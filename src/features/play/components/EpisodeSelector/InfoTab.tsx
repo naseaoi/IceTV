@@ -261,33 +261,30 @@ export const InfoTab: React.FC<InfoTabProps> = ({
       className={INFO_ACTION_BUTTON_CLASS}
       onClick={onOpenReview}
     >
-      {/* 高度取文字行高，图标多出部分向上溢出，图标底与文字基线齐平且文字与相邻按钮同高 */}
-      <span className='inline-flex h-3 items-end gap-1 leading-none'>
-        {/* 琥珀色只用于分数展示，未评分时用中性色操作图标 */}
-        {myReview?.rating ? (
-          <Star
-            aria-hidden='true'
-            className='h-3.5 w-3.5 fill-current text-amber-500'
-          />
-        ) : (
-          <PencilLine
-            aria-hidden='true'
-            className='h-3.5 w-3.5 text-gray-500 dark:text-gray-400'
-          />
-        )}
-        {myReview?.rating ? (
-          <>
-            我的
-            <span className='font-semibold tabular-nums text-amber-600 dark:text-amber-400'>
-              {formatRating(myReview.rating)}
-            </span>
-          </>
-        ) : myReview ? (
-          '已评价'
-        ) : (
-          '写评价'
-        )}
-      </span>
+      {/* 与相邻收藏按钮同样图标与文字居中；琥珀色只用于分数展示，未评分时用中性色操作图标 */}
+      {myReview?.rating ? (
+        <Star
+          aria-hidden='true'
+          className='h-3.5 w-3.5 fill-current text-amber-500'
+        />
+      ) : (
+        <PencilLine
+          aria-hidden='true'
+          className='h-3.5 w-3.5 text-gray-500 dark:text-gray-400'
+        />
+      )}
+      {myReview?.rating ? (
+        <span>
+          我的{' '}
+          <span className='font-semibold tabular-nums text-amber-600 dark:text-amber-400'>
+            {formatRating(myReview.rating)}
+          </span>
+        </span>
+      ) : myReview ? (
+        '已评价'
+      ) : (
+        '写评价'
+      )}
     </button>
   );
 

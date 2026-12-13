@@ -13,6 +13,7 @@ export function hasDetailContentChange(
 ): boolean {
   return (
     next.episodes.length !== prev.episodes.length ||
+    next.episode_group_kind !== prev.episode_group_kind ||
     getEpisodeGroupsSignature(next) !== getEpisodeGroupsSignature(prev) ||
     (!!next.title && next.title !== prev.title) ||
     usesSiteDanmakuOnly(next) !== usesSiteDanmakuOnly(prev)

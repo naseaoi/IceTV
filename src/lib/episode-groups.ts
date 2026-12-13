@@ -1,4 +1,6 @@
-import type { EpisodeGroup } from '@/lib/types';
+import { isGirigiriUrl } from '@/lib/giri';
+import { parseLazyEpisodeUrl } from '@/lib/lazy-episodes';
+import type { EpisodeGroup, SearchResult } from '@/lib/types';
 
 export interface EpisodeGroupPosition {
   groupIndex: number;
@@ -82,14 +84,61 @@ export function areEpisodeGroupLabelsEquivalent(
   );
 }
 
-// 分组可换算的前提：至少两组且组集数之和等于实际集数
-export function hasUsableEpisodeGroups(
+// 显示分组控件仍要求至少两组；记录身份定位也接受单组。
+export function hasValidEpisodeGroups(
   groups: EpisodeGroup[] | undefined,
   totalEpisodes: number,
 ): groups is EpisodeGroup[] {
   return (
-    !!groups && groups.length >= 2 && sumGroupCounts(groups) === totalEpisodes
+    !!groups?.length &&
+    groups.every(
+      (group) => Number.isSafeInteger(group.count) && group.count > 0,
+    ) &&
+    sumGroupCounts(groups) === totalEpisodes
   );
+}
+
+export function hasUsableEpisodeGroups(
+  groups: EpisodeGroup[] | undefined,
+  totalEpisodes: number,
+): groups is EpisodeGroup[] {
+  return hasValidEpisodeGroups(groups, totalEpisodes) && groups.length >= 2;
+}
+
+export function getEpisodeGroupKind(
+  detail: Pick<SearchResult, 'episodes' | 'episode_group_kind'>,
+): NonNullable<SearchResult['episode_group_kind']> | 'unknown' {
+  if (detail.episode_group_kind) return detail.episode_group_kind;
+
+  // 旧快照缺少语义标记，干饭的直链和懒解析地址可能混排。
+  for (const url of detail.episodes ?? []) {
+    const kind = parseLazyEpisodeUrl(url)?.kind;
+    if (kind === 'xgcartoon') return 'seasons';
+    if (kind === 'ganfan' || kind === 'giri' || isGirigiriUrl(url)) {
+      return 'lines';
+    }
+  }
+  return 'unknown';
+}
+
+export function getDisplayEpisodeCount(
+  detail: Pick<
+    SearchResult,
+    'episodes' | 'episodes_titles' | 'episode_groups' | 'episode_group_kind'
+  >,
+): number {
+  const total = Math.max(
+    detail.episodes?.length || 0,
+    detail.episodes_titles?.length || 0,
+  );
+  const groups = detail.episode_groups;
+  if (
+    hasUsableEpisodeGroups(groups, total) &&
+    getEpisodeGroupKind(detail) === 'lines'
+  ) {
+    return groups.reduce((max, group) => Math.max(max, group.count), 0);
+  }
+  return total;
 }
 
 export function clampEpisodeIndex(
@@ -116,6 +165,16 @@ export function resolveEpisodeGroupPosition(
   if (!hasUsableEpisodeGroups(groups, totalEpisodes)) {
     return null;
   }
+  return resolveEpisodeIdentityPosition(groups, episodeIndex, totalEpisodes);
+}
+
+/** 持久化与详情重映射使用，单组仍保留标签身份。 */
+export function resolveEpisodeIdentityPosition(
+  groups: EpisodeGroup[] | undefined,
+  episodeIndex: number,
+  totalEpisodes: number,
+): EpisodeGroupPosition | null {
+  if (!hasValidEpisodeGroups(groups, totalEpisodes)) return null;
 
   if (
     !Number.isInteger(episodeIndex) ||
@@ -236,17 +295,17 @@ export function resolvePlayRecordEpisode(
     episodeCount,
   );
 
-  if (!hasUsableEpisodeGroups(groups, episodeCount)) {
+  if (!hasValidEpisodeGroups(groups, episodeCount)) {
     return { episodeIndex: fallbackIndex, trusted: false };
   }
 
   const located = locateEpisodeGroups(groups);
-  const group =
-    findGroupByLabel(located, record) ||
-    inferGroupWithoutLabel(located, record);
+  const group = normalizeGroupLabel(record.group_label)
+    ? findGroupByLabel(located, record)
+    : inferGroupWithoutLabel(located, record);
 
   if (!group) {
-    const position = resolveEpisodeGroupPosition(
+    const position = resolveEpisodeIdentityPosition(
       groups,
       fallbackIndex,
       episodeCount,
@@ -289,7 +348,7 @@ export function remapEpisodeIndexToDetail(
   next: EpisodeListShape,
   episodeIndex: number,
 ): number {
-  const position = resolveEpisodeGroupPosition(
+  const position = resolveEpisodeIdentityPosition(
     previous.episode_groups,
     episodeIndex,
     previous.episodes.length,

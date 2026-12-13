@@ -4,6 +4,7 @@ import {
   DEFAULT_DOUBAN_IMAGE_PROXY_TYPE,
   DEFAULT_DOUBAN_PROXY_TYPE,
 } from '@/lib/douban-source';
+import type { PublicCustomCategory } from '@/lib/source-category';
 import type { SourceCoverProxyMode } from '@/lib/source-cover-proxy';
 import { CURRENT_UPDATE_BRANCH } from '@/lib/version';
 
@@ -24,13 +25,7 @@ export interface RuntimeConfig {
   AUTO_SWITCH_SOURCE: boolean;
   ENABLE_DANMAKU: boolean;
   ENABLE_USER_DANMAKU: boolean;
-  CUSTOM_CATEGORIES: {
-    name: string;
-    type: 'movie' | 'tv' | 'source';
-    query: string;
-    channel: boolean;
-    sourceName?: string;
-  }[];
+  CUSTOM_CATEGORIES: PublicCustomCategory[];
   FLUID_SEARCH: boolean;
   VOD_PAGE_TIMEOUT_SECONDS: number;
   VOD_FRAGMENT_TIMEOUT_SECONDS: number;

@@ -12,6 +12,8 @@ interface PlayerStateOverlayProps {
   zClassName: string;
   // 加载态只显示环形指示与状态文字；否则为带图标的提示卡
   loading?: boolean;
+  // 路由回退交接到页面时保持可见，不重复从透明开始。
+  animateEnter?: boolean;
   icon?: ReactNode;
   tone?: Tone;
   // 为 false 时淡出后卸载，调用方需在淡出期间保持内容可渲染
@@ -53,6 +55,7 @@ export default function PlayerStateOverlay({
   message,
   zClassName,
   loading = false,
+  animateEnter = true,
   icon,
   tone = 'red',
   visible = true,
@@ -68,7 +71,7 @@ export default function PlayerStateOverlay({
       aria-hidden={!visible || undefined}
       className={`absolute inset-0 ${zClassName} flex items-center justify-center overflow-hidden transition-opacity duration-200 ease-out md:rounded-xl ${
         loading ? 'bg-black/80' : 'bg-black/85'
-      } ${visible ? 'animate-overlay-in opacity-100' : 'opacity-0'} ${
+      } ${visible ? `opacity-100 ${animateEnter ? 'animate-overlay-in' : ''}` : 'opacity-0'} ${
         passThrough || !visible ? 'pointer-events-none' : ''
       }`}
     >

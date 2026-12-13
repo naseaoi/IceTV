@@ -483,6 +483,16 @@ export function bindPlayerHoverControls(artPlayer: unknown): () => void {
   let pointerIdle = false;
   let idleHideTimer: number | null = null;
 
+  // 打字时鼠标不动，焦点在控制栏内的文本框（弹幕发送框）期间不算闲置，移出播放器也不收起
+  const isTextEntryInPlayer = (target: EventTarget | null) =>
+    target instanceof HTMLElement &&
+    player.contains(target) &&
+    (target.isContentEditable ||
+      target instanceof HTMLTextAreaElement ||
+      (target instanceof HTMLInputElement &&
+        (target.type === 'text' || target.type === 'search')));
+  const isEditing = () => isTextEntryInPlayer(document.activeElement);
+
   const clearIdleHideTimer = () => {
     if (!idleHideTimer) return;
     window.clearTimeout(idleHideTimer);
@@ -509,7 +519,7 @@ export function bindPlayerHoverControls(artPlayer: unknown): () => void {
     idleHideTimer = window.setTimeout(() => {
       idleHideTimer = null;
       // 设置面板打开时停在面板上阅读不算闲置，与 ArtPlayer 自身的隐藏条件一致
-      if (!pointerInside || art.setting?.show) return;
+      if (!pointerInside || art.setting?.show || isEditing()) return;
       pointerIdle = true;
       hideControls();
     }, PLAYER_HOVER_CONTROLS_IDLE_HIDE_MS);
@@ -525,18 +535,45 @@ export function bindPlayerHoverControls(artPlayer: unknown): () => void {
     pointerInside = false;
     pointerIdle = false;
     clearIdleHideTimer();
-    hideControls();
+    if (!isEditing()) hideControls();
   };
 
+  const shouldKeepControls = () =>
+    (pointerInside && !pointerIdle) || isEditing();
+
   const handleControlState = (state: unknown) => {
-    if (state === false && pointerInside && !pointerIdle) {
+    if (state === false && shouldKeepControls()) {
       showControls();
     }
   };
 
   const handlePlayerTick = () => {
-    if (pointerInside && !pointerIdle) {
+    if (shouldKeepControls()) {
       showControls();
+    }
+  };
+
+  const handleFocusIn = (event: FocusEvent) => {
+    if (!isTextEntryInPlayer(event.target)) return;
+    clearIdleHideTimer();
+    pointerIdle = false;
+    showControls();
+  };
+
+  // 失焦后恢复正常收起：鼠标在播放器内重新计闲置，不在则立即收起
+  const handleFocusOut = (event: FocusEvent) => {
+    if (!isTextEntryInPlayer(event.target)) return;
+    if (isTextEntryInPlayer(event.relatedTarget)) return;
+    if (pointerInside) {
+      scheduleIdleHide();
+    } else {
+      hideControls();
+    }
+  };
+
+  const handleEditingKeyDown = (event: KeyboardEvent) => {
+    if (event.key === 'Escape' && isTextEntryInPlayer(event.target)) {
+      (event.target as HTMLElement).blur();
     }
   };
 
@@ -550,6 +587,9 @@ export function bindPlayerHoverControls(artPlayer: unknown): () => void {
     player.removeEventListener('mouseenter', markPointerActive);
     player.removeEventListener('mousemove', markPointerActive);
     player.removeEventListener('mouseleave', handlePointerLeave);
+    player.removeEventListener('focusin', handleFocusIn);
+    player.removeEventListener('focusout', handleFocusOut);
+    player.removeEventListener('keydown', handleEditingKeyDown);
     art.off?.('control', handleControlState);
     art.off?.('video:timeupdate', handlePlayerTick);
     art.off?.('destroy', cleanup);
@@ -558,6 +598,9 @@ export function bindPlayerHoverControls(artPlayer: unknown): () => void {
   player.addEventListener('mouseenter', markPointerActive);
   player.addEventListener('mousemove', markPointerActive);
   player.addEventListener('mouseleave', handlePointerLeave);
+  player.addEventListener('focusin', handleFocusIn);
+  player.addEventListener('focusout', handleFocusOut);
+  player.addEventListener('keydown', handleEditingKeyDown);
   art.on?.('control', handleControlState);
   art.on?.('video:timeupdate', handlePlayerTick);
   art.on?.('destroy', cleanup);
@@ -694,7 +737,13 @@ export function bindPlayerMobileControls(
     }, PLAYER_LONG_PRESS_FAST_FORWARD_MS);
   };
 
-  const handleTouchMove = (event: TouchEvent) => {
+  // 捕获阶段先于 Artplayer 的拖动调进度（位移 2px 即按按下时刻的进度 seek）。
+  // iOS 按住时持续上报手指微漂移，不拦截会在长按中途被改成拖动进度。
+  const handleTouchMoveCapture = (event: TouchEvent) => {
+    if (fastForwardActive) {
+      event.stopPropagation();
+      return;
+    }
     if (!startTouch || event.touches.length !== 1) return;
 
     const touch = event.touches[0];
@@ -702,7 +751,10 @@ export function bindPlayerMobileControls(
       touch.clientX - startTouch.x,
       touch.clientY - startTouch.y,
     );
-    if (moved <= PLAYER_MOBILE_TOUCH_MOVE_THRESHOLD_PX) return;
+    if (moved <= PLAYER_MOBILE_TOUCH_MOVE_THRESHOLD_PX) {
+      event.stopPropagation();
+      return;
+    }
 
     finishFastForward();
   };
@@ -792,7 +844,10 @@ export function bindPlayerMobileControls(
 
   if (enableLongPressFastForward) {
     video.addEventListener('touchstart', handleTouchStart, passiveOptions);
-    video.addEventListener('touchmove', handleTouchMove, passiveOptions);
+    player.addEventListener('touchmove', handleTouchMoveCapture, {
+      capture: true,
+      passive: true,
+    });
     document.addEventListener('touchend', handleTouchEnd, passiveOptions);
     document.addEventListener('touchcancel', handleTouchEnd, passiveOptions);
     video.addEventListener('click', handleClickCapture, true);
@@ -829,7 +884,9 @@ export function bindPlayerMobileControls(
     }
     if (enableLongPressFastForward) {
       video.removeEventListener('touchstart', handleTouchStart, passiveOptions);
-      video.removeEventListener('touchmove', handleTouchMove, passiveOptions);
+      player.removeEventListener('touchmove', handleTouchMoveCapture, {
+        capture: true,
+      });
       document.removeEventListener('touchend', handleTouchEnd, passiveOptions);
       document.removeEventListener(
         'touchcancel',

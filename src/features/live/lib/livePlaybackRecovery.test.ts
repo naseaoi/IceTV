@@ -53,6 +53,19 @@ describe('live playback recovery', () => {
     expect(resolveLiveRecoveryPosition(10, 28, [[24, 30]])).toBe(28);
   });
 
+  it.each([84, 100])(
+    'keeps the exhausted buffer position when the live sync point is %s',
+    (liveSyncPosition) => {
+      expect(
+        resolveLiveRecoveryPosition(100, liveSyncPosition, [[70, 100]]),
+      ).toBeNull();
+    },
+  );
+
+  it('ignores a forward adjustment within the seek tolerance', () => {
+    expect(resolveLiveRecoveryPosition(100, 100.08, [[70, 100.08]])).toBeNull();
+  });
+
   it('does not seek into an unbuffered live edge', () => {
     expect(resolveLiveRecoveryPosition(10, 28, [[12, 18]])).toBeNull();
   });

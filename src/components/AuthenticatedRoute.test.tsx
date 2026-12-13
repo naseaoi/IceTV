@@ -8,6 +8,7 @@ import { installCryptoPolyfill } from '@/app/api/test-utils/crypto-polyfill';
 import ContinueWatchingLayout from '@/app/continue-watching/layout';
 import AuthenticatedRoute from '@/components/AuthenticatedRoute';
 import { useAuthSession } from '@/components/AuthProvider';
+import { PAGE_VIEWPORT_CLASS } from '@/components/page-container';
 
 jest.mock('next/navigation', () => ({
   usePathname: jest.fn(() => window.location.pathname),
@@ -76,6 +77,9 @@ describe('AuthenticatedRoute', () => {
     );
 
     expect(screen.getByText('需要登录')).toBeInTheDocument();
+    expect(
+      screen.getByText('需要登录').parentElement?.parentElement,
+    ).toHaveClass(...PAGE_VIEWPORT_CLASS.split(' '));
     expect(
       screen.getByText('请先登录后再查看继续观看记录。'),
     ).toBeInTheDocument();

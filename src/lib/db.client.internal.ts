@@ -28,6 +28,7 @@ type SessionProbeResult = {
     | 'ok'
     | 'missing_cookie'
     | 'session_expired'
+    | 'session_revoked'
     | 'invalid_signature'
     | 'missing_signature'
     | 'missing_username'

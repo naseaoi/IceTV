@@ -65,6 +65,7 @@ import { oauthIdentityContract } from './__fixtures__/oauth-identity-contract';
 import { executeSocial, querySocial } from './__fixtures__/social-fake-sql';
 import { assertTrackingCalendar } from './__fixtures__/tracking-calendar-contract';
 import { userDanmakuContract } from './__fixtures__/user-danmaku-contract';
+import { assertUserSessionAccess } from './__fixtures__/user-session-contract';
 import { videoReviewContract } from './__fixtures__/video-review-contract';
 
 type SearchHistoryRow = {
@@ -888,19 +889,57 @@ function createFakePool() {
             role: 'user',
             banned: 0,
             enabled_apis: null,
+            session_key: '',
             updated_at: params[0],
           });
       return [{ affectedRows: 1 }, []];
     }
-    if (normalized.startsWith('INSERT INTO user_access')) {
-      const [username, role, banned, enabled_apis, updated_at] = params;
+    if (
+      normalized ===
+      'UPDATE user_access SET session_key = ?, updated_at = ? WHERE username = ? AND role = ?'
+    ) {
+      const [session_key, updated_at, username, role] = params;
+      const row = currentState.userAccess.get(String(username));
+      if (!row || row.role !== role) return [{ affectedRows: 0 }, []];
       currentState.userAccess.set(String(username), {
-        username,
-        role,
-        banned,
-        enabled_apis,
+        ...row,
+        session_key,
         updated_at,
       });
+      return [{ affectedRows: 1 }, []];
+    }
+    if (normalized.startsWith('INSERT INTO user_access')) {
+      if (normalized.includes("VALUES (?, 'user', 0, NULL, ?, ?)")) {
+        const [username, updated_at, session_key] = params;
+        const previous = currentState.userAccess.get(String(username));
+        currentState.userAccess.set(String(username), {
+          username,
+          role: 'user',
+          banned: 0,
+          enabled_apis: null,
+          ...previous,
+          updated_at,
+          session_key,
+        });
+      } else {
+        const [
+          username,
+          role,
+          banned,
+          enabled_apis,
+          updated_at,
+          session_key = '',
+        ] = params;
+        const previous = currentState.userAccess.get(String(username));
+        currentState.userAccess.set(String(username), {
+          username,
+          role,
+          banned,
+          enabled_apis,
+          updated_at,
+          session_key: previous?.session_key ?? session_key,
+        });
+      }
       return [{ affectedRows: 1 }, []];
     }
     if (normalized.startsWith('INSERT INTO user_group_members')) {
@@ -2029,6 +2068,8 @@ function createFakePool() {
         ],
         [],
       ];
+    if (normalized === "SHOW COLUMNS FROM user_access LIKE 'session_key'")
+      return [[{ Field: 'session_key' }], []];
     if (normalized === "SHOW COLUMNS FROM shared_cache LIKE 'value_bytes'")
       return [[{ Field: 'value_bytes' }], []];
     if (
@@ -2324,8 +2365,9 @@ function createFakePool() {
       ];
     if (
       normalized.startsWith(
-        'SELECT a.username, a.role, a.banned, a.enabled_apis, m.group_name FROM user_access a',
-      )
+        'SELECT a.username, a.role, a.banned, a.enabled_apis,',
+      ) &&
+      normalized.includes('FROM user_access a')
     ) {
       const all = normalized.includes('WHERE (a.username = ?');
       const selected = all
@@ -5243,6 +5285,12 @@ it('每集进度换源继承、逐集写入与迟到保护契约', async () => {
 
 it('atomically accumulates category health buckets and purges by UTC date', async () => {
   await assertCategoryHealthStorage(
+    new MySqlStorage('mysql://demo:demo@localhost:3306/icetv'),
+  );
+});
+
+it('MySQL 可撤销会话存储契约（fake pool）', async () => {
+  await assertUserSessionAccess(
     new MySqlStorage('mysql://demo:demo@localhost:3306/icetv'),
   );
 });

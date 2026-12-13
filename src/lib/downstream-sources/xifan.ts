@@ -9,6 +9,7 @@ import { validateProxyUrlForRequest } from '@/lib/url-guard';
 import { cleanHtmlTags, normalizeInlineText } from '@/lib/utils';
 
 import { requestSourceJson } from './request.server';
+import { NoPlayableEpisodesError } from './shared';
 
 const API_ORIGIN = 'https://api.xifanacg.com';
 // 源站网页公开的 publishable key，仅用于游客 API，不是用户凭证。
@@ -18,6 +19,7 @@ const PLAYBACK_SOURCES = [
   { id: '2', code: 'CS' },
   { id: '5', code: 'xfy2' },
   { id: '4', code: 'xfxf1' },
+  { id: '1', code: 'AL' },
 ] as const;
 
 type JsonObject = Record<string, unknown>;
@@ -140,18 +142,28 @@ export async function getDetailFromXifan(
     throw new Error('稀饭详情响应无效');
   }
   const sources = data.sources.map(object);
-  // 优先 CS，其次旧番主线，最后新番主线；始终只选择一条有剧集的线路。
+  // 保持 CS、旧番、新番的优先级；三者均无剧集时才用 AL 兜底。
   const source = PLAYBACK_SOURCES.map((supported) =>
     sources.find(
       (item) =>
         item.code === supported.code &&
-        String(item.id) === supported.id &&
+        parsePositiveId(item.id) === supported.id &&
         Array.isArray(item.episodes) &&
         item.episodes.length > 0,
     ),
   ).find((item) => item !== undefined);
   if (!source || !Array.isArray(source.episodes)) {
-    throw new Error('稀饭暂无可用线路的剧集');
+    if (
+      sources.some(
+        (item) =>
+          !parsePositiveId(item.id) ||
+          !text(item.code) ||
+          !Array.isArray(item.episodes),
+      )
+    ) {
+      throw new Error('稀饭线路响应无效');
+    }
+    throw new NoPlayableEpisodesError('稀饭暂无可用线路的剧集');
   }
   const sourceId = positiveId(source.id);
   const episodes = source.episodes.map(object);

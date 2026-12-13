@@ -60,7 +60,11 @@ function FormNotice({
   );
 }
 
-export function LoginPageClient() {
+export function LoginPageClient({
+  redirectTarget,
+}: {
+  redirectTarget: string;
+}) {
   const [password, setPassword] = useState('');
   const [username, setUsername] = useState('');
   const [nickname, setNickname] = useState('');
@@ -80,7 +84,6 @@ export function LoginPageClient() {
   >({});
   const [linuxDoLogin, setLinuxDoLogin] = useState(false);
   const [linuxDoInvite, setLinuxDoInvite] = useState<string | null>(null);
-  const [redirectTarget, setRedirectTarget] = useState('/');
 
   const { siteName } = useSite();
 
@@ -108,7 +111,6 @@ export function LoginPageClient() {
 
   useEffect(() => {
     const url = new URL(window.location.href);
-    setRedirectTarget(url.searchParams.get('redirect') || '/');
 
     const errorCode = url.searchParams.get('error');
     const inviteStep = url.searchParams.get('linuxdo') === 'invite';
@@ -280,9 +282,7 @@ export function LoginPageClient() {
           );
           return;
         }
-        const redirect =
-          new URLSearchParams(window.location.search).get('redirect') || '/';
-        window.location.href = redirect;
+        window.location.href = redirectTarget;
       } else if (res.ok && mode === 'register') {
         setSuccess('注册成功，请使用新账号登录');
         setMode('login');

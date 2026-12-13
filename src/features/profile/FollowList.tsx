@@ -45,19 +45,21 @@ export function PageFooter({
           {error}
         </p>
       )}
-      {loading ? (
-        <Spinner label='加载中' className='mx-auto h-5 w-5 text-gray-400' />
-      ) : (
-        (cursor || error) && (
-          <button
-            type='button'
-            className={profileButtonClass}
-            onClick={() => void (error ? retry() : loadMore())}
-          >
-            {error ? '重试' : '加载更多'}
-          </button>
-        )
-      )}
+      <div className='flex min-h-9 items-center justify-center'>
+        {loading ? (
+          <Spinner label='加载中' className='h-5 w-5 text-gray-400' />
+        ) : (
+          (cursor || error) && (
+            <button
+              type='button'
+              className={profileButtonClass}
+              onClick={() => void (error ? retry() : loadMore())}
+            >
+              {error ? '重试' : '加载更多'}
+            </button>
+          )
+        )}
+      </div>
     </div>
   );
 }

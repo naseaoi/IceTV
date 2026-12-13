@@ -1,3 +1,5 @@
+import type { ResumeGroupIdentity } from '@/lib/episode-groups';
+
 // 追更条目：服务端只给事实，与「今天」相关的文案在客户端按本地时区计算
 export interface TrackingCalendarItem {
   key: string;
@@ -15,10 +17,27 @@ export interface TrackingCalendarItem {
   updateDetectedAt: number | null;
   // Bangumi 日历命中时的播出星期，1 为周一
   airWeekday: number | null;
+  sourceName: string;
+  // 源站明确标为连载中；只有播放记录带作品状态
+  ongoing: boolean;
+  // 用户手动开启过追更（显式开关，非默认值）
+  trackingPinned: boolean;
+  // 最近一次保存时间，用于没有更新与播出日的作品排序
+  activityAt: number;
+  // 播放记录的续播位置；收藏没有观看进度时为 null
+  resume: TrackingResume | null;
+}
+
+export interface TrackingResume {
+  // 0 起的真实集索引
+  episodeIndex: number;
+  group?: ResumeGroupIdentity;
+  playTime: number;
+  totalTime: number;
 }
 
 // 服务端首屏结果，供客户端判断是否需要重新验证
-export interface TrackingStripSeed {
+export interface TrackingListSeed {
   items: TrackingCalendarItem[];
   // false 表示日历未在等待上限内返回，播出日可能缺失
   complete: boolean;
@@ -47,13 +66,19 @@ function isWeekday(value: number | null): value is Weekday {
   return value !== null && Number.isInteger(value) && value >= 1 && value <= 7;
 }
 
-// 追更区只收可立即续看的更新与有可靠播出日的作品；更新发现时间不是播出时间，不据此推测星期
-export function isTrackingStripItem(item: TrackingCalendarItem): boolean {
-  return item.hasUpdate || isWeekday(item.airWeekday);
+// 追更开关缺省开启，状态未知的电影、完结旧剧与收藏也会开着；列表只收有证据仍在更新的作品：
+// 已发现新集、有可靠播出日、源站明确连载中，或用户手动开启。更新发现时间不是播出时间，不据此推测星期
+export function isTrackingListItem(item: TrackingCalendarItem): boolean {
+  return (
+    item.hasUpdate ||
+    isWeekday(item.airWeekday) ||
+    item.ongoing ||
+    item.trackingPinned
+  );
 }
 
-// 顺序不依赖「今天」，服务端与客户端渲染一致：有更新在前，其余按周一到周日
-export function sortTrackingStrip(
+// 顺序不依赖「今天」，服务端与客户端渲染一致：有更新在前，其次按周一到周日，其余按最近观看
+export function sortTrackingList(
   items: TrackingCalendarItem[],
 ): TrackingCalendarItem[] {
   const weekdayRank = (item: TrackingCalendarItem) =>
@@ -66,21 +91,23 @@ export function sortTrackingStrip(
     } else {
       const weekdayDiff = weekdayRank(a) - weekdayRank(b);
       if (weekdayDiff !== 0) return weekdayDiff;
+      const activityDiff = b.activityAt - a.activityAt;
+      if (activityDiff !== 0) return activityDiff;
     }
     return a.title.localeCompare(b.title, 'zh-CN');
   });
 }
 
-export type TrackingStripStatus =
-  | { tone: 'update'; label: string }
-  | { tone: 'today'; label: string }
-  | { tone: 'scheduled'; label: string };
+export interface TrackingStatus {
+  tone: 'update' | 'today' | 'scheduled';
+  label: string;
+}
 
 // today 为 null 时（服务端与水合前）只给出星期，避免与客户端时区不一致
-export function getTrackingStripStatus(
+export function getTrackingStatus(
   item: TrackingCalendarItem,
   today: Weekday | null,
-): TrackingStripStatus | null {
+): TrackingStatus | null {
   if (item.hasUpdate) return { tone: 'update', label: '有更新' };
   if (!isWeekday(item.airWeekday)) return null;
   if (today !== null) {
@@ -92,13 +119,4 @@ export function getTrackingStripStatus(
     tone: 'scheduled',
     label: `${WEEKDAY_LABELS[item.airWeekday]}更新`,
   };
-}
-
-export function formatCalendarProgress(item: TrackingCalendarItem): string {
-  const total =
-    item.totalEpisodes && item.totalEpisodes > 0 ? item.totalEpisodes : null;
-  if (item.episodeIndex === null) return total ? `共 ${total} 集` : '未开始';
-  return total
-    ? `看到 ${item.episodeIndex}/${total} 集`
-    : `看到第 ${item.episodeIndex} 集`;
 }

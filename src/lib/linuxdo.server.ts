@@ -22,6 +22,7 @@ import { seedListCountCookies } from '@/lib/list-count-seed.server';
 import {
   generateAuthCookie,
   recordLoginActivity,
+  safeLoginRedirect,
   setAuthCookies,
 } from '@/lib/login-session.server';
 import {
@@ -71,20 +72,6 @@ class LinuxDoError extends Error {
   ) {
     super(LINUXDO_ERROR_MESSAGES[code]);
   }
-}
-
-export function safeLinuxDoRedirect(value: string | null): string {
-  if (
-    !value ||
-    !value.startsWith('/') ||
-    value.startsWith('//') ||
-    /[\\\u0000- ]/.test(value)
-  )
-    return '/';
-  const url = new URL(value, 'http://local');
-  if (url.origin !== 'http://local' || url.pathname.startsWith('//'))
-    return '/';
-  return `${url.pathname}${url.search}${url.hash}`;
 }
 
 // 转发头只在部署者明确配置了可信代理时参与回调地址推导。
@@ -193,7 +180,7 @@ function redirectResponse(request: NextRequest, path: string): NextResponse {
   return response;
 }
 function bindRedirect(path: string, result: string): string {
-  const url = new URL(safeLinuxDoRedirect(path), 'http://local');
+  const url = new URL(safeLoginRedirect(path), 'http://local');
   url.searchParams.set('linuxdo_bind', result);
   return `${url.pathname}${url.search}${url.hash}`;
 }
@@ -203,7 +190,7 @@ function failure(
   state?: OAuthState | null,
 ): NextResponse {
   if (code === 'linuxdo_session_changed')
-    return redirectResponse(request, '/login');
+    return redirectResponse(request, `/login?error=${code}`);
   return redirectResponse(
     request,
     state?.mode === 'bind'
@@ -233,7 +220,7 @@ export async function startLinuxDo(request: NextRequest) {
   try {
     const mode =
       request.nextUrl.searchParams.get('mode') === 'bind' ? 'bind' : 'login';
-    const redirect = safeLinuxDoRedirect(
+    const redirect = safeLoginRedirect(
       request.nextUrl.searchParams.get('redirect'),
     );
     state = {
@@ -387,7 +374,8 @@ async function attachSession(
 ) {
   if (normalizeUsername(username) === normalizeUsername(getOwnerUsername()))
     throw new LinuxDoError('linuxdo_owner_forbidden', 403);
-  const access = await db.getUserAccess(username);
+  const sessionAccess = await db.getUserSessionAccess(username);
+  const access = sessionAccess?.access;
   if (!access || !(await db.checkUserExist(username)))
     throw new LinuxDoError('linuxdo_user_missing', 403);
   if (access.banned) throw new LinuxDoError('linuxdo_banned', 403);
@@ -397,6 +385,7 @@ async function attachSession(
     await generateAuthCookie(
       access.role === 'admin' ? 'admin' : 'user',
       username,
+      sessionAccess!.sessionKey,
     ),
   );
   await Promise.all([
@@ -529,10 +518,7 @@ export async function callbackLinuxDo(request: NextRequest) {
     } else {
       const existing = await db.getOAuthIdentity(profile.providerUserId);
       if (existing) {
-        response = redirectResponse(
-          request,
-          safeLinuxDoRedirect(state.redirect),
-        );
+        response = redirectResponse(request, safeLoginRedirect(state.redirect));
         await attachSession(response, request, existing.username);
         await db.updateOAuthProviderUsername(
           profile.providerUserId,
@@ -551,7 +537,7 @@ export async function callbackLinuxDo(request: NextRequest) {
           const username = await createAccount(request, profile);
           response = redirectResponse(
             request,
-            safeLinuxDoRedirect(state.redirect),
+            safeLoginRedirect(state.redirect),
           );
           await attachSession(response, request, username);
         }
@@ -611,7 +597,7 @@ export async function registerLinuxDo(request: NextRequest) {
       throw new LinuxDoError('linuxdo_request_invalid');
     const username = await createAccount(request, pending, body.inviteCode);
     const response = NextResponse.json(
-      { ok: true, redirect: safeLinuxDoRedirect(pending.redirect) },
+      { ok: true, redirect: safeLoginRedirect(pending.redirect) },
       { headers: { 'Cache-Control': 'no-store' } },
     );
     await attachSession(response, request, username);

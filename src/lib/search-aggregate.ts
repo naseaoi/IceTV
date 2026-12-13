@@ -1,7 +1,6 @@
 import { runWithConcurrency, withAbortableTimeout } from '@/lib/concurrency';
 import type { ApiSite } from '@/lib/config';
 import { searchFromApi } from '@/lib/downstream';
-import { createAnimeOverlapRecorder } from '@/lib/search-anime-overlap.server';
 import {
   type CachedSearchAggregateEntry,
   setUpstreamSearchConcurrency,
@@ -149,26 +148,13 @@ export async function collectSearchAggregation(
   options: SearchAggregationOptions,
 ): Promise<CachedSearchAggregateEntry> {
   const failedSources: string[] = [];
-  const overlap = options.retryFailed
-    ? null
-    : createAnimeOverlapRecorder(options.apiSites);
   const results = await runSearchAggregation({
     ...options,
-    onSourceResult: (site, sourceResults) => {
-      overlap?.onResult(site, sourceResults);
-      options.onSourceResult?.(site, sourceResults);
-    },
     onSourceError: (site, error) => {
-      if (!options.signal?.aborted) {
-        failedSources.push(site.key);
-        overlap?.onError(site);
-      }
+      if (!options.signal?.aborted) failedSources.push(site.key);
       options.onSourceError?.(site, error);
     },
   });
-  if (!options.signal?.aborted && options.shouldContinue?.() !== false) {
-    overlap?.finish();
-  }
   return { results, failedSources };
 }
 

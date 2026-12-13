@@ -1,3 +1,4 @@
+import { NoPlayableEpisodesError } from '@/lib/downstream-sources/shared';
 import type { SearchResult } from '@/lib/types';
 import { normalizeInlineText } from '@/lib/utils';
 
@@ -46,7 +47,10 @@ const GROUP_LABELS: Record<string, string> = {
 export function parseGirigiriPlaylists(
   playFrom: unknown,
   playUrl: unknown,
-): Pick<SearchResult, 'episodes' | 'episodes_titles' | 'episode_groups'> {
+): Pick<
+  SearchResult,
+  'episodes' | 'episodes_titles' | 'episode_groups' | 'episode_group_kind'
+> {
   if (typeof playFrom !== 'string' || typeof playUrl !== 'string') {
     throw new Error('girigiri 剧集响应无效');
   }
@@ -81,10 +85,14 @@ export function parseGirigiriPlaylists(
       count: entries.length,
     });
   });
-  if (episodes.length === 0) throw new Error('girigiri 暂无可播放剧集');
+  if (episodes.length === 0)
+    throw new NoPlayableEpisodesError('girigiri 暂无可播放剧集');
   return {
     episodes,
     episodes_titles: titles,
-    episode_groups: groups.length > 1 ? groups : undefined,
+    ...(groups.length > 1 && {
+      episode_groups: groups,
+      episode_group_kind: 'lines',
+    }),
   };
 }

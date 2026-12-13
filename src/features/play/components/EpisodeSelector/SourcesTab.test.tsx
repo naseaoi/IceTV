@@ -110,6 +110,35 @@ describe('SourcesTab source sorting', () => {
     expect(screen.getByText('暂无可用的换源')).toBeInTheDocument();
   });
 
+  it('多线路电影隐藏集数，剧集按最长线路显示集数', () => {
+    const movie = createSource({
+      episodes: ['a', 'b'],
+      episodes_titles: ['正片', '正片'],
+      episode_groups: [
+        { label: 'A', count: 1 },
+        { label: 'B', count: 1 },
+      ],
+      episode_group_kind: 'lines',
+    });
+    const props = { sourceSearchLoading: false, sourceSearchError: null };
+    const { rerender } = render(
+      <SourcesTab {...props} availableSources={[movie]} />,
+    );
+    expect(screen.getByText(movie.source_name)).toBeInTheDocument();
+    expect(screen.queryByText(/\d+ 集/)).toBeNull();
+    const series = {
+      ...movie,
+      episodes: ['a', 'b', 'c'],
+      episodes_titles: ['1', '1', '2'],
+      episode_groups: [
+        { label: 'A', count: 1 },
+        { label: 'B', count: 2 },
+      ],
+    };
+    rerender(<SourcesTab {...props} availableSources={[series]} />);
+    expect(screen.getByText(/\b2 集/)).toBeInTheDocument();
+  });
+
   it('换源测速一次并发 2 个源站', () => {
     expect(VIDEO_INFO_BATCH_SIZE).toBe(2);
   });
@@ -495,43 +524,64 @@ describe('SourcesTab probe status', () => {
     }
   });
 
-  it('标题栏操作统一为小号按钮，检测时原位转圈且保留名称', async () => {
-    mockProbeSnapshot.set('source-a-1', createEntry(failure));
-    let finish!: () => void;
-    mockGetOrProbe.mockImplementationOnce(
+  it('标题栏操作统一为靠右小号按钮，搜索更多时原位转圈且保留名称', async () => {
+    const originalFetch = global.fetch;
+    let finish!: (res: { ok: boolean; json: () => Promise<unknown> }) => void;
+    global.fetch = jest.fn().mockImplementationOnce(
       () =>
-        new Promise<void>((resolve) => {
+        new Promise((resolve) => {
           finish = resolve;
         }),
     );
-    render(
-      <SourcesTab
-        availableSources={[source]}
-        sourceSearchLoading={false}
-        sourceSearchError={null}
-        isActive
-      />,
-    );
-    const detectButton = screen.getByRole('button', { name: '检测全部' });
-    expect(
-      screen.queryByRole('heading', { name: '源站列表' }),
-    ).not.toBeInTheDocument();
-    const searchButton = screen.getByRole('button', { name: '搜索更多源站' });
-    expect(detectButton.className).toBe(searchButton.className);
-    expect(detectButton).toHaveClass('h-7', 'text-xs', 'bg-transparent');
-    fireEvent.click(detectButton);
-    expect(detectButton).toBeDisabled();
-    expect(detectButton).toHaveAttribute('aria-busy', 'true');
-    expect(detectButton.querySelector('span')).toHaveClass('opacity-0');
-    expect(detectButton.querySelector('svg.ice-spinner')).not.toBeNull();
-    expect(screen.getByRole('button', { name: '检测全部' })).toBe(detectButton);
-    fireEvent.click(detectButton);
-    expect(mockGetOrProbe).toHaveBeenCalledTimes(1);
-    await act(async () => {
-      finish();
-    });
-    expect(detectButton).toBeEnabled();
-    expect(detectButton).toHaveAttribute('aria-busy', 'false');
+    try {
+      render(
+        <SourcesTab
+          availableSources={[source]}
+          sourceSearchLoading={false}
+          sourceSearchError={null}
+          videoTitle='test'
+          isActive
+        />,
+      );
+      const healthButton = screen.getByRole('button', { name: '源站近况' });
+      const searchButton = screen.getByRole('button', { name: '搜索更多源站' });
+      expect(healthButton.parentElement).toBe(searchButton.parentElement);
+      expect(healthButton.parentElement).toHaveClass(
+        'flex',
+        'justify-end',
+        'gap-1',
+      );
+      expect(healthButton).toHaveClass(
+        'h-7',
+        'text-xs',
+        'bg-transparent',
+        '!px-1.5',
+      );
+      expect(searchButton).toHaveClass(
+        'h-7',
+        'text-xs',
+        'bg-transparent',
+        '!px-1.5',
+        '-mr-1.5',
+      );
+      fireEvent.click(searchButton);
+      expect(searchButton).toBeDisabled();
+      expect(searchButton).toHaveAttribute('aria-busy', 'true');
+      expect(searchButton.querySelector('span')).toHaveClass('opacity-0');
+      expect(searchButton.querySelector('svg.ice-spinner')).not.toBeNull();
+      expect(screen.getByRole('button', { name: '搜索更多源站' })).toBe(
+        searchButton,
+      );
+      fireEvent.click(searchButton);
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        finish({ ok: true, json: async () => ({ results: [] }) });
+      });
+      expect(searchButton).toBeEnabled();
+      expect(searchButton).toHaveAttribute('aria-busy', 'false');
+    } finally {
+      global.fetch = originalFetch;
+    }
   });
 
   it('检测失败时显示红字，并保留不会触发换源的重试入口', () => {
@@ -879,26 +929,6 @@ describe('SourcesTab probe status', () => {
     expect(screen.getByText('检测中')).toBeInTheDocument();
     expect(screen.getByTitle('分辨率')).toHaveTextContent('1080p');
     expect(screen.getByText('0.32s')).toBeInTheDocument();
-  });
-
-  it('检测全部异常时也会复位按钮忙碌状态', async () => {
-    mockProbeSnapshot.set('source-a-1', createEntry(failure));
-    mockGetOrProbe.mockRejectedValueOnce(new Error('unexpected'));
-    render(
-      <SourcesTab
-        availableSources={[source]}
-        sourceSearchLoading={false}
-        sourceSearchError={null}
-        isActive
-      />,
-    );
-    const detectButton = screen.getByRole('button', { name: '检测全部' });
-    await act(async () => {
-      fireEvent.click(detectButton);
-      await Promise.resolve();
-    });
-    expect(detectButton).toBeEnabled();
-    expect(detectButton).toHaveAttribute('aria-busy', 'false');
   });
 });
 

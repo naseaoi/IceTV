@@ -247,12 +247,13 @@ runSuite('远程 MySQL 每请求开销', () => {
       'measured-group',
     ]);
     await getConfigForRead();
+    const { sessionKey } = (await db.getUserSessionAccess('measured-user'))!;
     const expiresAt = Date.now() + 3600_000;
     const signature = await generateSignature(
-      getSignatureData('account', expiresAt, 'measured-user'),
+      getSignatureData('account', expiresAt, 'measured-user', sessionKey),
       process.env.AUTH_SECRET!,
     );
-    const cookie = `auth=${encodeURIComponent(JSON.stringify({ username: 'measured-user', sessionType: 'account', expiresAt, signature }))}`;
+    const cookie = `auth=${encodeURIComponent(JSON.stringify({ username: 'measured-user', sessionType: 'account', expiresAt, signature, sessionKey }))}`;
     function request(url: string, probe = false) {
       return new NextRequest(`http://localhost${url}`, {
         headers: { cookie, ...(probe ? { [SOURCE_PROBE_HEADER]: '1' } : {}) },

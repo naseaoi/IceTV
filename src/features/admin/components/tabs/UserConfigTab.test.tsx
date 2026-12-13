@@ -132,6 +132,11 @@ jest.mock('@/features/admin/hooks/useLoadingState', () => ({
   }),
 }));
 
+const mockLogout = jest.fn();
+jest.mock('@/components/user-menu/account', () => ({
+  logout: () => mockLogout(),
+}));
+
 jest.mock('@/lib/auth.client', () => ({
   getAuthInfoFromBrowserCookie: () => mockGetAuthInfo(),
 }));
@@ -328,6 +333,73 @@ describe('UserConfigTab sensitive actions', () => {
         undefined,
       );
     });
+  });
+
+  it('强制下线先弹出确认框，确认后才提交 revokeSessions', async () => {
+    render(
+      <UserConfigTab config={config} role='owner' refreshConfig={jest.fn()} />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'demo 的操作' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '强制下线' }));
+    expect(
+      screen.getByRole('heading', { name: '确认强制下线' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        '用户「demo」所有设备上的登录将立即失效，需要重新登录。',
+      ),
+    ).toBeInTheDocument();
+    expect(mockUserAction).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: '强制下线' }));
+    await waitFor(() => {
+      expect(mockUserAction).toHaveBeenCalledWith(
+        'revokeSessions',
+        'demo',
+        undefined,
+        undefined,
+      );
+    });
+    expect(showToast).toHaveBeenCalledWith(
+      '已让「demo」所有设备下线',
+      'success',
+    );
+  });
+
+  it('管理员修改自己的密码后直接退出登录，不刷新列表', async () => {
+    mockGetAuthInfo.mockReturnValue({ username: 'demo' });
+    mockRows = [{ username: 'demo', role: 'admin' }];
+    mockBatchPost.mockResolvedValueOnce({ ok: true });
+    try {
+      render(
+        <UserConfigTab
+          config={config}
+          role='admin'
+          refreshConfig={jest.fn()}
+        />,
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'demo 的操作' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: '修改密码' }));
+      fireEvent.change(screen.getByPlaceholderText('新密码'), {
+        target: { value: 'new-password' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: '修改密码' }));
+      await waitFor(() => expect(mockLogout).toHaveBeenCalledTimes(1));
+      expect(mockBatchPost).toHaveBeenCalledWith(
+        '/api/admin/user',
+        {
+          action: 'changePassword',
+          targetUsername: 'demo',
+          targetPassword: 'new-password',
+        },
+        '修改密码失败',
+      );
+      expect(mockUserAction).not.toHaveBeenCalled();
+    } finally {
+      mockGetAuthInfo.mockReturnValue({ username: 'owner' });
+      mockBatchPost.mockClear();
+    }
   });
 });
 
@@ -669,6 +741,7 @@ describe('UserConfigTab user search and selection', () => {
       '配置视频源',
       '修改密码',
       '设为管理',
+      '强制下线',
       '封禁用户',
       '删除用户',
     ]);
@@ -702,7 +775,14 @@ describe('UserConfigTab user search and selection', () => {
       within(menu)
         .getAllByRole('menuitem')
         .map((item) => item.textContent),
-    ).toEqual(['配置用户组', '配置视频源', '修改密码', '封禁用户', '删除用户']);
+    ).toEqual([
+      '配置用户组',
+      '配置视频源',
+      '修改密码',
+      '强制下线',
+      '封禁用户',
+      '删除用户',
+    ]);
     expect(
       within(menu).queryByRole('menuitem', { name: '设为管理' }),
     ).not.toBeInTheDocument();
@@ -856,10 +936,11 @@ describe('UserConfigTab user search and selection', () => {
 
   it('disables actions using the existing loading keys', () => {
     mockIsLoading.mockImplementation((key) =>
-      ['ban_Alice', 'deleteUser_Alice'].includes(key),
+      ['revokeSessions_Alice', 'ban_Alice', 'deleteUser_Alice'].includes(key),
     );
     setup();
     fireEvent.click(screen.getByRole('button', { name: 'Alice 的操作' }));
+    expect(screen.getByRole('menuitem', { name: '强制下线' })).toBeDisabled();
     expect(screen.getByRole('menuitem', { name: '封禁用户' })).toBeDisabled();
     expect(screen.getByRole('menuitem', { name: '删除用户' })).toBeDisabled();
     expect(screen.getByRole('menuitem', { name: '配置用户组' })).toBeEnabled();

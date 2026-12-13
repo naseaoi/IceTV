@@ -534,7 +534,12 @@ it('公告视图显示站点须知与历史公告，可加载更多', async () =
   expect(screen.getByText('本站仅提供信息检索')).toBeInTheDocument();
   expect(await screen.findByText('新增弹幕功能')).toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole('button', { name: '加载更多' }));
+  const loadMore = screen.getByRole('button', { name: '加载更多' });
+  const footer = loadMore.parentElement;
+  fireEvent.click(loadMore);
+  expect(screen.getByRole('button', { name: '加载中' })).toBe(loadMore);
+  expect(loadMore).toBeDisabled();
+  expect(loadMore.parentElement).toBe(footer);
   expect(await screen.findByText('首次上线')).toBeInTheDocument();
   expect(history).toHaveBeenLastCalledWith('2000:b');
   expect(

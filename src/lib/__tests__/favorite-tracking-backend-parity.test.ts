@@ -7,9 +7,13 @@ import {
 } from '@/features/favorites/lib/favorite-tracking';
 import { CATALOG_BIND_SNAPSHOT } from '@/features/favorites/lib/library-mutations';
 import { assertTrackingCalendar } from '@/lib/__tests__/__fixtures__/tracking-calendar-contract';
+import {
+  buildRefreshedFavorite,
+  buildRefreshedPlayRecord,
+} from '@/lib/cron/metadata-refresh';
 import { MySqlStorage } from '@/lib/mysql.db';
 import { LocalSqliteStorage } from '@/lib/sqlite.db';
-import type { Favorite } from '@/lib/types';
+import type { Favorite, SearchResult } from '@/lib/types';
 
 installCryptoPolyfill();
 const liveUrl = process.env.MYSQL_TEST_URL;
@@ -43,6 +47,80 @@ for (const backend of ['sqlite', 'mysql'] as const) {
           await (
             storage as unknown as { pool: { end(): Promise<void> } }
           ).pool.end();
+      });
+
+      it('删线路后收藏与播放记录已读语义保持一致，后续新增再次提醒', async () => {
+        const detail: SearchResult = {
+          id: '1',
+          source: 'source',
+          source_name: '源',
+          title: base.title,
+          year: base.year,
+          poster: '',
+          episodes_titles: [],
+          episodes: Array.from({ length: 12 }, (_, i) => `ep-${i}`),
+          episode_groups: [{ label: '保留线路', count: 12 }],
+        };
+        const favorite = buildRefreshedFavorite(
+          {
+            ...base,
+            total_episodes: 24,
+            update_baseline_episodes: 24,
+            update_message_read_episodes: 24,
+          },
+          detail,
+          100,
+        );
+        const record = buildRefreshedPlayRecord(
+          {
+            ...base,
+            index: 15,
+            total_episodes: 24,
+            group_index: 3,
+            group_total: 12,
+            group_label: '保留线路',
+            update_baseline_group_total: 10,
+            update_message_read_group_total: 12,
+            play_time: 600,
+            total_time: 1500,
+          },
+          detail,
+          100,
+        );
+        await storage.setFavorite(user, 'source+favorite', favorite);
+        await storage.setPlayRecord(user, 'source+played', record);
+        expect(
+          (await storage.getFavoriteUpdateMessagePage(user, 10)).total,
+        ).toBe(0);
+        expect(
+          (await storage.getUnreadTrackingPlayRecordPage(user, 10)).total,
+        ).toBe(0);
+        const grown = {
+          ...detail,
+          episodes: [...detail.episodes, 'ep-13'],
+          episode_groups: [{ label: '保留线路', count: 13 }],
+        };
+        await storage.setFavorite(
+          user,
+          'source+favorite',
+          buildRefreshedFavorite(favorite, grown, 200),
+        );
+        await storage.setPlayRecord(
+          user,
+          'source+played',
+          buildRefreshedPlayRecord(record, grown, 200),
+        );
+        expect(
+          (await storage.getFavoriteUpdateMessagePage(user, 10)).items,
+        ).toEqual([
+          expect.objectContaining({ fromEpisodes: 12, toEpisodes: 13 }),
+        ]);
+        const page = await storage.getUnreadTrackingPlayRecordPage(user, 10);
+        expect(page.total).toBe(1);
+        expect(page.items['source+played']).toMatchObject({
+          index: 3,
+          group_total: 13,
+        });
       });
 
       it('收藏追更开关与周历、消息计数及已读共用契约', async () => {

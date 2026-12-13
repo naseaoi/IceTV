@@ -57,9 +57,10 @@ function createRequest(cookieValue?: string): NextRequest {
 async function buildAuthCookie(
   secret: string,
   expiresAt: number,
+  sessionKey?: string,
 ): Promise<string> {
   const signature = await generateSignature(
-    getSignatureData('account', expiresAt, 'alice'),
+    getSignatureData('account', expiresAt, 'alice', sessionKey),
     secret,
   );
 
@@ -70,6 +71,7 @@ async function buildAuthCookie(
       signature,
       expiresAt,
       sessionType: 'account',
+      ...(sessionKey ? { sessionKey } : {}),
     }),
   );
 }
@@ -113,7 +115,7 @@ describe('proxy middleware session handling', () => {
   it('keeps AUTH_SECRET-signed session without touching cookies', async () => {
     const cookie = await buildAuthCookie(
       AUTH_SECRET,
-      Date.now() + 29 * 24 * HOUR_MS,
+      Date.now() + 30 * 24 * HOUR_MS,
     );
 
     const response = (await proxy(createRequest(cookie))) as MockResponse;
@@ -179,4 +181,52 @@ describe('proxy middleware session handling', () => {
       });
     },
   );
+});
+
+it('按日续期并保留原会话密钥', async () => {
+  const now = Date.now();
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
+  const previousSecret = process.env.AUTH_SECRET;
+  const previousTtl = process.env.AUTH_SESSION_TTL_HOURS;
+  process.env.AUTH_SECRET = AUTH_SECRET;
+  delete process.env.AUTH_SESSION_TTL_HOURS;
+  try {
+    const expiresAt = now + 30 * 24 * HOUR_MS;
+    const cookie = await buildAuthCookie(
+      AUTH_SECRET,
+      expiresAt,
+      'revocable-key',
+    );
+    clock.mockReturnValue(now + 24 * HOUR_MS - 1);
+    expect(
+      ((await proxy(createRequest(cookie))) as MockResponse).cookieCalls,
+    ).toHaveLength(0);
+    clock.mockReturnValue(now + 24 * HOUR_MS);
+    const response = (await proxy(createRequest(cookie))) as MockResponse;
+    const refreshed = JSON.parse(
+      decodeURIComponent(
+        response.cookieCalls.find((call) => call.name === 'auth')!.value,
+      ),
+    );
+    expect(refreshed.sessionKey).toBe('revocable-key');
+    expect(refreshed.expiresAt).toBe(expiresAt + 24 * HOUR_MS);
+    expect(
+      await verifySignature(
+        getSignatureData(
+          'account',
+          refreshed.expiresAt,
+          'alice',
+          'revocable-key',
+        ),
+        refreshed.signature,
+        AUTH_SECRET,
+      ),
+    ).toBe(true);
+  } finally {
+    clock.mockRestore();
+    if (previousSecret === undefined) delete process.env.AUTH_SECRET;
+    else process.env.AUTH_SECRET = previousSecret;
+    if (previousTtl === undefined) delete process.env.AUTH_SESSION_TTL_HOURS;
+    else process.env.AUTH_SESSION_TTL_HOURS = previousTtl;
+  }
 });

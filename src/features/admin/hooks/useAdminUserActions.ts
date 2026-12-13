@@ -13,6 +13,7 @@ type UserAction =
   | 'cancelAdmin'
   | 'changePassword'
   | 'deleteUser'
+  | 'revokeSessions'
   | 'setOpenRegister';
 
 export interface InviteCodeDraft {

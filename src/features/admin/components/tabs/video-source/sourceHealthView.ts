@@ -12,6 +12,7 @@ import {
   SOURCE_HEALTH_MIN_SEARCH_ATTEMPTS,
   SOURCE_HEALTH_TIER_PRIORITY,
   SOURCE_SMOOTH_MAX_STALL_RATIO,
+  SOURCE_SMOOTH_MAX_STALLS_PER_10_MIN,
 } from '@/lib/source-quality-policy';
 import type { SourceSmoothMediaType } from '@/lib/types';
 
@@ -21,7 +22,7 @@ const PROXY_STUTTER_MIN_WATCH_MS = 10 * HOUR_MS;
 const PROXY_STUTTER_MIN_RATIO_FACTOR = 2;
 
 export const SOURCE_SMOOTH_ROUTE_LABEL = {
-  browser: '分片直连',
+  browser: '直连',
   server: '代理',
 } as const;
 export const SOURCE_SMOOTH_MEDIA_LABEL: Record<SourceSmoothMediaType, string> =
@@ -133,6 +134,18 @@ export function getStallMetrics(
     stallRatio: total > 0 ? stallMs / total : null,
     stallsPer10Min: total > 0 ? (stallCount * 600_000) / total : null,
   };
+}
+
+export const STALL_RATIO_LIMIT_LABEL = `≤${SOURCE_SMOOTH_MAX_STALL_RATIO * 100}%`;
+export const STALLS_PER_10_MIN_LIMIT_LABEL = `≤${SOURCE_SMOOTH_MAX_STALLS_PER_10_MIN}`;
+
+/** 与策略的单日流畅判定同口径：严格大于阈值才算超标。 */
+export function isStallRatioOverLimit(ratio: number | null): boolean {
+  return ratio !== null && ratio > SOURCE_SMOOTH_MAX_STALL_RATIO;
+}
+
+export function isStallsPer10MinOverLimit(value: number | null): boolean {
+  return value !== null && value > SOURCE_SMOOTH_MAX_STALLS_PER_10_MIN;
 }
 
 export function formatStallRatio(ratio: number | null): string {

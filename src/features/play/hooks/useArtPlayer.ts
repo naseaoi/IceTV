@@ -6,6 +6,7 @@ import { syncNextEpisodeControl } from '@/features/play/lib/artPlayerSettings';
 import { reloadDanmaku } from '@/features/play/lib/danmaku/attach';
 import { usesSiteDanmakuOnly } from '@/features/play/lib/danmaku/external-policy';
 import { setDanmakuLoadNoticeVisibility } from '@/features/play/lib/danmaku/load-notice';
+import { getNextPlaybackEpisode } from '@/features/play/lib/playbackStartPolicy';
 import { PlayerLoadingSessionState } from '@/features/play/lib/playerLoading';
 import type { PlayerPrompt } from '@/features/play/lib/playerPrompt';
 import { getVodRuntimeSourceUrl } from '@/features/play/lib/vodHlsRuntime';
@@ -52,7 +53,8 @@ export function useArtPlayer(params: UseArtPlayerParams) {
     if (!player) return;
     syncNextEpisodeControl(
       player,
-      latest.currentEpisodeIndex < latest.totalEpisodes - 1,
+      getNextPlaybackEpisode(latest.detail, latest.currentEpisodeIndex) !==
+        null,
     );
     if (getVodRuntimeSourceUrl(player.video) !== latest.videoUrl) return;
     // 分组刷新可能只移动绝对索引；详情晚到也可能改变站内弹幕判定。两者都只更新弹幕身份，保留相同地址的播放。
@@ -129,6 +131,10 @@ export function useArtPlayer(params: UseArtPlayerParams) {
           paramsRef.current.onLastEpisodeNearEnd?.() ?? false,
         onLastEpisodeEnded: (manual) =>
           paramsRef.current.onLastEpisodeEnded?.(manual),
+        onToggleFallbackFullscreen: latest.onToggleFallbackFullscreen
+          ? () => paramsRef.current.onToggleFallbackFullscreen?.()
+          : undefined,
+        onPlayerReady: (player) => paramsRef.current.onPlayerReady?.(player),
       },
       {
         loadingSessionRef,

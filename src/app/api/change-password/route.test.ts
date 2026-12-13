@@ -21,6 +21,7 @@ jest.mock('@/lib/db', () => ({
     verifyUser: jest.fn(),
     checkUserExist: jest.fn(),
     getUserAccess: jest.fn(),
+    getUserSessionAccess: jest.fn(),
     recordUserActivity: jest.fn(),
   },
 }));
@@ -156,6 +157,9 @@ describe('change-password password policy', () => {
     );
     (db.getUserAccess as jest.Mock).mockImplementation(
       storage.getUserAccess.bind(storage),
+    );
+    (db.getUserSessionAccess as jest.Mock).mockImplementation(
+      storage.getUserSessionAccess.bind(storage),
     );
     expect(await (await GET(createRequest({}))).json()).toEqual({
       hasPassword: false,

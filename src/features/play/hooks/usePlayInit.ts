@@ -792,17 +792,20 @@ export function usePlayInit({
       snapshot: SearchResult,
     ) => {
       const promise = fetchDetailData(source, id);
-      historyRestoreGateRef.current.detailRefresh = {
+      const refresh: NonNullable<HistoryRestoreGate['detailRefresh']> = {
         key: `${source}+${id}`,
         promise: promise
           .then((fresh) => (fresh.episodes?.length ? fresh : null))
           .catch(() => null),
       };
+      historyRestoreGateRef.current.detailRefresh = refresh;
       void promise
         .then((fresh) => {
           if (signal.aborted) return;
           if (!fresh.episodes || fresh.episodes.length === 0) return;
           if (!hasDetailContentChange(snapshot, fresh)) return;
+          // 进度可能在同一轮返回，先让起播决策看到尚未同步到 detailRef 的分组。
+          refresh.fresh = fresh;
           // 历史恢复可能已按快照的分组结构定下集索引，换成新详情时须同步换算，否则分组源会退到上一集
           if (
             currentSourceRef.current === source &&
@@ -877,11 +880,9 @@ export function usePlayInit({
         if (typeof navigator !== 'undefined' && navigator.onLine === false) {
           return { status: 'offline' };
         }
-        console.error('获取视频详情失败:', err);
-        detailFailureKinds.set(
-          JSON.stringify([source, id]),
-          classifySourceProbeFailure(err),
-        );
+        const kind = classifySourceProbeFailure(err);
+        if (kind !== 'notFound') console.error('获取视频详情失败:', err);
+        detailFailureKinds.set(JSON.stringify([source, id]), kind);
         return { status: 'failed' };
       }
     };
@@ -1399,18 +1400,19 @@ export function usePlayInit({
         return;
       }
 
-      const matchedTarget =
+      const candidateSources = sourcesInfo.filter((source) => {
+        if (!failedDetailKeys.has(getSourceKey(source))) return true;
+        const kind = detailFailureKinds.get(
+          JSON.stringify([source.source, source.id]),
+        );
+        return kind !== 'notFound' && !!source.episodes?.length;
+      });
+      const target =
         requestedSource && requestedId && !preferRequested
-          ? sourcesInfo.find(
+          ? candidateSources.find(
               (source) =>
                 source.source === requestedSource && source.id === requestedId,
             )
-          : undefined;
-      const target =
-        matchedTarget &&
-        (!failedDetailKeys.has(requestedKey) ||
-          (matchedTarget.episodes?.length ?? 0) > 0)
-          ? matchedTarget
           : undefined;
       const replacingUnavailableSource = !!(
         requestedSource &&
@@ -1426,11 +1428,6 @@ export function usePlayInit({
       ) {
         reportDetailFailure(requestedSource, requestedId);
       }
-      const candidateSources = sourcesInfo.filter(
-        (source) =>
-          !failedDetailKeys.has(getSourceKey(source)) ||
-          (source.episodes?.length ?? 0) > 0,
-      );
       if (candidateSources.length === 0) {
         failInit('当前源加载失败');
         return;

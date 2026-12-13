@@ -497,6 +497,73 @@ describe('player runtime hover controls', () => {
     expect(harness.settingVisible).toBe(true);
   });
 
+  it('keeps controls visible while typing in the danmaku input, then resumes idle hide after blur', () => {
+    const harness = createHoverControlsHarness();
+    const input = document.createElement('input');
+    harness.player.appendChild(input);
+    bindPlayerHoverControls(harness.art);
+
+    harness.player.dispatchEvent(new MouseEvent('mouseenter'));
+    input.focus();
+    jest.advanceTimersByTime(5_000);
+    harness.player.dispatchEvent(new MouseEvent('mouseleave'));
+    harness.setControlsVisible(false);
+
+    expect(harness.controlsVisible).toBe(true);
+
+    harness.player.dispatchEvent(new MouseEvent('mouseenter'));
+    input.blur();
+    jest.advanceTimersByTime(1_999);
+    expect(harness.controlsVisible).toBe(true);
+    jest.advanceTimersByTime(1);
+    expect(harness.controlsVisible).toBe(false);
+  });
+
+  it('hides controls when the danmaku input loses focus with the mouse outside', () => {
+    const harness = createHoverControlsHarness();
+    const input = document.createElement('input');
+    harness.player.appendChild(input);
+    bindPlayerHoverControls(harness.art);
+
+    harness.player.dispatchEvent(new MouseEvent('mouseenter'));
+    input.focus();
+    harness.player.dispatchEvent(new MouseEvent('mouseleave'));
+    input.blur();
+
+    expect(harness.controlsVisible).toBe(false);
+  });
+
+  it('leaves the danmaku input on Escape so controls can hide again', () => {
+    const harness = createHoverControlsHarness();
+    const input = document.createElement('input');
+    harness.player.appendChild(input);
+    bindPlayerHoverControls(harness.art);
+
+    harness.player.dispatchEvent(new MouseEvent('mouseenter'));
+    input.focus();
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    );
+
+    expect(document.activeElement).not.toBe(input);
+    jest.advanceTimersByTime(2_000);
+    expect(harness.controlsVisible).toBe(false);
+  });
+
+  it('still idle-hides controls when a non-text control keeps focus', () => {
+    const harness = createHoverControlsHarness();
+    const range = document.createElement('input');
+    range.type = 'range';
+    harness.player.appendChild(range);
+    bindPlayerHoverControls(harness.art);
+
+    harness.player.dispatchEvent(new MouseEvent('mouseenter'));
+    range.focus();
+    jest.advanceTimersByTime(2_000);
+
+    expect(harness.controlsVisible).toBe(false);
+  });
+
   it('removes setting hover listeners during cleanup', () => {
     const harness = createHoverControlsHarness({ finePointer: true });
     const cleanup = bindPlayerHoverControls(harness.art);
@@ -540,6 +607,39 @@ describe('player runtime mobile controls', () => {
     expect(harness.playbackRate).toBe(1);
     expect(clickListener).not.toHaveBeenCalled();
     expect(isPlayerFastForwarding(harness.art)).toBe(false);
+  });
+
+  it('keeps fast forward through finger drift and hides the drift from the seek gesture', () => {
+    const harness = createMobileControlsHarness();
+    const gestureMove = jest.fn();
+    harness.video.addEventListener('touchmove', gestureMove);
+    bindPlayerMobileControls(harness.art);
+
+    harness.video.dispatchEvent(createTouchEvent('touchstart', 10, 10));
+    harness.video.dispatchEvent(createTouchEvent('touchmove', 14, 12));
+    jest.advanceTimersByTime(PLAYER_LONG_PRESS_FAST_FORWARD_MS);
+    harness.video.dispatchEvent(createTouchEvent('touchmove', 60, 30));
+
+    expect(gestureMove).not.toHaveBeenCalled();
+    expect(harness.playbackRate).toBe(3);
+
+    document.dispatchEvent(createTouchEvent('touchend'));
+
+    expect(harness.playbackRate).toBe(1);
+  });
+
+  it('hands a drag before the long press threshold to the seek gesture', () => {
+    const harness = createMobileControlsHarness();
+    const gestureMove = jest.fn();
+    harness.video.addEventListener('touchmove', gestureMove);
+    bindPlayerMobileControls(harness.art);
+
+    harness.video.dispatchEvent(createTouchEvent('touchstart', 10, 10));
+    harness.video.dispatchEvent(createTouchEvent('touchmove', 40, 10));
+    jest.advanceTimersByTime(PLAYER_LONG_PRESS_FAST_FORWARD_MS);
+
+    expect(gestureMove).toHaveBeenCalledTimes(1);
+    expect(harness.playbackRate).toBe(1);
   });
 
   it('keeps temporary fast forward available while locked', () => {

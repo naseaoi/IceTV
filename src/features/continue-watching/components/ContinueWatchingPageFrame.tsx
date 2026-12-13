@@ -1,5 +1,6 @@
 'use client';
 
+import { useSearchParams } from 'next/navigation';
 import type { ReactNode } from 'react';
 
 import ContinueWatchingCardSkeleton from '@/components/ContinueWatchingCardSkeleton';
@@ -10,7 +11,10 @@ import {
 import { LibraryFilterChip } from '@/components/LibraryToolbar';
 import { PAGE_CONTAINER_CLASS } from '@/components/page-container';
 import PageLayout from '@/components/PageLayout';
-import { CONTINUE_WATCHING_GRID_CLASS } from '@/features/continue-watching/lib/layout';
+import {
+  CONTINUE_WATCHING_GRID_CLASS,
+  parseContinueWatchingFilter,
+} from '@/features/continue-watching/lib/layout';
 
 // 路由骨架与真实页面共用外壳，切换时标题、工具栏与网格位置不跳动
 export function ContinueWatchingPageFrame({
@@ -27,8 +31,9 @@ export function ContinueWatchingPageFrame({
     >
       <div className='pb-10 pt-1 md:pt-5'>
         <div className={PAGE_CONTAINER_CLASS}>
-          {/* 标题与筛选同一行并一起吸顶；窄屏标题在顶栏，这一行只剩筛选 */}
-          <div className={LIBRARY_STICKY_TOOLBAR_CLASS}>
+          {/* 标题与筛选同一行并一起吸顶；窄屏标题在顶栏，这一行只剩筛选。
+              最小高度为上下内边距加工具栏按钮 h-9：「编辑」随筛选与条数出现或消失时行高不变 */}
+          <div className={`${LIBRARY_STICKY_TOOLBAR_CLASS} min-h-[3.75rem]`}>
             <h1 className='hidden shrink-0 text-2xl font-semibold tracking-tight text-gray-900 dark:text-gray-50 md:mr-4 md:block'>
               继续观看
             </h1>
@@ -71,5 +76,21 @@ export function ContinueWatchingToolbarSkeleton({ count }: { count: number }) {
         />
       )}
     </>
+  );
+}
+
+// 路由骨架：服务端组件拿不到地址栏筛选，追更筛选的条数另行实时查库，在客户端按筛选选用
+export function ContinueWatchingRouteGridSkeleton({
+  recordCount,
+  trackingCount,
+}: {
+  recordCount: number;
+  trackingCount: number;
+}) {
+  const filter = parseContinueWatchingFilter(useSearchParams()?.get('filter'));
+  return (
+    <ContinueWatchingGridSkeleton
+      count={filter === 'tracking' ? trackingCount : recordCount}
+    />
   );
 }

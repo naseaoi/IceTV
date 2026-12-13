@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { randomUUID } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
 
 import { getOwnerUsername } from '@/lib/env.server';
 import {
@@ -30,25 +30,40 @@ export class SqliteUserAccessStore {
   constructor(private readonly db: Database.Database) {}
 
   get(username: string): UserAccess | null {
+    return this.getSessionAccess(username)?.access ?? null;
+  }
+
+  getSessionAccess(
+    username: string,
+  ): { access: UserAccess; sessionKey: string } | null {
     username = normalizeUsername(username);
     const rows = this.db
       .prepare(
-        'SELECT a.username, a.role, a.banned, a.enabled_apis, m.group_name FROM user_access a LEFT JOIN user_group_members m ON m.username = a.username WHERE a.username = ? AND (a.username = ? OR EXISTS (SELECT 1 FROM users WHERE users.username = a.username)) ORDER BY m.position, m.group_name',
+        'SELECT a.username, a.role, a.banned, a.enabled_apis, a.session_key, m.group_name FROM user_access a LEFT JOIN user_group_members m ON m.username = a.username WHERE a.username = ? AND (a.username = ? OR EXISTS (SELECT 1 FROM users WHERE users.username = a.username)) ORDER BY m.position, m.group_name',
       )
       .all(
         username,
         normalizeUsername(getOwnerUsername() || ''),
       ) as (Parameters<typeof userAccessFromRow>[0] & {
       group_name: string | null;
+      session_key: string;
     })[];
     if (!rows[0])
       return username === normalizeUsername(getOwnerUsername() || '')
-        ? effectiveUserAccess({ username, role: 'user' })
+        ? {
+            access: effectiveUserAccess({ username, role: 'user' }),
+            sessionKey: '',
+          }
         : null;
-    return userAccessFromRow(
-      rows[0],
-      rows.flatMap((row) => (row.group_name === null ? [] : [row.group_name])),
-    );
+    return {
+      sessionKey: rows[0].session_key,
+      access: userAccessFromRow(
+        rows[0],
+        rows.flatMap((row) =>
+          row.group_name === null ? [] : [row.group_name],
+        ),
+      ),
+    };
   }
 
   list(): UserAccess[] {
@@ -60,6 +75,26 @@ export class SqliteUserAccessStore {
         normalizeUsername(getOwnerUsername() || ''),
       ) as UserAccessJoinedRow[];
     return userAccessListFromRows(rows);
+  }
+
+  rotateSessionKey(username: string, onlyRole?: 'user'): boolean {
+    const normalized = normalizeUsername(username);
+    const now = Date.now();
+    const sessionKey = randomBytes(16).toString('hex');
+    if (onlyRole)
+      return (
+        this.db
+          .prepare(
+            'UPDATE user_access SET session_key = ?, updated_at = ? WHERE username = ? AND role = ?',
+          )
+          .run(sessionKey, now, normalized, onlyRole).changes > 0
+      );
+    this.db
+      .prepare(
+        "INSERT INTO user_access (username, role, banned, enabled_apis, updated_at, session_key) VALUES (?, 'user', 0, NULL, ?, ?) ON CONFLICT(username) DO UPDATE SET session_key = excluded.session_key, updated_at = excluded.updated_at",
+      )
+      .run(normalized, now, sessionKey);
+    return true;
   }
 
   put(user: UserAccess): void {

@@ -1,3 +1,4 @@
+import { buildFavoriteUpdateMessage } from '@/features/favorites/lib/favorite-tracking';
 import type { MetadataCandidate } from '@/lib/cron/metadata-candidates';
 import {
   type MetadataRefreshBudget,
@@ -6,7 +7,11 @@ import {
   buildRefreshedPlayRecord,
   refreshMetadataCandidates,
 } from '@/lib/cron/metadata-refresh';
-import { hasPlayRecordUpdate } from '@/lib/play-records';
+import {
+  hasPlayRecordUpdate,
+  hasUnreadPlayRecordMessage,
+  mergePlayRecordUpdateBaseline,
+} from '@/lib/play-records';
 import type { PlayRecord, SearchResult } from '@/lib/types';
 
 import { giriTrackingRecord } from './__fixtures__/giri-tracking';
@@ -52,6 +57,69 @@ function createDetail(overrides: Partial<SearchResult> = {}): SearchResult {
 }
 
 describe('buildRefreshedFavorite', () => {
+  it('旧刷新已写入缩减总数但留下过高水位时，本轮新增仍通知', () => {
+    const next = buildRefreshedFavorite(
+      {
+        title: '测试番剧',
+        source_name: '源',
+        year: '2026',
+        cover: '',
+        save_time: 1,
+        total_episodes: 12,
+        update_baseline_episodes: 24,
+        update_message_read_episodes: 24,
+      },
+      createDetail({
+        episodes: Array.from({ length: 13 }, (_, i) => `ep-${i}`),
+      }),
+      200,
+    );
+    expect(buildFavoriteUpdateMessage('source+1', next)).toMatchObject({
+      fromEpisodes: 12,
+      toEpisodes: 13,
+    });
+  });
+
+  it.each([undefined, 24])(
+    '删除线路后迁移旧收藏基线与已读水位（%s），新增集恢复通知',
+    (read) => {
+      const favorite = {
+        title: '测试番剧',
+        source_name: '源',
+        year: '2026',
+        cover: '',
+        save_time: 1,
+        total_episodes: 24,
+        update_baseline_episodes: 24,
+        update_message_read_episodes: read,
+      };
+      const detail = createDetail({
+        episodes: Array.from({ length: 12 }, (_, i) => `ep-${i}`),
+        episode_groups: [{ label: '简中', count: 12 }],
+      });
+      const shrunk = buildRefreshedFavorite(favorite, detail, 100);
+      expect(shrunk.update_baseline_episodes).toBe(12);
+      expect(shrunk.update_message_read_episodes).toBe(
+        read === undefined ? undefined : 12,
+      );
+      expect(buildFavoriteUpdateMessage('source+1', shrunk)).toBeNull();
+      const grown = buildRefreshedFavorite(
+        shrunk,
+        {
+          ...detail,
+          episodes: [...detail.episodes, 'ep-13'],
+          episode_groups: [{ label: '简中', count: 13 }],
+        },
+        200,
+      );
+      expect(buildFavoriteUpdateMessage('source+1', grown)).toMatchObject({
+        fromEpisodes: 12,
+        toEpisodes: 13,
+        createdAt: 200,
+      });
+    },
+  );
+
   it('目录绑定后沿用绑定基线并保留目录评价身份', () => {
     const bound = {
       title: '目录标题',
@@ -108,7 +176,7 @@ describe('buildRefreshedFavorite', () => {
     expect(
       buildRefreshedFavorite(fresh, createDetail({ episodes: ['one'] }), 400),
     ).toMatchObject({
-      update_baseline_episodes: 22,
+      update_baseline_episodes: 1,
       total_episodes: 1,
       update_detected_at: 200,
     });
@@ -116,6 +184,149 @@ describe('buildRefreshedFavorite', () => {
 });
 
 describe('buildRefreshedPlayRecord', () => {
+  it('普通记录遗留的超界基线与消息水位在新增前迁回旧总数', () => {
+    const record = createRecord({
+      index: 3,
+      total_episodes: 12,
+      group_index: undefined,
+      group_total: undefined,
+      group_label: undefined,
+      update_baseline_episodes: 24,
+      update_message_read_episodes: 24,
+    });
+    const next = buildRefreshedPlayRecord(
+      record,
+      createDetail({
+        episodes: Array.from({ length: 13 }, (_, i) => `ep-${i}`),
+        episode_groups: undefined,
+      }),
+      200,
+    );
+    expect(next).toMatchObject({
+      update_baseline_episodes: 12,
+      update_message_read_episodes: 12,
+    });
+    expect(hasUnreadPlayRecordMessage(next)).toBe(true);
+  });
+
+  it('多组变单组保留观看位置、组基线与消息水位，刷新和保存后新增仍提醒', () => {
+    const record = createRecord({
+      index: 15,
+      total_episodes: 24,
+      group_index: 3,
+      group_total: 12,
+      update_baseline_episodes: 24,
+      update_baseline_group_total: 10,
+      update_message_read_group_total: 12,
+    });
+    const detail = createDetail({
+      episodes: Array.from({ length: 12 }, (_, i) => `ep-${i}`),
+      episode_groups: [{ label: '简中', count: 12 }],
+    });
+    const shrunk = buildRefreshedPlayRecord(record, detail, 100);
+    expect(shrunk).toMatchObject({
+      index: 3,
+      group_index: 3,
+      group_label: '简中',
+      group_total: 12,
+      update_baseline_group_total: 10,
+      update_message_read_group_total: 12,
+      play_time: 600,
+      save_time: 1000,
+    });
+    expect(hasPlayRecordUpdate(shrunk)).toBe(true);
+    expect(hasUnreadPlayRecordMessage(shrunk)).toBe(false);
+    const saved = mergePlayRecordUpdateBaseline(shrunk, shrunk, 150);
+    const grown = buildRefreshedPlayRecord(
+      saved,
+      {
+        ...detail,
+        episodes: [...detail.episodes, 'ep-13'],
+        episode_groups: [{ label: '简中', count: 13 }],
+      },
+      200,
+    );
+    expect(grown).toMatchObject({
+      index: 3,
+      update_baseline_group_total: 10,
+      update_message_read_group_total: 12,
+      update_detected_at: 200,
+    });
+    expect(hasUnreadPlayRecordMessage(grown)).toBe(true);
+  });
+
+  it('删线路同时新增一集也按保留组的旧总数发现更新', () => {
+    const next = buildRefreshedPlayRecord(
+      createRecord({
+        index: 15,
+        total_episodes: 24,
+        group_index: 3,
+        group_total: 12,
+        update_baseline_group_total: 12,
+        update_message_read_group_total: 12,
+      }),
+      createDetail({
+        episodes: Array.from({ length: 13 }, (_, i) => `ep-${i}`),
+        episode_groups: [{ label: '简中', count: 13 }],
+      }),
+      200,
+    );
+    expect(next).toMatchObject({ index: 3, update_detected_at: 200 });
+    expect(hasUnreadPlayRecordMessage(next)).toBe(true);
+  });
+
+  it('分组重排只改绝对位置，保留消息已读语义', () => {
+    const next = buildRefreshedPlayRecord(
+      createRecord({
+        update_baseline_group_total: 9,
+        update_message_read_group_total: 11,
+      }),
+      createDetail({
+        episodes: Array.from({ length: 22 }, (_, i) => `ep-${i}`),
+        episode_groups: [
+          { label: '简中', count: 11 },
+          { label: '繁中', count: 11 },
+        ],
+      }),
+      200,
+    );
+    expect(next).toMatchObject({
+      index: 10,
+      group_index: 10,
+      update_baseline_group_total: 9,
+      update_message_read_group_total: 11,
+    });
+    expect(hasPlayRecordUpdate(next)).toBe(true);
+    expect(hasUnreadPlayRecordMessage(next)).toBe(false);
+  });
+
+  it('普通记录补入单组身份时把整部基线和消息水位迁到组刻度', () => {
+    const next = buildRefreshedPlayRecord(
+      createRecord({
+        index: 3,
+        total_episodes: 12,
+        group_index: undefined,
+        group_total: undefined,
+        group_label: undefined,
+        update_baseline_episodes: 10,
+        update_message_read_episodes: 12,
+      }),
+      createDetail({
+        episodes: Array.from({ length: 13 }, (_, i) => `ep-${i}`),
+        episode_groups: [{ label: '简中', count: 13 }],
+      }),
+      200,
+    );
+    expect(next).toMatchObject({
+      index: 3,
+      group_index: 3,
+      group_total: 13,
+      update_baseline_group_total: 10,
+      update_message_read_group_total: 12,
+    });
+    expect(hasUnreadPlayRecordMessage(next)).toBe(true);
+  });
+
   it('状态刷新独立于集数变化且保留手动追更', () => {
     const record = createRecord({
       series_status: 'ongoing',

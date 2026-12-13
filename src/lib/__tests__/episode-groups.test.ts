@@ -1,7 +1,11 @@
 import {
   areEpisodeGroupLabelsEquivalent,
+  getDisplayEpisodeCount,
+  getEpisodeGroupKind,
   hasUsableEpisodeGroups,
   remapEpisodeIndexToDetail,
+  resolveEpisodeGroupPosition,
+  resolveEpisodeIdentityPosition,
   resolvePlayRecordEpisode,
 } from '@/lib/episode-groups';
 import type { EpisodeGroup } from '@/lib/types';
@@ -15,6 +19,71 @@ const GROUPS_13_13: EpisodeGroup[] = [
   { label: '简中', count: 13 },
 ];
 
+describe('getEpisodeGroupKind', () => {
+  it('显式语义优先于旧地址识别', () => {
+    expect(
+      getEpisodeGroupKind({
+        episodes: ['icetv-lazy://giri/playGV101-1-1/'],
+        episode_group_kind: 'seasons',
+      }),
+    ).toBe('seasons');
+    expect(
+      getEpisodeGroupKind({
+        episodes: ['https://cdn.example/a.mp4'],
+        episode_group_kind: 'lines',
+      }),
+    ).toBe('lines');
+  });
+
+  it('旧快照仅凭西瓜卡通懒地址识别季，普通直链保留未知语义', () => {
+    const direct = 'https://cdn.example/a.mp4';
+    expect(getEpisodeGroupKind({ episodes: [direct] })).toBe('unknown');
+    expect(
+      getEpisodeGroupKind({
+        episodes: [direct, 'icetv-lazy://xgcartoon/video/show/ep1.html'],
+      }),
+    ).toBe('seasons');
+  });
+
+  it.each([
+    'icetv-lazy://ganfan/play/abc',
+    'icetv-lazy://giri/playGV101-1-1/',
+    'https://ana.girigirilove.com/01.mp4',
+  ])('旧快照从混排地址识别线路：%s', (url) => {
+    expect(
+      getEpisodeGroupKind({ episodes: ['https://cdn.example/a.mp4', url] }),
+    ).toBe('lines');
+  });
+});
+
+describe('getDisplayEpisodeCount', () => {
+  const mixed = {
+    episodes: ['a', 'b', 'c', 'd', 'e', 'f'],
+    episodes_titles: ['正片', '1', '2', '3', '1', '2'],
+    episode_groups: [
+      { label: '高清4k', count: 1 },
+      { label: '繁中', count: 3 },
+      { label: '简中', count: 2 },
+    ],
+  };
+
+  it('混排线路取最大组集数，季和语义未知的分组保留总数', () => {
+    expect(
+      getDisplayEpisodeCount({ ...mixed, episode_group_kind: 'lines' }),
+    ).toBe(3);
+    expect(
+      getDisplayEpisodeCount({ ...mixed, episode_group_kind: 'seasons' }),
+    ).toBe(6);
+    expect(getDisplayEpisodeCount(mixed)).toBe(6);
+  });
+
+  it('未分组时兼容仅返回标题的搜索结果', () => {
+    expect(
+      getDisplayEpisodeCount({ episodes: [], episodes_titles: ['1', '2'] }),
+    ).toBe(2);
+  });
+});
+
 describe('hasUsableEpisodeGroups', () => {
   it('组集数之和与实际集数不一致时不可用', () => {
     expect(hasUsableEpisodeGroups(GROUPS_11_11, 22)).toBe(true);
@@ -27,6 +96,49 @@ describe('hasUsableEpisodeGroups', () => {
 });
 
 describe('resolvePlayRecordEpisode', () => {
+  it('两组缩为一组后按标签恢复第 3 集，分组控件仍保持隐藏', () => {
+    const groups = [{ label: '超级无敌4k', count: 12 }];
+    expect(
+      resolvePlayRecordEpisode(
+        {
+          index: 15,
+          group_index: 3,
+          group_total: 12,
+          group_label: '超级无敌4k',
+        },
+        groups,
+        12,
+      ),
+    ).toEqual({
+      episodeIndex: 2,
+      groupIndex: 3,
+      groupTotal: 12,
+      groupLabel: '超级无敌4k',
+      trusted: true,
+    });
+    expect(resolveEpisodeGroupPosition(groups, 2, 12)).toBeNull();
+    expect(resolveEpisodeIdentityPosition(groups, 2, 12)).toEqual({
+      groupIndex: 0,
+      episodeOffset: 2,
+      groupCount: 12,
+    });
+  });
+
+  it('已删除的标签不因绝对位置巧合而被视为可信身份', () => {
+    expect(
+      resolvePlayRecordEpisode(
+        {
+          index: 3,
+          group_index: 3,
+          group_total: 12,
+          group_label: '已删除线路',
+        },
+        [{ label: '保留线路', count: 12 }],
+        12,
+      ).trusted,
+    ).toBe(false);
+  });
+
   it.each(['简中 8', '简中8'])(
     '按旧标签 %s 恢复分组重排后的组内第 8 集',
     (label) => {
@@ -225,6 +337,19 @@ describe('remapEpisodeIndexToDetail', () => {
         19,
       ),
     ).toBe(18);
+  });
+
+  it('单组加回其他线路后仍按原标签定位', () => {
+    expect(
+      remapEpisodeIndexToDetail(
+        listOf([{ label: '简中', count: 12 }]),
+        listOf([
+          { label: '繁中', count: 12 },
+          { label: '简中', count: 12 },
+        ]),
+        2,
+      ),
+    ).toBe(14);
   });
 
   it('不分组的源保持原索引', () => {

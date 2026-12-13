@@ -13,6 +13,7 @@ import {
   getEpisodeProgressLabel,
 } from '@/features/play/components/EpisodeSelector/EpisodeProgressMark';
 import type { EpisodeProgressView } from '@/features/play/lib/episodeProgress';
+import { getDisplayEpisodeCount } from '@/lib/episode-groups';
 import { getVerticalScrollMaskStyle } from '@/lib/scroll-edge-fade';
 import { EpisodeGroup, SearchResult } from '@/lib/types';
 import { normalizeInlineText } from '@/lib/utils';
@@ -321,10 +322,7 @@ export const EpisodesTab: React.FC<EpisodesTabProps> = ({
           {variantSources.map((variant, index) => {
             const isActive =
               variant.source === currentSource && variant.id === currentId;
-            const episodeCount = Math.max(
-              variant.episodes.length,
-              variant.episodes_titles.length,
-            );
+            const episodeCount = getDisplayEpisodeCount(variant);
             const variantLabel = normalizeInlineText(
               variant.variant_label || `版本${index + 1}`,
             );

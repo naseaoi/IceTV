@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import ConfirmModal from '@/components/modals/ConfirmModal';
 import Select from '@/components/Select';
+import { logout } from '@/components/user-menu/account';
 import { AdminUserRowsSkeleton } from '@/features/admin/components/AdminContentSkeleton';
 import AdminListToolbar from '@/features/admin/components/AdminListToolbar';
 import { AdminFloatingDock } from '@/features/admin/components/AdminSaveBar';
@@ -57,7 +58,11 @@ interface UserConfigProps {
   refreshConfig: () => Promise<void>;
 }
 
-type SensitiveUserAction = 'ban' | 'setAdmin' | 'cancelAdmin';
+type SensitiveUserAction =
+  | 'ban'
+  | 'setAdmin'
+  | 'cancelAdmin'
+  | 'revokeSessions';
 
 type BatchUserAction = 'group' | 'ban' | 'unban' | 'delete';
 
@@ -406,12 +411,23 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
       | 'setAdmin'
       | 'cancelAdmin'
       | 'changePassword'
-      | 'deleteUser',
+      | 'deleteUser'
+      | 'revokeSessions',
     targetUsername: string,
     targetPassword?: string,
     userGroup?: string,
   ) => {
     await userAction(action, targetUsername, targetPassword, userGroup);
+  };
+
+  const handleRevokeSessions = (username: string) => {
+    setPendingSensitiveUserAction({
+      action: 'revokeSessions',
+      username,
+      title: '确认强制下线',
+      message: `用户「${username}」所有设备上的登录将立即失效，需要重新登录。`,
+      confirmText: '强制下线',
+    });
   };
 
   const handleBanUser = (username: string) => {
@@ -460,9 +476,11 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
         : `${pending.action}_${pending.username}`;
     setPendingSensitiveUserAction(null);
     setFormError('');
-    await withLoading(loadingKey, () =>
-      handleUserAction(pending.action, pending.username),
-    ).catch((error) => showError(error));
+    await withLoading(loadingKey, async () => {
+      await handleUserAction(pending.action, pending.username);
+      if (pending.action === 'revokeSessions')
+        showSuccess(`已让「${pending.username}」所有设备下线`);
+    }).catch((error) => showError(error));
   };
 
   const handleAddUser = async () => {
@@ -481,20 +499,29 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
   };
 
   const handleChangePassword = async () => {
-    if (!changePasswordUser.username || !changePasswordUser.password) return;
+    const { username, password } = changePasswordUser;
+    if (!username || !password) return;
     setFormError('');
-    await withLoading(
-      `changePassword_${changePasswordUser.username}`,
-      async () => {
-        await handleUserAction(
-          'changePassword',
-          changePasswordUser.username,
-          changePasswordUser.password,
+    await withLoading(`changePassword_${username}`, async () => {
+      // 改密会让该账号所有会话失效；改的是自己时不再刷新列表（会话已失效），
+      // 与设置页改密一致直接退出
+      if (username === currentUsername) {
+        await adminPost(
+          '/api/admin/user',
+          {
+            action: 'changePassword',
+            targetUsername: username,
+            targetPassword: password,
+          },
+          '修改密码失败',
         );
-        setChangePasswordUser({ username: '', password: '' });
-        setShowChangePasswordForm(false);
-      },
-    ).catch((error) => setFormError(getErrorMessage(error, '修改密码失败')));
+        await logout();
+        return;
+      }
+      await handleUserAction('changePassword', username, password);
+      setChangePasswordUser({ username: '', password: '' });
+      setShowChangePasswordForm(false);
+    }).catch((error) => setFormError(getErrorMessage(error, '修改密码失败')));
   };
 
   const handleShowChangePasswordForm = (username: string) => {
@@ -1023,6 +1050,7 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
             onShowChangePassword={handleShowChangePasswordForm}
             onSetAdmin={handleSetAdmin}
             onRemoveAdmin={handleRemoveAdmin}
+            onRevokeSessions={handleRevokeSessions}
             onBanUser={handleBanUser}
             onUnbanUser={handleUnbanUser}
             onDeleteUser={handleDeleteUser}
@@ -1232,7 +1260,10 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
         onClose={() => setPendingSensitiveUserAction(null)}
         onConfirm={() => void handleConfirmSensitiveUserAction()}
         confirmText={pendingSensitiveUserAction?.confirmText}
-        danger={pendingSensitiveUserAction?.action === 'ban'}
+        danger={
+          pendingSensitiveUserAction?.action === 'ban' ||
+          pendingSensitiveUserAction?.action === 'revokeSessions'
+        }
       />
     </div>
   );

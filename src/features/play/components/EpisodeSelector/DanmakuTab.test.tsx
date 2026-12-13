@@ -180,4 +180,61 @@ describe('DanmakuTab reload controls', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '重载弹幕' })).toBeEnabled();
   });
+
+  it('仅在开启显示设置且插件就绪时在现有设置前渲染显示分组', () => {
+    const artPlayer = {
+      plugins: {
+        artplayerPluginDanmuku: {
+          option: {
+            modes: [0, 1, 2],
+            antiOverlap: true,
+            synchronousPlayback: true,
+            opacity: 0.7,
+            margin: [10, '25%'],
+            fontSize: 18,
+            speed: 7.5,
+            FONT_SIZE: { min: 14, max: 40 },
+            MARGIN: {
+              steps: [
+                { name: '1/4', value: [10, '75%'] },
+                { name: '半屏', value: [10, '50%'] },
+                { name: '3/4', value: [10, '25%'] },
+                { name: '满屏', value: [10, 10] },
+              ],
+            },
+            SPEED: {
+              steps: [
+                { name: '极慢', value: 10 },
+                { name: '较慢', value: 7.5 },
+                { name: '适中', value: 5 },
+                { name: '较快', value: 2.5 },
+                { name: '极快', value: 1 },
+              ],
+            },
+          },
+          config: jest.fn(),
+        },
+      },
+      on: jest.fn(),
+      off: jest.fn(),
+    };
+
+    const { rerender } = render(
+      <DanmakuTab {...props} artPlayer={artPlayer} />,
+    );
+    expect(screen.queryByRole('heading', { name: '显示' })).toBeNull();
+
+    rerender(
+      <DanmakuTab {...props} artPlayer={artPlayer} showDisplaySettings />,
+    );
+    const displayHeading = screen.getByRole('heading', {
+      name: '显示',
+      level: 3,
+    });
+    const offsetLabel = screen.getByText('时间偏移');
+    expect(
+      displayHeading.compareDocumentPosition(offsetLabel) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
 });

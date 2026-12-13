@@ -1646,47 +1646,93 @@ describe('入口恢复与失效源回退', () => {
       episodes_titles: [],
     });
 
-    it('聚合多候选首选源详情失败时立即上报源失败并自动换下一个候选源起播', async () => {
-      const consoleError = jest
-        .spyOn(console, 'error')
-        .mockImplementation(() => undefined);
-      const consoleWarn = jest
-        .spyOn(console, 'warn')
-        .mockImplementation(() => undefined);
-      const broken = createEmptyEpisodesSource('olevod');
-      const backup = createEmptyEpisodesSource('backup');
-      const backupDetail = createSeries('backup', 2);
+    it.each([
+      [404, 'notFound'],
+      [500, 'serverError'],
+    ] as const)(
+      '首选源详情返回 %s 时仅上报一次 %s 并切换至下一候选源',
+      async (status, kind) => {
+        const consoleError = jest
+          .spyOn(console, 'error')
+          .mockImplementation(() => undefined);
+        const consoleWarn = jest
+          .spyOn(console, 'warn')
+          .mockImplementation(() => undefined);
+        const broken = createEmptyEpisodesSource('olevod');
+        const backup = createEmptyEpisodesSource('backup');
+        const backupDetail = createSeries('backup', 2);
 
-      global.fetch = jest.fn((input) => {
-        const url = new URL(String(input), window.location.origin);
-        if (url.pathname === '/api/playrecords') return reply({});
-        if (url.pathname === '/api/detail') {
-          if (url.searchParams.get('source') === 'olevod') {
-            return reply({ error: '获取视频详情失败' }, false);
+        global.fetch = jest.fn((input) => {
+          const url = new URL(String(input), window.location.origin);
+          if (url.pathname === '/api/playrecords') return reply({});
+          if (url.pathname === '/api/detail') {
+            if (url.searchParams.get('source') === 'olevod') {
+              return Promise.resolve({ ok: false, status });
+            }
+            return reply(backupDetail);
           }
-          return reply(backupDetail);
+          return reply({ results: [] });
+        }) as unknown as typeof fetch;
+
+        const params = setupHook([broken, backup], {
+          optimizationEnabled: false,
+        });
+
+        await waitFor(() =>
+          expect(params.setDetail).toHaveBeenCalledWith(backupDetail),
+        );
+        expect(params.setError).not.toHaveBeenCalled();
+        if (status === 404) expect(consoleError).not.toHaveBeenCalled();
+        expect(reportSourcePlayOutcome).toHaveBeenCalledTimes(1);
+        expect(reportSourcePlayOutcome).toHaveBeenCalledWith('olevod', false, {
+          failure: { stage: 'detail', kind },
+        });
+        expect(readSourceWorkFailures()).toContain(
+          sourceWorkFailureKey(broken.source, broken.id),
+        );
+        expect(params.playbackIntentRef.current.attempts).toBe(1);
+        consoleError.mockRestore();
+        consoleWarn.mockRestore();
+      },
+    );
+
+    it.each([404, 504])(
+      '固定源详情返回 %s 时仅临时失败可回退搜索结果中的旧懒地址剧集',
+      async (status) => {
+        const original = createSource('stale', 'icetv-lazy://test/stale/0');
+        const backup = createSource('backup');
+        global.fetch = jest.fn((input) => {
+          const url = new URL(String(input), window.location.origin);
+          if (url.pathname === '/api/playrecords') return reply({});
+          if (url.pathname === '/api/detail') {
+            return Promise.resolve({ ok: false, status });
+          }
+          return reply({ results: [original, backup] });
+        }) as unknown as typeof fetch;
+
+        const params = setupHook(null, {
+          currentSource: original.source,
+          currentId: original.id,
+          needPreferRef: { current: false },
+          optimizationEnabled: false,
+        });
+        await waitFor(() =>
+          expect(params.setDetail).toHaveBeenCalledWith(
+            status === 404 ? backup : original,
+          ),
+        );
+        expect(params.setDetail).toHaveBeenCalledTimes(1);
+        if (status === 404) {
+          expect(reportSourcePlayOutcome).toHaveBeenCalledWith('stale', false, {
+            failure: { stage: 'detail', kind: 'notFound' },
+          });
+          expect(params.playbackIntentRef.current.attempts).toBe(1);
+        } else {
+          expect(reportSourcePlayOutcome).not.toHaveBeenCalled();
+          expect(params.playbackIntentRef.current.attempts).toBe(0);
         }
-        return reply({ results: [] });
-      }) as unknown as typeof fetch;
-
-      const params = setupHook([broken, backup], {
-        optimizationEnabled: false,
-      });
-
-      await waitFor(() =>
-        expect(params.setDetail).toHaveBeenCalledWith(backupDetail),
-      );
-      expect(params.setError).not.toHaveBeenCalled();
-      expect(reportSourcePlayOutcome).toHaveBeenCalledWith('olevod', false, {
-        failure: { stage: 'detail', kind: 'serverError' },
-      });
-      expect(readSourceWorkFailures()).toContain(
-        sourceWorkFailureKey(broken.source, broken.id),
-      );
-      expect(params.playbackIntentRef.current.attempts).toBe(1);
-      consoleError.mockRestore();
-      consoleWarn.mockRestore();
-    });
+      },
+    );
 
     it('多候选连续详情失败达到换源上限后立即报错，不放行空剧集', async () => {
       const consoleError = jest

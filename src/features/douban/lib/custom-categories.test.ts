@@ -3,6 +3,8 @@ import {
   getCustomCategoryHref,
   getCustomPrimaryOptions,
   isCustomSelectionAvailable,
+  isSourceCategoryLocked,
+  resolveCustomSelectorOptions,
   scopeCustomCategories,
 } from '@/features/douban/lib/custom-categories';
 
@@ -125,5 +127,155 @@ describe('custom categories', () => {
     );
     expect(isCustomSelectionAvailable([drama], 'movie', '科幻')).toBe(false);
     expect(isCustomSelectionAvailable([sci], 'movie', '科幻')).toBe(true);
+  });
+
+  it('resolves guest source channel URL back to the full source group after login', () => {
+    const second: CustomCategory = {
+      ...drama,
+      query: 'hh:5',
+      sourceName: '源站乙',
+    };
+    const nonChannel: CustomCategory = {
+      ...drama,
+      query: 'other:5',
+      channel: false,
+    };
+    expect(
+      scopeCustomCategories([drama, nonChannel, second], 'source:短剧'),
+    ).toEqual([drama, second]);
+  });
+
+  it('prefers channel entry over non-channel entry when guest source IDs collide', () => {
+    const guestNonChannel: CustomCategory = {
+      name: '短剧',
+      type: 'source',
+      query: '短剧',
+      channel: false,
+    };
+    const guestChannel: CustomCategory = {
+      name: '短剧',
+      type: 'source',
+      query: '短剧',
+      channel: true,
+    };
+    expect(
+      scopeCustomCategories([guestNonChannel, guestChannel], 'source:短剧'),
+    ).toEqual([guestChannel]);
+    expect(scopeCustomCategories([guestNonChannel], 'source:短剧')).toEqual([
+      guestNonChannel,
+    ]);
+  });
+
+  it('resolves selector visibility and locks source routes consistently for guests and logged-in users', () => {
+    const second: CustomCategory = {
+      ...drama,
+      query: 'hh:5',
+      sourceName: '源站乙',
+    };
+    const group = [{ ...drama, sourceName: '源站甲' }, second];
+    const guestChannel: CustomCategory = {
+      name: '短剧',
+      type: 'source',
+      query: '短剧',
+      channel: true,
+    };
+    const guestMergedSource: CustomCategory = {
+      name: '综艺',
+      type: 'source',
+      query: '综艺',
+      channel: false,
+    };
+
+    expect(
+      resolveCustomSelectorOptions({
+        categories: group,
+        primarySelection: 'source:cz:5',
+        standalone: true,
+        canAccessSources: true,
+      }),
+    ).toEqual({
+      primaryOptions: [
+        { label: '源站甲', value: 'source:cz:5' },
+        { label: '源站乙', value: 'source:hh:5' },
+      ],
+      secondaryOptions: [{ label: '全部', value: '' }],
+      hidePrimary: false,
+    });
+    expect(
+      resolveCustomSelectorOptions({
+        categories: [drama],
+        primarySelection: 'source:cz:5',
+        standalone: true,
+        canAccessSources: true,
+      }),
+    ).toEqual({
+      primaryOptions: [{ label: '短剧', value: 'source:cz:5' }],
+      secondaryOptions: [{ label: '全部', value: '' }],
+      hidePrimary: true,
+    });
+    expect(
+      resolveCustomSelectorOptions({
+        categories: [guestChannel],
+        primarySelection: 'source:短剧',
+        standalone: true,
+        canAccessSources: false,
+      }),
+    ).toBeNull();
+    expect(
+      resolveCustomSelectorOptions({
+        categories: [],
+        primarySelection: 'source:cz:5',
+        standalone: true,
+        canAccessSources: false,
+      }),
+    ).toBeNull();
+    expect(
+      resolveCustomSelectorOptions({
+        categories: [sci, guestMergedSource],
+        primarySelection: 'source:综艺',
+        standalone: false,
+        canAccessSources: false,
+      }),
+    ).toEqual({
+      primaryOptions: [
+        { label: '电影', value: 'movie' },
+        { label: '综艺', value: 'source:综艺' },
+      ],
+      secondaryOptions: [],
+      hidePrimary: false,
+    });
+    expect(
+      resolveCustomSelectorOptions({
+        categories: [sci],
+        primarySelection: 'movie',
+        standalone: true,
+        canAccessSources: false,
+      }),
+    ).toBeNull();
+
+    expect(
+      isSourceCategoryLocked('custom', [], 'tv', 'source:cz:5', false),
+    ).toBe(true);
+    expect(
+      isSourceCategoryLocked('custom', [], 'tv', 'source:cz:5', true),
+    ).toBe(false);
+    expect(
+      isSourceCategoryLocked(
+        'custom',
+        [sci, guestMergedSource],
+        'movie',
+        null,
+        false,
+      ),
+    ).toBe(false);
+    expect(
+      isSourceCategoryLocked(
+        'custom',
+        [sci, guestMergedSource],
+        'source:综艺',
+        null,
+        false,
+      ),
+    ).toBe(true);
   });
 });

@@ -23,11 +23,10 @@ import {
   MOBILE_INFO_SURFACE_CLASS,
   MOBILE_PANEL_CLASS,
 } from '@/features/play/components/EpisodeSelector/layout';
-import { PlayLoadingView } from '@/features/play/components/PlayStateViews';
 import { useVerticalImmersive } from '@/features/play/hooks/useVerticalImmersive';
 import {
+  hasStartupSource,
   readPlayTarget,
-  startsInPlayerShell,
 } from '@/features/play/lib/playStartup';
 import {
   INITIAL_LOAD_SPEED_TEXT,
@@ -98,11 +97,13 @@ function PlayerShellLoading({
   source,
   id,
   portraitHint,
+  searching,
 }: {
   title: string;
   source: string;
   id: string;
   portraitHint: boolean;
+  searching: boolean;
 }) {
   const artRef = useRef<HTMLDivElement | null>(null);
   const [isPanelCollapsed, setIsPanelCollapsed] = useState(false);
@@ -130,34 +131,36 @@ function PlayerShellLoading({
       playerOverlay={
         <PlayerStateOverlay
           loading
+          animateEnter={false}
           zClassName='z-[500]'
-          title={VIDEO_LOADING_STAGE_CONFIG.initing.title}
-          message={INITIAL_LOAD_SPEED_TEXT}
+          title={
+            searching
+              ? '正在搜索播放源...'
+              : VIDEO_LOADING_STAGE_CONFIG.initing.title
+          }
+          message={searching ? undefined : INITIAL_LOAD_SPEED_TEXT}
         />
       }
-      rightPanel={<PlayPanelLoading />}
+      rightPanel={
+        <fieldset
+          disabled
+          className='contents [&_button:disabled]:cursor-not-allowed [&_button:disabled]:opacity-50'
+        >
+          <PlayPanelLoading />
+        </fieldset>
+      }
     />
   );
 }
 
-// 与播放页首帧一致：已知播放源时是播放器外壳，否则是整页搜索进度
+// 所有入口从首帧起使用播放器外壳，选源与媒体加载在同一位置连续反馈。
 export default function PlayPageLoading() {
   const searchParams = useSearchParams();
   const pathname = usePathname();
-  const [inPlayerShell] = useState(() =>
-    startsInPlayerShell(searchParams, pathname),
-  );
 
-  if (!inPlayerShell) {
-    return (
-      <PlayLoadingView
-        loadingStage='searching'
-        loadingMessage='正在搜索播放源...'
-      />
-    );
-  }
   return (
     <PlayerShellLoading
+      searching={!hasStartupSource(searchParams, pathname)}
       title={searchParams.get('title') || ''}
       {...readPlayTarget(searchParams, pathname)}
       portraitHint={searchParams.get('portrait') === '1'}

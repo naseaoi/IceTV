@@ -13,7 +13,11 @@ import {
   runManagedVideoCleanup,
 } from '@/lib/player-runtime';
 import { OPEN_PLAYER_SHORTCUTS_EVENT } from '@/lib/player-shortcuts';
-import { destroyArtPlayer, formatTime } from '@/lib/player-utils';
+import {
+  createPlayerFullscreenControls,
+  destroyArtPlayer,
+  formatTime,
+} from '@/lib/player-utils';
 import { showToast } from '@/lib/toast';
 import type { SkipConfig } from '@/lib/types';
 import { getErrorMessage } from '@/lib/user-facing-error';
@@ -35,6 +39,7 @@ type ArtPlayerSettingsOptions = {
 
 type ArtPlayerControlsOptions = {
   handleNextEpisode: () => void;
+  onToggleFallbackFullscreen?: () => void;
 };
 
 const AD_BLOCK_ICON =
@@ -88,11 +93,12 @@ export function createArtPlayerSettings({
               resumeTimeRef.current = resumeTime;
               resumeModeRef.current = 'forced';
             }
-            const managedVideo = artPlayerRef.current.video;
+            const player = artPlayerRef.current;
+            artPlayerRef.current = null;
+            const managedVideo = player.video;
             runManagedVideoCleanup(managedVideo);
             destroyManagedHls(managedVideo);
-            destroyArtPlayer(artPlayerRef.current);
-            artPlayerRef.current = null;
+            destroyArtPlayer(player);
           }
           setBlockAdEnabled(newVal);
         } catch (error) {
@@ -207,8 +213,10 @@ export function syncNextEpisodeControl(
 
 export function createArtPlayerControls({
   handleNextEpisode,
+  onToggleFallbackFullscreen,
 }: ArtPlayerControlsOptions) {
   return [
+    ...createPlayerFullscreenControls(onToggleFallbackFullscreen),
     {
       name: NEXT_EPISODE_CONTROL_NAME,
       position: 'left',

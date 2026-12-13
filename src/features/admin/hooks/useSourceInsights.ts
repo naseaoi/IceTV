@@ -17,6 +17,9 @@ export interface SourceInsights {
   proxyFailures: SourceProxyFailureItem[];
   playFailures: SourcePlayFailureItem[];
   health: Map<string, SourceHealthReportItem>;
+  // 首次读取是否已返回（失败也算返回）；之后的刷新保留旧数据，不回到未返回
+  routeStatsLoaded: boolean;
+  healthLoaded: boolean;
 }
 
 const EMPTY_INSIGHTS: SourceInsights = {
@@ -24,6 +27,8 @@ const EMPTY_INSIGHTS: SourceInsights = {
   proxyFailures: [],
   playFailures: [],
   health: new Map(),
+  routeStatsLoaded: false,
+  healthLoaded: false,
 };
 
 // 线路统计与源站质量两路独立读取，任一失败只清空该部分
@@ -55,11 +60,17 @@ export function useSourceInsights(
           routeStats: payload.stats || [],
           proxyFailures: payload.proxyFailures || [],
           playFailures: payload.playFailures || [],
+          routeStatsLoaded: true,
         }),
       )
       .catch((error) => {
         console.warn('读取路由统计失败:', error);
-        update({ routeStats: [], proxyFailures: [], playFailures: [] });
+        update({
+          routeStats: [],
+          proxyFailures: [],
+          playFailures: [],
+          routeStatsLoaded: true,
+        });
       });
     adminGet<{ items: SourceHealthReportItem[] }>(
       `/api/admin/source-health?days=${SOURCE_INSIGHT_DAYS}`,
@@ -70,11 +81,12 @@ export function useSourceInsights(
           health: new Map(
             (payload.items || []).map((item) => [item.source, item]),
           ),
+          healthLoaded: true,
         }),
       )
       .catch((error) => {
         console.warn('读取源站质量失败:', error);
-        update({ health: new Map() });
+        update({ health: new Map(), healthLoaded: true });
       });
 
     return () => {
@@ -95,11 +107,11 @@ export interface SourceUsageItem {
   workCount: number;
 }
 
-// 全站观看汇总按天变化，进入页面读一次即可，不随配置保存重新读取
-export function useSourceUsage(enabled = true): Map<string, SourceUsageItem> {
-  const [usage, setUsage] = useState<Map<string, SourceUsageItem>>(
-    () => new Map(),
-  );
+// 全站观看汇总按天变化，进入页面读一次即可，不随配置保存重新读取；返回 null 表示尚未返回
+export function useSourceUsage(
+  enabled = true,
+): Map<string, SourceUsageItem> | null {
+  const [usage, setUsage] = useState<Map<string, SourceUsageItem> | null>(null);
 
   useEffect(() => {
     if (!enabled) return;
@@ -116,6 +128,7 @@ export function useSourceUsage(enabled = true): Map<string, SourceUsageItem> {
       })
       .catch((error) => {
         console.warn('读取源使用统计失败:', error);
+        if (!cancelled) setUsage(new Map());
       });
     return () => {
       cancelled = true;

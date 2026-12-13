@@ -238,15 +238,6 @@ export default function UserDanmakuTab() {
           ) : (
             <AdminUserDanmakuRowsSkeleton />
           ))}
-        {loading && items.length > 0 && (
-          <div
-            role='status'
-            className='flex items-center justify-center border-t border-gray-200 py-4 text-sm text-gray-500 dark:border-white/[0.06] dark:text-gray-400'
-          >
-            <Spinner className='mr-2 h-4 w-4 text-brand-500' />
-            加载中...
-          </div>
-        )}
         {!loading && !failed && items.length === 0 && (
           <ListEmptyState
             className={ADMIN_LIST_EMPTY_CLASS}
@@ -254,14 +245,16 @@ export default function UserDanmakuTab() {
             label={query ? '没有匹配的弹幕' : '还没有用户发送弹幕'}
           />
         )}
-        {!loading && (failed || nextCursor) && (
+        {(loading ? items.length > 0 : failed || nextCursor) && (
           <div className='flex justify-center border-t border-gray-200 p-4 dark:border-white/[0.06]'>
             <button
               type='button'
+              disabled={loading}
               onClick={() => void loadPage(query, nextCursor)}
-              className={buttonStyles.secondary}
+              className={`inline-flex items-center ${buttonStyles.secondary}`}
             >
-              {failed ? '重新加载' : '加载更多'}
+              {loading && <Spinner className='mr-2 h-4 w-4' />}
+              {loading ? '加载中...' : failed ? '重新加载' : '加载更多'}
             </button>
           </div>
         )}

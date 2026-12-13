@@ -255,13 +255,12 @@ describe('shared server cache', () => {
     await expect(pending).resolves.toBe('loaded');
   });
 
-  it('does not rerun a rejected origin loader', async () => {
+  it('preserves the original rejection without rerunning the loader', async () => {
+    const error = new Error('origin failed');
     const loader = jest.fn(async () => {
-      throw new Error('origin failed');
+      throw error;
     });
-    await expect(cache().getOrLoad('same', loader)).rejects.toThrow(
-      'origin failed',
-    );
+    await expect(cache().getOrLoad('same', loader)).rejects.toBe(error);
     expect(loader).toHaveBeenCalledTimes(1);
     const key = `shared-test:${createHash('sha256').update('same').digest('hex')}`;
     expect(await storage.getSharedCache(key)).toBeNull();

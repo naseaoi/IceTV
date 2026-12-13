@@ -130,19 +130,42 @@ it('仅有诊断分层时仍显示卡顿区，未知等待独立展示且不进�
     />,
   );
   const section = screen.getByRole('region', { name: '卡顿' });
-  expect(within(section).getByText('代理 MP4')).toBeInTheDocument();
-  expect(within(section).getByText('9.1%')).toBeInTheDocument();
-  expect(within(section).getByText('1.8')).toBeInTheDocument();
+  const total = within(section).getByRole('row', { name: /合计/ });
+  expect(within(total).getAllByText('—')).toHaveLength(2);
+  expect(within(total).getByText('0.0 小时')).toBeInTheDocument();
+  const layer = within(section).getByRole('row', { name: /代理 MP4/ });
+  expect(within(layer).getByText('9.1%')).toHaveClass(
+    ...HEALTH_SCORE_CLASS.poor.split(' '),
+  );
+  expect(within(layer).getByText('1.8')).not.toHaveClass(
+    ...HEALTH_SCORE_CLASS.poor.split(' '),
+  );
+  expect(within(layer).getByText('0.2 小时')).toBeInTheDocument();
   expect(within(section).getByText('未归因等待 1 分钟')).toBeInTheDocument();
-  expect(within(section).getAllByText('—')).toHaveLength(2);
-  expect(
-    within(section).getByText('有效时长').nextElementSibling,
-  ).toHaveTextContent('0.0 小时');
-  const collectedDuration = within(section).getByRole('columnheader', {
-    name: '采集时长',
-  });
-  const table = collectedDuration.closest('table')!;
-  expect(within(table).getByText('0.2 小时')).toBeInTheDocument();
+});
+
+it('卡顿明细在阈值以内不标色，超过阈值才标出', () => {
+  render(
+    <SourceHealthPanel
+      item={item({
+        smoothWatchMs: 3_600_000,
+        stallRatio: 0.015,
+        stallsPer10Min: 2.1,
+      })}
+      alert={null}
+      days={7}
+    />,
+  );
+  const total = within(screen.getByRole('region', { name: '卡顿' })).getByRole(
+    'row',
+    { name: /合计/ },
+  );
+  expect(within(total).getByText('1.5%')).not.toHaveClass(
+    ...HEALTH_SCORE_CLASS.poor.split(' '),
+  );
+  expect(within(total).getByText('2.1')).toHaveClass(
+    ...HEALTH_SCORE_CLASS.poor.split(' '),
+  );
 });
 
 it('播放失败按阶段与原因列出真实播放和测速次数', () => {

@@ -54,6 +54,19 @@ function createDetail(groupCounts: number[], labels?: string[]): SearchResult {
   };
 }
 
+function createSeasons(counts: number[]): SearchResult {
+  return {
+    ...createDetail(
+      counts,
+      ['第一季', '第二季', '第三季'].slice(0, counts.length),
+    ),
+    episode_group_kind: 'seasons',
+    episodes_titles: counts.flatMap((count) =>
+      Array.from({ length: count }, (_, i) => String(i + 1)),
+    ),
+  };
+}
+
 function createRecord(fields: Partial<PlayRecord>): PlayRecord {
   return {
     title: TITLE,
@@ -208,6 +221,7 @@ function usePlayPageHarness(autoNext = true) {
     stableCurrentTimeRef,
     resumeTimeRef,
     playbackRequestModeRef,
+    historyRestoreGateRef,
     setCurrentEpisodeIndex,
   };
 }
@@ -351,6 +365,132 @@ describe('起播恢复决策', () => {
     expect(result.current.currentEpisodeIndex).toBe(7);
     expect(result.current.resumeTimeRef.current).toBe(0);
   });
+
+  it('季末恢复先读下一季首集的独立进度，详情刷新尚未返回也能起播', async () => {
+    saveDetailSnapshot(SOURCE, VIDEO_ID, createSeasons([2, 2]));
+    savePlayIntent({
+      source: SOURCE,
+      id: VIDEO_ID,
+      episodeIndex: 1,
+      groupLabel: '第一季',
+      groupIndex: 2,
+      groupTotal: 2,
+      resumeTime: 1438,
+      recordDuration: 1440,
+      knownEpisodeCount: 2,
+    });
+    installFetch(new Promise(() => {}), {
+      [generateStorageKey(SOURCE, VIDEO_ID)]: createRecord({
+        episode_progress: [
+          { k: 'g:第一季|n:1', t: 120, d: 1440, at: Date.now() },
+          { k: 'g:第二季|n:1', t: 300, d: 1440, at: Date.now() },
+        ],
+      }),
+    });
+    const { result } = renderHook(() => usePlayPageHarness(true));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.currentEpisodeIndex).toBe(2);
+    expect(result.current.resumeTimeRef.current).toBe(300);
+  });
+
+  it('记录已知本季 3 集时等详情补齐第 3 集，优先于下一季首集', async () => {
+    saveDetailSnapshot(SOURCE, VIDEO_ID, createSeasons([2, 2]));
+    let resolveDetail!: (detail: SearchResult) => void;
+    installFetch(
+      new Promise((resolve) => {
+        resolveDetail = resolve;
+      }),
+      {
+        [generateStorageKey(SOURCE, VIDEO_ID)]: createRecord({
+          index: 2,
+          group_label: '第一季',
+          group_index: 2,
+          group_total: 3,
+          total_episodes: 5,
+          play_time: 1438,
+          episode_progress: [
+            { k: 'g:第一季|n:3', t: 120, d: 1440, at: Date.now() },
+            { k: 'g:第二季|n:1', t: 300, d: 1440, at: Date.now() },
+          ],
+        }),
+      },
+    );
+    const { result } = renderHook(() => usePlayPageHarness());
+    await waitFor(() => expect(result.current.detail).not.toBeNull());
+    expect(result.current.loading).toBe(true);
+    await act(async () => resolveDetail(createSeasons([3, 2])));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.currentEpisodeIndex).toBe(2);
+    expect(result.current.resumeTimeRef.current).toBe(120);
+  });
+
+  it.each([
+    ['跨季推进', 3, 5, 300, false],
+    ['同季推进', 2, 4, 240, false],
+    ['本季新增下一集', 1, 2, 120, false],
+    ['跨季推进且详情尚未渲染', 3, 5, 300, true],
+  ] as const)(
+    '等待进度时详情先返回：%s 按新集身份起播',
+    async (_, index, expectedIndex, time, sameBatch) => {
+      const snapshot = createSeasons([2, 2, 2]);
+      saveDetailSnapshot(SOURCE, VIDEO_ID, snapshot);
+      savePlayIntent({
+        source: SOURCE,
+        id: VIDEO_ID,
+        episodeIndex: index,
+        groupLabel: snapshot.episode_groups?.[Math.floor(index / 2)].label,
+        groupIndex: (index % 2) + 1,
+        groupTotal: 2,
+        resumeTime: 1438,
+        recordDuration: 1440,
+        knownEpisodeCount: 2,
+      });
+      let resolveDetail!: (detail: SearchResult) => void;
+      let resolveRecords!: (records: Record<string, PlayRecord>) => void;
+      installFetch(
+        new Promise((resolve) => {
+          resolveDetail = resolve;
+        }),
+        new Promise((resolve) => {
+          resolveRecords = resolve;
+        }),
+      );
+      const { result } = renderHook(() => usePlayPageHarness());
+      await waitFor(() =>
+        expect(
+          (global.fetch as jest.Mock).mock.calls.some(([url]) =>
+            String(url).includes('/api/playrecords'),
+          ),
+        ).toBe(true),
+      );
+      const refresh = async () => {
+        resolveDetail(createSeasons([3, 2, 2]));
+        await result.current.historyRestoreGateRef.current.detailRefresh
+          ?.promise;
+      };
+      if (!sameBatch) {
+        await act(refresh);
+        expect(result.current.detail?.episodes).toHaveLength(7);
+      }
+      expect(result.current.loading).toBe(true);
+      await act(async () => {
+        if (sameBatch) await refresh();
+        resolveRecords({
+          [generateStorageKey(SOURCE, VIDEO_ID)]: createRecord({
+            episode_progress: [
+              { k: 'g:第一季|n:3', t: 120, d: 1440, at: Date.now() },
+              { k: 'g:第二季|n:1', t: 180, d: 1440, at: Date.now() },
+              { k: 'g:第二季|n:2', t: 240, d: 1440, at: Date.now() },
+              { k: 'g:第三季|n:1', t: 300, d: 1440, at: Date.now() },
+            ],
+          }),
+        });
+      });
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(result.current.currentEpisodeIndex).toBe(expectedIndex);
+      expect(result.current.resumeTimeRef.current).toBe(time);
+    },
+  );
 
   it('详情过期时保持加载，刷新后再从下一集起播', async () => {
     const { result, refresh } = await setup({ knownCount: 28 });

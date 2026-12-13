@@ -1,5 +1,10 @@
-import { randomUUID } from 'crypto';
-import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
+import { randomBytes, randomUUID } from 'crypto';
+import type {
+  Pool,
+  PoolConnection,
+  ResultSetHeader,
+  RowDataPacket,
+} from 'mysql2/promise';
 
 import { getOwnerUsername } from '@/lib/env.server';
 import {
@@ -33,21 +38,33 @@ export class MysqlUserAccessStore {
   ) {}
 
   async get(username: string): Promise<UserAccess | null> {
+    return (await this.getSessionAccess(username))?.access ?? null;
+  }
+
+  async getSessionAccess(
+    username: string,
+  ): Promise<{ access: UserAccess; sessionKey: string } | null> {
     username = normalizeUsername(username);
     const [rows] = await this.db.query<RowDataPacket[]>(
-      `SELECT a.username, a.role, a.banned, a.enabled_apis, m.group_name FROM user_access a LEFT JOIN user_group_members m ON m.username = a.username WHERE a.username = ? AND (a.username = ? OR EXISTS (SELECT 1 FROM users WHERE users.username = a.username)) ORDER BY m.position, m.group_name${this.lock ? ' FOR UPDATE' : ''}`,
+      `SELECT a.username, a.role, a.banned, a.enabled_apis, a.session_key, m.group_name FROM user_access a LEFT JOIN user_group_members m ON m.username = a.username WHERE a.username = ? AND (a.username = ? OR EXISTS (SELECT 1 FROM users WHERE users.username = a.username)) ORDER BY m.position, m.group_name${this.lock ? ' FOR UPDATE' : ''}`,
       [username, normalizeUsername(getOwnerUsername() || '')],
     );
     if (!rows[0])
       return username === normalizeUsername(getOwnerUsername() || '')
-        ? effectiveUserAccess({ username, role: 'user' })
+        ? {
+            access: effectiveUserAccess({ username, role: 'user' }),
+            sessionKey: '',
+          }
         : null;
-    return userAccessFromRow(
-      rows[0] as Parameters<typeof userAccessFromRow>[0],
-      rows.flatMap((row) =>
-        row.group_name == null ? [] : [String(row.group_name)],
+    return {
+      sessionKey: String(rows[0].session_key),
+      access: userAccessFromRow(
+        rows[0] as Parameters<typeof userAccessFromRow>[0],
+        rows.flatMap((row) =>
+          row.group_name == null ? [] : [String(row.group_name)],
+        ),
       ),
-    );
+    };
   }
 
   async list(): Promise<UserAccess[]> {
@@ -56,6 +73,27 @@ export class MysqlUserAccessStore {
       [normalizeUsername(getOwnerUsername() || '')],
     );
     return userAccessListFromRows(rows);
+  }
+
+  async rotateSessionKey(
+    username: string,
+    onlyRole?: 'user',
+  ): Promise<boolean> {
+    const normalized = normalizeUsername(username);
+    const now = Date.now();
+    const sessionKey = randomBytes(16).toString('hex');
+    if (onlyRole) {
+      const [result] = await this.db.execute<ResultSetHeader>(
+        'UPDATE user_access SET session_key = ?, updated_at = ? WHERE username = ? AND role = ?',
+        [sessionKey, now, normalized, onlyRole],
+      );
+      return result.affectedRows > 0;
+    }
+    await this.db.execute(
+      "INSERT INTO user_access (username, role, banned, enabled_apis, updated_at, session_key) VALUES (?, 'user', 0, NULL, ?, ?) ON DUPLICATE KEY UPDATE session_key = VALUES(session_key), updated_at = VALUES(updated_at)",
+      [normalized, now, sessionKey],
+    );
+    return true;
   }
 
   async put(user: UserAccess): Promise<void> {

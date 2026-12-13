@@ -9,6 +9,7 @@ import { readServerDoubanImageProxyType } from '@/lib/douban-image-url.server';
 import { filterDoubanCategoryItems } from '@/lib/douban-normalize';
 import { buildDoubanRecentHotUrl } from '@/lib/douban-upstream-url';
 import { createSharedServerCache } from '@/lib/shared-server-cache';
+import { getTmdbApiKey } from '@/lib/tmdb.server';
 import { DoubanItem } from '@/lib/types';
 
 import { HomeInitialData } from './home.types';
@@ -18,6 +19,7 @@ import {
   HERO_BACKDROP_CANDIDATE_LIMIT,
   HERO_ITEM_LIMIT,
   HERO_MIN_BACKDROP_ITEMS,
+  isBackdropHero,
   parseDoubanCardSubtitle,
   pickHomeHeroItems,
 } from './home-hero';
@@ -226,6 +228,13 @@ async function buildHeroItems(
   );
 }
 
+// 最近一次下发的 Hero 版式，供路由加载骨架选用；进程内记录，尚未下发过时按是否配置 TMDB 推测
+let lastHeroBackdrop: boolean | undefined;
+
+export async function predictHomeHeroBackdrop(): Promise<boolean> {
+  return lastHeroBackdrop ?? Boolean(await getTmdbApiKey());
+}
+
 export async function getHomeInitialData(): Promise<HomeInitialData> {
   const deadline = Date.now() + HOME_UPSTREAM_WAIT_MS;
   const publicConfig = await getPublicConfig();
@@ -269,6 +278,7 @@ export async function getHomeInitialData(): Promise<HomeInitialData> {
     ),
     heroTask,
   ]);
+  if (heroItems.length > 0) lastHeroBackdrop = isBackdropHero(heroItems);
 
   return {
     hotMovies: (hotMovies ?? []).map(toDoubanItem),

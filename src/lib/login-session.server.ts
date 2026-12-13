@@ -20,6 +20,23 @@ type LoginAuthCookiePayload = AuthCookiePayload & {
   expiresAt: number;
   sessionType: 'account';
 };
+
+export function safeLoginRedirect(
+  value: string | string[] | null | undefined,
+): string {
+  if (
+    typeof value !== 'string' ||
+    !value.startsWith('/') ||
+    value.startsWith('//') ||
+    /[\\\u0000- ]/.test(value)
+  )
+    return '/';
+  const url = new URL(value, 'http://local');
+  if (url.origin !== 'http://local' || url.pathname.startsWith('//'))
+    return '/';
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
 export async function recordLoginActivity(username: string): Promise<void> {
   try {
     await db.recordUserActivity(username, Date.now());
@@ -68,9 +85,15 @@ export function setAuthCookies(
 export async function generateAuthCookie(
   role: AuthRole,
   username: string,
+  sessionKey: string,
 ): Promise<LoginAuthCookiePayload> {
   const expiresAt = getSessionExpiresAt();
-  const signatureData = getSignatureData('account', expiresAt, username);
+  const signatureData = getSignatureData(
+    'account',
+    expiresAt,
+    username,
+    sessionKey,
+  );
   const signature = await generateSignature(
     signatureData,
     getAuthSigningSecret(),
@@ -82,5 +105,6 @@ export async function generateAuthCookie(
     signature,
     expiresAt,
     sessionType: 'account',
+    ...(sessionKey ? { sessionKey } : {}),
   };
 }

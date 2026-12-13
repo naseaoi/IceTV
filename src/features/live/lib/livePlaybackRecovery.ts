@@ -62,8 +62,11 @@ export function resolveLiveRecoveryPosition(
   }
 
   const [start, end] = liveRange;
-  return Math.min(
+  const recoveryPosition = Math.min(
     Math.max(livePosition, start + BUFFERED_POSITION_OFFSET_SECONDS),
     Math.max(start, end - BUFFERED_POSITION_OFFSET_SECONDS),
   );
+  return recoveryPosition > currentTime + BUFFERED_RANGE_TOLERANCE_SECONDS
+    ? recoveryPosition
+    : null;
 }

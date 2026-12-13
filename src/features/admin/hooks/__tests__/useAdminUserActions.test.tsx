@@ -42,6 +42,28 @@ describe('useAdminUserActions', () => {
     expect(refreshConfig).toHaveBeenCalled();
   });
 
+  it('revokes user sessions and refreshes config', async () => {
+    const refreshConfig = jest.fn().mockResolvedValue(undefined);
+    mockedAdminPost.mockResolvedValueOnce({ ok: true } as never);
+
+    const { result } = renderHook(() =>
+      useAdminUserActions({
+        refreshConfig,
+      }),
+    );
+
+    await act(async () => {
+      await result.current.userAction('revokeSessions', 'demo-user');
+    });
+
+    expect(mockedAdminPost).toHaveBeenCalledWith(
+      '/api/admin/user',
+      { targetUsername: 'demo-user', action: 'revokeSessions' },
+      '操作失败',
+    );
+    expect(refreshConfig).toHaveBeenCalled();
+  });
+
   it('sends empty groups when batch target is unrestricted', async () => {
     mockedAdminPost.mockResolvedValueOnce({} as never);
     const refreshConfig = jest.fn().mockResolvedValue(undefined);

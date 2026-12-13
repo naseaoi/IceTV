@@ -378,6 +378,58 @@ describe('useLivePlayer playback failure', () => {
     },
   );
 
+  it('补拉耗尽的直播缓冲时保留当前位置，不回播旧分片', async () => {
+    jest.useFakeTimers();
+    try {
+      renderLivePlayer();
+      const { player, hls } = await waitForPlayer(1);
+      const { video } = player;
+      video.currentTime = 100;
+      Object.defineProperties(video, {
+        paused: { value: false },
+        buffered: { value: { length: 1, start: () => 70, end: () => 100 } },
+      });
+      hls.liveSyncPosition = 84;
+      hls.loadingEnabled = false;
+      act(() => {
+        video.dispatchEvent(new Event('waiting'));
+        jest.advanceTimersByTime(2500);
+      });
+      expect(video.currentTime).toBe(100);
+      expect(hls.startLoad).toHaveBeenCalledWith(-1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('首次有效同步点落后时视为已对齐，后续清单更新保持播放位置', async () => {
+    renderLivePlayer();
+    const { player, hls } = await waitForPlayer(1);
+    player.video.currentTime = 100;
+    hls.liveSyncPosition = 84;
+    act(() => hls.emit(MockHls.Events.LEVEL_UPDATED, {}));
+    expect(player.video.currentTime).toBe(100);
+    hls.liveSyncPosition = 120;
+    act(() => hls.emit(MockHls.Events.LEVEL_UPDATED, {}));
+    expect(player.video.currentTime).toBe(100);
+  });
+
+  it.each([
+    [84, 100],
+    [120, 120],
+  ])('暂停后继续只向前追赶同步点 %s', async (syncPosition, expected) => {
+    renderLivePlayer();
+    const { player, hls } = await waitForPlayer(1);
+    act(() => {
+      hls.liveSyncPosition = 100;
+      hls.emit(MockHls.Events.MANIFEST_PARSED, {});
+      player.emit('pause');
+      hls.liveSyncPosition = syncPosition;
+      player.video.dispatchEvent(new Event('play'));
+    });
+    expect(player.video.currentTime).toBe(expected);
+  });
+
   it('enters the player failure state when media recovery is exhausted', async () => {
     const onPlaybackFailed = jest.fn();
     const { result, setIsVideoLoading } = renderLivePlayer({

@@ -1,3 +1,4 @@
+import type Artplayer from 'artplayer';
 import {
   ArrowLeftRight,
   Heart,
@@ -56,6 +57,7 @@ import type { VideoInfo } from '@/features/play/lib/sourceProbeStore';
 import { useVideoReviews } from '@/features/reviews/hooks/useVideoReviews';
 import { MOBILE_QUERY } from '@/hooks/useIsMobileViewport';
 import { useVerticalScrollEdgeFade } from '@/hooks/useVerticalScrollEdgeFade';
+import { getDisplayEpisodeCount } from '@/lib/episode-groups';
 import { getVerticalScrollMaskStyle } from '@/lib/scroll-edge-fade';
 import {
   collapseSourcesForDisplay,
@@ -88,10 +90,7 @@ function pickDoubanId(
       continue;
     }
 
-    const episodeCount = Math.max(
-      candidate.episodes?.length || 0,
-      candidate.episodes_titles?.length || 0,
-    );
+    const episodeCount = getDisplayEpisodeCount(candidate);
     if (
       totalEpisodes > 0 &&
       episodeCount > 0 &&
@@ -169,6 +168,7 @@ interface EpisodeSelectorProps {
   onAddSources?: (newSources: SearchResult[]) => void;
   onDanmakuReload?: DanmakuReloadHandler;
   onDanmakuHeatmapChange?: (enabled: boolean) => void;
+  artPlayer?: Artplayer | null;
   /** 递增时打开换源面板（播放失败提示里的「选择其他源」或竖屏沉浸换源） */
   openSourcesRequest?: number;
   /** 递增时打开选集面板（竖屏沉浸底部选集栏） */
@@ -240,6 +240,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   onAddSources,
   onDanmakuReload,
   onDanmakuHeatmapChange,
+  artPlayer = null,
   openSourcesRequest = 0,
   openEpisodesRequest = 0,
   openReviewsRequest = 0,
@@ -258,6 +259,9 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
     return getSourceBundle(detail);
   }, [detail]);
 
+  const displayEpisodeCount = detail
+    ? getDisplayEpisodeCount(detail)
+    : totalEpisodes;
   const resolvedDoubanId = useMemo(() => {
     if (videoDoubanId > 0) return videoDoubanId;
     if (detail?.douban_id && detail.douban_id > 0) return detail.douban_id;
@@ -267,12 +271,12 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
         Boolean,
       ) as SearchResult[],
       detail?.title || videoTitle || '',
-      totalEpisodes,
+      displayEpisodeCount,
     );
   }, [
     availableSources,
     detail,
-    totalEpisodes,
+    displayEpisodeCount,
     variantSources,
     videoDoubanId,
     videoTitle,
@@ -579,7 +583,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
     </div>
   );
 
-  const renderDanmakuTab = () => (
+  const renderDanmakuTab = (showDisplaySettings: boolean) => (
     <DanmakuTab
       source={currentSource ?? ''}
       videoId={currentId ?? ''}
@@ -587,6 +591,8 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
       searchTitle={detail?.title || videoTitle || ''}
       onReload={onDanmakuReload}
       onHeatmapChange={onDanmakuHeatmapChange}
+      artPlayer={artPlayer}
+      showDisplaySettings={showDisplaySettings}
     />
   );
 
@@ -762,7 +768,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
             onClose={() => setMobileSheet(null)}
           >
             <div className='flex h-[60dvh] flex-col overflow-hidden'>
-              {renderDanmakuTab()}
+              {renderDanmakuTab(immersive)}
             </div>
           </MobileSheet>
         )}
@@ -811,7 +817,11 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                       <div className={`pt-3 ${PLAYER_PANEL_INSET_CLASS}`}>
                         <SectionTitle
                           label='选集'
-                          count={totalEpisodes > 1 ? totalEpisodes : undefined}
+                          count={
+                            displayEpisodeCount > 1
+                              ? displayEpisodeCount
+                              : undefined
+                          }
                         />
                       </div>
                     }
@@ -833,7 +843,9 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
             </div>
           )}
           {desktopTab === 'sources' && renderSourcesTab()}
-          {danmakuEnabled && desktopTab === 'danmaku' && renderDanmakuTab()}
+          {danmakuEnabled &&
+            desktopTab === 'danmaku' &&
+            renderDanmakuTab(false)}
           {desktopTab === 'reviews' && renderReviewsTab()}
         </PlayerPanelContent>
       </div>

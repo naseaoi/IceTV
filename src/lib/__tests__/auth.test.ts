@@ -6,8 +6,10 @@ import { installCryptoPolyfill } from '@/app/api/test-utils/crypto-polyfill';
 import {
   generateSignature,
   getSessionExpiresAt,
+  getSignatureData,
   isSecureRequest,
   parseAuthCookieValue,
+  shouldRefreshSession,
   verifySignature,
 } from '../auth.server';
 
@@ -74,17 +76,17 @@ describe('getSessionExpiresAt', () => {
     jest.restoreAllMocks();
   });
 
-  it('uses a 7 day default ttl', () => {
+  it('uses a 30 day default ttl', () => {
     delete process.env.AUTH_SESSION_TTL_HOURS;
 
-    expect(getSessionExpiresAt(now)).toBe(now + 7 * 24 * 60 * 60 * 1000);
+    expect(getSessionExpiresAt(now)).toBe(now + 30 * 24 * 60 * 60 * 1000);
   });
 
   it('uses the default ttl when configured ttl is not positive', () => {
     process.env.AUTH_SESSION_TTL_HOURS = '0';
     const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
 
-    expect(getSessionExpiresAt(now)).toBe(now + 7 * 24 * 60 * 60 * 1000);
+    expect(getSessionExpiresAt(now)).toBe(now + 30 * 24 * 60 * 60 * 1000);
     expect(warnSpy).toHaveBeenCalledWith(
       'AUTH_SESSION_TTL_HOURS 无效，使用默认会话时长',
     );
@@ -124,5 +126,32 @@ describe('auth signatures', () => {
     await expect(verifySignature('payload', signature, 'other')).resolves.toBe(
       false,
     );
+  });
+});
+
+describe('会话续期阈值', () => {
+  const hour = 3_600_000;
+  const now = Date.parse('2026-01-01T00:00:00Z');
+  it.each([720, 168, 3, 1])('TTL %s 小时：签发满阈值才续期', (hours) => {
+    const next = now + hours * hour;
+    const threshold = Math.min(24 * hour, (hours * hour) / 3);
+    expect(shouldRefreshSession(next - threshold + 1, next, now)).toBe(false);
+    expect(shouldRefreshSession(next - threshold, next, now)).toBe(true);
+    expect(shouldRefreshSession(next - threshold - 1, next, now)).toBe(true);
+    expect(shouldRefreshSession(next, next, now)).toBe(false);
+    expect(shouldRefreshSession(next + 1, next, now)).toBe(false);
+  });
+  it('永久会话只从较短有效期升级一次', () => {
+    const permanent = Date.parse('2099-12-31T23:59:59.999Z');
+    expect(shouldRefreshSession(now + 720 * hour, permanent, now)).toBe(true);
+    expect(shouldRefreshSession(permanent, permanent, now)).toBe(false);
+  });
+  it('空密钥保持旧格式，非空密钥绑定签名', async () => {
+    expect(getSignatureData('account', 123, 'alice')).toBe('alice:123');
+    expect(getSignatureData('account', 123, 'alice', '')).toBe('alice:123');
+    const data = getSignatureData('account', 123, 'alice', 'new-key');
+    expect(data).toBe('alice:123:new-key');
+    const signature = await generateSignature(data, 'secret');
+    expect(await verifySignature('alice:123', signature, 'secret')).toBe(false);
   });
 });

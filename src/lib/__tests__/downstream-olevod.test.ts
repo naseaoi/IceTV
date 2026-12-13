@@ -5,6 +5,7 @@ import {
   isOlevodSource,
   searchFromOlevod,
 } from '@/lib/downstream-sources/olevod';
+import { NoPlayableEpisodesError } from '@/lib/downstream-sources/shared';
 import { ResourceLimitError } from '@/lib/server-resource-errors';
 
 installStreamPolyfills();
@@ -352,20 +353,33 @@ it.each([
   ]);
 });
 
-it('游客 VIP 条目没有明文地址时抛出无可播放剧集', async () => {
+it.each([
+  { ...item, urls: [] },
+  {
+    ...item,
+    typeId1: 6,
+    vip: true,
+    urls: [{ index: 1, title: '超清播放', url: '', vip: true }],
+  },
+])('空列表或游客 VIP 条目明文地址为空时报告无剧集 %#', async (data) => {
+  (global.fetch as jest.Mock).mockResolvedValue(response(detailPayload(data)));
+  const result = getDetailFromOlevod(site, '55678');
+  await expect(result).rejects.toBeInstanceOf(NoPlayableEpisodesError);
+  await expect(result).rejects.toThrow('欧乐暂无可播放剧集');
+});
+
+it.each([
+  { urls: [null, {}] },
+  { urls: [{ url: null }] },
+  { urls: [{ url: 'https://' }] },
+  { urls: [{ url: '' }, { url: 'javascript:alert(1)' }] },
+])('地址字段缺失、类型错误或格式全脏时报告上游错误 %#', async ({ urls }) => {
   (global.fetch as jest.Mock).mockResolvedValue(
-    response(
-      detailPayload({
-        ...item,
-        typeId1: 6,
-        vip: true,
-        urls: [{ index: 1, title: '超清播放', url: '', vip: true }],
-      }),
-    ),
+    response(detailPayload({ ...item, urls })),
   );
-  await expect(getDetailFromOlevod(site, '55678')).rejects.toThrow(
-    '欧乐暂无可播放剧集',
-  );
+  const result = getDetailFromOlevod(site, '55678');
+  await expect(result).rejects.toThrow('欧乐剧集响应无效');
+  await expect(result).rejects.not.toBeInstanceOf(NoPlayableEpisodesError);
 });
 
 it.each(['0', '-1', '01', '1.2', '1/true', '9007199254740992'])(
@@ -381,13 +395,13 @@ it.each(['0', '-1', '01', '1.2', '1/true', '9007199254740992'])(
 it.each([
   null,
   { code: 7, data: {} },
-  detailPayload({ ...item, id: 2, urls: [episode] }),
+  detailPayload({ ...item, id: 2, urls: [] }),
   detailPayload(item),
 ])('无效详情抛错 %j', async (payload) => {
   (global.fetch as jest.Mock).mockResolvedValue(response(payload));
-  await expect(getDetailFromOlevod(site, '55678')).rejects.toThrow(
-    '欧乐详情响应无效',
-  );
+  const result = getDetailFromOlevod(site, '55678');
+  await expect(result).rejects.toThrow('欧乐详情响应无效');
+  await expect(result).rejects.not.toBeInstanceOf(NoPlayableEpisodesError);
 });
 
 it('非 2xx 取消正文并保留状态码', async () => {

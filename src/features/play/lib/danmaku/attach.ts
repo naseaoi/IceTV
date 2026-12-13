@@ -16,6 +16,7 @@ import {
   type UserDanmakuTarget,
   loadDanmakuForEpisode,
 } from '@/features/play/lib/danmaku/resolve';
+import { bindDanmakuTouchPanels } from '@/features/play/lib/danmaku/touch-panels';
 import {
   type DanmakuItem,
   type DanmakuReloadResult,
@@ -95,7 +96,7 @@ type DanmakuConfigEvent = {
   visible?: unknown;
 };
 
-type PlayerWithPlugins = {
+export type PlayerWithPlugins = {
   constructor?: Function & { NOTICE_TIME?: number };
   currentTime?: number;
   notice?: { get show(): boolean | string; set show(message: string) };
@@ -107,6 +108,7 @@ type PlayerWithPlugins = {
   plugins?: Record<string, unknown>;
   controls?: Record<string, HTMLElement | undefined>;
   on?: (event: never, handler: (...args: never[]) => unknown) => unknown;
+  off?: (event: never, handler?: (...args: never[]) => unknown) => unknown;
 };
 
 type DanmakuEventBinder = (
@@ -187,6 +189,18 @@ function buildUserDanmakuEmitter(
     // 请求期间已切到别的集时只保存不回显
     return state.target === target;
   };
+}
+
+// 发送成功即结束输入，控制栏恢复正常自动收起；失败保留焦点便于修改重发。
+function releaseDanmakuInputFocus(player: PlayerWithPlugins | null): void {
+  const active = document.activeElement;
+  if (
+    active instanceof HTMLElement &&
+    active.classList.contains('apd-input') &&
+    player?.template?.$player?.contains(active)
+  ) {
+    active.blur();
+  }
 }
 
 export async function emitUserDanmaku(
@@ -323,7 +337,13 @@ export async function createDanmakuPluginIfEnabled(
       fontSize: readDanmakuFontSize(),
       visible: enabledRef.current,
       heatmap: true,
-      beforeEmit,
+      beforeEmit:
+        beforeEmit &&
+        (async (danmu) => {
+          const sent = await beforeEmit(danmu);
+          if (sent) releaseDanmakuInputFocus(sendState?.player ?? null);
+          return sent;
+        }),
     });
 
     return (player: Parameters<typeof plugin>[0]) => {
@@ -481,6 +501,8 @@ export function bindDanmakuSettingPersistence(
     destroyed = true;
     unbindToggle();
   });
+
+  bindDanmakuTouchPanels(player);
 
   const syncHeatmapVisibility = () => {
     applyDanmakuHeatmapVisibility(player, options.enabledRef.current);

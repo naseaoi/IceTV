@@ -1,6 +1,6 @@
 'use client';
 
-import { Archive, BellOff, History } from 'lucide-react';
+import { Archive, Bell, BellOff, History } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -12,30 +12,34 @@ import {
   LibraryEmptyState,
 } from '@/components/LibraryPage';
 import { LibraryFilterChip } from '@/components/LibraryToolbar';
+import { ListLoadingState } from '@/components/ListState';
 import LoadErrorState from '@/components/LoadErrorState';
 import ConfirmModal from '@/components/modals/ConfirmModal';
 import {
   type ContinueWatchingCounts,
   useContinueWatchingItems,
 } from '@/features/continue-watching/hooks/useContinueWatchingItems';
-import { useTrackingStrip } from '@/features/continue-watching/hooks/useTrackingStrip';
+import { useTrackingGridEntries } from '@/features/continue-watching/hooks/useTrackingGridEntries';
+import { useTrackingList } from '@/features/continue-watching/hooks/useTrackingList';
 import {
   type ContinueWatchingFilter,
   CONTINUE_WATCHING_PAGE_SIZE,
   parseContinueWatchingFilter,
 } from '@/features/continue-watching/lib/layout';
-import type { TrackingStripSeed } from '@/features/continue-watching/lib/tracking-calendar';
+import type { TrackingListSeed } from '@/features/continue-watching/lib/tracking-calendar';
 import { useInfiniteScroll } from '@/features/douban/hooks/useInfiniteScroll';
 import { useRetainedValue } from '@/hooks/useRetainedValue';
 import { replaceSearchParamInUrl } from '@/lib/url-search-param';
 
-import { ContinueWatchingGrid } from './ContinueWatchingGrid';
+import {
+  ContinueWatchingGrid,
+  toRecordGridEntries,
+} from './ContinueWatchingGrid';
 import {
   ContinueWatchingGridSkeleton,
   ContinueWatchingPageFrame,
   ContinueWatchingToolbarSkeleton,
 } from './ContinueWatchingPageFrame';
-import { TrackingStrip } from './TrackingStrip';
 
 export function ContinueWatchingPageClient({
   initialSkeletonCount = 0,
@@ -44,13 +48,14 @@ export function ContinueWatchingPageClient({
 }: {
   initialSkeletonCount?: number;
   initialCounts?: ContinueWatchingCounts;
-  initialTracking: TrackingStripSeed;
+  initialTracking: TrackingListSeed;
 }) {
   // 筛选以地址栏为准：前进后退恢复的是缓存的页面参数，组件内状态会与地址不一致
   const searchParams = useSearchParams();
   const filter = parseContinueWatchingFilter(searchParams?.get('filter'));
   const {
     items,
+    placeholder,
     counts,
     loading,
     refreshing,
@@ -67,7 +72,8 @@ export function ContinueWatchingPageClient({
     initialSkeletonCount,
     initialCounts,
   });
-  const trackingItems = useTrackingStrip(initialTracking);
+  const tracking = useTrackingList(initialTracking);
+  const trackingEntries = useTrackingGridEntries(tracking.items);
   const [editing, setEditing] = useState(false);
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -77,6 +83,17 @@ export function ContinueWatchingPageClient({
   const showUpdatedChip = filter === 'updated' || (updatedCount ?? 0) > 0;
   const shelvedCount = counts.shelved;
   const showShelvedChip = filter === 'shelved' || (shelvedCount ?? 0) > 0;
+  const trackingCount = tracking.loaded ? tracking.items.length : null;
+  const showTrackingChip = filter === 'tracking' || (trackingCount ?? 0) > 0;
+  const trackingView = filter === 'tracking';
+  // 从追更切到尚无快照的记录筛选时，播放记录分页给的是更早筛选的旧结果或尚无结果；
+  // 期间继续展示追更（变淡），避免闪过无关列表或骨架，也让共有的卡片能滑到新位置
+  const [showTracking, setShowTracking] = useState(trackingView);
+  const recordsPending = !trackingView && (placeholder || loading);
+  if (showTracking !== trackingView && !recordsPending) {
+    setShowTracking(trackingView);
+  }
+  const busy = refreshing || (showTracking && recordsPending);
   const allSelected = items.length > 0 && selectedKeys.size === items.length;
   // 删除完成后选中会被清空，弹窗退场期间仍显示删除前的条数
   const confirmCount = useRetainedValue(
@@ -161,7 +178,7 @@ export function ContinueWatchingPageClient({
         </button>
       </div>
     </>
-  ) : loading && items.length === 0 ? (
+  ) : !showTracking && loading && items.length === 0 ? (
     <ContinueWatchingToolbarSkeleton count={skeletonCount} />
   ) : (
     <>
@@ -186,6 +203,15 @@ export function ContinueWatchingPageClient({
             onClick={() => changeFilter('updated')}
           />
         )}
+        {showTrackingChip && (
+          <LibraryFilterChip
+            label='追更'
+            count={trackingCount ?? 0}
+            loading={trackingCount === null}
+            active={trackingView}
+            onClick={() => changeFilter('tracking')}
+          />
+        )}
         {showShelvedChip && (
           <LibraryFilterChip
             label='搁置中'
@@ -196,7 +222,7 @@ export function ContinueWatchingPageClient({
           />
         )}
       </div>
-      {items.length > 0 && (
+      {!showTracking && items.length > 0 && (
         <button
           type='button'
           onClick={() => setEditing(true)}
@@ -208,12 +234,71 @@ export function ContinueWatchingPageClient({
     </>
   );
 
+  const entries = showTracking
+    ? trackingEntries
+    : toRecordGridEntries(items, {
+        selecting: editing,
+        selectedKeys,
+        onToggleSelect: toggleSelected,
+        onDelete: removeItem,
+      });
+  const activeTotal =
+    (filter === 'tracking' ? null : counts[filter]) ?? items.length;
+
   let content: React.ReactNode;
-  if (loading && items.length === 0) {
+  if (entries.length > 0) {
+    // 各筛选共用同一个网格节点，切换时卡片按存储键滑到新位置
+    content = (
+      <>
+        <ContinueWatchingGrid
+          entries={entries}
+          pendingCount={
+            !showTracking && loadingMore
+              ? Math.min(
+                  Math.max(activeTotal - items.length, 1),
+                  CONTINUE_WATCHING_PAGE_SIZE,
+                )
+              : 0
+          }
+        />
+        {!showTracking && hasMore && !loadingMore && (
+          <div ref={sentinelRef} className='mt-8 flex justify-center'>
+            <button
+              type='button'
+              onClick={() => void loadMore()}
+              className={LIBRARY_TOOLBAR_BUTTON_CLASS}
+            >
+              加载更多
+            </button>
+          </div>
+        )}
+      </>
+    );
+  } else if (showTracking) {
+    content = tracking.error ? (
+      <LoadErrorState message={tracking.error} onRetry={tracking.retry} />
+    ) : !tracking.loaded ? (
+      <ListLoadingState />
+    ) : (
+      <LibraryEmptyState
+        icon={Bell}
+        title='没有在追的作品'
+        action={
+          <button
+            type='button'
+            onClick={() => changeFilter('all')}
+            className={LIBRARY_PILL_BUTTON_CLASS}
+          >
+            查看全部
+          </button>
+        }
+      />
+    );
+  } else if (loading) {
     content = <ContinueWatchingGridSkeleton count={skeletonCount} />;
-  } else if (error && items.length === 0) {
+  } else if (error) {
     content = <LoadErrorState message={error} onRetry={retry} />;
-  } else if (items.length === 0) {
+  } else {
     content =
       filter === 'updated' ? (
         <LibraryEmptyState
@@ -254,53 +339,19 @@ export function ContinueWatchingPageClient({
           }
         />
       );
-  } else {
-    const activeTotal = counts[filter] ?? items.length;
-    content = (
-      <>
-        <ContinueWatchingGrid
-          items={items}
-          selecting={editing}
-          selectedKeys={selectedKeys}
-          onToggleSelect={toggleSelected}
-          onDelete={removeItem}
-          pendingCount={
-            loadingMore
-              ? Math.min(
-                  Math.max(activeTotal - items.length, 1),
-                  CONTINUE_WATCHING_PAGE_SIZE,
-                )
-              : 0
-          }
-        />
-        {hasMore && !loadingMore && (
-          <div ref={sentinelRef} className='mt-8 flex justify-center'>
-            <button
-              type='button'
-              onClick={() => void loadMore()}
-              className={LIBRARY_TOOLBAR_BUTTON_CLASS}
-            >
-              加载更多
-            </button>
-          </div>
-        )}
-      </>
-    );
   }
 
   return (
     <ContinueWatchingPageFrame toolbar={toolbar}>
-      {/* 追更只在全部记录下展示，筛选「有更新」时与列表重复 */}
-      {filter === 'all' && <TrackingStrip items={trackingItems} />}
       <div
-        aria-busy={refreshing || undefined}
-        inert={refreshing || undefined}
-        className={`transition-opacity ${refreshing ? 'opacity-60' : ''}`}
+        aria-busy={busy || undefined}
+        inert={busy || undefined}
+        className={`transition-opacity ${busy ? 'opacity-60' : ''}`}
       >
         {content}
       </div>
 
-      {error && items.length > 0 && (
+      {!showTracking && error && items.length > 0 && (
         <LoadErrorState message={error} onRetry={retry} />
       )}
       <ConfirmModal

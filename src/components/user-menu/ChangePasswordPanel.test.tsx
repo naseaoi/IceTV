@@ -10,7 +10,13 @@ jest.mock('@/components/AuthProvider', () => ({
 
 jest.mock('@/components/modals/ModalShell', () => ({
   __esModule: true,
-  default: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  default: ({
+    children,
+    isOpen,
+  }: {
+    children: React.ReactNode;
+    isOpen: boolean;
+  }) => (isOpen ? <>{children}</> : null),
   useDeferredClose: (onClose: () => void) => [true, onClose],
 }));
 
@@ -53,6 +59,20 @@ it('首次设置隐藏当前密码并提交后退出登录', async () => {
       body: JSON.stringify({ oldPassword: '', newPassword: 'first-password' }),
     }),
   );
+});
+
+it('读到密码状态前不打开弹窗，首次设置从不出现当前密码', async () => {
+  let resolveStatus!: (value: unknown) => void;
+  global.fetch = jest.fn().mockReturnValue(
+    new Promise((resolve) => {
+      resolveStatus = resolve;
+    }),
+  );
+  render(<ChangePasswordPanel onClose={jest.fn()} onLogout={jest.fn()} />);
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  resolveStatus({ ok: true, json: async () => ({ hasPassword: false }) });
+  expect(await screen.findByRole('dialog')).toBeInTheDocument();
+  expect(screen.queryByLabelText('当前密码')).not.toBeInTheDocument();
 });
 
 it('已有密码必须填写当前密码', async () => {

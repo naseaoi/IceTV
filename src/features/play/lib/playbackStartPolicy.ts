@@ -1,5 +1,8 @@
-import { resolveEpisodeGroupPosition } from '@/features/play/lib/episodeGroups';
 import { hasUsableDuration } from '@/features/play/lib/resumePlayback';
+import {
+  getEpisodeGroupKind,
+  resolveEpisodeGroupPosition,
+} from '@/lib/episode-groups';
 import type { EpisodeProgressEntry } from '@/lib/episode-progress';
 import type { SearchResult, SkipConfig } from '@/lib/types';
 
@@ -42,18 +45,25 @@ export type PlaybackStartDecision =
   | { kind: 'wait' };
 
 export function getNextPlaybackEpisode(
-  detail: SearchResult,
+  detail: SearchResult | null,
   index: number,
+  knownEpisodeCount = 0,
 ): number | null {
+  if (!detail || index < 0 || index + 1 >= detail.episodes.length) return null;
   const group = resolveEpisodeGroupPosition(
     detail.episode_groups,
     index,
     detail.episodes.length,
   );
-  return index + 1 < detail.episodes.length &&
-    (!group || group.episodeOffset + 1 < group.groupCount)
-    ? index + 1
-    : null;
+  if (
+    group &&
+    group.episodeOffset + 1 === group.groupCount &&
+    (knownEpisodeCount > group.groupCount ||
+      getEpisodeGroupKind(detail) !== 'seasons')
+  ) {
+    return null;
+  }
+  return index + 1;
 }
 
 /** 首次与晚到历史恢复共用；主动切集和换源使用独立的位置策略。 */
@@ -87,7 +97,11 @@ export function decidePlaybackStart({
       needsDuration: target.resumeTime > 0 && !hasUsableDuration(duration),
     };
   }
-  const next = getNextPlaybackEpisode(detail, target.episodeIndex);
+  const next = getNextPlaybackEpisode(
+    detail,
+    target.episodeIndex,
+    target.knownEpisodeCount,
+  );
   if (autoPlayNext && next !== null) {
     return {
       kind: 'play',

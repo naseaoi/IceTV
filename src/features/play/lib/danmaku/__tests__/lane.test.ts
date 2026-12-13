@@ -60,38 +60,62 @@ function fixed(mode: 1 | 2, top: number): VisibleDanmaku {
   };
 }
 
+// 固定随机数，取并列候选中的第一个（滚动弹幕即最上方）
+const first = () => 0;
+const last = () => 0.999;
+
 describe('resolveDanmakuTop', () => {
-  it('没有在屏弹幕时滚动和顶部弹幕放在上边距处，底部弹幕贴底', () => {
-    expect(resolveDanmakuTop(request())).toBe(10);
+  it('没有在屏弹幕时顶部弹幕放在上边距处，底部弹幕贴底', () => {
     expect(resolveDanmakuTop(request({ target: { mode: 1 } }))).toBe(10);
     expect(resolveDanmakuTop(request({ target: { mode: 2 } }))).toBe(
       HEIGHT - 150 - LINE,
     );
   });
 
-  it('上一行弹幕尾部已腾出足够距离时复用该行，不再往下排', () => {
-    const visibles = [scrolling(10, 400), scrolling(10 + LINE, 700)];
-    expect(resolveDanmakuTop(request({ visibles }))).toBe(10);
+  it('滚动弹幕在显示区域的空行之间随机铺开，不越过下边距', () => {
+    const lines = Math.floor((HEIGHT - 150 - 10) / LINE);
+    expect(resolveDanmakuTop(request(), first)).toBe(10);
+    expect(resolveDanmakuTop(request(), last)).toBe(10 + LINE * (lines - 1));
+    expect(resolveDanmakuTop(request({ marginBottom: 400 }), last)).toBe(
+      10 + LINE * (Math.floor((HEIGHT - 400 - 10) / LINE) - 1),
+    );
   });
 
-  it('上一行弹幕尾部还没进入画面或间距不足时换到下一行', () => {
-    const visibles = [scrolling(10, 950), scrolling(10 + LINE, 880)];
-    expect(resolveDanmakuTop(request({ visibles }))).toBe(10 + LINE * 2);
+  it('有空行时不与在屏弹幕同行', () => {
+    const visibles = [scrolling(10, 400), scrolling(10 + LINE, 700)];
+    expect(resolveDanmakuTop(request({ visibles }), first)).toBe(10 + LINE * 2);
+  });
+
+  it('没有空行时取同行前车尾部空间最大的行', () => {
+    const lines = Math.floor((HEIGHT - 150 - 10) / LINE);
+    const visibles = Array.from({ length: lines }, (_, index) =>
+      scrolling(10 + index * LINE, index === 4 ? 400 : 700),
+    );
+    expect(resolveDanmakuTop(request({ visibles }), first)).toBe(10 + LINE * 4);
+  });
+
+  it('前车尾部还没进入画面或间距不足的行不可用', () => {
+    const lines = Math.floor((HEIGHT - 150 - 10) / LINE);
+    const visibles = Array.from({ length: lines }, (_, index) =>
+      scrolling(10 + index * LINE, index === 2 ? 700 : 950),
+    );
+    expect(resolveDanmakuTop(request({ visibles }), first)).toBe(10 + LINE * 2);
+    expect(resolveDanmakuTop(request({ visibles }), last)).toBe(10 + LINE * 2);
   });
 
   it('新弹幕更快且会在前一条离场前追上时不复用该行', () => {
-    const visibles = [scrolling(10, 700, { speed: 50, time: 16 })];
-    expect(resolveDanmakuTop(request({ visibles }))).toBe(10 + LINE);
-  });
-
-  it('上方行被腾出后优先回到上方', () => {
-    const visibles = [scrolling(10 + LINE, 950), scrolling(10 + LINE * 2, 950)];
-    expect(resolveDanmakuTop(request({ visibles }))).toBe(10);
+    const lines = Math.floor((HEIGHT - 150 - 10) / LINE);
+    const visibles = Array.from({ length: lines }, (_, index) =>
+      index === 0
+        ? scrolling(10, 700, { speed: 50, time: 16 })
+        : scrolling(10 + index * LINE, 950),
+    );
+    expect(resolveDanmakuTop(request({ visibles }))).toBeUndefined();
   });
 
   it('只与同模式弹幕比较', () => {
     const visibles = [fixed(1, 10)];
-    expect(resolveDanmakuTop(request({ visibles }))).toBe(10);
+    expect(resolveDanmakuTop(request({ visibles }), first)).toBe(10);
   });
 
   it('顶部弹幕不与同行静止弹幕共用一行，从上往下找空位', () => {

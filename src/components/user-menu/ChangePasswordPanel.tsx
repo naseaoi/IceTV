@@ -41,32 +41,17 @@ const PASSWORD_FIELDS = [
   },
 ] as const;
 
+// null 表示读取失败：表单仍打开以展示错误，但禁止提交
+type PasswordStatus = { hasPassword: boolean | null };
+
 export function ChangePasswordPanel({
   onClose,
   onLogout,
 }: ChangePasswordPanelProps) {
   const [open, requestClose] = useDeferredClose(onClose);
-  return (
-    <ModalShell
-      isOpen={open}
-      onClose={requestClose}
-      panelClassName='max-w-sm overflow-hidden'
-    >
-      <ChangePasswordForm onClose={requestClose} onLogout={onLogout} />
-    </ModalShell>
-  );
-}
+  const [status, setStatus] = useState<PasswordStatus | null>(null);
 
-function ChangePasswordForm({ onClose, onLogout }: ChangePasswordPanelProps) {
-  const { session } = useAuthSession();
-  const username = session.status === 'authenticated' ? session.username : '';
-  const [oldPassword, setOldPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [passwordLoading, setPasswordLoading] = useState(false);
-  const [passwordError, setPasswordError] = useState('');
-  const [hasPassword, setHasPassword] = useState<boolean | null>(null);
-
+  // 密码状态决定是否有「当前密码」一行，读到后再打开弹窗，避免打开后行数变化
   useEffect(() => {
     const controller = new AbortController();
     void fetch('/api/change-password', { signal: controller.signal })
@@ -74,14 +59,45 @@ function ChangePasswordForm({ onClose, onLogout }: ChangePasswordPanelProps) {
         const data = await response.json();
         if (!response.ok || typeof data.hasPassword !== 'boolean')
           throw new Error('password status');
-        setHasPassword(data.hasPassword);
+        setStatus({ hasPassword: data.hasPassword });
       })
       .catch(() => {
-        if (!controller.signal.aborted)
-          setPasswordError('读取密码状态失败，请重新打开');
+        if (!controller.signal.aborted) setStatus({ hasPassword: null });
       });
     return () => controller.abort();
   }, []);
+
+  return (
+    <ModalShell
+      isOpen={open && status !== null}
+      onClose={requestClose}
+      panelClassName='max-w-sm overflow-hidden'
+    >
+      {status && (
+        <ChangePasswordForm
+          hasPassword={status.hasPassword}
+          onClose={requestClose}
+          onLogout={onLogout}
+        />
+      )}
+    </ModalShell>
+  );
+}
+
+function ChangePasswordForm({
+  hasPassword,
+  onClose,
+  onLogout,
+}: ChangePasswordPanelProps & PasswordStatus) {
+  const { session } = useAuthSession();
+  const username = session.status === 'authenticated' ? session.username : '';
+  const [oldPassword, setOldPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [passwordLoading, setPasswordLoading] = useState(false);
+  const [passwordError, setPasswordError] = useState(
+    hasPassword === null ? '读取密码状态失败，请重新打开' : '',
+  );
 
   const passwordValues = {
     old: oldPassword,

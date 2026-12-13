@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-import { getTrackingStrip } from '@/features/continue-watching/lib/tracking-calendar.server';
+import { getTrackingList } from '@/features/continue-watching/lib/tracking-calendar.server';
 import { isGuardFailure, requireActiveUser } from '@/lib/api-auth';
 import { NO_STORE_HEADERS } from '@/lib/http-cache';
 
@@ -10,7 +10,7 @@ export async function GET(request: NextRequest) {
     const guard = await requireActiveUser(request);
     if (isGuardFailure(guard)) return guard.response;
     return NextResponse.json(
-      { items: (await getTrackingStrip(guard.username)).items },
+      { items: (await getTrackingList(guard.username)).items },
       { headers: NO_STORE_HEADERS },
     );
   } catch (error) {

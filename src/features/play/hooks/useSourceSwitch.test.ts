@@ -1265,6 +1265,53 @@ describe('useSourceSwitch 自动换源', () => {
     await waitFor(() => expect(options.currentSourceRef.current).toBe('a'));
   });
 
+  it.each([false, true])(
+    '自动换源 %s 时详情返回 404 拒绝旧懒地址剧集并记录源失败',
+    async (auto) => {
+      localStorage.setItem(AUTO_SWITCH_SOURCE_STORAGE_KEY, 'true');
+      const { result, options } = setupHook({
+        availableSources: createWaitingSources(['a', 'b', 'c']),
+      });
+      writePlayerInfo('b-b-id', info('2 MB/s'));
+      jest.mocked(global.fetch).mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+      } as Response);
+
+      if (auto) {
+        act(() => {
+          expect(result.current.handlePlaybackRecoveryExhausted('fatal')).toBe(
+            true,
+          );
+        });
+        await waitFor(() => expect(options.currentSourceRef.current).toBe('c'));
+        expect(fetchedDetailUrls()).toEqual([
+          '/api/detail?source=b&id=b-id',
+          '/api/detail?source=c&id=c-id',
+        ]);
+        expect(options.registerSkipConfigMigration).toHaveBeenCalledTimes(1);
+      } else {
+        await act(async () => {
+          await result.current.handleSourceChange('b', 'b-id', '测试剧');
+        });
+        expect(options.currentSourceRef.current).toBe('a');
+        expect(options.setPlaybackRetryNonce).toHaveBeenCalledTimes(1);
+        expect(options.registerSkipConfigMigration).not.toHaveBeenCalled();
+      }
+      expect(options.setCurrentSource).not.toHaveBeenCalledWith('b');
+      expect(getSnapshot().get('b-b-id')?.info).toMatchObject({
+        hasError: true,
+        failureKind: 'notFound',
+      });
+      expect(reportSourcePlayOutcome).toHaveBeenCalledWith('b', false, {
+        failure: { stage: 'detail', kind: 'notFound' },
+      });
+      expect(readSourceWorkFailures()).toContain(
+        sourceWorkFailureKey('b', 'b-id'),
+      );
+    },
+  );
+
   it('完整详情缺目标集时跳过该源继续尝试下一个', async () => {
     localStorage.setItem(AUTO_SWITCH_SOURCE_STORAGE_KEY, 'true');
     const { result, options } = setupHook({

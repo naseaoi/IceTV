@@ -624,9 +624,14 @@ describe('sourceProbeStore helpers', () => {
     );
   });
 
-  it('无可检测剧集时也写入失败结果', async () => {
+  it.each([
+    [undefined, 'unknown'],
+    [404, 'notFound'],
+  ] as const)('测速详情失败（状态码 %s）时上报 %s', async (status, kind) => {
     const originalFetch = global.fetch;
-    global.fetch = jest.fn().mockResolvedValue({ ok: false }) as typeof fetch;
+    global.fetch = jest
+      .fn()
+      .mockResolvedValue({ ok: false, status }) as typeof fetch;
 
     try {
       await getOrProbe(
@@ -643,7 +648,7 @@ describe('sourceProbeStore helpers', () => {
     expect(reportSourcePlayOutcome).toHaveBeenCalledWith(
       'source-empty',
       false,
-      { probe: true, failure: { stage: 'detail', kind: 'unknown' } },
+      { probe: true, failure: { stage: 'detail', kind } },
     );
   });
 

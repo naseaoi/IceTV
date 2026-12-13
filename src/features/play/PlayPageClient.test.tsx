@@ -24,6 +24,7 @@ import {
 } from '@/features/play/lib/sourceProbeStore';
 import { createVodPlaybackIntent } from '@/features/play/lib/vodPlaybackIntent';
 import { PlayPageClient } from '@/features/play/PlayPageClient';
+import { usePlayerKeyboard } from '@/hooks/usePlayerKeyboard';
 import { deduplicatePlayRecords } from '@/lib/db.client';
 import { buildLazyEpisodeUrl } from '@/lib/lazy-episodes';
 import { PLAYER_EXIT_EVENT } from '@/lib/navigation-return';
@@ -137,7 +138,6 @@ jest.mock('@/features/play/components/PlayMainContent', () => ({
 
 jest.mock('@/features/play/components/PlayStateViews', () => ({
   PlayErrorView: () => null,
-  PlayLoadingView: () => null,
 }));
 
 jest.mock('@/features/play/hooks/useArtPlayer', () => ({
@@ -329,6 +329,66 @@ describe('PlayPageClient', () => {
     mockGetVodRuntimeSourceUrl.mockImplementation(() => null);
     sessionStorage.clear();
   });
+
+  it('首次决策期间选集回调与键盘切集不改变目标，放行后恢复', () => {
+    render(<PlayPageClient />);
+    const changeTargets = () => {
+      lastArg(mockPlayMainContent).onEpisodeChange(1);
+      const handlers = jest
+        .mocked(usePlayerKeyboard)
+        .mock.calls.at(-1)?.[0].episodeHandlers;
+      handlers?.handlePreviousEpisode();
+      handlers?.handleNextEpisode();
+    };
+    act(changeTargets);
+    expect(mockEpisodeSwitch.handleEpisodeChange).not.toHaveBeenCalled();
+    expect(mockEpisodeSwitch.handlePreviousEpisode).not.toHaveBeenCalled();
+    expect(mockEpisodeSwitch.handleNextEpisode).not.toHaveBeenCalled();
+    act(() => latestPlayInit().setLoading(false));
+    act(changeTargets);
+    expect(mockEpisodeSwitch.handleEpisodeChange).toHaveBeenCalledTimes(1);
+    expect(mockEpisodeSwitch.handlePreviousEpisode).toHaveBeenCalledTimes(1);
+    expect(mockEpisodeSwitch.handleNextEpisode).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([false, true])(
+    '标题入口 prefer=%s 从搜索到媒体就绪始终由播放器内加载状态承接',
+    (prefer) => {
+      const originalQuery = mockSearchParams.toString();
+      mockSearchParams.delete('source');
+      mockSearchParams.delete('id');
+      if (prefer) mockSearchParams.set('prefer', 'true');
+      try {
+        render(<PlayPageClient />);
+        expect(lastArg(mockPlayMainContent)).toMatchObject({
+          isVideoLoading: true,
+          startupMessage: '正在搜索播放源...',
+          currentEpisodeIndex: -1,
+        });
+        act(() => {
+          latestPlayInit().setDetail(LAZY_DETAIL);
+          latestPlayInit().setLoadingStage('ready');
+        });
+        expect(lastArg(mockPlayMainContent)).toMatchObject({
+          isVideoLoading: true,
+          startupMessage: '正在准备播放...',
+          currentEpisodeIndex: -1,
+        });
+        act(() => latestPlayInit().setLoading(false));
+        expect(lastArg(mockPlayMainContent)).toMatchObject({
+          isVideoLoading: true,
+          startupMessage: undefined,
+        });
+        act(() => lastArg(mockUseArtPlayer).setIsVideoLoading(false));
+        expect(lastArg(mockPlayMainContent).isVideoLoading).toBe(false);
+      } finally {
+        mockSearchParams.delete('prefer');
+        new URLSearchParams(originalQuery).forEach((value, key) => {
+          mockSearchParams.set(key, value);
+        });
+      }
+    },
+  );
 
   it('决策等待期间标题只显示作品名且选集没有当前集高亮', () => {
     render(<PlayPageClient />);

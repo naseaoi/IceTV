@@ -69,12 +69,14 @@ function SkeletonSectionHeader() {
 
 function HomeLoadingSkeleton({
   continueWatchingCount,
+  heroBackdrop,
 }: {
   continueWatchingCount: number;
+  heroBackdrop: boolean;
 }) {
   return (
     <PageLayout transparentTopNav>
-      <HomeHeroSkeleton />
+      <HomeHeroSkeleton backdrop={heroBackdrop} />
       <div className={HOME_BODY_CLASS}>
         <div className={PAGE_CONTAINER_CLASS}>
           <div className={HOME_SECTIONS_CLASS}>
@@ -113,8 +115,10 @@ function HomeLoadingSkeleton({
 
 export default function HomeRouteLoading({
   continueWatchingCount,
+  heroBackdrop,
 }: {
   continueWatchingCount: number;
+  heroBackdrop: boolean;
 }) {
   const clientHydrated = useClientHydrated();
   const [snapshot, setSnapshot] = useState<HomeClientSnapshot | null>(() =>
@@ -127,7 +131,10 @@ export default function HomeRouteLoading({
 
   if (!snapshot) {
     return (
-      <HomeLoadingSkeleton continueWatchingCount={continueWatchingCount} />
+      <HomeLoadingSkeleton
+        continueWatchingCount={continueWatchingCount}
+        heroBackdrop={heroBackdrop}
+      />
     );
   }
 
