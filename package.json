@@ -1,6 +1,6 @@
 {
   "name": "icetv",
-  "version": "0.7.10",
+  "version": "0.7.11",
   "private": true,
   "engines": {
     "node": ">=22.14.0 <25",
