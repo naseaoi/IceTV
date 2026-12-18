@@ -40,6 +40,9 @@ export interface AdminConfig {
     FluidSearch: boolean;
     EnableDanmaku: boolean;
     EnableUserDanmaku: boolean;
+    EnableSourceBrowse: boolean;
+    EnableDownload: boolean;
+    EnableProxyDownload: boolean;
     DanmakuEpisodeLimit: number;
     DanmakuRequestTimeoutSeconds: number;
     UpstreamProxyPoolSegments?: boolean;
@@ -89,6 +92,7 @@ export interface AdminConfig {
     proxyMode?: SourceProxyMode;
     // 仅站长与管理员可见，普通用户的搜索、详情与播放都不提供该源
     adminOnly?: boolean;
+    browseDisabled?: boolean;
     nsfw?: boolean;
   }[];
   CustomCategories: {

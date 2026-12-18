@@ -104,6 +104,39 @@ describe('admin source route admin-only visibility', () => {
     },
   );
 
+  it('批量关闭分类浏览，单独重新开启', async () => {
+    const config = createConfig();
+    jest.mocked(getConfig).mockResolvedValue(config as never);
+    expect(
+      (
+        await getHandler()(
+          createRequest({
+            action: 'batch_set_browse_disabled',
+            keys: ['a', 'c'],
+            browseDisabled: true,
+          }),
+        )
+      ).status,
+    ).toBe(200);
+    expect(config.SourceConfig.map((site) => site.browseDisabled)).toEqual([
+      true,
+      undefined,
+      true,
+    ]);
+    expect(
+      (
+        await getHandler()(
+          createRequest({
+            action: 'set_browse_disabled',
+            key: 'a',
+            browseDisabled: false,
+          }),
+        )
+      ).status,
+    ).toBe(200);
+    expect(config.SourceConfig[0].browseDisabled).toBeUndefined();
+  });
+
   it('marks a single source as admin-only and clears the flag again', async () => {
     const config = createConfig();
     (getConfig as jest.Mock).mockResolvedValue(config);
@@ -179,6 +212,15 @@ describe('admin source route admin-only visibility', () => {
     (getConfig as jest.Mock).mockResolvedValue(createConfig());
 
     const cases = [
+      [
+        {
+          action: 'batch_set_browse_disabled',
+          keys: ['a'],
+          browseDisabled: 'yes',
+        },
+        400,
+      ],
+      [{ action: 'set_browse_disabled', key: 'a' }, 400],
       [{ action: 'set_admin_only', key: 'a', adminOnly: 'yes' }, 400],
       [{ action: 'set_admin_only', adminOnly: true }, 400],
       [{ action: 'set_admin_only', key: 'missing', adminOnly: true }, 404],

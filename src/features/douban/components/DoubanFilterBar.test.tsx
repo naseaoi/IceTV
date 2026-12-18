@@ -1,8 +1,9 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 
 import DoubanCustomSelector from '@/components/DoubanCustomSelector';
 import { PAGE_VIEWPORT_CLASS } from '@/components/page-container';
+import { CustomCategoryFilter } from '@/features/douban/components/CustomCategoryFilter';
 import { DoubanPageLoading } from '@/features/douban/components/DoubanPageLoading';
 import {
   type CustomCategory,
@@ -143,7 +144,10 @@ describe('源站频道筛选', () => {
       <DoubanPageLoading type='custom' categoryId={primary} />,
     );
     const loadingSelection = activeLabels();
-    expect(loadingSelection).toEqual(['甲资源', '都市']);
+    expect(
+      screen.getByRole('button', { name: '源站', hidden: true }),
+    ).toHaveTextContent('甲资源');
+    expect(loadingSelection).toEqual(['都市']);
     expect(screen.queryByText('全部')).not.toBeInTheDocument();
     expect(screen.getByText('古装')).toBeInTheDocument();
 
@@ -157,6 +161,9 @@ describe('源站频道筛选', () => {
         onPrimaryChange={ignore}
         onSecondaryChange={ignore}
       />,
+    );
+    expect(screen.getByRole('button', { name: '源站' })).toHaveTextContent(
+      '甲资源',
     );
     expect(activeLabels()).toEqual(loadingSelection);
     expect(screen.queryByText('全部')).not.toBeInTheDocument();
@@ -184,34 +191,53 @@ describe('源站频道筛选', () => {
     expect(global.fetch).toHaveBeenCalledTimes(3);
   });
 
-  it('同名频道按源站名切换，子分类到达前先显示「全部」', () => {
-    const { rerender } = render(
+  it('独立多源频道的一级源站用下拉切换，子分类到达前占住胶囊行，到达后展示子分类', () => {
+    const onPrimaryChange = jest.fn();
+    const onSecondaryChange = jest.fn();
+    const { container, rerender } = render(
       <DoubanCustomSelector
         customCategories={shortDramas}
         standalone
+        secondaryPending
         primarySelection='source:alpha:5'
         secondarySelection=''
-        onPrimaryChange={ignore}
-        onSecondaryChange={ignore}
+        onPrimaryChange={onPrimaryChange}
+        onSecondaryChange={onSecondaryChange}
       />,
     );
 
-    expect(screen.getByText('甲资源')).toBeInTheDocument();
-    expect(screen.getByText('乙资源')).toBeInTheDocument();
-    expect(screen.getByText('全部')).toBeInTheDocument();
+    const trigger = screen.getByRole('button', { name: '源站' });
+    expect(trigger).toHaveTextContent('甲资源');
+    expect(screen.queryByText('全部')).not.toBeInTheDocument();
+    expect(container.querySelector('.skeleton')).toBeInTheDocument();
+
+    fireEvent.click(trigger);
+    expect(screen.getByRole('option', { name: '甲资源' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    fireEvent.click(screen.getByRole('option', { name: '乙资源' }));
+    expect(onPrimaryChange).toHaveBeenCalledWith('source:beta:46');
 
     rerender(
       <DoubanCustomSelector
         customCategories={shortDramas}
         sourceClasses={[{ id: 6, name: '都市' }]}
         standalone
+        secondaryPending={false}
         primarySelection='source:alpha:5'
         secondarySelection=''
-        onPrimaryChange={ignore}
-        onSecondaryChange={ignore}
+        onPrimaryChange={onPrimaryChange}
+        onSecondaryChange={onSecondaryChange}
       />,
     );
-    expect(screen.getByText('都市')).toBeInTheDocument();
+    expect(container.querySelector('.skeleton')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '全部' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    fireEvent.click(screen.getByRole('button', { name: '都市' }));
+    expect(onSecondaryChange).toHaveBeenCalledWith('6');
   });
 
   it('独立页只有一个源站分类时不显示一级筛选', () => {
@@ -226,15 +252,55 @@ describe('源站频道筛选', () => {
       />,
     );
 
+    expect(
+      screen.queryByRole('button', { name: '源站' }),
+    ).not.toBeInTheDocument();
     expect(screen.queryByText('短剧')).not.toBeInTheDocument();
     expect(screen.getByText('全部')).toBeInTheDocument();
   });
 
+  it('合并入口保持范围下拉与胶囊行布局，不把源站一级改为源站下拉', () => {
+    const mergedSources = shortDramas.map((item) => ({
+      ...item,
+      channel: false,
+    }));
+    render(
+      <CustomCategoryFilter
+        categories={mergedSources}
+        standalone={false}
+        canAccessSources
+        source=''
+        browseSources={[{ key: 'alpha', name: '甲资源' }]}
+        primarySelection='source:alpha:5'
+        secondarySelection=''
+        onSourceChange={ignore}
+        onPrimaryChange={ignore}
+        onSecondaryChange={ignore}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: '分类范围' })).toHaveTextContent(
+      '精选',
+    );
+    expect(
+      screen.queryByRole('button', { name: '源站' }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '甲资源' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByRole('button', { name: '乙资源' })).toBeInTheDocument();
+  });
+
   it('筛选骨架高亮最近选择的源站，与恢复后的分类页一致', () => {
-    mockCategories = shortDramas;
+    const rememberedGroup = [
+      { ...shortDramas[0], query: 'remember-alpha:5' },
+      { ...shortDramas[1], query: 'remember-beta:46' },
+    ];
+    mockCategories = rememberedGroup;
     const query = {
-      ...getDefaultFeedQuery('custom', shortDramas),
-      primary: 'source:beta:46',
+      ...getDefaultFeedQuery('custom', rememberedGroup),
+      primary: 'source:remember-beta:46',
       secondary: '',
     };
     writeFeedEntry(query, {
@@ -247,9 +313,16 @@ describe('源站频道筛选', () => {
     });
     rememberFeedQuery(query);
 
-    render(<DoubanPageLoading type='custom' categoryId='source:alpha:5' />);
+    const { container } = render(
+      <DoubanPageLoading type='custom' categoryId='source:remember-alpha:5' />,
+    );
 
-    expect(activeLabels()).toEqual(['乙资源', '全部']);
+    expect(
+      screen.getByRole('button', { name: '源站', hidden: true }),
+    ).toHaveTextContent('乙资源');
+    expect(
+      container.querySelector('[data-nav-subbar] .skeleton'),
+    ).toBeInTheDocument();
   });
 
   it.each([
@@ -320,7 +393,7 @@ describe('源站频道筛选', () => {
   });
 
   it.each(['source:alpha:5', 'source:beta:46', 'source:短剧'])(
-    '登录用户在加载态下访问 %s 仍显示源站列表、卡片骨架并高亮组内首条顶栏入口',
+    '登录用户在加载态下访问 %s 仍显示源站下拉、卡片骨架并高亮组内首条顶栏入口',
     (categoryId) => {
       mockAuthStatus = 'authenticated';
       mockCategories = shortDramas;
@@ -333,8 +406,9 @@ describe('源站频道筛选', () => {
       expect(
         container.querySelector('[data-douban-feed-loading]'),
       ).toBeInTheDocument();
-      expect(screen.getByText('甲资源')).toBeInTheDocument();
-      expect(screen.getByText('乙资源')).toBeInTheDocument();
+      expect(
+        screen.getByRole('button', { name: '源站', hidden: true }),
+      ).toHaveTextContent('甲资源');
       expect(screen.queryByText('需要登录')).not.toBeInTheDocument();
       expect(lastActivePath).toBe('/douban?type=custom&c=source%3Aalpha%3A5');
     },

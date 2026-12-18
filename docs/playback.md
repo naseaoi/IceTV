@@ -235,3 +235,9 @@
 - 新增源规则在注册表组合现有 signal 与时间轴策略，无法表达时才扩展检测器；补源站 fixture，验证广告删除、正片保留和时间轴边界。源专用规则与通用规则二选一，避免二次重建。
 - 播放器加载器可跨源复用，过滤时从 `detailRef.current` 读取当前源；下一集预载按当前会话源选择同一规则。主机异常检测经 `resolveSegmentAssetUri()` 还原代理地址，并以响应最终清单 URL 解析相对地址，保持直连与代理的判定一致。
 - 客户端过滤只在 hls.js 加载清单时生效。hls.js 1.7 默认 `preferManagedMediaSource: false`，同时支持两者时用标准 MediaSource；只有 ManagedMediaSource 的环境（iOS 17.1+ 的 iPhone 等）仍用它，以 blob: 的 `<source>` 挂载；`ensureVideoSource()` 必须让它留在最前，播放地址只作为末尾的 AirPlay 备选，否则 Safari 选中 m3u8 原生播放，广告原样播出。
+
+## 下载
+
+- 入口在播放页「详情」操作区（`useVodDownload` + `src/features/play/lib/download/`），只下载当前集，后台 `EnableDownload` 关闭时不显示。客户端按 m3u8 取最高码率变体，遵守用户去广告开关，支持 AES-128 与 `EXT-X-MAP`，TS 分片存为 `.ts`、fMP4 存为 `.mp4`；支持 `showSaveFilePicker` 时边下边写盘，否则在内存拼成 Blob，长片可能占满内存。
+- 线路按源站 `proxyMode`：`browser` 与 `relay` 走直连（`relay` 清单经服务器、分片直连），`server` 走代理，`auto` 每次重新探测直连，清单或首片直连失败才回落代理，不沿用播放时记住的代理线路。代理线路需要 `EnableProxyDownload` 且服务器中转未暂停，否则在弹出保存框之前报错。代理下载开关只是流量策略：下载与播放共用同一组代理接口，服务端不区分两者。
+- 下载库抛出的可展示错误必须用 `DisplayableError`，`getErrorMessage()` 对普通 `Error` 只显示兜底文案。

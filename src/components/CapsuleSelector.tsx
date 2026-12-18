@@ -63,6 +63,25 @@ export function useCapsuleIndicator() {
   return { containerRef, buttonRefs, indicatorStyle, updatePosition };
 }
 
+const CAPSULE_CONTAINER_CLASS =
+  'relative inline-flex rounded-full bg-gray-900/[0.05] p-1 dark:bg-white/[0.06]';
+const CAPSULE_BUTTON_CLASS =
+  'relative z-10 whitespace-nowrap rounded-full px-3 py-1 text-[13px] sm:px-3.5 sm:py-1.5 sm:text-sm';
+const PLACEHOLDER_LABELS = ['电影片', '连续剧', '综艺片', '动漫片'];
+
+// 选项尚未取得时占住胶囊行，与真实胶囊共用容器与按钮尺寸
+export function CapsuleSelectorPlaceholder() {
+  return (
+    <div className={CAPSULE_CONTAINER_CLASS} aria-hidden='true'>
+      {PLACEHOLDER_LABELS.map((label) => (
+        <span key={label} className={CAPSULE_BUTTON_CLASS}>
+          <span className='skeleton rounded text-transparent'>{label}</span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
 /**
  * 渲染胶囊式选择器 UI
  */
@@ -82,10 +101,7 @@ export function CapsuleSelector({
   indicatorStyle: IndicatorStyle;
 }) {
   return (
-    <div
-      ref={containerRef}
-      className='relative inline-flex rounded-full bg-gray-900/[0.05] p-1 dark:bg-white/[0.06]'
-    >
+    <div ref={containerRef} className={CAPSULE_CONTAINER_CLASS}>
       {indicatorStyle.width > 0 && (
         <div
           className='absolute bottom-1 top-1 rounded-full bg-white shadow-sm transition-all duration-300 ease-out dark:bg-white/[0.14]'
@@ -106,7 +122,7 @@ export function CapsuleSelector({
             }}
             onClick={() => onChange(option.value)}
             aria-pressed={isActive}
-            className={`relative z-10 whitespace-nowrap rounded-full px-3 py-1 text-[13px] transition-colors duration-200 sm:px-3.5 sm:py-1.5 sm:text-sm ${
+            className={`${CAPSULE_BUTTON_CLASS} transition-colors duration-200 ${
               isActive
                 ? 'cursor-default text-gray-900 dark:text-gray-100'
                 : 'cursor-pointer text-gray-700 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100'

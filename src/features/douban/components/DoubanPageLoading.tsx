@@ -35,11 +35,24 @@ export function DoubanPageLoading({
 }) {
   const { session } = useAuthSession();
   const isAuthenticated = session.status === 'authenticated';
-  const { CUSTOM_CATEGORIES: allCategories } = useRuntimeConfig();
+  const {
+    CUSTOM_CATEGORIES: allCategories,
+    SOURCE_BROWSE,
+    SOURCE_BROWSE_AVAILABLE,
+  } = useRuntimeConfig();
   const categories = scopeCustomCategories(allCategories, categoryId);
-  const query = getInitialFeedQuery(type, categories);
+  // 与 useDoubanFeed 同一口径：源站浏览只在登录后的合并入口提供
+  const browseSources =
+    type === 'custom' && !categoryId && isAuthenticated
+      ? (SOURCE_BROWSE ?? [])
+      : [];
+  const query = getInitialFeedQuery(
+    type,
+    categories,
+    browseSources.map((item) => item.key),
+  );
   const sourceCategory =
-    type === 'custom'
+    type === 'custom' && !query.source
       ? findSourceCategory(categories, query.primary)
       : undefined;
   const sourceClasses = sourceCategory
@@ -51,9 +64,11 @@ export function DoubanPageLoading({
     query.primary,
     categoryId,
     isAuthenticated,
+    SOURCE_BROWSE_AVAILABLE,
   );
   const showFilterBar =
     type !== 'custom' ||
+    browseSources.length > 0 ||
     resolveCustomSelectorOptions({
       categories,
       primarySelection: query.primary,
@@ -76,6 +91,7 @@ export function DoubanPageLoading({
         standalone={!!categoryId}
         canAccessSources={isAuthenticated}
         sourceClasses={sourceClasses}
+        browseSources={browseSources}
       />
     </DoubanFilterBar>
   );
@@ -94,7 +110,7 @@ export function DoubanPageLoading({
             <DoubanInitialFeedLoading
               locked={false}
               redirectPath={getDoubanActivePath(type, categoryId)}
-              subtitle={Boolean(sourceCategory)}
+              subtitle={Boolean(sourceCategory || query.source)}
             />
           </div>
         </>

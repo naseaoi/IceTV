@@ -24,6 +24,11 @@ export const INFO_ACTION_ROW_CLASS =
   '-ml-2.5 flex min-w-0 flex-wrap items-center gap-0.5';
 export const INFO_ACTION_BUTTON_CLASS =
   'inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs text-gray-600 transition-colors hover:bg-gray-900/[0.05] hover:text-gray-900 dark:text-gray-300 dark:hover:bg-white/[0.07] dark:hover:text-white';
+// 开启下载后操作按钮增多，改为纯图标排成一行；分数与下载进度仍跟在图标后
+export const INFO_ACTION_ICON_ROW_CLASS =
+  '-ml-1.5 flex min-w-0 items-center gap-0.5';
+export const INFO_ACTION_ICON_BUTTON_CLASS =
+  'inline-flex h-7 min-w-[1.75rem] shrink-0 items-center justify-center gap-1 rounded-full px-1.5 text-xs text-gray-600 transition-colors hover:bg-gray-900/[0.05] hover:text-gray-900 dark:text-gray-300 dark:hover:bg-white/[0.07] dark:hover:text-white';
 
 // 桌面详情与选集同在一个滚动容器内按内容自然排布；选集标题与分页吸顶，
 // 所以容器不能加顶部渐隐遮罩，否则吸顶条也会被淡出

@@ -14,6 +14,7 @@ interface BatchSourceMenuProps {
   isRelayRouteLoading: boolean;
   isAutoRouteLoading: boolean;
   isAdminOnlyLoading: boolean;
+  isBrowseLoading: boolean;
   isPublicLoading: boolean;
   onEnable: () => void;
   onDisable: () => void;
@@ -21,6 +22,7 @@ interface BatchSourceMenuProps {
   onValidate: () => void;
   onSetProxyMode: (proxyMode: SourceProxyMode) => void;
   onSetAdminOnly: (adminOnly: boolean) => void;
+  onSetBrowse: (browseDisabled: boolean) => void;
 }
 
 export function BatchSourceMenu({
@@ -34,6 +36,7 @@ export function BatchSourceMenu({
   isRelayRouteLoading,
   isAutoRouteLoading,
   isAdminOnlyLoading,
+  isBrowseLoading,
   isPublicLoading,
   onEnable,
   onDisable,
@@ -41,6 +44,7 @@ export function BatchSourceMenu({
   onValidate,
   onSetProxyMode,
   onSetAdminOnly,
+  onSetBrowse,
 }: BatchSourceMenuProps) {
   const routeItems: Array<{
     label: string;
@@ -86,6 +90,14 @@ export function BatchSourceMenu({
             label: item.loading ? '设置中...' : item.label,
             disabled: item.loading,
             onSelect: () => onSetProxyMode(item.mode),
+          })),
+        },
+        {
+          label: '分类浏览',
+          items: [false, true].map((disabled) => ({
+            label: disabled ? '关闭分类浏览' : '开启分类浏览',
+            disabled: isBrowseLoading,
+            onSelect: () => onSetBrowse(disabled),
           })),
         },
         {

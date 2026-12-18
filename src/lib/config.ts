@@ -62,6 +62,7 @@ interface ConfigFileStruct {
       disabled?: boolean;
       proxy_mode?: SourceProxyMode;
       admin_only?: boolean;
+      browse_disabled?: boolean;
     };
   };
   custom_category?: {
@@ -148,7 +149,12 @@ function validateConfigFileStates(file: ConfigFileStruct): void {
   };
   for (const [key, site] of Object.entries(file.api_site || {})) {
     const path = `api_site.${key}`;
-    validateBooleans(site, path, ['disabled', 'admin_only', 'nsfw']);
+    validateBooleans(site, path, [
+      'disabled',
+      'admin_only',
+      'browse_disabled',
+      'nsfw',
+    ]);
     if (
       site.proxy_mode !== undefined &&
       site.proxy_mode !== 'browser' &&
@@ -233,6 +239,8 @@ export function refineConfig(
           existingSource.proxyMode = site.proxy_mode;
         if (site.admin_only !== undefined)
           existingSource.adminOnly = site.admin_only;
+        if (site.browse_disabled !== undefined)
+          existingSource.browseDisabled = site.browse_disabled;
       }
       existingSource.name = site.name;
       existingSource.api = site.api;
@@ -250,6 +258,7 @@ export function refineConfig(
         disabled: site.disabled ?? false,
         proxyMode: site.proxy_mode ?? DEFAULT_SOURCE_PROXY_MODE,
         adminOnly: site.admin_only ?? false,
+        browseDisabled: site.browse_disabled ?? false,
       });
     }
   });
@@ -415,6 +424,9 @@ async function getInitConfig(
       AutoSwitchSource: true,
       EnableDanmaku: false,
       EnableUserDanmaku: false,
+      EnableSourceBrowse: true,
+      EnableDownload: false,
+      EnableProxyDownload: false,
       ...normalizeRuntimeParams({
         ...DEFAULT_RUNTIME_PARAMS,
         SiteInterfaceCacheTime: cfgFile.cache_time || 7200,
@@ -459,6 +471,7 @@ async function getInitConfig(
       disabled: site.disabled ?? false,
       proxyMode: site.proxy_mode ?? DEFAULT_SOURCE_PROXY_MODE,
       adminOnly: site.admin_only ?? false,
+      browseDisabled: site.browse_disabled ?? false,
     });
   });
 
@@ -680,6 +693,9 @@ export function configSelfCheck(adminConfig: AdminConfig): AdminConfig {
       AutoSwitchSource: true,
       EnableDanmaku: false,
       EnableUserDanmaku: false,
+      EnableSourceBrowse: true,
+      EnableDownload: false,
+      EnableProxyDownload: false,
       ...normalizeRuntimeParams({
         ...DEFAULT_RUNTIME_PARAMS,
         SiteInterfaceCacheTime: 7200,
@@ -747,6 +763,9 @@ export function configSelfCheck(adminConfig: AdminConfig): AdminConfig {
     UpstreamProxyPoolSegments: site.UpstreamProxyPoolSegments,
     EnableDanmaku: site.EnableDanmaku,
     EnableUserDanmaku: site.EnableUserDanmaku,
+    EnableSourceBrowse: site.EnableSourceBrowse !== false,
+    EnableDownload: site.EnableDownload === true,
+    EnableProxyDownload: site.EnableProxyDownload === true,
     ...normalizeRuntimeParams(site),
     DoubanProxyType: normalizeSiteDoubanProxyType(site.DoubanProxyType),
     DoubanImageProxyType: normalizeSiteDoubanImageProxyType(
@@ -765,6 +784,8 @@ export function configSelfCheck(adminConfig: AdminConfig): AdminConfig {
     if (seenSourceKeys.has(source.key)) {
       return false;
     }
+    if (typeof source.browseDisabled !== 'boolean')
+      delete source.browseDisabled;
     seenSourceKeys.add(source.key);
     return true;
   });

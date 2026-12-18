@@ -33,6 +33,7 @@ import { usePlayProgress } from '@/features/play/hooks/usePlayProgress';
 import { useSkipConfig } from '@/features/play/hooks/useSkipConfig';
 import { useSourcePlaybackStatsRecorder } from '@/features/play/hooks/useSourcePlaybackStatsRecorder';
 import { useSourceSwitch } from '@/features/play/hooks/useSourceSwitch';
+import { useVodDownload } from '@/features/play/hooks/useVodDownload';
 import {
   applyDanmakuHeatmapVisibility,
   emitUserDanmaku,
@@ -432,6 +433,18 @@ function AuthenticatedPlayPageClient({
       setRealtimeLoadSpeed,
       setCurrentEpisodeIndex,
     });
+
+  const download = useVodDownload({
+    videoUrl,
+    sourceKey: currentSource,
+    fileBaseName:
+      totalEpisodes > 1
+        ? `${videoTitle} ${
+            detail?.episodes_titles?.[currentEpisodeIndex] ||
+            `第${currentEpisodeIndex + 1}集`
+          }`
+        : videoTitle,
+  });
 
   const { handleToggleFavorite, favoriteStatus } = usePlayFavorite({
     currentSource,
@@ -1202,6 +1215,7 @@ function AuthenticatedPlayPageClient({
         videoYear={videoYear}
         favorited={favorited}
         onToggleFavorite={handleToggleFavorite}
+        download={download}
         favoriteStatus={favoriteStatus}
         videoCover={videoCover}
         videoDoubanId={videoDoubanId}

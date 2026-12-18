@@ -50,6 +50,7 @@ import {
 import { SectionTitle } from '@/features/play/components/EpisodeSelector/SectionTitle';
 import { TabBar } from '@/features/play/components/EpisodeSelector/TabBar';
 import { useDoubanSubject } from '@/features/play/hooks/useDoubanSubject';
+import type { VodDownloadControl } from '@/features/play/hooks/useVodDownload';
 import type { DanmakuReloadHandler } from '@/features/play/lib/danmaku/types';
 import type { EpisodeProgressView } from '@/features/play/lib/episodeProgress';
 import type { SourcePlaybackDisplay } from '@/features/play/lib/playTypes';
@@ -162,6 +163,7 @@ interface EpisodeSelectorProps {
   favorited?: boolean;
   favoriteStatus?: 'loading' | 'error';
   onToggleFavorite?: () => void;
+  download?: VodDownloadControl | null;
   videoCover?: string;
   videoDoubanId?: number;
   onSourceDetailFetched?: (updated: SearchResult) => void;
@@ -234,6 +236,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   favorited = false,
   favoriteStatus,
   onToggleFavorite,
+  download,
   videoCover = '',
   videoDoubanId = 0,
   onSourceDetailFetched,
@@ -544,6 +547,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
           favorited={favorited}
           onToggleFavorite={onToggleFavorite || (() => {})}
           favoriteStatus={favoriteStatus}
+          download={download}
           videoCover={videoCover}
           videoDoubanId={resolvedDoubanId}
           layout={layout}

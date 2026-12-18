@@ -13,6 +13,9 @@ export interface SiteConfig {
   UpstreamProxyPoolConfigured?: boolean;
   EnableDanmaku: boolean;
   EnableUserDanmaku: boolean;
+  EnableSourceBrowse: boolean;
+  EnableDownload: boolean;
+  EnableProxyDownload: boolean;
   DanmakuEpisodeLimit: number;
   DanmakuRequestTimeoutSeconds: number;
   SearchDownstreamMaxPage: number;
@@ -45,6 +48,7 @@ export interface DataSource {
   from: 'config' | 'custom';
   proxyMode?: SourceProxyMode;
   adminOnly?: boolean;
+  browseDisabled?: boolean;
   nsfw?: boolean;
 }
 

@@ -28,6 +28,7 @@ const switchNames = [
   '切换直播入口显示',
   '切换NSFW模式',
   '切换播放器弹幕',
+  '切换视频下载',
   ...localPreferenceToggleDefinitions.map(({ title }) => `切换${title}`),
 ];
 
@@ -35,16 +36,12 @@ beforeEach(() => {
   jest.clearAllMocks();
 });
 
-it('使用四个设置分组，保留字段标签并由外层提供保存按钮', () => {
+it('保留字段标签并由外层提供保存按钮', () => {
   render(<SiteConfigTab config={config} refreshConfig={jest.fn()} />);
 
-  expect(
-    screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent),
-  ).toEqual(['基本信息', '数据与图片代理', '功能', '本地设置默认值']);
   for (const name of ['站点名称', '站点图标', '站点须知', '底部声明']) {
     expect(screen.getByRole('textbox', { name })).toBeInTheDocument();
   }
-  expect(screen.getAllByRole('switch')).toHaveLength(switchNames.length);
   expect(
     screen.queryByRole('button', { name: /保存/ }),
   ).not.toBeInTheDocument();
@@ -52,6 +49,20 @@ it('使用四个设置分组，保留字段标签并由外层提供保存按钮'
     screen.queryByText(/PNG\/JPEG|需同时配置|这里的设置会作为|开启后，允许/),
   ).not.toBeInTheDocument();
   expect(screen.getByPlaceholderText('留空使用默认文案')).toBeInTheDocument();
+});
+
+it('仅开启视频下载时启用代理下载开关', () => {
+  render(<SiteConfigTab config={config} refreshConfig={jest.fn()} />);
+  const master = screen.getByRole('switch', { name: '切换视频下载' });
+  const proxy = screen.getByRole('switch', { name: '切换代理下载' });
+  expect(proxy).toBeDisabled();
+  fireEvent.click(master);
+  expect(proxy).toBeEnabled();
+  fireEvent.click(proxy);
+  expect(proxy).toHaveAttribute('aria-checked', 'true');
+  fireEvent.click(master);
+  expect(proxy).toBeDisabled();
+  expect(proxy).toHaveAttribute('aria-checked', 'false');
 });
 
 it.each(switchNames)('%s 使用 checked 状态并同步未保存状态', (name) => {

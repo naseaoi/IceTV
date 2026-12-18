@@ -25,6 +25,10 @@ export interface RuntimeConfig {
   AUTO_SWITCH_SOURCE: boolean;
   ENABLE_DANMAKU: boolean;
   ENABLE_USER_DANMAKU: boolean;
+  SOURCE_BROWSE: { key: string; name: string }[];
+  SOURCE_BROWSE_AVAILABLE: boolean;
+  ENABLE_DOWNLOAD: boolean;
+  ENABLE_PROXY_DOWNLOAD: boolean;
   CUSTOM_CATEGORIES: PublicCustomCategory[];
   FLUID_SEARCH: boolean;
   VOD_PAGE_TIMEOUT_SECONDS: number;
@@ -51,6 +55,10 @@ export const DEFAULT_RUNTIME_CONFIG: RuntimeConfig = {
   AUTO_SWITCH_SOURCE: true,
   ENABLE_DANMAKU: false,
   ENABLE_USER_DANMAKU: false,
+  SOURCE_BROWSE: [],
+  SOURCE_BROWSE_AVAILABLE: false,
+  ENABLE_DOWNLOAD: false,
+  ENABLE_PROXY_DOWNLOAD: false,
   CUSTOM_CATEGORIES: [],
   FLUID_SEARCH: true,
   VOD_PAGE_TIMEOUT_SECONDS: 15,
@@ -58,14 +66,6 @@ export const DEFAULT_RUNTIME_CONFIG: RuntimeConfig = {
   IMAGE_PROXY_TIMEOUT_SECONDS: 15,
   SOURCE_COVER_PROXY_MODE: 'auto',
 };
-
-export function getCustomCategoryLabel(runtimeConfig?: RuntimeConfig): string {
-  return (
-    runtimeConfig?.CUSTOM_CATEGORIES.find(
-      (category) => !category.channel && category.name.trim(),
-    )?.name.trim() || '自定义'
-  );
-}
 
 export type ServerConfigPayload = {
   SiteName?: string;
@@ -88,6 +88,10 @@ export type ServerConfigPayload = {
   AutoSwitchSource?: boolean;
   EnableDanmaku?: boolean;
   EnableUserDanmaku?: boolean;
+  SourceBrowse?: RuntimeConfig['SOURCE_BROWSE'];
+  SourceBrowseAvailable?: boolean;
+  EnableDownload?: boolean;
+  EnableProxyDownload?: boolean;
   CustomCategories?: RuntimeConfig['CUSTOM_CATEGORIES'];
   FluidSearch?: boolean;
   VodPageTimeoutSeconds?: number;
@@ -158,6 +162,11 @@ function runtimeConfigFromServerConfig(
       data.EnableUserDanmaku === undefined
         ? DEFAULT_RUNTIME_CONFIG.ENABLE_USER_DANMAKU
         : data.EnableUserDanmaku,
+    SOURCE_BROWSE: data.SourceBrowse ?? [],
+    SOURCE_BROWSE_AVAILABLE: data.SourceBrowseAvailable ?? false,
+    ENABLE_DOWNLOAD: data.EnableDownload === true,
+    ENABLE_PROXY_DOWNLOAD:
+      data.EnableDownload === true && data.EnableProxyDownload === true,
     CUSTOM_CATEGORIES:
       data.CustomCategories || DEFAULT_RUNTIME_CONFIG.CUSTOM_CATEGORIES,
     FLUID_SEARCH:

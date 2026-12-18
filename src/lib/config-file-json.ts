@@ -67,12 +67,14 @@ export function buildConfigFileFromAdminConfig(
       disabled: boolean;
       proxy_mode: SourceProxyMode;
       admin_only: boolean;
+      browse_disabled: boolean;
     } = {
       name: source.name,
       api: source.api,
       disabled: source.disabled ?? false,
       proxy_mode: source.proxyMode ?? DEFAULT_SOURCE_PROXY_MODE,
       admin_only: source.adminOnly ?? false,
+      browse_disabled: source.browseDisabled ?? false,
     };
     if (source.detail?.trim()) {
       site.detail = source.detail;

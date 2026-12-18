@@ -8,7 +8,6 @@ import {
   DEFAULT_RUNTIME_CONFIG,
   fetchClientServerConfig,
   getClientAuthRuntimeConfig,
-  getCustomCategoryLabel,
   invalidateClientServerConfig,
   syncClientConfigAfterSave,
 } from '@/lib/runtime-config';
@@ -232,17 +231,5 @@ describe('runtime config', () => {
     const config = applyClientServerConfig({ CustomCategories: categories });
     expect(config.CUSTOM_CATEGORIES).toEqual(categories);
     expect(window.RUNTIME_CONFIG?.CUSTOM_CATEGORIES).toEqual(categories);
-  });
-
-  it('uses the first configured category name as the custom entry label', () => {
-    const config = applyClientServerConfig({
-      CustomCategories: [
-        { name: ' test ', type: 'movie', query: 'test', channel: false },
-        { name: '剧集', type: 'tv', query: '剧集', channel: false },
-      ],
-    });
-
-    expect(getCustomCategoryLabel(config)).toBe('test');
-    expect(getCustomCategoryLabel()).toBe('自定义');
   });
 });

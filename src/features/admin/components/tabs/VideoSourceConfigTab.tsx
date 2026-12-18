@@ -376,6 +376,18 @@ const VideoSourceConfig = ({
     ).catch((error) => setActionError(getErrorMessage(error, '操作失败')));
   };
 
+  const handleToggleBrowse = (key: string) => {
+    const target = sources.find((s) => s.key === key);
+    if (!target) return;
+    withLoading(`browseDisabled_${key}`, () =>
+      callSourceApi({
+        action: 'set_browse_disabled',
+        key,
+        browseDisabled: !target.browseDisabled,
+      }),
+    ).catch((error) => setActionError(getErrorMessage(error, '操作失败')));
+  };
+
   const handleDelete = (key: string) => {
     const target = sources.find((source) => source.key === key);
     if (!target) return;
@@ -525,6 +537,7 @@ const VideoSourceConfig = ({
     isLoading('batchSource_batch_set_proxy_mode_browser') ||
     isLoading('batchSource_batch_set_proxy_mode_server') ||
     isLoading('batchSource_batch_set_proxy_mode_auto') ||
+    isLoading('batchSource_batch_set_browse_disabled') ||
     isLoading('batchSource_batch_set_admin_only_on') ||
     isLoading('batchSource_batch_set_admin_only_off');
 
@@ -723,6 +736,7 @@ const VideoSourceConfig = ({
                   isProxyModeLoading={isLoading(`proxyMode_${source.key}`)}
                   isToggleLoading={isLoading(`toggleSource_${source.key}`)}
                   isAdminOnlyLoading={isLoading(`adminOnly_${source.key}`)}
+                  isBrowseLoading={isLoading(`browseDisabled_${source.key}`)}
                   isNsfwLoading={isLoading(`nsfw_${source.key}`)}
                   onToggleNsfw={handleToggleNsfw}
                   isDeleteLoading={isLoading(`deleteSource_${source.key}`)}
@@ -731,6 +745,7 @@ const VideoSourceConfig = ({
                   onChangeProxyMode={handleChangeProxyMode}
                   onToggleEnable={handleToggleEnable}
                   onToggleAdminOnly={handleToggleAdminOnly}
+                  onToggleBrowse={handleToggleBrowse}
                   onValidate={handleValidateSource}
                   onEdit={(source) => {
                     setEditingSource(source);
@@ -781,6 +796,14 @@ const VideoSourceConfig = ({
                 onValidate={handleBatchValidation}
                 onSetProxyMode={(proxyMode) =>
                   requestBatchOperation('batch_set_proxy_mode', { proxyMode })
+                }
+                isBrowseLoading={isLoading(
+                  'batchSource_batch_set_browse_disabled',
+                )}
+                onSetBrowse={(browseDisabled) =>
+                  requestBatchOperation('batch_set_browse_disabled', {
+                    browseDisabled,
+                  })
                 }
                 onSetAdminOnly={(adminOnly) =>
                   requestBatchOperation('batch_set_admin_only', { adminOnly })

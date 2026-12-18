@@ -22,6 +22,9 @@ const baseConfig: AdminConfig = {
     UpstreamProxyPoolSegments: false,
     EnableDanmaku: false,
     EnableUserDanmaku: false,
+    EnableSourceBrowse: true,
+    EnableDownload: false,
+    EnableProxyDownload: false,
     ...DEFAULT_RUNTIME_PARAMS,
     SourceCoverProxyMode: 'auto',
     SearchDownstreamMaxPage: 5,
@@ -588,6 +591,7 @@ describe('config cache persistence', () => {
           ? {
               disabled: true,
               adminOnly: true,
+              browseDisabled: true,
               proxyMode: 'server' as const,
               nsfw: true,
             }
@@ -620,6 +624,7 @@ describe('config cache persistence', () => {
                 : {
                     disabled: key !== 'a',
                     admin_only: key !== 'a',
+                    browse_disabled: key !== 'a',
                     proxy_mode: 'browser',
                     nsfw: false,
                   }),
@@ -659,6 +664,7 @@ describe('config cache persistence', () => {
         nsfw: true,
         disabled: mode !== 'file-first',
         adminOnly: mode !== 'file-first',
+        browseDisabled: mode !== 'file-first',
         proxyMode: mode === 'file-first' ? 'browser' : 'server',
       });
       expect(source('b').disabled).toBe(
@@ -673,11 +679,13 @@ describe('config cache persistence', () => {
       expect(source('new1')).toMatchObject({
         disabled: true,
         adminOnly: true,
+        browseDisabled: true,
         proxyMode: 'browser',
       });
       expect(source('new2')).toMatchObject({
         disabled: false,
         adminOnly: false,
+        browseDisabled: false,
         proxyMode: 'auto',
       });
       for (const entries of [
@@ -1464,4 +1472,32 @@ describe('TMDB 配置存储边界', () => {
     expect(publicConfig).not.toHaveProperty('TmdbKeySource');
     expect(JSON.stringify(publicConfig)).not.toContain('stored-tmdb-key');
   });
+});
+
+it('旧配置或错误类型的下载开关默认关闭，源站默认允许分类浏览', async () => {
+  const { configSelfCheck } = await loadConfigModule(jest.fn());
+  const config = cloneBaseConfig();
+  Object.assign(config.SiteConfig, {
+    EnableDownload: 'true',
+    EnableProxyDownload: undefined,
+    EnableSourceBrowse: undefined,
+  });
+  config.SourceConfig.push({
+    key: 'cms',
+    name: 'CMS',
+    api: 'https://example.com',
+    from: 'custom',
+    browseDisabled: 'true' as never,
+  });
+  const checked = configSelfCheck(config);
+  expect(checked.SiteConfig).toMatchObject({
+    EnableSourceBrowse: true,
+    EnableDownload: false,
+    EnableProxyDownload: false,
+  });
+  expect(checked.SourceConfig[0].browseDisabled).toBeUndefined();
+
+  const disabled = cloneBaseConfig();
+  disabled.SiteConfig.EnableSourceBrowse = false;
+  expect(configSelfCheck(disabled).SiteConfig.EnableSourceBrowse).toBe(false);
 });

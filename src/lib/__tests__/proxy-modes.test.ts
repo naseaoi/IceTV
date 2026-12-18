@@ -1,5 +1,5 @@
 describe('proxy modes', () => {
-  async function loadModule(modes: Record<string, string>) {
+  async function loadModule(modes: Record<string, string>, paused = false) {
     jest.resetModules();
     sessionStorage.clear();
     jest.doMock('@/lib/auth.client', () => ({
@@ -7,12 +7,23 @@ describe('proxy modes', () => {
     }));
     global.fetch = jest.fn().mockResolvedValue({
       ok: true,
+      headers: {
+        get: (name: string) =>
+          name === 'X-Relay-Paused' ? String(paused) : null,
+      },
       json: async () => modes,
     });
     const mod = require('../proxy-modes') as typeof import('../proxy-modes.js');
     await mod.getProxyModes();
     return mod;
   }
+
+  it('中转状态和源站路由来自同一次请求，保留同名源站', async () => {
+    const mod = await loadModule({ relayPaused: 'server' }, true);
+    expect(mod.isServerRelayPaused()).toBe(true);
+    expect(await mod.getProxyModes()).toEqual({ relayPaused: 'server' });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
 
   afterEach(() => {
     jest.restoreAllMocks();

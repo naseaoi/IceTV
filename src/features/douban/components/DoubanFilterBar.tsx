@@ -2,9 +2,12 @@
 
 import type { ReactNode } from 'react';
 
-import DoubanCustomSelector from '@/components/DoubanCustomSelector';
 import DoubanSelector from '@/components/DoubanSelector';
 import { PAGE_CONTAINER_CLASS } from '@/components/page-container';
+import {
+  type BrowseSourceOption,
+  CustomCategoryFilter,
+} from '@/features/douban/components/CustomCategoryFilter';
 import {
   DoubanFeedLoading,
   SourceCategoryLoginPrompt,
@@ -22,6 +25,7 @@ export function DoubanFilterLoading({
   standalone,
   canAccessSources,
   sourceClasses,
+  browseSources = [],
 }: {
   type: string;
   categories: CustomCategory[];
@@ -29,17 +33,21 @@ export function DoubanFilterLoading({
   standalone: boolean;
   canAccessSources: boolean;
   sourceClasses?: SourceCategoryClass[];
+  browseSources?: BrowseSourceOption[];
 }) {
   return (
     <div inert aria-hidden='true'>
       {type === 'custom' ? (
-        <DoubanCustomSelector
-          customCategories={categories}
-          sourceClasses={sourceClasses}
+        <CustomCategoryFilter
+          categories={categories}
           standalone={standalone}
           canAccessSources={canAccessSources}
+          source={query.source ?? ''}
+          browseSources={browseSources}
           primarySelection={query.primary}
           secondarySelection={query.secondary}
+          sourceClasses={sourceClasses}
+          onSourceChange={ignoreSelection}
           onPrimaryChange={ignoreSelection}
           onSecondaryChange={ignoreSelection}
         />

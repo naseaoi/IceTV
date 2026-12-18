@@ -45,6 +45,10 @@ export function getSourceSecondaryOptions(
     : [{ label: '全部', value: '' }, ...children];
 }
 
+export function isSourceClassesKnown(query: string): boolean {
+  return classesByQuery.has(query);
+}
+
 export function getKnownSourceClasses(query: string): SourceCategoryClass[] {
   return classesByQuery.get(query) ?? [];
 }

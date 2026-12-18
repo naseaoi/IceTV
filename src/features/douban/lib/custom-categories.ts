@@ -17,6 +17,8 @@ export interface ResolvedCustomSelector {
   primaryOptions: CustomSelectorOption[];
   secondaryOptions: CustomSelectorOption[];
   hidePrimary: boolean;
+  // 独立源站多源频道：一级源站列表改用左侧下拉，子分类提升为右侧第一行胶囊
+  primaryAsSelect: boolean;
 }
 
 // 分类页 URL 的 c 参数与源站分类的一级筛选值共用这一身份
@@ -82,12 +84,15 @@ export function isSourceCategoryLocked(
   primarySelection: string,
   categoryId: string | null,
   isAuthenticated: boolean,
+  // 合并入口没有精选分类、只剩源站浏览时，游客同样先登录
+  browseAvailable = false,
 ): boolean {
   return (
     !isAuthenticated &&
     type === 'custom' &&
     (Boolean(findSourceCategory(categories, primarySelection)) ||
-      Boolean(categoryId?.startsWith('source:')))
+      Boolean(categoryId?.startsWith('source:')) ||
+      (!categoryId && categories.length === 0 && browseAvailable))
   );
 }
 
@@ -106,11 +111,19 @@ export function resolveCustomSelectorOptions({
 }): ResolvedCustomSelector | null {
   if (categories.length === 0) return null;
   const primaryOptions = getCustomPrimaryOptions(categories);
+  const allSources = categories.every((cat) => cat.type === 'source');
+  if (standalone && allSources && !canAccessSources) {
+    return null;
+  }
   const hidePrimary = standalone && primaryOptions.length <= 1;
+  const primaryAsSelect = standalone && allSources && primaryOptions.length > 1;
+  const activePrimary =
+    primarySelection ||
+    (primaryAsSelect ? (primaryOptions[0]?.value ?? '') : '');
 
   let secondaryOptions: CustomSelectorOption[] = [];
-  if (primarySelection) {
-    const sourceCategory = findSourceCategory(categories, primarySelection);
+  if (activePrimary) {
+    const sourceCategory = findSourceCategory(categories, activePrimary);
     if (sourceCategory) {
       secondaryOptions = canAccessSources
         ? getSourceSecondaryOptions(
@@ -119,7 +132,7 @@ export function resolveCustomSelectorOptions({
           )
         : [];
     } else {
-      const group = categories.filter((cat) => cat.type === primarySelection);
+      const group = categories.filter((cat) => cat.type === activePrimary);
       if (!hidePrimary || group.length > 1) {
         secondaryOptions = group.map((cat) => ({
           label: cat.name || cat.query,
@@ -133,7 +146,7 @@ export function resolveCustomSelectorOptions({
     return null;
   }
 
-  return { primaryOptions, secondaryOptions, hidePrimary };
+  return { primaryOptions, secondaryOptions, hidePrimary, primaryAsSelect };
 }
 
 export function findSourceCategory(

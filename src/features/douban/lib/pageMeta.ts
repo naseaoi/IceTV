@@ -26,7 +26,7 @@ export function getDoubanPageTitle(type: DoubanType): string {
         ? '动漫'
         : type === 'show'
           ? '综艺'
-          : '自定义';
+          : '分类';
 }
 
 export function getDoubanActivePath(

@@ -13,11 +13,14 @@ import { FavoriteHeartButton } from '@/components/FavoriteHeartButton';
 import { PLAYER_PANEL_INSET_CLASS } from '@/components/PlayerPanelTabBar';
 import RatingStars from '@/components/RatingStars';
 import SkeletonText from '@/components/SkeletonText';
+import { DownloadActionButton } from '@/features/play/components/DownloadActionButton';
 import { FollowedOpinionsButton } from '@/features/play/components/EpisodeSelector/FollowedOpinions';
 import {
   DESKTOP_INFO_BODY_CLASS,
   DESKTOP_INFO_COVER_LARGE_CLASS,
   INFO_ACTION_BUTTON_CLASS,
+  INFO_ACTION_ICON_BUTTON_CLASS,
+  INFO_ACTION_ICON_ROW_CLASS,
   INFO_ACTION_ROW_CLASS,
   INFO_COVER_CLASS,
   INFO_CREDITS_CLASS,
@@ -27,6 +30,7 @@ import {
   INFO_RATING_LINE_CLASS,
   INFO_RATING_TEXT_CLASS,
 } from '@/features/play/components/EpisodeSelector/layout';
+import type { VodDownloadControl } from '@/features/play/hooks/useVodDownload';
 import type { DoubanSubject } from '@/lib/douban-subject';
 import { formatRating } from '@/lib/rating';
 import { getVerticalScrollMaskStyle } from '@/lib/scroll-edge-fade';
@@ -45,6 +49,8 @@ interface InfoTabProps {
   favorited: boolean;
   favoriteStatus?: 'loading' | 'error';
   onToggleFavorite: () => void;
+  // 站点开启下载时提供
+  download?: VodDownloadControl | null;
   videoCover: string;
   videoDoubanId: number;
   // mobile：自带滚动的整块面板；desktop：由父级滚动容器承载，选集接在其后
@@ -100,6 +106,7 @@ export const InfoTab: React.FC<InfoTabProps> = ({
   favorited,
   favoriteStatus,
   onToggleFavorite,
+  download,
   videoCover,
   videoDoubanId,
   layout = 'mobile',
@@ -254,11 +261,19 @@ export const InfoTab: React.FC<InfoTabProps> = ({
     </div>
   );
 
+  const iconOnlyActions = Boolean(download);
+  const actionButtonClass = iconOnlyActions
+    ? INFO_ACTION_ICON_BUTTON_CLASS
+    : INFO_ACTION_BUTTON_CLASS;
+  const actionRowClass = iconOnlyActions
+    ? INFO_ACTION_ICON_ROW_CLASS
+    : INFO_ACTION_ROW_CLASS;
+
   const reviewButton = onOpenReview && (
     <button
       type='button'
       aria-label={myReview ? '编辑我的评价' : '写评价'}
-      className={INFO_ACTION_BUTTON_CLASS}
+      className={actionButtonClass}
       onClick={onOpenReview}
     >
       {/* 与相邻收藏按钮同样图标与文字居中；琥珀色只用于分数展示，未评分时用中性色操作图标 */}
@@ -275,17 +290,25 @@ export const InfoTab: React.FC<InfoTabProps> = ({
       )}
       {myReview?.rating ? (
         <span>
-          我的{' '}
+          {!iconOnlyActions && '我的 '}
           <span className='font-semibold tabular-nums text-amber-600 dark:text-amber-400'>
             {formatRating(myReview.rating)}
           </span>
         </span>
-      ) : myReview ? (
+      ) : iconOnlyActions ? null : myReview ? (
         '已评价'
       ) : (
         '写评价'
       )}
     </button>
+  );
+
+  const downloadButton = download && (
+    <DownloadActionButton
+      download={download}
+      className={actionButtonClass}
+      iconOnly={iconOnlyActions}
+    />
   );
 
   const followedOpinions = (
@@ -371,17 +394,20 @@ export const InfoTab: React.FC<InfoTabProps> = ({
           </div>
           <div className={INFO_HEADER_TEXT_CLASS}>
             {titleBlock}
-            <div className={INFO_ACTION_ROW_CLASS}>
+            <div className={actionRowClass}>
               <FavoriteHeartButton
                 favorited={favorited}
                 status={favoriteStatus}
                 onClick={onToggleFavorite}
-                className={INFO_ACTION_BUTTON_CLASS}
+                className={actionButtonClass}
                 iconSize={14}
                 unfavoritedIconClassName='text-gray-500 dark:text-gray-400'
-                label={favorited ? '已收藏' : '收藏'}
+                label={
+                  iconOnlyActions ? undefined : favorited ? '已收藏' : '收藏'
+                }
               />
               {reviewButton}
+              {downloadButton}
             </div>
           </div>
         </div>
@@ -430,7 +456,10 @@ export const InfoTab: React.FC<InfoTabProps> = ({
 
           <div className={INFO_HEADER_TEXT_CLASS}>
             {titleBlock}
-            <div className={INFO_ACTION_ROW_CLASS}>{reviewButton}</div>
+            <div className={actionRowClass}>
+              {reviewButton}
+              {downloadButton}
+            </div>
           </div>
         </div>
         {followedOpinions}

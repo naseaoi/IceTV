@@ -12,6 +12,12 @@ export {
 } from '@/lib/source-proxy-mode';
 
 let cachedModes: Record<string, string> | null = null;
+let relayPaused = false;
+
+export function isServerRelayPaused(): boolean {
+  return relayPaused;
+}
+
 let cacheExpiry = 0;
 let inflightPromise: Promise<Record<string, string>> | null = null;
 
@@ -121,15 +127,20 @@ async function fetchProxyModes(): Promise<Record<string, string>> {
     const data = await withAbortableTimeout(
       async (signal) => {
         const res = await fetch('/api/proxy-modes', { signal });
-        return res.ok ? ((await res.json()) as Record<string, string>) : null;
+        if (!res.ok) return null;
+        return {
+          modes: (await res.json()) as Record<string, string>,
+          paused: res.headers?.get('X-Relay-Paused') === 'true',
+        };
       },
       2_000,
       'Proxy modes request timed out',
     );
     if (data) {
-      cachedModes = data;
+      cachedModes = data.modes;
+      relayPaused = data.paused;
       cacheExpiry = Date.now() + CACHE_TTL_MS;
-      return data;
+      return data.modes;
     }
   } catch {}
   return cachedModes || {};

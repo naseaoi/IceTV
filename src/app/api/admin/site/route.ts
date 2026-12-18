@@ -37,6 +37,9 @@ export async function POST(request: NextRequest) {
       UpstreamProxyPoolSegments,
       EnableDanmaku,
       EnableUserDanmaku,
+      EnableSourceBrowse,
+      EnableDownload,
+      EnableProxyDownload,
       SearchDownstreamMaxPage,
       SiteInterfaceCacheTime,
       DoubanProxyType,
@@ -61,6 +64,9 @@ export async function POST(request: NextRequest) {
       UpstreamProxyPoolSegments?: boolean;
       EnableDanmaku?: boolean;
       EnableUserDanmaku?: boolean;
+      EnableSourceBrowse?: boolean;
+      EnableDownload?: boolean;
+      EnableProxyDownload?: boolean;
       SearchDownstreamMaxPage: number;
       SiteInterfaceCacheTime: number;
       DoubanProxyType: string;
@@ -88,6 +94,11 @@ export async function POST(request: NextRequest) {
       (UpstreamProxyPoolSegments !== undefined &&
         typeof UpstreamProxyPoolSegments !== 'boolean') ||
       (EnableDanmaku !== undefined && typeof EnableDanmaku !== 'boolean') ||
+      (EnableSourceBrowse !== undefined &&
+        typeof EnableSourceBrowse !== 'boolean') ||
+      (EnableDownload !== undefined && typeof EnableDownload !== 'boolean') ||
+      (EnableProxyDownload !== undefined &&
+        typeof EnableProxyDownload !== 'boolean') ||
       (EnableUserDanmaku !== undefined &&
         typeof EnableUserDanmaku !== 'boolean') ||
       typeof SearchDownstreamMaxPage !== 'number' ||
@@ -189,6 +200,11 @@ export async function POST(request: NextRequest) {
         UpstreamProxyPoolSegments ??
         adminConfig.SiteConfig.UpstreamProxyPoolSegments,
       EnableDanmaku: EnableDanmaku ?? adminConfig.SiteConfig.EnableDanmaku,
+      EnableSourceBrowse:
+        EnableSourceBrowse ?? adminConfig.SiteConfig.EnableSourceBrowse,
+      EnableDownload: EnableDownload ?? adminConfig.SiteConfig.EnableDownload,
+      EnableProxyDownload:
+        EnableProxyDownload ?? adminConfig.SiteConfig.EnableProxyDownload,
       EnableUserDanmaku:
         EnableUserDanmaku ?? adminConfig.SiteConfig.EnableUserDanmaku,
       SearchDownstreamMaxPage,

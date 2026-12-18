@@ -2,7 +2,7 @@ import {
   getCustomCategoryHref,
   getCustomCategoryName,
 } from '@/features/douban/lib/custom-categories';
-import { getCustomCategoryLabel, RuntimeConfig } from '@/lib/runtime-config';
+import type { RuntimeConfig } from '@/lib/runtime-config';
 
 export const LIVE_ROUTE = '/live';
 export const LIST_PLAZA_ROUTE = '/lists';
@@ -34,11 +34,12 @@ export function getChannelItems(runtimeConfig?: RuntimeConfig): ChannelItem[] {
       });
     }
   }
-  if (categories.some((category) => !category.channel)) {
-    items.push({
-      label: getCustomCategoryLabel(runtimeConfig),
-      href: '/douban?type=custom',
-    });
+  // 合并入口：未独立显示的精选分类与源站浏览
+  if (
+    categories.some((category) => !category.channel) ||
+    runtimeConfig?.SOURCE_BROWSE_AVAILABLE
+  ) {
+    items.push({ label: '分类', href: '/douban?type=custom' });
   }
   items.push({ label: '片单', href: LIST_PLAZA_ROUTE });
   if (runtimeConfig?.ENABLE_LIVE_ENTRY) {

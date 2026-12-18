@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef } from 'react';
+import React, { type ReactNode } from 'react';
 
 import {
   type CustomCategory,
@@ -9,45 +9,42 @@ import {
 } from '@/features/douban/lib/custom-categories';
 import type { SourceCategoryClass } from '@/features/douban/lib/source-category-feed';
 
-import {
-  CapsuleSelector,
-  useCapsuleIndicator,
-  useSyncIndicator,
-} from './CapsuleSelector';
+import { CapsuleFilterRows } from './CapsuleFilterRows';
+import Select from './Select';
 
 interface DoubanCustomSelectorProps {
   customCategories: CustomCategory[];
   // 源站分类的子分类，随列表加载得到
   sourceClasses?: SourceCategoryClass[];
+  // 独立多源频道的子分类尚未取得时，下拉右侧以同高占位撑住胶囊行
+  secondaryPending?: boolean;
   // 独立分类页；只有一个分类时不显示一级筛选
   standalone?: boolean;
   // 游客不展示源站二级筛选
   canAccessSources?: boolean;
   primarySelection?: string;
   secondarySelection?: string;
+  leading?: ReactNode;
   onPrimaryChange: (value: string) => void;
   onSecondaryChange: (value: string) => void;
 }
 
 const NO_CLASSES: SourceCategoryClass[] = [];
-const EMPTY_OPTIONS: CustomSelectorOption[] = [];
+const NO_OPTIONS: CustomSelectorOption[] = [];
+const ignoreSelection = () => undefined;
 
 const DoubanCustomSelector: React.FC<DoubanCustomSelectorProps> = ({
   customCategories,
   sourceClasses = NO_CLASSES,
+  secondaryPending = false,
   standalone = false,
   canAccessSources = true,
   primarySelection,
   secondarySelection,
+  leading,
   onPrimaryChange,
   onSecondaryChange,
 }) => {
-  const primary = useCapsuleIndicator();
-  const secondary = useCapsuleIndicator();
-
-  // 二级选择器滚动容器的ref
-  const secondaryScrollContainerRef = useRef<HTMLDivElement>(null);
-
   const resolved = React.useMemo(
     () =>
       resolveCustomSelectorOptions({
@@ -65,93 +62,47 @@ const DoubanCustomSelector: React.FC<DoubanCustomSelectorProps> = ({
       standalone,
     ],
   );
-  const primaryOptions = resolved?.primaryOptions ?? EMPTY_OPTIONS;
-  const secondaryOptions = resolved?.secondaryOptions ?? EMPTY_OPTIONS;
-
-  // 同步指示器位置
-  useSyncIndicator(
-    primaryOptions,
-    primarySelection,
-    primaryOptions[0]?.value ?? '',
-    primary.updatePosition,
-  );
-  useSyncIndicator(
-    secondaryOptions,
-    secondarySelection,
-    secondaryOptions[0]?.value ?? '',
-    secondary.updatePosition,
-  );
-
-  // 处理二级选择器的鼠标滚轮事件（原生 DOM 事件）
-  const handleSecondaryWheel = useCallback((e: WheelEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const container = secondaryScrollContainerRef.current;
-    if (container) {
-      container.scrollLeft += e.deltaY * 2;
-    }
-  }, []);
-
-  // 添加二级选择器的鼠标滚轮事件监听器
-  useEffect(() => {
-    const scrollContainer = secondaryScrollContainerRef.current;
-    const capsuleContainer = secondary.containerRef.current;
-
-    if (scrollContainer && capsuleContainer && secondaryOptions.length > 0) {
-      scrollContainer.addEventListener('wheel', handleSecondaryWheel, {
-        passive: false,
-      });
-      capsuleContainer.addEventListener('wheel', handleSecondaryWheel, {
-        passive: false,
-      });
-
-      return () => {
-        scrollContainer.removeEventListener('wheel', handleSecondaryWheel);
-        capsuleContainer.removeEventListener('wheel', handleSecondaryWheel);
-      };
-    }
-  }, [handleSecondaryWheel, secondaryOptions, secondary.containerRef]);
 
   if (!resolved) {
     return null;
   }
 
-  return (
-    <div>
-      <div className='flex flex-col items-start gap-3 md:flex-row md:flex-wrap md:items-center md:gap-2'>
-        {/* 一级选择器 */}
-        {!resolved.hidePrimary && (
-          <div className='max-w-full overflow-x-auto'>
-            <CapsuleSelector
-              options={primaryOptions}
-              activeValue={primarySelection || primaryOptions[0]?.value}
-              onChange={onPrimaryChange}
-              containerRef={primary.containerRef}
-              buttonRefs={primary.buttonRefs}
-              indicatorStyle={primary.indicatorStyle}
-            />
-          </div>
-        )}
+  if (resolved.primaryAsSelect) {
+    const activePrimary =
+      primarySelection || resolved.primaryOptions[0]?.value || '';
+    return (
+      <CapsuleFilterRows
+        primaryOptions={resolved.secondaryOptions}
+        secondaryOptions={NO_OPTIONS}
+        primaryPending={secondaryPending}
+        leading={
+          <Select
+            variant='pill'
+            ariaLabel='源站'
+            value={activePrimary}
+            onChange={onPrimaryChange}
+            options={resolved.primaryOptions}
+            className='shrink-0'
+          />
+        }
+        primarySelection={secondarySelection}
+        onPrimaryChange={onSecondaryChange}
+        onSecondaryChange={ignoreSelection}
+      />
+    );
+  }
 
-        {/* 二级选择器 */}
-        {secondaryOptions.length > 0 && (
-          // 桌面端按固定基准宽度决定是否换行，子分类多少只影响横向滚动，不让整行在加载后折到第二行
-          <div
-            ref={secondaryScrollContainerRef}
-            className='max-w-full overflow-x-auto md:min-w-0 md:grow md:basis-80'
-          >
-            <CapsuleSelector
-              options={secondaryOptions}
-              activeValue={secondarySelection || secondaryOptions[0]?.value}
-              onChange={onSecondaryChange}
-              containerRef={secondary.containerRef}
-              buttonRefs={secondary.buttonRefs}
-              indicatorStyle={secondary.indicatorStyle}
-            />
-          </div>
-        )}
-      </div>
-    </div>
+  return (
+    <CapsuleFilterRows
+      primaryOptions={resolved.primaryOptions}
+      secondaryOptions={resolved.secondaryOptions}
+      hidePrimary={resolved.hidePrimary}
+      leading={leading}
+      primarySelection={primarySelection}
+      secondarySelection={secondarySelection}
+      onPrimaryChange={onPrimaryChange}
+      onSecondaryChange={onSecondaryChange}
+    />
   );
 };
 

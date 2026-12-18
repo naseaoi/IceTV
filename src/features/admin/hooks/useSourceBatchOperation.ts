@@ -11,11 +11,13 @@ type BatchAction =
   | 'batch_disable'
   | 'batch_delete'
   | 'batch_set_proxy_mode'
+  | 'batch_set_browse_disabled'
   | 'batch_set_admin_only';
 
 interface BatchOperationOptions {
   proxyMode?: SourceProxyMode;
   adminOnly?: boolean;
+  browseDisabled?: boolean;
 }
 
 const proxyModeLabels: Record<SourceProxyMode, string> = {
@@ -91,6 +93,12 @@ export function useSourceBatchOperation({
           confirmMessage = `将选中的 ${keys.length} 个视频源设为「${proxyModeLabel}」吗？`;
           loadingKey = `${loadingKey}_${proxyMode}`;
           body.proxyMode = proxyMode;
+          break;
+        }
+        case 'batch_set_browse_disabled': {
+          const disabled = options.browseDisabled === true;
+          confirmMessage = `确定要${disabled ? '关闭' : '开启'}选中的 ${keys.length} 个视频源的分类浏览吗？`;
+          body.browseDisabled = disabled;
           break;
         }
         case 'batch_set_admin_only': {

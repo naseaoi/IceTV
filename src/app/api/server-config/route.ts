@@ -13,6 +13,7 @@ import {
 } from '@/lib/douban-options';
 import { canUserWatchLive } from '@/lib/live-access.server';
 import { DEFAULT_RUNTIME_CONFIG } from '@/lib/runtime-config';
+import { getSourceBrowseConfig } from '@/lib/source-browse-config.server';
 import { filterPublicCustomCategories } from '@/lib/source-category';
 import { getStorageType } from '@/lib/storage-type';
 import { CURRENT_UPDATE_BRANCH, CURRENT_VERSION } from '@/lib/version';
@@ -49,6 +50,7 @@ export async function GET(request: NextRequest) {
     !activeUser,
   );
   const result = {
+    ...getSourceBrowseConfig(config, accessibleSources, canReadSensitiveConfig),
     SiteName: publicConfig.SiteName,
     SiteIcon: publicConfig.SiteIcon,
     Announcement: publicConfig.Announcement,

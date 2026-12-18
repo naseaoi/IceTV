@@ -64,6 +64,7 @@ function createPublicConfig() {
 
 function createConfig() {
   return {
+    SourceConfig: [],
     SiteConfig: {
       EnableLiveEntry: false,
       LiveAccess: 'all',
@@ -235,6 +236,56 @@ describe('server config route', () => {
         expect.any(Object),
         undefined,
       );
+    },
+  );
+
+  it.each([false, true])(
+    '按登录状态下发源站浏览和下载权限：%s',
+    async (authenticated) => {
+      jest
+        .mocked(getOptionalActiveUser)
+        .mockResolvedValue(
+          authenticated ? ({ username: 'user-1' } as never) : null,
+        );
+      const sites = ['b', 'hidden', 'a', 'private'].map((key) => ({
+        key,
+        name: `源${key}`,
+        api: 'https://example.com',
+        browseDisabled: key === 'hidden',
+      }));
+      jest.mocked(getAvailableApiSites).mockResolvedValue(sites.slice(0, 3));
+      const config = {
+        ...createConfig(),
+        SourceConfig: sites,
+        SiteConfig: {
+          ...createConfig().SiteConfig,
+          EnableDownload: true,
+          EnableProxyDownload: true,
+        },
+      };
+      jest.mocked(getConfigForRead).mockResolvedValue(config as never);
+      const { GET } = require('./route');
+      expect(await (await GET(createRequest())).json()).toMatchObject({
+        SourceBrowse: authenticated
+          ? [
+              { key: 'b', name: '源b' },
+              { key: 'a', name: '源a' },
+            ]
+          : [],
+        SourceBrowseAvailable: true,
+        EnableDownload: authenticated,
+        EnableProxyDownload: authenticated,
+      });
+      config.SiteConfig.EnableDownload = false;
+      expect(await (await GET(createRequest())).json()).toMatchObject({
+        EnableDownload: false,
+        EnableProxyDownload: false,
+      });
+      Object.assign(config.SiteConfig, { EnableSourceBrowse: false });
+      expect(await (await GET(createRequest())).json()).toMatchObject({
+        SourceBrowse: [],
+        SourceBrowseAvailable: false,
+      });
     },
   );
 

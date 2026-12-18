@@ -21,6 +21,7 @@ import type {
   VideoLoadingStage,
 } from '@/features/play/hooks/usePlayPageState';
 import { useVerticalImmersive } from '@/features/play/hooks/useVerticalImmersive';
+import type { VodDownloadControl } from '@/features/play/hooks/useVodDownload';
 import type { DanmakuReloadHandler } from '@/features/play/lib/danmaku/types';
 import type { EpisodeProgressView } from '@/features/play/lib/episodeProgress';
 import { getNextPlaybackEpisode } from '@/features/play/lib/playbackStartPolicy';
@@ -91,6 +92,7 @@ interface PlayMainContentProps {
   favorited: boolean;
   favoriteStatus?: 'loading' | 'error';
   onToggleFavorite: () => void;
+  download?: VodDownloadControl | null;
   videoCover: string;
   videoDoubanId: number;
   onSourceDetailFetched?: (updated: SearchResult) => void;
@@ -299,6 +301,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
     favorited,
     favoriteStatus,
     onToggleFavorite,
+    download,
     videoCover,
     videoDoubanId,
     onSourceDetailFetched,
@@ -690,6 +693,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
             favorited={favorited}
             favoriteStatus={favoriteStatus}
             onToggleFavorite={onToggleFavorite}
+            download={download}
             videoCover={videoCover}
             videoDoubanId={videoDoubanId}
             onSourceDetailFetched={onSourceDetailFetched}

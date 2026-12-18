@@ -89,6 +89,7 @@ interface SortableSourceRowProps {
   isSortingDisabled?: boolean;
   isToggleLoading: boolean;
   isAdminOnlyLoading: boolean;
+  isBrowseLoading: boolean;
   isNsfwLoading: boolean;
   onToggleNsfw: (key: string) => void;
   isDeleteLoading: boolean;
@@ -97,6 +98,7 @@ interface SortableSourceRowProps {
   onChangeProxyMode: (key: string, proxyMode: SourceProxyMode) => void;
   onToggleEnable: (key: string) => void;
   onToggleAdminOnly: (key: string) => void;
+  onToggleBrowse: (key: string) => void;
   onValidate: (key: string) => void;
   onEdit: (source: DataSource) => void;
   onDelete: (key: string) => void;
@@ -120,6 +122,7 @@ export function SortableSourceRow({
   isSortingDisabled = false,
   isToggleLoading,
   isAdminOnlyLoading,
+  isBrowseLoading,
   isNsfwLoading,
   onToggleNsfw,
   isDeleteLoading,
@@ -128,6 +131,7 @@ export function SortableSourceRow({
   onChangeProxyMode,
   onToggleEnable,
   onToggleAdminOnly,
+  onToggleBrowse,
   onValidate,
   onEdit,
   onDelete,
@@ -376,6 +380,11 @@ export function SortableSourceRow({
                 label: source.adminOnly ? '对所有用户开放' : '仅管理员可用',
                 onSelect: () => onToggleAdminOnly(source.key),
                 disabled: isAdminOnlyLoading,
+              },
+              {
+                label: source.browseDisabled ? '开启分类浏览' : '关闭分类浏览',
+                onSelect: () => onToggleBrowse(source.key),
+                disabled: isBrowseLoading,
               },
               {
                 label: '删除',

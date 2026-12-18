@@ -2,6 +2,7 @@ import { ADMIN_SWITCH_SIZE_CLASS } from '@/features/admin/lib/buttonStyles';
 
 interface AdminStatusSwitchProps {
   enabled: boolean;
+  disabled?: boolean;
   isLoading?: boolean;
   ariaLabel: string;
   onToggle: () => void;
@@ -10,6 +11,7 @@ interface AdminStatusSwitchProps {
 export function AdminStatusSwitch({
   enabled,
   isLoading = false,
+  disabled = false,
   ariaLabel,
   onToggle,
 }: AdminStatusSwitchProps) {
@@ -20,12 +22,12 @@ export function AdminStatusSwitch({
       aria-checked={enabled}
       aria-label={ariaLabel}
       onClick={onToggle}
-      disabled={isLoading}
+      disabled={isLoading || disabled}
       className={`relative inline-flex ${ADMIN_SWITCH_SIZE_CLASS} shrink-0 rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-gray-900 ${
         enabled
           ? 'bg-brand-500 dark:bg-brand-600'
           : 'bg-gray-300 dark:bg-gray-600'
-      } ${isLoading ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}`}
+      } ${isLoading || disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}`}
       title={enabled ? '点击禁用' : '点击启用'}
     >
       <span
