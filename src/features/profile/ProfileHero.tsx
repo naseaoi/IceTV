@@ -24,6 +24,7 @@ import {
   TasteMatchChip,
 } from '@/features/profile/TasteMatch';
 import { copyTextToClipboard } from '@/lib/clipboard';
+import { notifyOwnLinkCopied } from '@/lib/share-link-notice';
 import { showToast } from '@/lib/toast';
 import type { ProfileShowcaseItem, UserProfileView } from '@/lib/types';
 import { SHOWCASE_MAX_ITEMS } from '@/lib/user-profile';
@@ -114,12 +115,19 @@ function ProfileBanner({
   );
 }
 
-function CopyProfileLinkButton({ profileId }: { profileId: string }) {
+function CopyProfileLinkButton({
+  profileId,
+  guestVisible,
+}: {
+  profileId: string;
+  // 仅本人主页带有该状态
+  guestVisible?: boolean;
+}) {
   async function copy() {
     const ok = await copyTextToClipboard(
       `${window.location.origin}/u/${profileId}`,
     );
-    if (ok) showToast('已复制主页链接', 'success');
+    if (ok) notifyOwnLinkCopied('主页', guestVisible ?? true);
     else showToast('复制失败，请手动复制地址栏中的链接', 'error');
   }
 
@@ -180,6 +188,7 @@ function Stat({
 export function ProfileHero({
   profile,
   profileId,
+  guest,
   busy,
   onFollow,
   onEdit,
@@ -189,6 +198,7 @@ export function ProfileHero({
 }: {
   profile: UserProfileView;
   profileId: string;
+  guest: boolean;
   busy: boolean;
   onFollow: () => void;
   onEdit: () => void;
@@ -234,7 +244,10 @@ export function ProfileHero({
               </span>
             </div>
             <div className={ACTIONS_CLASS}>
-              <CopyProfileLinkButton profileId={profileId} />
+              <CopyProfileLinkButton
+                profileId={profileId}
+                guestVisible={profile.guestVisible}
+              />
               {profile.isSelf ? (
                 <button
                   type='button'
@@ -304,13 +317,13 @@ export function ProfileHero({
               value={profile.followingCount}
               label='关注'
               animateKey={profileId}
-              onClick={() => onOpenList('following')}
+              onClick={guest ? undefined : () => onOpenList('following')}
             />
             <Stat
               value={profile.followerCount}
               label='粉丝'
               animateKey={profileId}
-              onClick={() => onOpenList('followers')}
+              onClick={guest ? undefined : () => onOpenList('followers')}
             />
           </div>
 

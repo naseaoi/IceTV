@@ -703,3 +703,31 @@ it('登录访客的片单进度优先继续在看，游客省略私人状态', a
     true,
   );
 });
+
+it('主页对游客可见时，游客只读到对所有人可见的片单', async () => {
+  await storage.createList('alice', { name: '站内', visibility: 'members' });
+  const everyone = await storage.createList('alice', {
+    name: '所有人',
+    visibility: 'everyone',
+  });
+  const { profile_id } = (await storage.getUserProfile('alice'))!;
+  guard.mockImplementation(async () => ({
+    response: NextResponse.json({ error: '请先登录' }, { status: 401 }),
+  }));
+  const read = (query: string) =>
+    handleLists(req(`/api/lists${query}`), 'collection');
+  expect((await read(`?profileId=${profile_id}`)).status).toBe(401);
+  await storage.updateUserProfile('alice', { guestVisible: true });
+  const { lists } = await (await read(`?profileId=${profile_id}`)).json();
+  expect(lists.map((list: { id: string }) => list.id)).toEqual([everyone.id]);
+  expect((await read('')).status).toBe(401);
+  expect((await read('?scope=saved')).status).toBe(401);
+  expect(
+    (
+      await handleLists(
+        req(`/api/lists?profileId=${profile_id}`, 'POST', { name: '入侵' }),
+        'collection',
+      )
+    ).status,
+  ).toBe(401);
+});

@@ -8,6 +8,7 @@ import {
 } from '@testing-library/react';
 import type { ReactNode } from 'react';
 
+import { useAuthSession } from '@/components/AuthProvider';
 import { FollowList, PageFooter } from '@/features/profile/FollowList';
 import ProfilePageClient, {
   ProfilePageSkeleton,
@@ -20,6 +21,7 @@ import {
   getUserProfile,
   getUserReviews,
   setFollowing,
+  updateProfile,
 } from '@/lib/profile.client';
 import { showToast } from '@/lib/toast';
 import type { UserProfileView } from '@/lib/types';
@@ -50,6 +52,7 @@ jest.mock('next/navigation', () => ({
 jest.mock('@/components/card-actions/useMediaCardMenu', () => ({
   useMediaCardMenu: () => ({}),
 }));
+jest.mock('@/components/AuthProvider', () => ({ useAuthSession: jest.fn() }));
 jest.mock('@/components/PageLayout', () => ({
   __esModule: true,
   default: ({ children }: { children: ReactNode }) => <div>{children}</div>,
@@ -97,8 +100,14 @@ const profile: UserProfileView = {
   watchHours: null,
   tasteMatch: null,
 };
+function mockSession(status: 'authenticated' | 'guest') {
+  jest.mocked(useAuthSession).mockReturnValue({
+    session: { status, profileId: 'viewerCarol0' },
+  } as ReturnType<typeof useAuthSession>);
+}
 beforeEach(() => {
   jest.clearAllMocks();
+  mockSession('authenticated');
   window.history.replaceState(null, '', '/u/profileAlice');
   jest.mocked(getUserProfile).mockResolvedValue(profile);
   jest
@@ -400,7 +409,11 @@ it('复制主页链接使用当前站点地址与资料标识，并按结果给�
   const button = await screen.findByRole('button', { name: '复制主页链接' });
   fireEvent.click(button);
   await waitFor(() =>
-    expect(showToast).toHaveBeenCalledWith('已复制主页链接', 'success'),
+    expect(showToast).toHaveBeenCalledWith(
+      '已复制主页链接',
+      'success',
+      expect.not.objectContaining({ action: expect.anything() }),
+    ),
   );
   expect(copyTextToClipboard).toHaveBeenCalledWith(
     `${window.location.origin}/u/profileAlice`,
@@ -497,4 +510,54 @@ it('关注弹窗未知条数转圈，已知条数最多渲染一页', () => {
   rerender(<FollowList {...props} count={0} />);
   expect(screen.getByRole('status', { name: '加载中' })).toBeInTheDocument();
   expect(screen.queryByText('暂无用户')).toBeNull();
+});
+
+it('本人未对游客开放时，复制链接说明对方需登录并可当场开放', async () => {
+  jest.mocked(copyTextToClipboard).mockResolvedValue(true);
+  jest
+    .mocked(getUserProfile)
+    .mockResolvedValue({ ...profile, isSelf: true, guestVisible: false });
+  render(<ProfilePageClient profileId='profileAlice' />);
+  fireEvent.click(await screen.findByRole('button', { name: '复制主页链接' }));
+  await waitFor(() =>
+    expect(showToast).toHaveBeenCalledWith(
+      '已复制主页链接，仅登录用户可查看',
+      'success',
+      expect.objectContaining({
+        action: expect.objectContaining({ label: '允许游客查看' }),
+      }),
+    ),
+  );
+  const { action } = jest.mocked(showToast).mock.calls[0][2]!;
+  await act(async () => action!.onClick());
+  expect(updateProfile).toHaveBeenCalledWith({ guestVisible: true });
+});
+
+it('游客可浏览主页，关注提示登录且关注名单不可展开', async () => {
+  mockSession('guest');
+  render(<ProfilePageClient profileId='profileAlice' />);
+  fireEvent.click(await screen.findByRole('button', { name: '关注' }));
+  expect(showToast).toHaveBeenCalledWith('登录后可关注', 'info');
+  expect(setFollowing).not.toHaveBeenCalled();
+  expect(screen.getByText('粉丝')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '2 粉丝' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '1 关注' })).toBeNull();
+});
+
+it('登录态失效后弃用本人视角的预取资料，按游客重新请求', async () => {
+  const props = {
+    profileId: 'profileAlice',
+    initialProfile: { ...profile, isSelf: true, watchHours: 128 },
+    initialViewerId: 'viewerCarol0',
+  };
+  const { rerender } = render(<ProfilePageClient {...props} />);
+  expect(screen.getByRole('button', { name: '编辑资料' })).toBeInTheDocument();
+  expect(getUserProfile).not.toHaveBeenCalled();
+  mockSession('guest');
+  rerender(<ProfilePageClient {...props} />);
+  expect(screen.queryByRole('button', { name: '编辑资料' })).toBeNull();
+  expect(
+    await screen.findByRole('button', { name: '关注' }),
+  ).toBeInTheDocument();
+  expect(getUserProfile).toHaveBeenCalledTimes(1);
 });

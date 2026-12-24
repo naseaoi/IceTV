@@ -19,6 +19,7 @@ export type MyProfile = PublicUserRef & {
   bio: string | null;
   showcase: ProfileShowcaseItem[];
   watchTimePublic: boolean;
+  guestVisible: boolean;
 };
 
 export async function socialRequest<T>(
@@ -63,6 +64,7 @@ export async function updateProfile(input: {
   bio?: string;
   showcaseKeys?: string[];
   watchTimePublic?: boolean;
+  guestVisible?: boolean;
 }) {
   const profile = await socialRequest<MyProfile>('/api/profile', {
     method: 'PUT',

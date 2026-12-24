@@ -137,7 +137,8 @@ export function queryLists(
       .filter(
         (row) =>
           row.username === params[0] &&
-          (!sql.includes('AND is_public >= 1') || Number(row.is_public) >= 1),
+          Number(row.is_public) >=
+            Number(/AND is_public >= (\d)/.exec(sql)?.[1] ?? 0),
       )
       .sort(
         (a, b) =>

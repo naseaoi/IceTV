@@ -862,6 +862,19 @@ export class MySqlStorage implements IStorage {
           throw error;
       }
     }
+    const [profileColumns] = await this.pool.query<RowDataPacket[]>(
+      "SHOW COLUMNS FROM user_profiles LIKE 'guest_visible'",
+    );
+    if (!profileColumns.length) {
+      try {
+        await this.pool.execute(
+          'ALTER TABLE user_profiles ADD COLUMN guest_visible INTEGER NOT NULL DEFAULT 0',
+        );
+      } catch (error) {
+        if ((error as { code?: string }).code !== 'ER_DUP_FIELDNAME')
+          throw error;
+      }
+    }
     const [cacheColumns] = await this.pool.query<RowDataPacket[]>(
       "SHOW COLUMNS FROM shared_cache LIKE 'value_bytes'",
     );

@@ -608,6 +608,22 @@ export class LocalSqliteStorage implements IStorage {
       this.db.exec(statement);
     for (const statement of listSchema('sqlite')) this.db.exec(statement);
     for (const statement of socialSchema('sqlite')) this.db.exec(statement);
+    runWithBusyRetry('维护 SQLite 用户资料结构', () => {
+      this.db
+        .transaction(() => {
+          const profileColumns = this.db.pragma(
+            'table_info(user_profiles)',
+          ) as { name: string }[];
+          if (
+            !profileColumns.some((column) => column.name === 'guest_visible')
+          ) {
+            this.db.exec(
+              'ALTER TABLE user_profiles ADD COLUMN guest_visible INTEGER NOT NULL DEFAULT 0',
+            );
+          }
+        })
+        .immediate();
+    });
     runWithBusyRetry('维护 SQLite 用户会话结构', () => {
       this.db
         .transaction(() => {

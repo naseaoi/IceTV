@@ -1,11 +1,19 @@
 import { ReactNode } from 'react';
 
-import AuthenticatedRoute from '@/components/AuthenticatedRoute';
+import { ProfileAccessGate } from '@/features/profile/ProfileAccessGate';
+import { isProfileGuestVisible } from '@/lib/user-profile.server';
 
-export default function ProfileLayout({ children }: { children: ReactNode }) {
+export default async function ProfileLayout({
+  children,
+  params,
+}: {
+  children: ReactNode;
+  params: Promise<{ profileId: string }>;
+}) {
+  const { profileId } = await params;
   return (
-    <AuthenticatedRoute activePath='/me' message='请先登录后再查看个人主页。'>
+    <ProfileAccessGate guestVisible={await isProfileGuestVisible(profileId)}>
       {children}
-    </AuthenticatedRoute>
+    </ProfileAccessGate>
   );
 }

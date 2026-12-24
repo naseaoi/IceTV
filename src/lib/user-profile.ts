@@ -145,3 +145,9 @@ export function validateWatchTimePublic(value: unknown): boolean {
     throw new ProfileValidationError('观影时长公开状态必须为布尔值');
   return value;
 }
+
+export function validateGuestVisible(value: unknown): boolean {
+  if (typeof value !== 'boolean')
+    throw new ProfileValidationError('游客可见状态必须为布尔值');
+  return value;
+}

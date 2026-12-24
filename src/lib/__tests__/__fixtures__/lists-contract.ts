@@ -301,6 +301,30 @@ export function listsContract(
       viewCount: 3,
     });
   });
+  it('主页片单与计数按访客区分：本人全部，登录用户等级 1 起，游客仅等级 2', async () => {
+    const [secret, members, everyone] = [
+      await storage.createList('alice', { name: '私密' }),
+      await storage.createList('alice', {
+        name: '站内',
+        visibility: 'members',
+      }),
+      await storage.createList('alice', {
+        name: '游客',
+        visibility: 'everyone',
+      }),
+    ].map((list) => list.id);
+    for (const [viewer, expected] of [
+      ['alice', [secret, members, everyone]],
+      ['bobby', [members, everyone]],
+      [null, [everyone]],
+    ] as const) {
+      const lists = await storage.getLists('alice', viewer);
+      expect(lists.map((list) => list.id).sort()).toEqual([...expected].sort());
+      expect(
+        (await storage.getUserProfileView('alice', viewer))?.listCount,
+      ).toBe(expected.length);
+    }
+  });
   it('广场按可见等级过滤非空片单并只返回公开作者字段', async () => {
     await storage.createList('alice', { name: '私密', item: listItem });
     await storage.createList('alice', { name: '空', visibility: 'everyone' });

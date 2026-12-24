@@ -42,6 +42,7 @@ import {
   ProfileValidationError,
   validateAvatarSeed,
   validateBio,
+  validateGuestVisible,
   validateLibraryVisibility,
   validateNickname,
   validateShowcaseKeys,
@@ -82,7 +83,7 @@ export function socialSchema(dialect: 'sqlite' | 'mysql'): string[] {
   return [
     ...replySchema(dialect),
     annualRecapSchema(dialect),
-    `CREATE TABLE IF NOT EXISTS user_profiles (username ${text} NOT NULL PRIMARY KEY, profile_id VARCHAR(12) NOT NULL UNIQUE, nickname VARCHAR(64), nickname_norm VARCHAR(64) UNIQUE, avatar_seed VARCHAR(24), favorites_public INTEGER NOT NULL DEFAULT 0, bio VARCHAR(240), watch_time_public INTEGER NOT NULL DEFAULT 0, updated_at ${time} NOT NULL)${suffix}`,
+    `CREATE TABLE IF NOT EXISTS user_profiles (username ${text} NOT NULL PRIMARY KEY, profile_id VARCHAR(12) NOT NULL UNIQUE, nickname VARCHAR(64), nickname_norm VARCHAR(64) UNIQUE, avatar_seed VARCHAR(24), favorites_public INTEGER NOT NULL DEFAULT 0, bio VARCHAR(240), watch_time_public INTEGER NOT NULL DEFAULT 0, guest_visible INTEGER NOT NULL DEFAULT 0, updated_at ${time} NOT NULL)${suffix}`,
     `CREATE TABLE IF NOT EXISTS user_profile_showcase (username ${text} NOT NULL, position INTEGER NOT NULL, favorite_key ${dialect === 'sqlite' ? 'TEXT' : 'VARCHAR(512)'} NOT NULL, PRIMARY KEY (username, position), UNIQUE (username, favorite_key))${suffix}`,
     `CREATE TABLE IF NOT EXISTS user_follows (follower ${text} NOT NULL, followee ${text} NOT NULL, created_at ${time} NOT NULL, PRIMARY KEY (follower, followee)${dialect === 'mysql' ? ', KEY idx_user_follows_followee (followee)' : ''})${suffix}`,
     ...['likes', 'reports'].map((kind) => {
@@ -120,6 +121,7 @@ export function profileFromRow(
     favorites_public: validateLibraryVisibility(Number(row.favorites_public)),
     bio: row.bio ?? null,
     watch_time_public: Boolean(Number(row.watch_time_public ?? 0)),
+    guest_visible: Boolean(Number(row.guest_visible ?? 0)),
     counted_ms: Number(row.counted_ms ?? 0),
     updated_at: Number(row.updated_at),
   };
@@ -324,10 +326,10 @@ export class ReviewSocialStorage extends ReviewReplyStorage {
   }
   async getUserProfileView(
     username: string,
-    viewer: string,
+    viewer: string | null,
   ): Promise<UserProfileView | null> {
     username = normalizeUsername(username);
-    viewer = normalizeUsername(viewer);
+    if (viewer !== null) viewer = normalizeUsername(viewer);
     const profile = await this.getUserProfile(username);
     if (!profile) return null;
     const isSelf = username === viewer;
@@ -342,7 +344,7 @@ export class ReviewSocialStorage extends ReviewReplyStorage {
       favorites: number;
     }>(
       `SELECT
-      (SELECT COUNT(*) FROM user_lists WHERE username = ?${isSelf ? '' : ' AND is_public >= 1'}) AS lists,
+      (SELECT COUNT(*) FROM user_lists WHERE username = ?${isSelf ? '' : ` AND is_public >= ${viewer === null ? 2 : 1}`}) AS lists,
       (SELECT COUNT(*) FROM user_follows WHERE followee = ?) AS followers,
       (SELECT COUNT(*) FROM user_follows WHERE follower = ?) AS following,
       (SELECT COUNT(*) FROM video_reviews WHERE username = ? AND is_public = 1) AS reviews,
@@ -353,7 +355,7 @@ export class ReviewSocialStorage extends ReviewReplyStorage {
         username,
         username,
         username,
-        viewer,
+        viewer ?? '',
         username,
         ...(favoritesVisible ? [username] : []),
       ],
@@ -363,7 +365,7 @@ export class ReviewSocialStorage extends ReviewReplyStorage {
       countsQuery,
       this.getAnnualRecapYears(username),
       this.getProfileShowcase(username),
-      isSelf ? null : this.getTasteMatch(viewer, username),
+      isSelf || viewer === null ? null : this.getTasteMatch(viewer, username),
     ]);
     return {
       bio: profile.bio,
@@ -379,6 +381,7 @@ export class ReviewSocialStorage extends ReviewReplyStorage {
       avatarSeed: profile.avatar_seed,
       level: profile.level ?? 1,
       libraryVisibility: profile.favorites_public,
+      ...(isSelf ? { guestVisible: profile.guest_visible } : {}),
       isSelf,
       isFollowing: Number(counts.followed) > 0,
       followerCount: Number(counts.followers),
@@ -890,7 +893,7 @@ export class ReviewSocialStorage extends ReviewReplyStorage {
 
   async getUserPublicReviewPage(
     username: string,
-    viewer: string,
+    viewer: string | null,
     cursor?: string,
   ): Promise<PublicVideoReviewPage> {
     const after = parseSocialCursor(cursor);
@@ -925,7 +928,10 @@ export class ReviewSocialStorage extends ReviewReplyStorage {
       ],
     );
     const items = (
-      await this.enrichReviews(rows.slice(0, MY_REVIEWS_PAGE_SIZE), viewer)
+      await this.enrichReviews(
+        rows.slice(0, MY_REVIEWS_PAGE_SIZE),
+        viewer ?? '',
+      )
     ).map(publicReview);
     const last = items.at(-1);
     return {
@@ -1309,6 +1315,10 @@ export function* updateUserProfilePlan(
   if (patch.watchTimePublic !== undefined) {
     columns.push('watch_time_public = ?');
     params.push(Number(validateWatchTimePublic(patch.watchTimePublic)));
+  }
+  if (patch.guestVisible !== undefined) {
+    columns.push('guest_visible = ?');
+    params.push(Number(validateGuestVisible(patch.guestVisible)));
   }
   const keys =
     patch.showcaseKeys === undefined

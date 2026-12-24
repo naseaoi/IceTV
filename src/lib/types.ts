@@ -138,6 +138,7 @@ export interface UserProfile {
   favorites_public: LibraryVisibility;
   bio: string | null;
   watch_time_public: boolean;
+  guest_visible: boolean;
   counted_ms?: number;
   updated_at: number;
 }
@@ -176,6 +177,8 @@ export interface UserProfileView extends PublicUserRef {
   listCount: number;
   favoriteCount: number;
   libraryVisibility: LibraryVisibility;
+  // 仅本人返回：未登录访客能否查看主页
+  guestVisible?: boolean;
 }
 
 export interface FollowListItem extends PublicUserRef {
@@ -906,6 +909,7 @@ export interface IStorage extends ListStore, ViewingHappinessStore {
       bio?: string | null;
       showcaseKeys?: string[];
       watchTimePublic?: boolean;
+      guestVisible?: boolean;
     },
   ): Promise<UserProfile>;
   isNicknameAvailable(
@@ -913,9 +917,10 @@ export interface IStorage extends ListStore, ViewingHappinessStore {
     exceptUsername?: string,
   ): Promise<boolean>;
   getProfileShowcase(username: string): Promise<ProfileShowcaseItem[]>;
+  // viewer 为 null 表示游客
   getUserProfileView(
     username: string,
-    viewer: string,
+    viewer: string | null,
   ): Promise<UserProfileView | null>;
   setUserFollow(
     follower: string,
@@ -929,7 +934,7 @@ export interface IStorage extends ListStore, ViewingHappinessStore {
   ): Promise<FollowListPage>;
   getUserPublicReviewPage(
     username: string,
-    viewer: string,
+    viewer: string | null,
     cursor?: string,
   ): Promise<PublicVideoReviewPage>;
   setVideoReviewLike(

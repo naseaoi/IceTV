@@ -7,12 +7,13 @@ export default async function ProfilePage({
   params: Promise<{ profileId: string }>;
 }) {
   const { profileId } = await params;
-  const initialProfile = await getInitialProfileView(profileId);
+  const initial = await getInitialProfileView(profileId);
   return (
     <ProfilePageClient
       key={profileId}
       profileId={profileId}
-      initialProfile={initialProfile}
+      initialProfile={initial?.profile}
+      initialViewerId={initial?.viewerId}
     />
   );
 }

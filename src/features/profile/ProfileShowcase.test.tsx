@@ -74,6 +74,7 @@ beforeEach(() => {
     bio: null,
     showcase: [],
     watchTimePublic: false,
+    guestVisible: false,
   });
 });
 

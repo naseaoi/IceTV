@@ -27,6 +27,7 @@ import {
   ProfileValidationError,
   validateAvatarSeed,
   validateBio,
+  validateGuestVisible,
   validateLibraryVisibility,
   validateNickname,
   validateShowcaseKeys,
@@ -84,6 +85,7 @@ function ownProfile(profile: UserProfile, showcase: ProfileShowcaseItem[]) {
     bio: profile.bio ?? null,
     showcase,
     watchTimePublic: profile.watch_time_public ?? false,
+    guestVisible: profile.guest_visible ?? false,
     profileId: profile.profile_id,
     nickname: profile.nickname,
     avatarSeed: profile.avatar_seed,
@@ -139,7 +141,8 @@ export async function handleProfile(request: NextRequest) {
       body.avatarSeed === undefined &&
       body.bio === undefined &&
       body.showcaseKeys === undefined &&
-      body.watchTimePublic === undefined
+      body.watchTimePublic === undefined &&
+      body.guestVisible === undefined
     )
       throw new ReviewValidationError('请提供要修改的资料');
     const patch: Parameters<IStorage['updateUserProfile']>[1] = {};
@@ -148,6 +151,8 @@ export async function handleProfile(request: NextRequest) {
       patch.showcaseKeys = validateShowcaseKeys(body.showcaseKeys);
     if (body.watchTimePublic !== undefined)
       patch.watchTimePublic = validateWatchTimePublic(body.watchTimePublic);
+    if (body.guestVisible !== undefined)
+      patch.guestVisible = validateGuestVisible(body.guestVisible);
     if (body.nickname !== undefined)
       patch.nickname = validateNickname(body.nickname, {
         allowReserved: guard.role === 'owner',
@@ -217,17 +222,46 @@ export async function handleNicknameAvailability(request: NextRequest) {
 
 export type ProfileRouteContext = { params: Promise<{ profileId: string }> };
 
+// 登录 Guard 未通过时按游客放行对游客可见的主页，封禁账号与页面会话一致，同样视为游客；
+// 未开放与不存在一律返回 null，由调用方沿用 Guard 的响应，避免探测账号
+export async function getGuestVisibleProfile(
+  profileId: string,
+): Promise<UserProfile | null> {
+  const profile = await db.getUserProfileById(profileId);
+  return profile?.guest_visible ? profile : null;
+}
+
+// 供路由门禁判断；读取失败按不可见处理，仍走登录提示
+export async function isProfileGuestVisible(
+  profileId: string,
+): Promise<boolean> {
+  try {
+    return (await db.getUserProfileById(profileId))?.guest_visible === true;
+  } catch (error) {
+    console.error('读取主页游客可见状态失败', error);
+    return false;
+  }
+}
+
+// 资料内容因访客而异，附带 viewerId 供客户端识别登录态是否已变化。
 // 个人主页首屏预取资料，骨架即可按公开评价数渲染；失败返回 null，由客户端照常请求并展示错误
 export async function getInitialProfileView(
   profileId: string,
-): Promise<UserProfileView | null> {
+): Promise<{ profile: UserProfileView; viewerId: string | null } | null> {
   try {
     const cookieStore = await cookies();
     const session = await getServerAuthSession(cookieStore.get('auth')?.value);
-    if (session.status !== 'authenticated') return null;
+    if (session.status === 'error') return null;
+    const viewer = session.status === 'authenticated' ? session.username : null;
     const profile = await db.getUserProfileById(profileId);
-    if (!profile) return null;
-    return await db.getUserProfileView(profile.username, session.username);
+    if (!profile || (viewer === null && !profile.guest_visible)) return null;
+    const view = await db.getUserProfileView(profile.username, viewer);
+    return (
+      view && {
+        profile: view,
+        viewerId: session.status === 'authenticated' ? session.profileId : null,
+      }
+    );
   } catch (error) {
     unstable_rethrow(error);
     console.error('预取个人主页资料失败:', error);
@@ -242,22 +276,25 @@ export async function handlePublicUser(
 ) {
   try {
     const guard = await requireActiveUser(request);
-    if (isGuardFailure(guard)) return guard.response;
     const { profileId } = await context.params;
-    const profile = await db.getUserProfileById(profileId);
-    if (!profile) return socialJson({ error: '用户不存在' }, 404);
+    let profile: UserProfile | null;
+    let viewer: string | null = null;
+    if (isGuardFailure(guard)) {
+      // 关注名单里的用户没有同意对游客公开，始终要求登录
+      profile =
+        section === 'follows' ? null : await getGuestVisibleProfile(profileId);
+      if (!profile) return guard.response;
+    } else {
+      viewer = guard.username;
+      profile = await db.getUserProfileById(profileId);
+      if (!profile) return socialJson({ error: '用户不存在' }, 404);
+    }
     const cursor = request.nextUrl.searchParams.get('cursor') || undefined;
     if (section === 'profile')
-      return socialJson(
-        await db.getUserProfileView(profile.username, guard.username),
-      );
+      return socialJson(await db.getUserProfileView(profile.username, viewer));
     if (section === 'reviews')
       return socialJson(
-        await db.getUserPublicReviewPage(
-          profile.username,
-          guard.username,
-          cursor,
-        ),
+        await db.getUserPublicReviewPage(profile.username, viewer, cursor),
       );
     if (section === 'follows') {
       const type = request.nextUrl.searchParams.get('type');
@@ -267,7 +304,8 @@ export async function handlePublicUser(
         await db.getUserFollowPage(profile.username, type, cursor),
       );
     }
-    const isSelf = profile.username === normalizeUsername(guard.username);
+    const isSelf =
+      viewer !== null && profile.username === normalizeUsername(viewer);
     const libraryVisibility = isSelf
       ? FULL_LIBRARY_VISIBILITY
       : profile.favorites_public;

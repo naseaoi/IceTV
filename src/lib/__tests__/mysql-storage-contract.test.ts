@@ -2070,6 +2070,8 @@ function createFakePool() {
       ];
     if (normalized === "SHOW COLUMNS FROM user_access LIKE 'session_key'")
       return [[{ Field: 'session_key' }], []];
+    if (normalized === "SHOW COLUMNS FROM user_profiles LIKE 'guest_visible'")
+      return [[{ Field: 'guest_visible' }], []];
     if (normalized === "SHOW COLUMNS FROM shared_cache LIKE 'value_bytes'")
       return [[{ Field: 'value_bytes' }], []];
     if (
