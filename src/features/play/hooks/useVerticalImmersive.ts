@@ -43,6 +43,7 @@ interface UseVerticalImmersiveOptions {
   detail: Parameters<typeof getContentKind>[0];
   portraitHint: boolean;
   fullscreenIntent?: boolean;
+  rotationFullscreen?: boolean;
   onClearFullscreenIntent?: () => void;
 }
 
@@ -79,6 +80,7 @@ export function useVerticalImmersive({
   detail,
   portraitHint,
   fullscreenIntent = false,
+  rotationFullscreen = false,
   onClearFullscreenIntent,
 }: UseVerticalImmersiveOptions): UseVerticalImmersiveResult {
   const workKey = getVerticalImmersiveWorkKey(source, id);
@@ -184,6 +186,7 @@ export function useVerticalImmersive({
   const targetWebFullscreen = shouldUseWebFullscreen({
     viewportMatches,
     fullscreenIntent,
+    rotationFullscreen,
   });
 
   const activePlayer = artPlayer ?? artPlayerRef?.current ?? null;

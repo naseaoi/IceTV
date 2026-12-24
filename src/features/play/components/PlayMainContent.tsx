@@ -57,6 +57,7 @@ interface PlayMainContentProps {
   artPlayerRef?: RefObject<Artplayer | null>;
   artPlayer?: Artplayer | null;
   fullscreenIntent?: boolean;
+  rotationFullscreen?: boolean;
   onClearFullscreenIntent?: () => void;
   danmakuEnabled?: boolean;
   onToggleDanmaku?: () => void;
@@ -270,6 +271,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
     artPlayerRef,
     artPlayer,
     fullscreenIntent,
+    rotationFullscreen,
     onClearFullscreenIntent,
     danmakuEnabled = false,
     onToggleDanmaku,
@@ -505,6 +507,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
       detail,
       portraitHint,
       fullscreenIntent,
+      rotationFullscreen,
       onClearFullscreenIntent,
     });
   const goBack = useBackNavigation('/');

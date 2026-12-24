@@ -12,6 +12,7 @@ import {
 } from 'react';
 
 import AuthenticatedRoute from '@/components/AuthenticatedRoute';
+import { RotateFullscreenHint } from '@/components/RotateFullscreenHint';
 import {
   type CompletionTarget,
   CompletionCard,
@@ -30,6 +31,10 @@ import { updateVideoUrl, usePlayInit } from '@/features/play/hooks/usePlayInit';
 import { usePlayMediaSession } from '@/features/play/hooks/usePlayMediaSession';
 import { usePlayPageState } from '@/features/play/hooks/usePlayPageState';
 import { usePlayProgress } from '@/features/play/hooks/usePlayProgress';
+import {
+  type PlayerFullscreenMode,
+  useRotationFullscreen,
+} from '@/features/play/hooks/useRotationFullscreen';
 import { useSkipConfig } from '@/features/play/hooks/useSkipConfig';
 import { useSourcePlaybackStatsRecorder } from '@/features/play/hooks/useSourcePlaybackStatsRecorder';
 import { useSourceSwitch } from '@/features/play/hooks/useSourceSwitch';
@@ -247,13 +252,21 @@ function AuthenticatedPlayPageClient({
   }, [setSourceRecommendation]);
 
   const [artPlayer, setArtPlayer] = useState<Artplayer | null>(null);
-  const [fullscreenIntent, setFullscreenIntent] = useState(false);
+  const [fullscreenMode, setFullscreenMode] =
+    useState<PlayerFullscreenMode>('none');
   const toggleFullscreenIntent = useCallback(() => {
-    setFullscreenIntent((prev) => !prev);
+    setFullscreenMode((prev) => (prev === 'none' ? 'manual' : 'none'));
   }, []);
   const clearFullscreenIntent = useCallback(() => {
-    setFullscreenIntent(false);
+    setFullscreenMode('none');
   }, []);
+  useRotationFullscreen({
+    artPlayerRef,
+    mode: fullscreenMode,
+    loading: loading || isVideoLoading,
+    onEnter: () => setFullscreenMode('auto'),
+    onExit: clearFullscreenIntent,
+  });
 
   const cleanupPlayer = useCallback(() => {
     const player = artPlayerRef.current;
@@ -1177,7 +1190,8 @@ function AuthenticatedPlayPageClient({
         artRef={artRef}
         artPlayerRef={artPlayerRef}
         artPlayer={artPlayer}
-        fullscreenIntent={fullscreenIntent}
+        fullscreenIntent={fullscreenMode === 'manual'}
+        rotationFullscreen={fullscreenMode === 'auto'}
         onClearFullscreenIntent={clearFullscreenIntent}
         danmakuEnabled={Boolean(danmakuEnabled)}
         onToggleDanmaku={handleToggleDanmaku}
@@ -1226,6 +1240,10 @@ function AuthenticatedPlayPageClient({
         onLoadingTimeout={handleLoadingTimeout}
         playbackIntentRef={playbackIntentRef}
         playbackError={playbackError}
+      />
+      <RotateFullscreenHint
+        fullscreen={fullscreenMode !== 'none'}
+        artPlayerRef={artPlayerRef}
       />
       <CompletionCard
         target={completionTarget}

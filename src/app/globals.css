@@ -2137,6 +2137,51 @@ div[data-media-provider] video {
   ) !important;
 }
 
+/* 横持提示：手机由竖转横，画面随之放大并保持正向 */
+.rotate-hint-phone,
+.rotate-hint-screen {
+  transform-box: view-box;
+  transform-origin: center;
+  animation: rotate-hint-phone 2s var(--motion-ease-out) 2 both;
+}
+
+.rotate-hint-screen {
+  animation-name: rotate-hint-screen;
+}
+
+@keyframes rotate-hint-phone {
+  0%,
+  25% {
+    transform: rotate(0deg);
+  }
+  60%,
+  100% {
+    transform: rotate(-90deg);
+  }
+}
+
+@keyframes rotate-hint-screen {
+  0%,
+  25% {
+    transform: scale(0.52);
+  }
+  60%,
+  100% {
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rotate-hint-phone {
+    animation: none;
+    transform: rotate(-90deg);
+  }
+
+  .rotate-hint-screen {
+    animation: none;
+  }
+}
+
 /* --- 手机竖屏沉浸播放：隐藏内置控制栏与锁屏/暂停按钮，保留弹幕、文字提示与操作提示 --- */
 /* 控制栏保留布局宽度：弹幕热力图按进度条宽度绘制，宽度为 0 时路径会算出 NaN */
 [data-player-video][data-immersive='true'] .art-video-player .art-bottom {
