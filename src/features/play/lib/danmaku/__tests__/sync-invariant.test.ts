@@ -180,6 +180,7 @@ async function simulation(
     class {},
   ) as {
     config: (options: { visible: boolean }) => void;
+    emit: (entry: DanmakuItem, options: { priority: boolean }) => Promise<void>;
     reset: () => void;
     load: () => Promise<void>;
   };
@@ -238,6 +239,9 @@ async function simulation(
     cost = 0;
     now += ms;
     art.currentTime += mediaMs / 1000;
+    // 冻结期间不计入墙钟寿命
+    if (!art.playing)
+      wallStart.forEach((at, key) => wallStart.set(key, at + ms));
     const pending = [...frames.values()];
     frames.clear();
     for (const fn of pending) await fn(now);
@@ -289,6 +293,19 @@ async function simulation(
     rate(value: number) {
       art.playbackRate = value;
       event('ratechange');
+    },
+    switchMedia() {
+      art.currentTime = 0;
+      art.playing = false;
+      art.video.paused = true;
+      art.video.seeking = false;
+      boundary();
+      event('emptied');
+    },
+    async send(entry: DanmakuItem) {
+      items = [...items, entry];
+      delayed.add(entry.text);
+      await renderer.emit({ ...entry, border: true }, { priority: true });
     },
     resize(value: number) {
       width = value;
@@ -459,6 +476,98 @@ describe('弹幕与媒体时钟同步', () => {
     await s.reload(applyOffset([item(10, 0, '下一集')], 1));
     await s.run(30);
     expect([...s.launches.keys()]).toEqual(['下一集']);
+  });
+
+  it('拖动未完成就换集，新集照常投放', async () => {
+    const s = await simulation();
+    s.seek(30, false);
+    s.switchMedia();
+    expect(s.screen()).toHaveLength(0);
+    await s.reload([item(1, 0, '新集')]);
+    s.event('play');
+    s.event('playing');
+    await s.run(30);
+    expect([...s.launches.keys()]).toEqual(['新集']);
+  });
+
+  it.each(['pause', 'waiting', '无事件停顿'])(
+    '%s 后恢复，排队等行位的弹幕不丢',
+    async (reason) => {
+      const s = await simulation([item(10), item(10.05)], duration, {
+        singleLane: true,
+        delayed: new Set(['10.05/0']),
+      });
+      await s.run(4);
+      if (reason === '无事件停顿') await s.frame(500, 0);
+      else {
+        s.event(reason);
+        await s.frame(500);
+        if (reason === 'pause') s.event('play');
+        s.event('playing');
+      }
+      await s.run(20);
+      expect(s.launches.get('10.05/0')).toBe(1);
+    },
+  );
+
+  it('关闭同步时，恢复播放不丢当帧预算外的弹幕', async () => {
+    const s = await simulation([item(10.02), item(10.03, 1)], duration, {
+      sync: false,
+      placementMs: 5,
+    });
+    await s.frame(50);
+    expect(s.screen()).toHaveLength(1);
+    s.event('waiting');
+    await s.frame(500);
+    s.event('playing');
+    await s.run(4);
+    expect(s.screen()).toHaveLength(2);
+  });
+
+  it('缩放后快退，同行弹幕不重叠', async () => {
+    const s = await simulation([item(12), item(14.14)], duration, {
+      singleLane: true,
+    });
+    s.resize(1800);
+    s.seek(12);
+    await s.run(4);
+    s.resize(1100);
+    for (const target of [17.3, 16.5, 17.3]) {
+      s.seek(target);
+      await s.frame();
+      const screen = s.screen().sort((a, b) => a.left - b.left);
+      expect(screen.length).toBeGreaterThan(0);
+      for (let i = 1; i < screen.length; i++) {
+        expect(screen[i].left - screen[i - 1].left).toBeGreaterThanOrEqual(
+          textWidth,
+        );
+      }
+    }
+  });
+
+  it.each([true, false])(
+    '刚发送的弹幕在隐藏期间到点，重新显示后补显一次，同步=%s',
+    async (sync) => {
+      const s = await simulation([], duration, { sync });
+      await s.send(item(10.5, 0, '本人'));
+      s.show(false);
+      await s.frame(1000);
+      s.show(true);
+      await s.frame(50);
+      expect(s.screen()[0]).toMatchObject({ text: '本人', left: 1100 });
+      await s.run(20);
+      expect(s.launches.get('本人')).toBe(1);
+    },
+  );
+
+  it('刚发送的弹幕过期后不再补显', async () => {
+    const s = await simulation([]);
+    await s.send(item(10.5, 0, '本人'));
+    s.show(false);
+    s.seek(60);
+    s.show(true);
+    await s.run(4);
+    expect(s.screen()).toHaveLength(0);
   });
 
   it('短跳前后保留同一条的行位与入场几何', async () => {

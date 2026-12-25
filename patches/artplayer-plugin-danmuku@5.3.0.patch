@@ -1,8 +1,8 @@
 diff --git a/dist/artplayer-plugin-danmuku.mjs b/dist/artplayer-plugin-danmuku.mjs
-index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3dcacc7a13 100644
+index fac426cd821bbde03114f0bbc509d68ea403d7a4..c30054c4d51f80493a655553d39637f20484e92f 100644
 --- a/dist/artplayer-plugin-danmuku.mjs
 +++ b/dist/artplayer-plugin-danmuku.mjs
-@@ -114,26 +114,49 @@ class Danmuku {
+@@ -114,26 +114,56 @@ class Danmuku {
      this.$player = template.$player;
      this.art = art;
      this.queue = [];
@@ -43,6 +43,13 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
 +      this.isStop = this.isStop || !this.art.playing;
 +      this.realign("seek");
 +    };
++    // 换源会中断未完成的跳转且不再补发 seeked，跳转状态须随旧媒体一起失效。
++    this.mediaReset = () => {
++      this.seeking = false;
++      this.isStop = true;
++      this.realign("seek");
++    };
++    art.on("video:emptied", this.mediaReset);
 +    art.on("video:seeking", this.seekingStart);
 +    art.on("video:seeked", this.seekingEnd);
 +    art.on("video:play", this.play);
@@ -55,7 +62,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
      this.load();
    }
    // 默认配置
-@@ -215,6 +238,8 @@ class Danmuku {
+@@ -215,6 +245,8 @@ class Danmuku {
        filter: "function",
        beforeEmit: "function",
        beforeVisible: "function",
@@ -64,7 +71,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
        visible: "boolean",
        emitter: "boolean",
        maxLength: "number",
-@@ -244,9 +269,39 @@ class Danmuku {
+@@ -244,9 +276,39 @@ class Danmuku {
              text-shadow: rgb(0, 0, 0) 1px 0px 1px, rgb(0, 0, 0) 0px 1px 1px, rgb(0, 0, 0) 0px -1px 1px, rgb(0, 0, 0) -1px 0px 1px;
          `;
    }
@@ -107,7 +114,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
    }
    // 计算上空白边距
    get marginTop() {
-@@ -282,7 +337,8 @@ class Danmuku {
+@@ -282,7 +344,8 @@ class Danmuku {
      const { clientHeight } = this.$player;
      const fontSize = this.option.fontSize;
      if (typeof fontSize === "number") {
@@ -117,7 +124,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
      }
      if (typeof fontSize === "string" && fontSize.endsWith("%")) {
        const ratio = Number.parseFloat(fontSize) / 100;
-@@ -299,28 +355,49 @@ class Danmuku {
+@@ -299,28 +362,49 @@ class Danmuku {
      $ref.className = "";
      return $ref;
    }
@@ -180,7 +187,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
        const distance = left + width;
        const right = clientWidth - distance;
        const speed = distance / danmu.$restTime;
-@@ -335,15 +412,22 @@ class Danmuku {
+@@ -335,15 +419,22 @@ class Danmuku {
        emit.time = danmu.$restTime;
        emit.mode = danmu.mode;
        result.push(emit);
@@ -205,7 +212,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
      const { errorHandle } = this.utils;
      let danmus = [];
      const target = danmuku || this.option.danmuku;
-@@ -357,27 +441,41 @@ class Danmuku {
+@@ -357,27 +448,41 @@ class Danmuku {
        } else if (Array.isArray(target)) {
          danmus = target;
        }
@@ -249,7 +256,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
      const { clamp } = this.utils;
      this.validator(danmu, {
        id: "?string",
-@@ -425,11 +523,33 @@ class Danmuku {
+@@ -425,11 +530,33 @@ class Danmuku {
        // 弹幕 DOM 节点
        $restTime: 0,
        // 弹幕剩余时间
@@ -285,7 +292,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
      return this;
    }
    // 动态配置
-@@ -441,6 +561,8 @@ class Danmuku {
+@@ -441,6 +568,8 @@ class Danmuku {
      );
      if (!changed && !isInit)
        return this;
@@ -294,7 +301,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
      this.option = Object.assign({}, Danmuku.option, this.option, option);
      this.validator(this.option, Danmuku.scheme);
      this.option.mode = clamp(this.option.mode, 0, 2);
-@@ -449,9 +571,11 @@ class Danmuku {
+@@ -449,9 +578,11 @@ class Danmuku {
      this.option.lockTime = clamp(this.option.lockTime, 1, 60);
      this.option.maxLength = clamp(this.option.maxLength, 1, 1e3);
      this.option.mount = this.option.mount || $controlsCenter;
@@ -308,7 +315,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
      if (this.option.visible) {
        this.show();
      } else {
-@@ -460,13 +584,11 @@ class Danmuku {
+@@ -460,13 +591,11 @@ class Danmuku {
      this.art.emit("artplayerPluginDanmuku:config", this.option);
      return this;
    }
@@ -325,7 +332,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
      return new Promise((resolve) => {
        message.id = Date.now();
        this.worker.postMessage(message);
-@@ -480,7 +602,8 @@ class Danmuku {
+@@ -480,7 +609,8 @@ class Danmuku {
    }
    // 根据状态获取弹幕
    filter(state, callback) {
@@ -335,7 +342,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
      for (let index = 0; index < danmus.length; index++) {
        callback(danmus[index]);
      }
-@@ -488,15 +611,16 @@ class Danmuku {
+@@ -488,15 +618,16 @@ class Danmuku {
    }
    // 设置弹幕状态
    setState(danmu, state) {
@@ -354,7 +361,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
      this.setState(danmu, "wait");
      if (danmu.$ref) {
        danmu.$ref.style.cssText = Danmuku.cssText;
-@@ -508,23 +632,133 @@ class Danmuku {
+@@ -508,23 +639,151 @@ class Danmuku {
        danmu.$ref = null;
      }
    }
@@ -378,7 +385,8 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
 +  }
 +  realign(reason, schedule = true) {
 +    const seek = reason === "seek";
-+    const refill = seek || reason === "load" || reason === "show" || reason === "gap" || reason === "resume" && this.states.ready.size > 0;
++    // 普通暂停与缓冲恢复（resume）不重建窗口，排队中的条目继续重试，扫描从原位置接续。
++    const refill = seek || reason === "load" || reason === "show" || reason === "gap";
 +    if (seek) this.generation++;
 +    this.markClock();
 +    const time = this.clockTime;
@@ -389,13 +397,30 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
 +      if (!this.seeking && this.timelineSorted && this.option.synchronousPlayback) {
 +        this.fill = { index: this.lowerBound(time - this.option.speed), until: time };
 +      }
++      // 本人刚发送但尚未上屏的条目不参与补齐，仍在寿命内时直接排队，保证回显一次。
++      if (this.timelineSorted) {
++        for (let i = this.lowerBound(time - this.option.speed); i < this.timeline.length && this.timeline[i].time < time; i++) {
++          const item = this.timeline[i];
++          if (item.$priority && item.$state === "wait") this.setState(item, "ready");
++        }
++      }
 +    }
 +    const moving = !this.isStop && !this.seeking;
 +    const active = [...this.states.emit, ...this.states.stop];
++    const placed = [];
 +    for (const item of active) {
 +      if ((seek && !item.$sync) || !this.project(item, time, this.clockWall)) {
 +        this.makeWait(item);
 +        continue;
++      }
++      // 缩放前后入场的条目速度不同，回退会让同行前后车重叠；冲突的退回队列重新排位。
++      if (seek && item.mode === 0 && this.option.antiOverlap) {
++        const left = item.$speed * item.$restTime - item.$width;
++        if (placed.some((other) => item.$top < other.bottom && other.top < item.$top + item.$height && left < other.right && other.left < left + item.$width)) {
++          this.makeWait(item);
++          continue;
++        }
++        placed.push({ top: item.$top, bottom: item.$top + item.$height, left, right: left + item.$width });
 +      }
 +      item.$generation = this.generation;
 +      this.setState(item, moving ? "emit" : "stop");
@@ -439,7 +464,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
 +        if (Math.abs(drift) > 0.1 || advanced > this.option.speed) {
 +          const jump = advanced < 0 || drift > 0.1;
 +          if (!jump && advanced === 0) this.isStop = true;
-+          this.realign(jump ? "seek" : "gap", false);
++          this.realign(jump ? "seek" : advanced > this.option.speed ? "gap" : "resume", false);
 +        } else {
 +          this.filter("emit", (item) => {
 +            if (!this.project(item, time, frameStart)) this.makeWait(item);
@@ -499,7 +524,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
            if (state) {
              const { clientWidth, clientHeight } = this.$player;
              danmu.$ref = this.$ref;
-@@ -536,28 +770,63 @@ class Danmuku {
+@@ -536,28 +795,63 @@ class Danmuku {
              danmu.$ref.style.border = danmu.border ? `1px solid ${danmu.color}` : null;
              danmu.$ref.style.backgroundColor = danmu.border ? "rgb(0 0 0 / 50%)" : null;
              setStyles(danmu.$ref, danmu.style);
@@ -572,7 +597,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
                  danmu.$ref.style.top = `${top}px`;
                  danmu.$ref.style.visibility = "visible";
                  danmu.$ref.dataset.mode = danmu.mode;
-@@ -565,10 +834,9 @@ class Danmuku {
+@@ -565,10 +859,9 @@ class Danmuku {
                  switch (danmu.mode) {
                    // 滚动的弹幕
                    case 0: {
@@ -585,7 +610,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
                      break;
                    }
                    case 1:
-@@ -580,7 +848,10 @@ class Danmuku {
+@@ -580,7 +873,10 @@ class Danmuku {
                  }
                  this.art.emit("artplayerPluginDanmuku:visible", danmu);
                } else {
@@ -597,7 +622,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
                  this.$refs.push(danmu.$ref);
                  danmu.$ref = null;
                }
-@@ -588,93 +859,120 @@ class Danmuku {
+@@ -588,93 +884,120 @@ class Danmuku {
            }
          }
        }
@@ -777,7 +802,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
      this.$danmuku.style.opacity = 1;
      this.option.visible = true;
      this.art.emit("artplayerPluginDanmuku:show");
-@@ -682,19 +980,24 @@ class Danmuku {
+@@ -682,19 +1005,25 @@ class Danmuku {
    }
    hide() {
      this.isHide = true;
@@ -792,6 +817,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
      this.stop();
      this.worker.terminate();
 -    this.art.off("video:play", this.start);
++    this.art.off("video:emptied", this.mediaReset);
 +    this.art.off("video:seeking", this.seekingStart);
 +    this.art.off("video:seeked", this.seekingEnd);
 +    this.art.off("video:play", this.play);
@@ -804,7 +830,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
      this.art.off("destroy", this.destroy);
      this.art.emit("artplayerPluginDanmuku:destroy");
    }
-@@ -741,16 +1044,25 @@ function heatmap(art, danmuku, option) {
+@@ -741,16 +1070,25 @@ function heatmap(art, danmuku, option) {
      mounted($heatmap) {
        let $start = null;
        let $stop = null;
@@ -831,7 +857,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
          const options = {
            xMin: 0,
            xMax: svg.w,
-@@ -759,7 +1071,7 @@ function heatmap(art, danmuku, option) {
+@@ -759,7 +1097,7 @@ function heatmap(art, danmuku, option) {
            scale: 0.25,
            opacity: 0.2,
            minHeight: Math.floor(svg.h * 0.05),
@@ -840,7 +866,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
            smoothing: 0.2,
            flattening: 0.2
          };
-@@ -771,11 +1083,17 @@ function heatmap(art, danmuku, option) {
+@@ -771,11 +1109,17 @@ function heatmap(art, danmuku, option) {
            points = [...arg];
          } else {
            const gap = art.duration / svg.w;
@@ -863,7 +889,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
            }
          }
          if (points.length === 0)
-@@ -822,7 +1140,7 @@ function heatmap(art, danmuku, option) {
+@@ -822,7 +1166,7 @@ function heatmap(art, danmuku, option) {
            ""
          );
          $heatmap.innerHTML = `
@@ -872,7 +898,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
                          <defs>
                              <linearGradient id="heatmap-solids" x1="0%" y1="0%" x2="100%" y2="0%">
                                  <stop offset="0%" style="stop-color:var(--art-theme);stop-opacity:${options.opacity}" />
-@@ -836,20 +1154,14 @@ function heatmap(art, danmuku, option) {
+@@ -836,20 +1180,14 @@ function heatmap(art, danmuku, option) {
                  `;
          $start = query("#heatmap-start", $heatmap);
          $stop = query("#heatmap-stop", $heatmap);
@@ -897,7 +923,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
        });
        art.on("ready", () => update());
        art.on("resize", () => update());
-@@ -953,6 +1265,9 @@ class Setting {
+@@ -953,6 +1291,9 @@ class Setting {
    get outside() {
      return this.template.$mount !== this.template.$controlsCenter;
    }
@@ -907,7 +933,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
    get TEMPLATE() {
      const { option } = this;
      return `
-@@ -964,51 +1279,51 @@ class Setting {
+@@ -964,51 +1305,51 @@ class Setting {
                  <div class="apd-config-panel">
                      <div class="apd-config-panel-inner">
                          <div class="apd-config-mode">
@@ -973,7 +999,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
                          </div>
                      </div>
                  </div>
-@@ -1019,24 +1334,24 @@ class Setting {
+@@ -1019,24 +1360,24 @@ class Setting {
                      <div class="apd-style-panel">
                          <div class="apd-style-panel-inner">
                              <div class="apd-style-mode">
@@ -1003,7 +1029,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
                                  <div class="apd-colors">
                                      ${this.COLOR.map((color) => `<div data-color="${color}" class="apd-color" style="background-color: ${color}"></div>`).join("")}
                                  </div>
-@@ -1044,8 +1359,8 @@ class Setting {
+@@ -1044,8 +1385,8 @@ class Setting {
                          </div>
                      </div>
                  </div>
@@ -1014,7 +1040,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
              </div>
          `;
    }
-@@ -1187,10 +1502,10 @@ class Setting {
+@@ -1187,10 +1528,10 @@ class Setting {
      this.template.$send = this.query(".apd-send");
      const { $toggle } = this.template;
      this.art.on("artplayerPluginDanmuku:show", () => {
@@ -1027,7 +1053,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
      });
    }
    createEvents() {
-@@ -1294,12 +1609,12 @@ class Setting {
+@@ -1294,12 +1635,12 @@ class Setting {
        ...this.FONT_SIZE,
        container: this.template.$fontSizeSlider,
        findIndex: () => {
@@ -1042,7 +1068,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
            return;
          this.danmuku.config({
            fontSize: index
-@@ -1434,7 +1749,7 @@ class Setting {
+@@ -1434,7 +1775,7 @@ class Setting {
          return;
        danmu.border = true;
        delete danmu.time;
@@ -1051,7 +1077,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
        $input.value = "";
        this.lock();
      } catch (error) {
-@@ -1467,7 +1782,7 @@ class Setting {
+@@ -1467,7 +1808,7 @@ class Setting {
      const { $send } = this.template;
      clearTimeout(this.timer);
      this.isLock = false;
@@ -1060,7 +1086,7 @@ index fac426cd821bbde03114f0bbc509d68ea403d7a4..597511eedc65dc1114f66d6874ab6c3d
      removeClass($send, "apd-lock");
    }
    resize() {
-@@ -1505,7 +1820,7 @@ class Setting {
+@@ -1505,7 +1846,7 @@ class Setting {
      const colors = $colors.children;
      const $color = Array.from(colors).find((item) => item.dataset.color === this.option.color.toUpperCase());
      $color && inverseClass($color, "apd-active");
