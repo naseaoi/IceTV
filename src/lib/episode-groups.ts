@@ -84,6 +84,19 @@ export function areEpisodeGroupLabelsEquivalent(
   );
 }
 
+// 比等价判定严格：只认同名，或两侧都仅差随更新变化的集数；「线路2」与「线路」可能是两条线路
+export function isSameEpisodeGroupIdentity(
+  previous: EpisodeGroupLabelIdentity,
+  next: EpisodeGroupLabelIdentity,
+): boolean {
+  if (!areEpisodeGroupLabelsEquivalent(previous, next)) return false;
+  return (
+    normalizeGroupLabel(previous.label) === normalizeGroupLabel(next.label) ||
+    (!!getLabelWithoutEpisodeCount(previous) &&
+      !!getLabelWithoutEpisodeCount(next))
+  );
+}
+
 // 显示分组控件仍要求至少两组；记录身份定位也接受单组。
 export function hasValidEpisodeGroups(
   groups: EpisodeGroup[] | undefined,

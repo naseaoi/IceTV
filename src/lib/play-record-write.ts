@@ -7,6 +7,7 @@ import {
   hasPlayRecordGroupChanged,
   isGroupedPlayRecordScale,
   mergePlayRecordUpdateBaseline,
+  retainPlayRecordTotals,
 } from '@/lib/play-records';
 import { normalizeWorkTitle, normalizeWorkYear } from '@/lib/source-match';
 import type { IStorage, PlayRecord } from '@/lib/types';
@@ -136,7 +137,7 @@ export function savePlayProgressWithRetry(
     const previous =
       current ?? (other && isSameEpisodeScale(other, record) ? other : null);
     const next = mergePlayRecordUpdateBaseline(previous, {
-      ...record,
+      ...(current ? retainPlayRecordTotals(current, record) : record),
       // 追更开关只由手动设置接口修改，基线由合并推导；客户端回传的可能是旧值。
       // 开关针对作品而非集数，换源时即使集数不可比也继承
       tracking_enabled: (current ?? other)?.tracking_enabled,

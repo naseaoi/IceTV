@@ -1,6 +1,7 @@
 import {
   type ResumeGroupIdentity,
   areEpisodeGroupLabelsEquivalent,
+  isSameEpisodeGroupIdentity,
   normalizeGroupLabel,
 } from '@/lib/episode-groups';
 import type { PlayRecord, PlayRecordPage } from '@/lib/types';
@@ -290,6 +291,57 @@ export function arePlayRecordTotalsComparable(
     getPlayRecordEpisodeDisplay(previous).totalEpisodes ===
       getPlayRecordEpisodeDisplay(next).totalEpisodes
   );
+}
+
+/**
+ * 停留在旧页面的设备会带着过期详情保存进度，总集数因此只增不减，缩集由定时刷新确认。
+ * 否则已读基线随总数回退，刷新查到原总数时会把已读更新当作新增。
+ * 绝对集号依赖各线路长度，保留时整套沿用已有布局，只换算播放位置。
+ */
+export function retainPlayRecordTotals(
+  current: PlayRecord,
+  next: PlayRecord,
+): PlayRecord {
+  const { totalEpisodes } = getPlayRecordEpisodeDisplay(current);
+  if (
+    !(getPlayRecordEpisodeDisplay(next).totalEpisodes < totalEpisodes) ||
+    !arePlayRecordTotalsComparable(current, next)
+  ) {
+    return next;
+  }
+  if (!isGroupedPlayRecordScale(current)) {
+    return {
+      ...next,
+      total_episodes: totalEpisodes,
+      group_label: undefined,
+      group_index: undefined,
+      group_total: undefined,
+    };
+  }
+
+  const nextGrouped = isGroupedPlayRecordScale(next);
+  const groupStart = nextGrouped ? current.index - current.group_index! : 0;
+  // 可比判定对线路名宽松，且历史布局可能不自洽；改写播放位置须两者都确认
+  if (
+    nextGrouped &&
+    (!isSameEpisodeGroupIdentity(
+      { label: current.group_label, count: current.group_total },
+      { label: next.group_label, count: next.group_total },
+    ) ||
+      groupStart < 0 ||
+      groupStart + totalEpisodes > current.total_episodes)
+  ) {
+    return next;
+  }
+  const groupIndex = nextGrouped ? next.group_index! : next.index;
+  return {
+    ...next,
+    index: groupStart + groupIndex,
+    total_episodes: current.total_episodes,
+    group_label: current.group_label,
+    group_index: groupIndex,
+    group_total: totalEpisodes,
+  };
 }
 
 /**
