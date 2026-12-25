@@ -17,7 +17,13 @@ export interface VisibleDanmaku {
 }
 
 export interface DanmakuTopRequest {
-  target: { mode: DanmakuMode; height: number; speed: number };
+  target: {
+    mode: DanmakuMode;
+    height: number;
+    speed: number;
+    // 补齐时从屏幕中途起步，既可能在现有弹幕之前，也可能在其之后。
+    position?: { left: number; width: number };
+  };
   visibles: VisibleDanmaku[];
   clientWidth: number;
   clientHeight: number;
@@ -33,14 +39,31 @@ function overlapsVertically(item: VisibleDanmaku, top: number, height: number) {
   return item.top < top + height && top < item.top + item.height;
 }
 
-// 新弹幕从右边缘出发，在前一条离场前追不上它的尾部才算可同行
+// 两条弹幕之间留足间距，后车在前车离场前追不上才可同行。
 function canFollow(
   item: VisibleDanmaku,
   target: DanmakuTopRequest['target'],
 ): boolean {
-  if (item.right < target.height * FOLLOW_GAP_RATIO) return false;
-  if (target.speed <= item.speed) return true;
-  return item.right / (target.speed - item.speed) > item.time;
+  const gap = target.height * FOLLOW_GAP_RATIO;
+  if (target.position) {
+    const { left, width } = target.position;
+    const tail = left + width;
+    const behind = item.distance - item.width - tail;
+    if (behind >= gap) {
+      return (
+        item.speed <= target.speed ||
+        behind / (item.speed - target.speed) > tail / target.speed
+      );
+    }
+  }
+  const ahead = target.position
+    ? target.position.left - item.distance
+    : item.right;
+  return (
+    ahead >= gap &&
+    (target.speed <= item.speed ||
+      ahead / (target.speed - item.speed) > item.time)
+  );
 }
 
 function fits(

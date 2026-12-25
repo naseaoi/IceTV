@@ -157,3 +157,26 @@ describe('resolveDanmakuTop', () => {
     ).toBeUndefined();
   });
 });
+
+describe('从屏幕中途补齐滚动弹幕', () => {
+  function place(left: number, speed = SPEED, rearSpeed = SPEED) {
+    return resolveDanmakuTop(
+      request({
+        target: { position: { left, width: 100 }, speed },
+        marginBottom: HEIGHT - 10 - LINE,
+        visibles: [
+          scrolling(10, 100),
+          scrolling(10, 700, { speed: rearSpeed }),
+        ],
+      }),
+    );
+  }
+  it('前后均有余量时允许补入', () => expect(place(400)).toBe(10));
+  it.each([90, 205, 580, 650, 750])('与任意一侧重叠或间隔不足：%d', (left) => {
+    expect(place(left)).toBeUndefined();
+  });
+  it('前车离场前会追尾，或自身离场前会被追尾时换行', () => {
+    expect(place(400, 450)).toBeUndefined();
+    expect(place(400, SPEED, 300)).toBeUndefined();
+  });
+});

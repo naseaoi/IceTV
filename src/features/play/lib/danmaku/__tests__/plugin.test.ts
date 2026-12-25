@@ -322,6 +322,8 @@ describe('已安装插件的热力图补丁', () => {
     const instance = Object.create(Danmuku.prototype);
     Object.assign(instance, {
       art: { playbackRate, currentTime: 100 },
+      generation: 0,
+      update: jest.fn(),
       option: { speed: 8, synchronousPlayback },
       $player,
       $danmuku: document.createElement('div'),
@@ -343,7 +345,11 @@ describe('已安装插件的热力图补丁', () => {
         $rate: 1,
         $speed: 110,
         $restTime: 4,
-        $lastStartTime: Date.now(),
+        $lastStartTime: performance.now(),
+        $sync: synchronousPlayback,
+        $anchor: 96,
+        $life: 8,
+        $width: 100,
       };
       instance.states[state].add(danmu);
       return danmu;
@@ -375,7 +381,8 @@ describe('已安装插件的热力图补丁', () => {
       const rolling = place('stop');
       instance.syncRate();
       expect(rolling.$restTime).toBe(2);
-      expect(rolling.$ref.style.transform).toBe('translateX(-660px)');
+      expect(rolling.$ref.style.left).toBe('340px');
+      expect(rolling.$ref.style.transform).toBe('translateX(0px)');
       expect(rolling.$ref.style.transition).toContain('0s');
     });
 
@@ -391,7 +398,7 @@ describe('已安装插件的热力图补丁', () => {
       const { instance, place } = createRateSync(2);
       const rolling = place('emit');
       const fixed = place('emit', 1);
-      rolling.$ref.getBoundingClientRect = () => ({ left: 230 }) as DOMRect;
+      instance.art.currentTime = 101;
       jest.advanceTimersByTime(1000);
       instance.suspend();
       jest.advanceTimersByTime(5000);
@@ -399,10 +406,11 @@ describe('已安装插件的热力图补丁', () => {
       expect(fixed.$restTime).toBe(3);
       instance.syncRate();
       expect(rolling).toMatchObject({ $restTime: 1.5, $speed: 220 });
-      expect(rolling.$ref.style.transform).toBe('translateX(-770px)');
+      expect(rolling.$ref.style.left).toBe('230px');
+      expect(rolling.$ref.style.transform).toBe('translateX(0px)');
     });
 
-    it('掉帧跨过的弹幕接着上一帧补上，跳转后只看当前位置', () => {
+    it('连续播放跨过排队时限也要补扫，跳转由时间轴边界另行处理', () => {
       const { instance } = createRateSync(3);
       const danmu = { time: 99.4, $index: 0, $state: 'wait' };
       Object.assign(instance, { timeline: [danmu], timelineSorted: true });
@@ -414,7 +422,7 @@ describe('已安装插件的热力图补丁', () => {
       expect(scan(99.2, 100)).toEqual([danmu]);
       expect(instance.lastScanTime).toBe(100);
       expect(instance.readys).toEqual([]);
-      expect(scan(50, 100)).toEqual([]);
+      expect(scan(98, 100)).toEqual([danmu]);
       expect(scan(120, 100)).toEqual([]);
     });
   });
