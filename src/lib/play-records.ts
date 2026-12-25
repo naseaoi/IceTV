@@ -273,6 +273,26 @@ export function markPlayRecordUpdateRead(
 }
 
 /**
+ * 两条记录的有效总集数能否直接比较。组内与整部计集互转时，单组本就等价；
+ * 有效总数未变则视为同一批剧集，基线与水位可以原样迁移，未读更新不会丢失。
+ * 不可比时须按新总数重建基线，停用刻度的旧基线会让已读更新重新提醒。
+ */
+export function arePlayRecordTotalsComparable(
+  previous: PlayRecord,
+  next: PlayRecord,
+): boolean {
+  if (hasPlayRecordGroupChanged(previous, next)) return false;
+  const previousGrouped = isGroupedPlayRecordScale(previous);
+  if (previousGrouped === isGroupedPlayRecordScale(next)) return true;
+  const grouped = previousGrouped ? previous : next;
+  return (
+    grouped.group_total === grouped.total_episodes ||
+    getPlayRecordEpisodeDisplay(previous).totalEpisodes ===
+      getPlayRecordEpisodeDisplay(next).totalEpisodes
+  );
+}
+
+/**
  * 发现时间以保存方已有记录为准，不采信请求带来的值；同刻度总集数增加时
  * 才写入本次时间，消息排序与提醒水位因此不随后续进度保存前移。
  */
@@ -284,23 +304,12 @@ export function mergePlayRecordUpdateBaseline(
   const { currentEpisode, totalEpisodes } = getPlayRecordEpisodeDisplay(next);
   const isGrouped = isGroupedPlayRecordScale(next);
   const previousGrouped = !!previous && isGroupedPlayRecordScale(previous);
-  const scaleChanged = !!previous && previousGrouped !== isGrouped;
-  // 单组的组内刻度就是整部刻度；新旧客户端切换时保留已读语义。
-  const sameSingleGroupScale =
-    scaleChanged &&
-    (isGrouped
-      ? next.group_total === next.total_episodes
-      : previous?.group_total === previous?.total_episodes);
-  // 换组时以新组集数重建基线
-  const groupChanged = previous
-    ? hasPlayRecordGroupChanged(previous, next)
-    : false;
-  const previousUsesGroup = sameSingleGroupScale ? previousGrouped : isGrouped;
-  const previousBaselineValue = previousUsesGroup
-    ? previous?.update_baseline_group_total
+  const comparable = !previous || arePlayRecordTotalsComparable(previous, next);
+  const previousBaselineValue = previousGrouped
+    ? previous.update_baseline_group_total
     : previous?.update_baseline_episodes;
-  const previousTotal = previousUsesGroup
-    ? previous?.group_total
+  const previousTotal = previousGrouped
+    ? previous.group_total
     : previous?.total_episodes;
   const previousLimit = Number.isFinite(previousTotal)
     ? Number(previousTotal)
@@ -312,21 +321,18 @@ export function mergePlayRecordUpdateBaseline(
       : previousLimit,
   );
   const baseline =
-    groupChanged || currentEpisode >= totalEpisodes
+    !comparable || currentEpisode >= totalEpisodes
       ? totalEpisodes
       : Math.min(totalEpisodes, previousBaseline);
   const totalIncreased =
-    !groupChanged &&
+    comparable &&
     Number.isFinite(previousTotal) &&
     totalEpisodes > Number(previousTotal);
 
   const resetMessageRead =
-    groupChanged ||
-    currentEpisode >= totalEpisodes ||
-    !previous ||
-    (scaleChanged && !sameSingleGroupScale);
-  const messageRead = previousUsesGroup
-    ? previous?.update_message_read_group_total
+    !comparable || currentEpisode >= totalEpisodes || !previous;
+  const messageRead = previousGrouped
+    ? previous.update_message_read_group_total
     : previous?.update_message_read_episodes;
   const nextMessageRead =
     resetMessageRead || messageRead === undefined
