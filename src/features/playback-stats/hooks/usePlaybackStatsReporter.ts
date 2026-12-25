@@ -69,6 +69,7 @@ type UsePlaybackStatsReporterParams = {
   partyRoomId?: string;
   // 上报时询问当前是否愿意接收观影室邀请
   acceptsPartyInvite?: () => boolean;
+  readMutedPartyHosts?: () => string[];
   onPartyInvite?: (offer: PartyInviteOffer) => void;
 };
 
@@ -109,10 +110,16 @@ export function usePlaybackStatsReporter({
   stableCurrentTimeRef,
   partyRoomId = '',
   acceptsPartyInvite,
+  readMutedPartyHosts,
   onPartyInvite,
 }: UsePlaybackStatsReporterParams) {
-  const partyInviteRef = useRef({ acceptsPartyInvite, onPartyInvite });
-  partyInviteRef.current = { acceptsPartyInvite, onPartyInvite };
+  const partyInvite = {
+    acceptsPartyInvite,
+    readMutedPartyHosts,
+    onPartyInvite,
+  };
+  const partyInviteRef = useRef(partyInvite);
+  partyInviteRef.current = partyInvite;
   const activeRef = useRef<SessionState | null>(null);
   const partyRoomIdRef = useRef(partyRoomId);
   const sessionsRef = useRef(new Map<string, SessionState>());
@@ -215,12 +222,17 @@ export function usePlaybackStatsReporter({
         const watching =
           !!active?.playing &&
           viewerWorkKey(active.session) === viewerWorkKey(state.session);
+        const mutedPartyHosts =
+          partyInviteRef.current.readMutedPartyHosts?.() ?? [];
         const report: PlaybackSessionReport = {
           session: { ...state.session },
           buckets: buckets.slice(offset, offset + 100),
           watching,
           ...(watching && partyInviteRef.current.acceptsPartyInvite?.()
-            ? { acceptPartyInvite: true }
+            ? {
+                acceptPartyInvite: true,
+                ...(mutedPartyHosts.length ? { mutedPartyHosts } : {}),
+              }
             : {}),
           ...(state.partyRoomId ? { partyRoomId: state.partyRoomId } : {}),
           ...(historyId === null

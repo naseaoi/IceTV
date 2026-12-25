@@ -427,32 +427,61 @@ it('在房、被踢、无房主源权限及满员均不发邀请', () => {
   host('kick', { memberId: '0' });
   expect(claim('viewer')).toBeDefined();
 });
-it('三分钟到期，十分钟冷却，三十分钟跨房节流，同房永不重复', () => {
+it('三分钟一轮，每轮每人一次，每人间隔五分钟，接受后退出不受间隔限制', () => {
   connect();
   host('invite');
   expect(claim()).toBeDefined();
-  jest.advanceTimersByTime(180000);
-  expect(hub.hasOpenInvite(playback)).toBe(false);
-  expect(claim('new')).toBeUndefined();
-  jest.advanceTimersByTime(419999);
+  expect(claim()).toBeUndefined();
+  jest.advanceTimersByTime(179999);
   expect(() => host('invite')).toThrow(
-    expect.objectContaining({
-      code: 'INVITE_COOLDOWN',
-      status: 429,
-      message: '10 分钟内只能邀请一次',
-    }),
+    expect.objectContaining({ code: 'INVITE_COOLDOWN', status: 429 }),
   );
   jest.advanceTimersByTime(1);
+  expect(hub.hasOpenInvite(playback)).toBe(false);
+  expect(claim('new')).toBeUndefined();
+
   host('invite');
   expect(claim('new')).toBeDefined();
-  jest.advanceTimersByTime(1199999);
-  const other = hub.create(user('other'), playback, sources);
-  hub.action('other', { ...other, action: 'invite' }, sources);
+  jest.advanceTimersByTime(119999);
   expect(claim()).toBeUndefined();
   jest.advanceTimersByTime(1);
-  expect(claim()?.code).toBe(other.inviteCode);
-  hub.closeByCode(other.inviteCode);
-  jest.advanceTimersByTime(1800000);
+  expect(claim()?.code).toBe(room.inviteCode);
+
+  const guest = join('guest');
+  hub.action(
+    'guest',
+    { roomId: room.roomId, sessionId: guest.sessionId, action: 'leave' },
+    sources,
+  );
+  jest.advanceTimersByTime(60000);
   host('invite');
+  expect(claim()).toBeDefined();
+});
+it('间隔跨房间生效，进其他房间或自行建房不算接受', () => {
+  connect();
+  host('invite');
+  expect(claim()?.host.id).toBe('h');
+  const other = hub.create(user('other'), playback, sources);
+  hub.connect('other', other.roomId, other.sessionId, jest.fn());
+  hub.action('other', { ...other, action: 'invite' }, sources);
   expect(claim()).toBeUndefined();
+
+  const joined = join('guest', other.inviteCode);
+  hub.action(
+    'guest',
+    { roomId: other.roomId, sessionId: joined.sessionId, action: 'leave' },
+    sources,
+  );
+  const own = hub.create(user('guest'), playback, sources);
+  hub.action('guest', { ...own, action: 'leave' }, sources);
+  expect(claim()).toBeUndefined();
+});
+it('静默的房主不下发也不占用间隔', () => {
+  host('invite');
+  const muted = new Set(['h']);
+  const work = { title: '影片', year: '' };
+  expect(hub.claimInvite('guest', work, sources, muted)).toBeUndefined();
+  const other = hub.create(user('other'), playback, sources);
+  hub.action('other', { ...other, action: 'invite' }, sources);
+  expect(hub.claimInvite('guest', work, sources, muted)?.host.id).toBe('other');
 });

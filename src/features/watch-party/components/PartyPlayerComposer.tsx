@@ -82,7 +82,7 @@ export function PartyPlayerComposer({
         enterKeyHint='send'
         maxLength={PARTY_MESSAGE_LENGTH}
         onChange={(event) => setText(event.target.value)}
-        className='h-9 min-w-0 flex-1 border-0 bg-transparent p-0 text-base text-white placeholder:text-gray-400 focus:outline-none focus:ring-0'
+        className='h-9 min-w-0 flex-1 border-0 bg-transparent p-0 text-base text-white placeholder:text-[13px] placeholder:text-gray-400 focus:outline-none focus:ring-0 [@media(pointer:fine)]:text-sm'
       />
       <button
         type='button'

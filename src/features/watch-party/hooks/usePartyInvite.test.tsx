@@ -112,6 +112,22 @@ it('换作品或一分钟未处理时撤下邀请', () => {
   expect(result.current.offer).toBeNull();
 });
 
+it('连续忽略同一房主两次后静默三十分钟，误点一次不算', () => {
+  const { result } = setup();
+  const offer = { ...OFFER, host: { ...OFFER.host, id: 'pushy' } };
+  for (const muted of [[], ['pushy']]) {
+    act(() => result.current.receive(offer));
+    expect(result.current.offer).not.toBeNull();
+    act(() => result.current.ignore());
+    expect(result.current.offer).toBeNull();
+    expect(result.current.readMutedHosts()).toEqual(muted);
+  }
+  act(() => jest.advanceTimersByTime(30 * 60_000 - 1));
+  expect(result.current.readMutedHosts()).toEqual(['pushy']);
+  act(() => jest.advanceTimersByTime(1));
+  expect(result.current.readMutedHosts()).toEqual([]);
+});
+
 it('选择不再接收后保存偏好，重新开启前不再接收', () => {
   const { result } = setup();
   act(() => result.current.receive(OFFER));

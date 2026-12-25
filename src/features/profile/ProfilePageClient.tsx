@@ -3,13 +3,7 @@
 import { MessageSquare } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import {
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from 'react';
+import { type ReactNode, useCallback, useEffect, useState } from 'react';
 
 import { useAuthSession } from '@/components/AuthProvider';
 import CoverImage from '@/components/CoverImage';
@@ -41,6 +35,7 @@ import {
   PageFooter,
   profileButtonClass as buttonClass,
 } from '@/features/profile/FollowList';
+import { useFollowToggle } from '@/features/profile/hooks/useFollowToggle';
 import { useProfilePage } from '@/features/profile/hooks/useProfilePage';
 import {
   ProfileHero,
@@ -54,7 +49,6 @@ import {
   getUserReviews,
   PROFILE_UPDATED_EVENT,
   rememberPublicReviewCount,
-  setFollowing,
 } from '@/lib/profile.client';
 import { showToast } from '@/lib/toast';
 import type {
@@ -474,8 +468,7 @@ function ProfilePageContent({
   };
   const [list, setList] = useState<'followers' | 'following' | null>(null);
   const [editing, setEditing] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const following = useRef(false);
+  const { busy, toggleFollow } = useFollowToggle(profile, setProfile, setError);
   useEffect(() => {
     // 服务端已预取同一用户时首轮不再请求，version 变化后照常重新拉取
     if (version === 0 && initialProfile?.profileId === profileId) {
@@ -504,42 +497,13 @@ function ProfilePageContent({
     window.addEventListener(PROFILE_UPDATED_EVENT, refresh);
     return () => window.removeEventListener(PROFILE_UPDATED_EVENT, refresh);
   }, [isSelf]);
-  async function follow() {
+  function follow() {
     if (guest) {
       showToast('登录后可关注', 'info');
       return;
     }
-    if (!profile || following.current) return;
-    following.current = true;
-    setBusy(true);
     setError('');
-    const previous = profile;
-    setProfile({
-      ...profile,
-      isFollowing: !profile.isFollowing,
-      followerCount: Math.max(
-        0,
-        profile.followerCount + (profile.isFollowing ? -1 : 1),
-      ),
-    });
-    try {
-      const result = await setFollowing(profileId, !previous.isFollowing);
-      setProfile(
-        (current) =>
-          current && {
-            ...current,
-            isFollowing: result.following,
-            followerCount: result.followerCount,
-          },
-      );
-    } catch (error) {
-      setProfile(previous);
-      if (!isAbortError(error))
-        setError(getErrorMessage(error, '操作失败，请稍后重试'));
-    } finally {
-      following.current = false;
-      setBusy(false);
-    }
+    void toggleFollow();
   }
   return (
     <ProfilePageFrame title={profile?.nickname ?? '个人主页'}>
@@ -565,15 +529,16 @@ function ProfilePageContent({
           <ProfileHero
             profile={profile}
             profileId={profileId}
-            guest={guest}
             busy={busy}
-            onFollow={() => void follow()}
-            onEdit={() => setEditing(true)}
-            onShowReviews={() => setTab('reviews')}
-            onOpenList={setList}
-            onShowcaseChange={(showcase) =>
-              setProfile((current) => current && { ...current, showcase })
-            }
+            onFollow={follow}
+            page={{
+              guest,
+              onEdit: () => setEditing(true),
+              onShowReviews: () => setTab('reviews'),
+              onOpenList: setList,
+              onShowcaseChange: (showcase) =>
+                setProfile((current) => current && { ...current, showcase }),
+            }}
           />
           <div className={PROFILE_MAIN_CLASS}>
             <ProfileTabs tab={tab} onChange={setTab} />

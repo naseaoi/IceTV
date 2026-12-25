@@ -52,7 +52,7 @@ interface VerticalImmersiveOverlayProps {
   onOpenSources: () => void;
   onOpenReviews: () => void;
   // 仅在观影室内传入
-  onOpenPartyChat?: () => void;
+  onTogglePartyChat?: () => void;
   onOpenDanmakuSettings?: () => void;
   onBack: () => void;
   onSwitchToNormal: () => void;
@@ -115,7 +115,7 @@ export function VerticalImmersiveOverlay({
   onOpenEpisodes,
   onOpenSources,
   onOpenReviews,
-  onOpenPartyChat,
+  onTogglePartyChat,
   onOpenDanmakuSettings,
   onBack,
   onSwitchToNormal,
@@ -494,13 +494,15 @@ export function VerticalImmersiveOverlay({
               }
             />
 
-            {onOpenPartyChat && (
+            {onTogglePartyChat && (
               <button
                 type='button'
                 aria-label='观影室聊天'
+                // 按下不让聊天输入框失焦，否则会先关闭，随后的点击又重新打开
+                onMouseDown={(event) => event.preventDefault()}
                 onClick={(event) => {
                   event.stopPropagation();
-                  onOpenPartyChat();
+                  onTogglePartyChat();
                 }}
                 className={ACTION_BUTTON_CLASS}
               >

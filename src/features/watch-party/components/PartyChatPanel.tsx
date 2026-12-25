@@ -8,7 +8,9 @@ import {
   Power,
   RefreshCw,
   Settings,
+  UserMinus,
   UserPlus,
+  UserRound,
 } from 'lucide-react';
 import {
   type ChangeEvent,
@@ -21,14 +23,27 @@ import {
   useState,
 } from 'react';
 
+import type {
+  CardAction,
+  CardActionAnchor,
+} from '@/components/card-actions/actions';
+import CardActionOverlay from '@/components/card-actions/CardActionOverlay';
 import ConfirmModal from '@/components/modals/ConfirmModal';
 import { hasOpenModalShell } from '@/components/modals/ModalShell';
 import MoreMenu, { type MoreMenuItem } from '@/components/MoreMenu';
 import ProfileAvatar from '@/components/ProfileAvatar';
 import Spinner from '@/components/Spinner';
+import {
+  type ProfileCardTarget,
+  ProfileCardPopover,
+} from '@/features/profile/ProfileCardPopover';
 import { PartyMemberList } from '@/features/watch-party/components/PartyMemberList';
 import { PartyMessageList } from '@/features/watch-party/components/PartyMessageList';
 import { PartySettingsDialog } from '@/features/watch-party/components/PartySettingsDialog';
+import type {
+  PartyUser,
+  PartyUserHandler,
+} from '@/features/watch-party/components/PartyUserTrigger';
 import {
   selectIsHost,
   useParty,
@@ -36,19 +51,18 @@ import {
 } from '@/features/watch-party/hooks/party-context';
 import { copyPartyInvite } from '@/features/watch-party/lib/copy-party-invite';
 import { writePartyParam } from '@/features/watch-party/lib/party-link';
-import {
-  type PartyMember,
-  PARTY_MESSAGE_LENGTH,
-} from '@/features/watch-party/types';
+import { PARTY_MESSAGE_LENGTH } from '@/features/watch-party/types';
 import { useCloseOnBack } from '@/hooks/useCloseOnBack';
+import { usePresence } from '@/hooks/usePresence';
 import { useRetainedValue } from '@/hooks/useRetainedValue';
 import { showToast } from '@/lib/toast';
 import { getErrorMessage } from '@/lib/user-facing-error';
 
 const AVATAR_STACK_LIMIT = 4;
 const RECONNECT_DELAY_MS = 2000;
-// 16px 字号、24px 行高，最多约 4 行（96px）
-const MAX_TEXTAREA_HEIGHT_PX = 96;
+// 24px 行高加上下内边距，最多约 4 行
+const MAX_TEXTAREA_HEIGHT_PX = 100;
+const MEMBERS_EXIT_MS = 260;
 const COUNTER_THRESHOLD = 250;
 const KEYBOARD_INSET_THRESHOLD_PX = 60;
 const CRAMPED_PANEL_HEIGHT_PX = 180;
@@ -81,7 +95,16 @@ export function PartyChatPanel({
   const [membersOpen, setMembersOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [confirmKind, setConfirmKind] = useState<ConfirmKind | null>(null);
-  const [kickTarget, setKickTarget] = useState<PartyMember | null>(null);
+  const [kickTarget, setKickTarget] = useState<PartyUser | null>(null);
+  const [userMenu, setUserMenu] = useState<{
+    user: PartyUser;
+    origin: CardActionAnchor;
+    anchor: CardActionAnchor;
+  } | null>(null);
+  const [profileCard, setProfileCard] = useState<ProfileCardTarget | null>(
+    null,
+  );
+  const membersPresence = usePresence(membersOpen, MEMBERS_EXIT_MS);
   const retainedConfirmKind = useRetainedValue(confirmKind);
   const retainedKickTarget = useRetainedValue(kickTarget);
 
@@ -98,8 +121,10 @@ export function PartyChatPanel({
   }, [connected]);
 
   useCloseOnBack(membersOpen, () => setMembersOpen(false));
+  // 菜单与资料卡叠在列表之上，Esc 先关它们
+  const membersOnTop = membersOpen && !userMenu && !profileCard;
   useEffect(() => {
-    if (!membersOpen) return;
+    if (!membersOnTop) return;
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape' || hasOpenModalShell()) return;
       event.stopImmediatePropagation();
@@ -107,7 +132,7 @@ export function PartyChatPanel({
     };
     document.addEventListener('keydown', onKeyDown, true);
     return () => document.removeEventListener('keydown', onKeyDown, true);
-  }, [membersOpen]);
+  }, [membersOnTop]);
 
   const copyCurrentInvite = useCallback(
     async (successMessage = '邀请链接已复制', notifyFailure = true) => {
@@ -195,6 +220,45 @@ export function PartyChatPanel({
       }
     }
   }, [confirmKind, copyCurrentInvite, leaveRoom, session]);
+
+  const viewUser = useCallback<PartyUserHandler>(
+    (user, origin) => setProfileCard({ profileId: user.id, anchor: origin }),
+    [],
+  );
+  const openUserMenu = useCallback<PartyUserHandler>(
+    (user, origin, cursor) =>
+      setUserMenu({ user, origin, anchor: cursor ?? origin }),
+    [],
+  );
+  const closeUserMenu = useCallback(() => setUserMenu(null), []);
+  const closeProfileCard = useCallback(() => setProfileCard(null), []);
+
+  const userActions = useMemo<CardAction[]>(() => {
+    if (!userMenu) return [];
+    const { user, origin } = userMenu;
+    const actions: CardAction[] = [
+      {
+        id: 'profile',
+        label: '查看资料',
+        icon: <UserRound />,
+        onClick: () => viewUser(user, origin),
+      },
+    ];
+    // 聊天记录里的人可能已经离开
+    if (
+      isHost &&
+      user.id !== selfId &&
+      members.some((member) => member.id === user.id)
+    )
+      actions.push({
+        id: 'kick',
+        label: '移出房间',
+        icon: <UserMinus />,
+        tone: 'danger',
+        onClick: () => setKickTarget(user),
+      });
+    return actions;
+  }, [isHost, members, selfId, userMenu, viewUser]);
 
   const handleConfirmKick = useCallback(async () => {
     if (!kickTarget) return;
@@ -409,24 +473,34 @@ export function PartyChatPanel({
           messages={messages}
           members={members}
           selfId={selfId}
+          onViewUser={viewUser}
+          onUserMenu={openUserMenu}
         />
 
-        {membersOpen && (
-          <div className='absolute inset-0 z-20 flex flex-col'>
-            <div className='max-h-[80%] overflow-y-auto border-b border-gray-200/80 bg-white shadow-lg shadow-black/[0.08] dark:border-white/[0.08] dark:bg-gray-900 dark:shadow-black/40'>
+        {membersPresence.mounted && (
+          <div
+            inert={!membersOpen}
+            className='absolute inset-0 z-20 flex flex-col overflow-hidden'
+          >
+            <button
+              type='button'
+              aria-label='收起成员列表'
+              data-open={membersPresence.visible}
+              onClick={() => setMembersOpen(false)}
+              className='motion-backdrop absolute inset-0 bg-black/25 dark:bg-black/45'
+            />
+            <div
+              data-open={membersPresence.visible}
+              className='motion-drop-panel relative max-h-[80%] overflow-y-auto border-b border-gray-200/80 bg-white shadow-lg shadow-black/[0.08] dark:border-white/[0.08] dark:bg-gray-900 dark:shadow-black/40'
+            >
               <PartyMemberList
                 members={members}
                 selfId={selfId}
                 isHost={isHost}
-                onKick={(member) => setKickTarget(member)}
+                onViewUser={viewUser}
+                onUserMenu={openUserMenu}
               />
             </div>
-            <button
-              type='button'
-              aria-label='收起成员列表'
-              onClick={() => setMembersOpen(false)}
-              className='min-h-0 flex-1 bg-black/25 dark:bg-black/45'
-            />
           </div>
         )}
       </div>
@@ -469,7 +543,7 @@ export function PartyChatPanel({
                 setText(next);
               }
             }}
-            className='max-h-24 min-w-0 flex-1 resize-none border-0 bg-transparent p-0 text-base leading-6 text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-0 dark:text-gray-100 dark:placeholder:text-gray-500'
+            className='max-h-[100px] min-w-0 flex-1 resize-none border-0 bg-transparent px-0 py-0.5 text-base leading-6 text-gray-900 placeholder:text-[13px] placeholder:text-gray-400 focus:outline-none focus:ring-0 dark:text-gray-100 dark:placeholder:text-gray-500 [@media(pointer:fine)]:text-[13px]'
           />
           {charCount >= COUNTER_THRESHOLD && (
             <span
@@ -499,6 +573,26 @@ export function PartyChatPanel({
           </button>
         </div>
       </div>
+
+      <CardActionOverlay
+        isOpen={userMenu !== null}
+        title={userMenu?.user.nickname ?? ''}
+        leading={
+          userMenu && (
+            <ProfileAvatar
+              user={{
+                profileId: userMenu.user.id,
+                avatarSeed: userMenu.user.avatar,
+              }}
+              className='h-10 w-10 rounded-full'
+            />
+          )
+        }
+        actions={userActions}
+        anchorRect={userMenu?.anchor}
+        onClose={closeUserMenu}
+      />
+      <ProfileCardPopover target={profileCard} onClose={closeProfileCard} />
 
       <PartySettingsDialog
         isOpen={settingsOpen && isHost}

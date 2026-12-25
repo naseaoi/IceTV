@@ -24,6 +24,7 @@ export const runtime = 'nodejs';
 const MAX_TEXT_LENGTH = 255;
 const MAX_LONG_TEXT_LENGTH = 2048;
 const MAX_SESSION_SECONDS = 24 * 60 * 60;
+const MAX_MUTED_HOSTS = 50;
 
 function readString(value: unknown, maxLength: number): string {
   if (typeof value !== 'string') return '';
@@ -141,11 +142,19 @@ function normalizeHistory(input: unknown): WatchHistoryWrite | null {
   };
 }
 
+function normalizeMutedHosts(input: unknown): ReadonlySet<string> {
+  if (!Array.isArray(input)) return new Set();
+  return new Set(
+    input.slice(0, MAX_MUTED_HOSTS).filter((id) => typeof id === 'string'),
+  );
+}
+
 async function reportViewerPresence(
   user: ActiveUserInfo,
   session: PlaybackSession,
   watching: boolean,
   acceptInvite: boolean,
+  mutedHosts: ReadonlySet<string>,
   getProfile: () => ReturnType<typeof db.getUserProfile>,
 ) {
   try {
@@ -180,6 +189,7 @@ async function reportViewerPresence(
             profile.profile_id,
             session,
             new Set(sites.map((site) => site.key)),
+            mutedHosts,
           );
           if (partyInvite) return { viewerCount, partyInvite };
         }
@@ -206,6 +216,7 @@ export async function POST(request: NextRequest) {
       history?: unknown;
       watching?: unknown;
       acceptPartyInvite?: unknown;
+      mutedPartyHosts?: unknown;
       partyRoomId?: unknown;
     } | null;
     const session = normalizeSession(body?.session);
@@ -262,6 +273,7 @@ export async function POST(request: NextRequest) {
             session,
             body.watching,
             body.acceptPartyInvite === true,
+            normalizeMutedHosts(body.mutedPartyHosts),
             getProfile,
           )
         : {};

@@ -4,12 +4,18 @@ import { ChevronDown } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import ProfileAvatar from '@/components/ProfileAvatar';
+import {
+  type PartyUserHandler,
+  PartyUserTrigger,
+} from '@/features/watch-party/components/PartyUserTrigger';
 import type { PartyMember, PartyMessage } from '@/features/watch-party/types';
 
 interface PartyMessageListProps {
   messages: PartyMessage[];
   members: PartyMember[];
   selfId: string;
+  onViewUser: PartyUserHandler;
+  onUserMenu: PartyUserHandler;
 }
 
 const BOTTOM_THRESHOLD_PX = 40;
@@ -25,6 +31,8 @@ export function PartyMessageList({
   messages,
   members,
   selfId,
+  onViewUser,
+  onUserMenu,
 }: PartyMessageListProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const isAtBottomRef = useRef(true);
@@ -140,10 +148,21 @@ export function PartyMessageList({
               {grouped ? (
                 <div aria-hidden='true' className='w-7 shrink-0' />
               ) : (
-                <ProfileAvatar
-                  user={{ profileId: message.authorId, avatarSeed }}
-                  className='mt-0.5 h-7 w-7 rounded-full'
-                />
+                <PartyUserTrigger
+                  user={{
+                    id: message.authorId,
+                    nickname: message.nickname,
+                    avatar: avatarSeed,
+                  }}
+                  onView={onViewUser}
+                  onMenu={onUserMenu}
+                  className='mt-0.5 h-7 w-7 shrink-0 self-start rounded-full'
+                >
+                  <ProfileAvatar
+                    user={{ profileId: message.authorId, avatarSeed }}
+                    className='h-7 w-7 rounded-full'
+                  />
+                </PartyUserTrigger>
               )}
               <div
                 className={`flex min-w-0 max-w-[80%] flex-col ${

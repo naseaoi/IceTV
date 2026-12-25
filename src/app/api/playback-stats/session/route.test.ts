@@ -327,8 +327,11 @@ describe('在看邀请', () => {
     expect((await report()).partyInvite).toBeUndefined();
     mockSites.mockResolvedValueOnce([{ key: 'source' }]);
     expect((await report()).partyInvite).toBeUndefined();
+    expect(
+      (await report({ mutedPartyHosts: ['host'] })).partyInvite,
+    ).toBeUndefined();
     mockSites.mockClear();
-    expect((await report()).partyInvite).toEqual({
+    expect((await report({ mutedPartyHosts: 'host' })).partyInvite).toEqual({
       code,
       host: { id: 'host', nickname: '房主', avatar: null },
       episode: { index: 1 },

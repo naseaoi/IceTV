@@ -101,6 +101,10 @@ export function PartyPlayerLayer({
       tooltip: toDisplayText('观影室聊天'),
       mounted: (element: HTMLElement) => {
         controlRef.current = element;
+        // 按下不让输入框失焦，否则会先关闭，随后的点击又重新打开
+        element.addEventListener('mousedown', (event) =>
+          event.preventDefault(),
+        );
       },
       click: () => onChatOpenChangeRef.current(!chatOpenRef.current),
     });

@@ -15,6 +15,23 @@ import { showToast } from '@/lib/toast';
 import { getErrorMessage } from '@/lib/user-facing-error';
 
 const INVITE_VISIBLE_MS = 60_000;
+// 误点一次忽略仍可再收到；连续忽略同一房主两次才静默一段时间
+const IGNORE_LIMIT = 2;
+const IGNORE_MUTE_MS = 30 * 60_000;
+const ignoredHosts = new Map<string, { count: number; at: number }>();
+
+function pruneIgnoredHosts() {
+  for (const [id, { at }] of ignoredHosts)
+    if (Date.now() - at >= IGNORE_MUTE_MS) ignoredHosts.delete(id);
+}
+
+// 随上报交给服务端过滤，静默的房主才不会占用本人的邀请间隔
+function readMutedHosts(): string[] {
+  pruneIgnoredHosts();
+  return [...ignoredHosts]
+    .filter(([, { count }]) => count >= IGNORE_LIMIT)
+    .map(([id]) => id);
+}
 
 /** 收到的在看邀请。邀请针对当前作品，换作品、进房或超时即撤下。 */
 export function usePartyInvite({
@@ -70,6 +87,7 @@ export function usePartyInvite({
   const accept = useCallback(async () => {
     if (!offer) return;
     const generation = generationRef.current;
+    ignoredHosts.delete(offer.host.id);
     setJoining(true);
     try {
       await saveProgressRef.current();
@@ -82,6 +100,17 @@ export function usePartyInvite({
       setOffer(null);
     }
   }, [offer, session]);
+
+  const ignore = useCallback(() => {
+    if (!offer) return;
+    const { id } = offer.host;
+    pruneIgnoredHosts();
+    ignoredHosts.set(id, {
+      count: (ignoredHosts.get(id)?.count ?? 0) + 1,
+      at: Date.now(),
+    });
+    setOffer(null);
+  }, [offer]);
 
   const optOut = useCallback(() => {
     setOffer(null);
@@ -98,9 +127,10 @@ export function usePartyInvite({
     offer: idle || joining ? offer : null,
     joining,
     acceptsInvite,
+    readMutedHosts,
     receive,
     accept,
-    dismiss,
+    ignore,
     optOut,
   };
 }

@@ -32,8 +32,9 @@ import {
 import { projectPartyPosition } from './party-sync';
 
 const INVITE_DURATION = 3 * 60_000;
-const INVITE_COOLDOWN = 10 * 60_000;
-const OFFER_INTERVAL = 30 * 60_000;
+// 一轮邀请到期后才能再发，每轮每人至多领取一次
+const INVITE_COOLDOWN = INVITE_DURATION;
+const OFFER_INTERVAL = 5 * 60_000;
 type Work = Pick<PartyPlayback, 'title' | 'year'>;
 
 type Identity = Pick<PartyMember, 'id' | 'nickname' | 'avatar'>;
@@ -228,7 +229,7 @@ function readPassword(value: unknown) {
 
 export class PartyHub {
   private openInvites = new Map<Room, number>();
-  private nextOfferAt = new Map<string, number>();
+  private recentOffers = new Map<string, { roomId: string; until: number }>();
   private byCode = new Map<string, Room>();
   private ended = new Map<
     string,
@@ -332,27 +333,32 @@ export class PartyHub {
     id: string,
     work: Work,
     sources: ReadonlySet<string>,
+    mutedHosts: ReadonlySet<string> = new Set(),
   ): PartyInviteOffer | undefined {
     const now = this.now();
     // 领取时间有序，每次仅清理已到期的前缀。
-    for (const [recipient, next] of this.nextOfferAt) {
-      if (next > now) break;
-      this.nextOfferAt.delete(recipient);
+    for (const [recipient, { until }] of this.recentOffers) {
+      if (until > now) break;
+      this.recentOffers.delete(recipient);
     }
-    if (this.nextOfferAt.has(id)) return;
+    if (this.recentOffers.has(id)) return;
     for (const room of this.rooms.values()) if (room.sessions.has(id)) return;
     const room = this.findInvite(
       work,
       now,
       (candidate) =>
         sources.has(candidate.playback.source) &&
+        !mutedHosts.has(candidate.hostId) &&
         !candidate.kicked.has(id) &&
         !candidate.offered.has(id),
     );
     if (!room) return;
     room.offered.add(id);
     room.admitted.add(id);
-    this.nextOfferAt.set(id, now + OFFER_INTERVAL);
+    this.recentOffers.set(id, {
+      roomId: room.id,
+      until: now + OFFER_INTERVAL,
+    });
     return {
       code: room.inviteCode,
       host: room.sessions.get(room.hostId)!.user,
@@ -473,6 +479,9 @@ export class PartyHub {
     // 覆盖同一键保留首次加入顺序，旧连接的清理不能影响新会话。
     room.sessions.set(user.id, session);
     room.admitted.add(user.id);
+    // 接受后误退出的人不受间隔限制；进其他房间不算接受
+    if (this.recentOffers.get(user.id)?.roomId === room.id)
+      this.recentOffers.delete(user.id);
     room.attendance.lastOnline.set(user.id, this.now());
     const { participants } = room.attendance;
     if (!participants.has(user.id))
@@ -552,8 +561,13 @@ export class PartyHub {
           room.lastInviteAt !== undefined &&
           serverNow - room.lastInviteAt < INVITE_COOLDOWN
         )
-          throw new PartyError(429, 'INVITE_COOLDOWN', '10 分钟内只能邀请一次');
+          throw new PartyError(
+            429,
+            'INVITE_COOLDOWN',
+            '刚邀请过，请 3 分钟后再试',
+          );
         room.lastInviteAt = serverNow;
+        room.offered.clear();
         this.openInvites.set(room, serverNow + INVITE_DURATION);
         return { serverNow };
       case 'resetInvite':

@@ -76,6 +76,7 @@ export default function CardActionMenu({
 }: CardActionMenuProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
   const [placement, setPlacement] = useState<MenuPlacement | null>(null);
 
   useEffect(() => {
@@ -96,7 +97,7 @@ export default function CardActionMenu({
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
-    getMenuItems(panel)[0]?.focus({ preventScroll: true });
+    previousFocusRef.current = previousFocus;
 
     const isOutside = (event: Event) =>
       !panel.contains(event.target as Node | null);
@@ -105,6 +106,8 @@ export default function CardActionMenu({
     };
     const close = () => onCloseRef.current();
     const handleKeyDown = (event: KeyboardEvent) => {
+      // 打开期间独占键盘，避免方向键等同时触发播放器快捷键
+      event.stopImmediatePropagation();
       if (event.key === 'Escape' || event.key === 'Tab') {
         event.preventDefault();
         close();
@@ -133,7 +136,7 @@ export default function CardActionMenu({
 
     document.addEventListener('mousedown', closeIfOutside, true);
     document.addEventListener('contextmenu', closeIfOutside, true);
-    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('keydown', handleKeyDown, true);
     window.addEventListener('scroll', closeIfOutside, true);
     window.addEventListener('wheel', closeIfOutside, {
       capture: true,
@@ -145,7 +148,7 @@ export default function CardActionMenu({
     return () => {
       document.removeEventListener('mousedown', closeIfOutside, true);
       document.removeEventListener('contextmenu', closeIfOutside, true);
-      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('keydown', handleKeyDown, true);
       window.removeEventListener('scroll', closeIfOutside, true);
       window.removeEventListener('wheel', closeIfOutside, true);
       window.removeEventListener('resize', close);
@@ -156,6 +159,19 @@ export default function CardActionMenu({
       }
     };
   }, []);
+
+  // 定位前菜单不可见，无法获得焦点
+  const placed = placement !== null;
+  useEffect(() => {
+    if (placed && panelRef.current)
+      getMenuItems(panelRef.current)[0]?.focus({ preventScroll: true });
+  }, [placed]);
+
+  // 先还焦点再执行，操作打开的浮层关闭后才能回到触发元素而非已卸载的菜单项
+  const handleAction = (action: CardAction) => {
+    previousFocusRef.current?.focus({ preventScroll: true });
+    onAction(action);
+  };
 
   return (
     <div className='pointer-events-none fixed inset-0 z-[9999]'>
@@ -178,7 +194,11 @@ export default function CardActionMenu({
         }
         onContextMenu={(event) => event.preventDefault()}
       >
-        <CardActionList actions={actions} variant='menu' onAction={onAction} />
+        <CardActionList
+          actions={actions}
+          variant='menu'
+          onAction={handleAction}
+        />
       </div>
     </div>
   );

@@ -204,6 +204,42 @@ describe('CardActionOverlay', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('菜单独占键盘，执行操作前把焦点还给触发元素', () => {
+    mockPointer(true);
+    const shortcut = jest.fn();
+    document.addEventListener('keydown', shortcut);
+    const trigger = document.createElement('button');
+    document.body.append(trigger);
+    trigger.focus();
+    let focused: Element | null = null;
+    render(
+      <CardActionOverlay
+        isOpen
+        onClose={jest.fn()}
+        title='测试影片'
+        actions={[
+          playAction({
+            onClick: () => {
+              focused = document.activeElement;
+            },
+          }),
+          deleteRecordAction(jest.fn()),
+        ]}
+        anchorRect={pointAnchor}
+      />,
+    );
+    const play = screen.getByRole('menuitem', { name: '立即播放' });
+    expect(play).toHaveFocus();
+    fireEvent.keyDown(play, { key: 'ArrowDown' });
+    expect(screen.getByRole('menuitem', { name: '删除记录' })).toHaveFocus();
+    expect(shortcut).not.toHaveBeenCalled();
+
+    fireEvent.click(play);
+    expect(focused).toBe(trigger);
+    document.removeEventListener('keydown', shortcut);
+    trigger.remove();
+  });
+
   it('触屏或无锚点时为底部面板，收藏状态加载中禁用', () => {
     mockPointer(false);
     render(

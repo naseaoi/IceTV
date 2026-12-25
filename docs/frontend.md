@@ -83,6 +83,7 @@
 - 缓动取 `globals.css` 的 `--motion-spring`、`--motion-spring-soft`、`--motion-ease-out`、`--motion-ease-in`；弹簧 `linear()` 有 `cubic-bezier` 回退。
 - `prefers-reduced-motion` 下 CSS 由全局媒体查询降级，JS 动效自行检查。
 - 浮层用 `data-open` 驱动 `motion-popover`、`motion-dialog`、`motion-backdrop`。菜单用 `--popover-origin` 和 `--popover-shift` 控制方向。
+- 在播放页等不宜离开的场景查看他人资料用 `ProfileCardPopover`，卡内链接一律在新标签打开。
 - `usePresence` 卸载比 CSS 离场晚约 40ms，避免主线程忙时截断动画。
 - 居中弹窗用 `ModalShell`，标题、关闭与按钮复用 `src/components/modals/modal-styles.ts`。点遮罩关闭须在遮罩按下，面板拖选到外部松开也会在共同父节点触发 click。
 - 同次提交直接切换弹窗可沿用遮罩；切入方须静态导入，懒加载会留下无遮罩空档。

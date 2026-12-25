@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
 interface UseLongPressOptions {
   onLongPress: () => void;
@@ -30,6 +30,8 @@ export const useLongPress = ({
       pressTimer.current = null;
     }
   }, []);
+
+  useEffect(() => clearTimer, [clearTimer]);
 
   const handleStart = useCallback(
     (clientX: number, clientY: number, isButton = false) => {
@@ -135,9 +137,16 @@ export const useLongPress = ({
     [handleEnd],
   );
 
+  // 系统接管手势时只复位，不触发点击
+  const onTouchCancel = useCallback(() => {
+    isActive.current = false;
+    handleEnd();
+  }, [handleEnd]);
+
   return {
     onTouchStart,
     onTouchMove,
     onTouchEnd,
+    onTouchCancel,
   };
 };

@@ -491,6 +491,7 @@ function AuthenticatedPlayPageClient({
     stableCurrentTimeRef,
     partyRoomId: usePartyState((state) => state.roomId),
     acceptsPartyInvite: partyInvite.acceptsInvite,
+    readMutedPartyHosts: partyInvite.readMutedHosts,
     onPartyInvite: partyInvite.receive,
   });
 
@@ -1343,7 +1344,9 @@ function AuthenticatedPlayPageClient({
         playbackIntentRef={playbackIntentRef}
         playbackError={playbackError}
         samplePlayback={samplePlayback}
-        onOpenPartyChat={openPartyChat}
+        onTogglePartyChat={
+          inParty ? () => setPartyChatOpen((open) => !open) : undefined
+        }
       />
       <PartyPlayerLayer
         artPlayer={artPlayer}
@@ -1356,7 +1359,7 @@ function AuthenticatedPlayPageClient({
             showEpisode={totalEpisodes > 1}
             joining={partyInvite.joining}
             onAccept={partyInvite.accept}
-            onDismiss={partyInvite.dismiss}
+            onDismiss={partyInvite.ignore}
             onOptOut={partyInvite.optOut}
           />
         )}

@@ -1,20 +1,28 @@
 'use client';
 
+import { MoreHorizontal } from 'lucide-react';
+
 import ProfileAvatar from '@/components/ProfileAvatar';
+import {
+  type PartyUserHandler,
+  PartyUserTrigger,
+} from '@/features/watch-party/components/PartyUserTrigger';
 import type { PartyMember } from '@/features/watch-party/types';
 
 interface PartyMemberListProps {
   members: PartyMember[];
   selfId: string;
   isHost: boolean;
-  onKick: (member: PartyMember) => void;
+  onViewUser: PartyUserHandler;
+  onUserMenu: PartyUserHandler;
 }
 
 export function PartyMemberList({
   members,
   selfId,
   isHost,
-  onKick,
+  onViewUser,
+  onUserMenu,
 }: PartyMemberListProps) {
   return (
     <ul
@@ -24,13 +32,18 @@ export function PartyMemberList({
       {members.map((member) => {
         const isSelf = member.id === selfId;
         return (
-          <li key={member.id} className='flex items-center gap-2.5 px-4 py-2'>
-            <ProfileAvatar
-              user={{ profileId: member.id, avatarSeed: member.avatar }}
-              className={`h-8 w-8 rounded-full ${member.online ? '' : 'opacity-50'}`}
-            />
-            <div className='min-w-0 flex-1'>
-              <div className='flex min-w-0 items-center gap-1.5'>
+          <li key={member.id} className='flex items-center gap-1 px-2'>
+            <PartyUserTrigger
+              user={member}
+              onView={onViewUser}
+              onMenu={onUserMenu}
+              className='my-0.5 flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-gray-900/[0.04] dark:hover:bg-white/[0.05]'
+            >
+              <ProfileAvatar
+                user={{ profileId: member.id, avatarSeed: member.avatar }}
+                className={`h-8 w-8 rounded-full ${member.online ? '' : 'opacity-50'}`}
+              />
+              <span className='flex min-w-0 flex-1 items-center gap-1.5'>
                 <span
                   className={`truncate text-sm font-medium ${
                     member.online
@@ -55,16 +68,22 @@ export function PartyMemberList({
                     离开中
                   </span>
                 )}
-              </div>
-            </div>
+              </span>
+            </PartyUserTrigger>
             {isHost && !isSelf && (
               <button
                 type='button'
-                aria-label={`移出 ${member.nickname}`}
-                onClick={() => onKick(member)}
-                className='shrink-0 rounded-full px-2.5 py-1 text-xs font-medium text-red-600 transition-colors hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-500/10'
+                aria-label={`${member.nickname} 的更多操作`}
+                aria-haspopup='menu'
+                onClick={(event) =>
+                  onUserMenu(
+                    member,
+                    event.currentTarget.getBoundingClientRect(),
+                  )
+                }
+                className='flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-gray-400 transition-colors hover:bg-gray-900/[0.05] hover:text-gray-700 dark:text-gray-500 dark:hover:bg-white/[0.07] dark:hover:text-gray-200'
               >
-                移出
+                <MoreHorizontal aria-hidden='true' className='h-4 w-4' />
               </button>
             )}
           </li>

@@ -140,6 +140,24 @@ function renderWithSession(ui: ReactNode, session: PartySession) {
   );
 }
 
+const mockProfileCard = jest.fn();
+jest.mock('@/features/profile/ProfileCardPopover', () => ({
+  ProfileCardPopover: ({
+    target,
+  }: {
+    target: { profileId: string } | null;
+  }) => {
+    if (target) mockProfileCard(target.profileId);
+    return null;
+  },
+}));
+
+beforeAll(() => {
+  window.matchMedia = ((query: string) => ({
+    matches: query === '(pointer: fine)',
+  })) as unknown as typeof window.matchMedia;
+});
+
 describe('PartyChatPanel', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -448,9 +466,14 @@ describe('PartyChatPanel', () => {
     expect(screen.getByText('离开中')).toBeInTheDocument();
 
     // 房主不能移出自己
-    expect(screen.queryByRole('button', { name: '移出 房主小明' })).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: '房主小明 的更多操作' }),
+    ).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: '移出 成员小红' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: '成员小红 的更多操作' }),
+    );
+    fireEvent.click(await screen.findByRole('menuitem', { name: '移出房间' }));
     expect(
       screen.getByText(
         /确定将「成员小红」移出观影室吗？移出后无法再次加入本房间/,
@@ -467,6 +490,43 @@ describe('PartyChatPanel', () => {
         memberId: GUEST_MEMBER.id,
       }),
     );
+  });
+
+  it('点击成员或聊天头像显示资料卡，右键出菜单，非房主只能查看资料', async () => {
+    const { session } = createMockSession(
+      createBaseState({
+        selfId: GUEST_MEMBER.id,
+        messages: [
+          {
+            id: 1,
+            at: Date.now(),
+            authorId: HOST_MEMBER.id,
+            nickname: HOST_MEMBER.nickname,
+            kind: 'chat',
+            text: '开始了',
+          },
+        ],
+      }),
+    );
+    renderWithSession(<PartyChatPanel />, session);
+    const avatar = screen.getByRole('button', {
+      name: `查看 ${HOST_MEMBER.nickname} 的资料`,
+    });
+
+    fireEvent.contextMenu(avatar);
+    expect(
+      (await screen.findAllByRole('menuitem')).map((item) => item.textContent),
+    ).toEqual(['查看资料']);
+    fireEvent.click(screen.getByRole('menuitem', { name: '查看资料' }));
+    expect(mockProfileCard).toHaveBeenLastCalledWith(HOST_MEMBER.id);
+
+    fireEvent.click(screen.getByRole('button', { name: '观影室成员（3 人）' }));
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: `查看 ${OFFLINE_MEMBER.nickname} 的资料`,
+      }),
+    );
+    expect(mockProfileCard).toHaveBeenLastCalledWith(OFFLINE_MEMBER.id);
   });
 
   it('同一人连续消息合并头像昵称，链接保持纯文本不转成 a 标签', () => {

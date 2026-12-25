@@ -570,6 +570,16 @@ div[data-media-provider] video {
     transform 90ms var(--motion-ease-in);
 }
 
+/* 从容器上沿滑下的面板，父级须裁切溢出 */
+.motion-drop-panel {
+  transition: transform 240ms var(--motion-ease-out);
+}
+
+.motion-drop-panel[data-open='false'] {
+  transform: translateY(-100%);
+  transition: transform 200ms var(--motion-ease-in);
+}
+
 .motion-backdrop {
   transition: opacity 120ms var(--motion-ease-out);
 }
@@ -830,6 +840,11 @@ div[data-media-provider] video {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .motion-drop-panel,
+  .motion-drop-panel[data-open='false'] {
+    transition: none;
+  }
+
   .motion-popover,
   .motion-popover[data-open='false'],
   .motion-dialog,

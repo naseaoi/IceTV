@@ -70,6 +70,7 @@ function setup(episode = 0) {
     stableCurrentTimeRef: { current: 0 },
     partyRoomId: '',
     acceptsPartyInvite: jest.fn(() => false),
+    readMutedPartyHosts: jest.fn((): string[] => []),
     onPartyInvite: jest.fn(),
   };
   const hook = renderHook(() => usePlaybackStatsReporter(params));
@@ -470,6 +471,7 @@ describe('usePlaybackStatsReporter', () => {
     h.tick();
     await h.flush();
     h.params.acceptsPartyInvite.mockReturnValue(true);
+    h.params.readMutedPartyHosts.mockReturnValue(['pushy']);
     const partyInvite = { code: 'K7M2P9QX' };
     fetchMock.mockResolvedValue({
       ok: true,
@@ -489,6 +491,11 @@ describe('usePlaybackStatsReporter', () => {
     expect(reports().map((report) => report.acceptPartyInvite)).toEqual([
       undefined,
       true,
+      undefined,
+    ]);
+    expect(reports().map((report) => report.mutedPartyHosts)).toEqual([
+      undefined,
+      ['pushy'],
       undefined,
     ]);
     expect(h.params.onPartyInvite).toHaveBeenCalledTimes(1);

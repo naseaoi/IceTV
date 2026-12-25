@@ -133,6 +133,15 @@ it('打开输入时常驻最近消息，发送后清空，空内容提交即收�
   expect(screen.queryByRole('textbox')).toBeNull();
 });
 
+it('输入框聚焦时再点聊天按钮会收起，按下按钮不使输入框失焦', () => {
+  const { button } = setup();
+  act(() => button.click());
+  expect(screen.getByRole('textbox')).toHaveFocus();
+  expect(fireEvent.mouseDown(button)).toBe(false);
+  act(() => button.click());
+  expect(screen.queryByRole('textbox')).toBeNull();
+});
+
 it('Esc 收起输入，且不冒泡到页面', () => {
   const { button } = setup();
   const onKeyDown = jest.fn();

@@ -30,6 +30,8 @@ export type PlaybackSessionReport = {
   partyRoomId?: string;
   // 愿意接收同作品观影室邀请；旧客户端不带，不下发也不占用领取次数
   acceptPartyInvite?: boolean;
+  // 本人暂时静默的房主，不下发其邀请
+  mutedPartyHosts?: string[];
 };
 
 // historyId 为 null：未请求写历史，或携带的历史 id 已被用户删除，客户端本页内不再为该作品写历史
