@@ -9,14 +9,20 @@ import {
 export const INFO_COVER_CLASS = 'aspect-[2/3] w-28 self-start';
 export const DESKTOP_INFO_COVER_LARGE_CLASS = 'aspect-[2/3] w-36 self-start';
 export const INFO_RATING_TEXT_CLASS = 'text-[15px] font-semibold tabular-nums';
+// 360px 手机上这一行只有约 160px，加宽间距或文案会截断内容
 // 星形图标框底留白约等于 1em 行高文字的基线下留白，底边对齐即星尖落在文字基线上
 export const INFO_RATING_LINE_CLASS =
-  'flex h-5 min-w-0 items-end gap-1.5 leading-none';
+  'flex h-5 min-w-0 items-end gap-1 leading-none';
+export const INFO_DOUBAN_LINK_CLASS =
+  'text-gray-500 transition-colors hover:text-gray-900 dark:text-gray-400 dark:hover:text-white';
 export const INFO_META_LINE_CLASS =
   'truncate text-[13px] leading-5 text-gray-600 dark:text-gray-300';
 export const INFO_HEADER_ROW_CLASS = 'flex min-w-0 gap-4';
 export const INFO_HEADER_TEXT_CLASS =
   'flex min-w-0 flex-1 flex-col justify-between gap-2';
+// 大封面旁行数相同但高度更多，加宽行距分摊余量，避免评分与操作之间留出空白
+export const INFO_TITLE_BLOCK_CLASS = 'min-w-0 space-y-1.5';
+export const INFO_TITLE_BLOCK_LARGE_CLASS = 'min-w-0 space-y-3';
 export const INFO_CREDITS_CLASS =
   'grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-[13px] leading-5';
 // 操作与元数据同为无底色文字，悬停才显出底色；行左移内边距让首个图标与上方文字左缘对齐

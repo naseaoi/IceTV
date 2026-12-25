@@ -20,7 +20,6 @@ import {
 } from '@/components/PlayerPanelTabBar';
 import Spinner from '@/components/Spinner';
 import { LiveLineHealthBadge } from '@/features/live/components/LiveLineHealthBadge';
-import { useHorizontalWheelScroll } from '@/features/live/hooks/useHorizontalWheelScroll';
 import { useLiveProgram } from '@/features/live/hooks/useLiveProgram';
 import {
   type LiveChannelGroup,
@@ -34,6 +33,7 @@ import type {
   LivePanelTab,
   LiveSource,
 } from '@/features/live/types';
+import { useHorizontalWheelScroll } from '@/hooks/useHorizontalWheelScroll';
 import {
   scrollToVerticalCenter,
   useVerticalScrollEdgeFade,

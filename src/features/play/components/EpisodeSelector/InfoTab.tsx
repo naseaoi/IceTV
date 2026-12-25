@@ -2,6 +2,7 @@ import { ExternalLink, PencilLine, Quote, Star } from 'lucide-react';
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -15,6 +16,7 @@ import RatingStars from '@/components/RatingStars';
 import SkeletonText from '@/components/SkeletonText';
 import { DownloadActionButton } from '@/features/play/components/DownloadActionButton';
 import { FollowedOpinionsButton } from '@/features/play/components/EpisodeSelector/FollowedOpinions';
+import { GenreRow } from '@/features/play/components/EpisodeSelector/GenreRow';
 import {
   DESKTOP_INFO_BODY_CLASS,
   DESKTOP_INFO_COVER_LARGE_CLASS,
@@ -24,11 +26,14 @@ import {
   INFO_ACTION_ROW_CLASS,
   INFO_COVER_CLASS,
   INFO_CREDITS_CLASS,
+  INFO_DOUBAN_LINK_CLASS,
   INFO_HEADER_ROW_CLASS,
   INFO_HEADER_TEXT_CLASS,
   INFO_META_LINE_CLASS,
   INFO_RATING_LINE_CLASS,
   INFO_RATING_TEXT_CLASS,
+  INFO_TITLE_BLOCK_CLASS,
+  INFO_TITLE_BLOCK_LARGE_CLASS,
 } from '@/features/play/components/EpisodeSelector/layout';
 import type { VodDownloadControl } from '@/features/play/hooks/useVodDownload';
 import type { DoubanSubject } from '@/lib/douban-subject';
@@ -78,6 +83,28 @@ function cleanShortComment(content: string): string {
     .replace(/\s*→?\s*(?:★\s*)+$/u, '')
     .replace(/^[“"「]+|[”"」]+$/gu, '')
     .trim();
+}
+
+// 标题折成两行时头部要省出一行，封面高度才放得下
+function useTitleWrapped(title: string) {
+  const ref = useRef<HTMLHeadingElement>(null);
+  const [wrapped, setWrapped] = useState(false);
+
+  useLayoutEffect(() => {
+    const heading = ref.current;
+    if (!heading) return;
+    const measure = () => {
+      const lineHeight = parseFloat(getComputedStyle(heading).lineHeight);
+      setWrapped(heading.clientHeight > lineHeight * 1.5);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(heading);
+    return () => observer.disconnect();
+  }, [title]);
+
+  return [ref, wrapped] as const;
 }
 
 function InfoCreditsSkeleton() {
@@ -130,6 +157,7 @@ export const InfoTab: React.FC<InfoTabProps> = ({
   }, [detail?.desc]);
 
   const desktop = layout === 'desktop';
+  const [titleRef, titleWrapped] = useTitleWrapped(videoTitle);
   const panelRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const [hasTopFade, setHasTopFade] = useState(false);
@@ -193,70 +221,116 @@ export const InfoTab: React.FC<InfoTabProps> = ({
         }
       : null;
 
+  const doubanUrl = doubanId
+    ? `https://movie.douban.com/subject/${doubanId}`
+    : null;
+  const ratingValue = rating && rating.kind !== 'none' && (
+    <>
+      <span
+        className={`${INFO_RATING_TEXT_CLASS} text-amber-600 dark:text-amber-400`}
+      >
+        {formatRating(rating.average)}
+      </span>
+      <RatingStars value={rating.average} size='sm' />
+    </>
+  );
+  // 单行标题时豆瓣入口与片长同占一行；标题折行后并入评分行：
+  // 豆瓣评分整体即入口，展示站内评分或暂无评分时入口跟在后面
+  const ratingLinkUrl = titleWrapped ? doubanUrl : null;
   const ratingLine = (
     <div className={INFO_RATING_LINE_CLASS}>
-      {rating &&
-        (rating.kind === 'none' ? (
-          <span className='text-xs leading-none text-gray-400 dark:text-gray-500'>
-            暂无评分
-          </span>
-        ) : (
+      {rating?.kind === 'douban' && ratingLinkUrl ? (
+        <a
+          href={ratingLinkUrl}
+          target='_blank'
+          rel='noopener noreferrer'
+          className={`${INFO_RATING_LINE_CLASS} ${INFO_DOUBAN_LINK_CLASS}`}
+        >
+          {ratingValue}
+          <span className='truncate text-xs leading-none'>豆瓣评分</span>
+          <ExternalLink
+            aria-hidden='true'
+            className='hidden h-3 w-3 shrink-0 sm:block'
+          />
+        </a>
+      ) : (
+        rating && (
           <>
-            <span
-              className={`${INFO_RATING_TEXT_CLASS} text-amber-600 dark:text-amber-400`}
-            >
-              {formatRating(rating.average)}
-            </span>
-            <RatingStars value={rating.average} size='sm' />
+            {ratingValue}
             <span className='truncate text-xs leading-none text-gray-500 dark:text-gray-400'>
-              {rating.kind === 'site' ? `${rating.count} 人评分` : '豆瓣评分'}
+              {rating.kind === 'site'
+                ? `${rating.count} 人${ratingLinkUrl ? '' : '评分'}`
+                : rating.kind === 'douban'
+                  ? '豆瓣评分'
+                  : '暂无评分'}
             </span>
+            {ratingLinkUrl && (
+              <a
+                href={ratingLinkUrl}
+                target='_blank'
+                rel='noopener noreferrer'
+                className={`shrink-0 text-xs leading-none underline underline-offset-2 ${INFO_DOUBAN_LINK_CLASS}`}
+              >
+                豆瓣
+              </a>
+            )}
           </>
-        ))}
+        )
+      )}
     </div>
   );
 
+  const place = placeItems.join(' · ');
   const titleBlock = (
-    <div className='min-w-0 space-y-1.5'>
-      <h3 className='line-clamp-2 text-lg font-bold leading-snug text-gray-900 dark:text-gray-50'>
+    <div
+      className={
+        desktop && !withEpisodes
+          ? INFO_TITLE_BLOCK_LARGE_CLASS
+          : INFO_TITLE_BLOCK_CLASS
+      }
+    >
+      <h3
+        ref={titleRef}
+        className='line-clamp-2 text-lg font-bold leading-snug text-gray-900 dark:text-gray-50'
+      >
         {videoTitle || '影片标题'}
       </h3>
-      {/* 年份地区一行、片长与豆瓣入口一行，窄栏里不挤成一长串 */}
-      {placeItems.length > 0 && (
-        <p className={INFO_META_LINE_CLASS}>{placeItems.join(' · ')}</p>
-      )}
-      {(duration || doubanId > 0) && (
-        <p className={INFO_META_LINE_CLASS}>
-          {duration}
-          {duration && doubanId > 0 && ' · '}
-          {doubanId > 0 && (
-            <a
-              href={`https://movie.douban.com/subject/${doubanId}`}
-              target='_blank'
-              rel='noopener noreferrer'
-              className='inline-flex items-center gap-0.5 align-bottom transition-colors hover:text-gray-900 dark:hover:text-white'
-            >
-              豆瓣
-              <ExternalLink aria-hidden='true' className='h-3 w-3' />
-            </a>
+      {titleWrapped ? (
+        (place || duration) && (
+          <p className={`flex ${INFO_META_LINE_CLASS}`}>
+            {/* 地区过长时只截断地区，片长始终完整 */}
+            {place && <span className='truncate'>{place}</span>}
+            {duration && (
+              <span className='shrink-0 whitespace-pre'>
+                {place && ' · '}
+                {duration}
+              </span>
+            )}
+          </p>
+        )
+      ) : (
+        <>
+          {place && <p className={INFO_META_LINE_CLASS}>{place}</p>}
+          {(duration || doubanUrl) && (
+            <p className={INFO_META_LINE_CLASS}>
+              {duration}
+              {duration && doubanUrl && ' · '}
+              {doubanUrl && (
+                <a
+                  href={doubanUrl}
+                  target='_blank'
+                  rel='noopener noreferrer'
+                  className='inline-flex items-center gap-0.5 align-bottom transition-colors hover:text-gray-900 dark:hover:text-white'
+                >
+                  豆瓣
+                  <ExternalLink aria-hidden='true' className='h-3 w-3' />
+                </a>
+              )}
+            </p>
           )}
-        </p>
+        </>
       )}
-      {genres.length > 0 && (
-        <ul
-          aria-label='类型'
-          className='flex max-h-[3.25rem] flex-wrap gap-1 overflow-hidden'
-        >
-          {genres.map((genre) => (
-            <li
-              key={genre}
-              className='rounded bg-gray-900/[0.05] px-1.5 py-0.5 text-[11px] leading-4 text-gray-500 dark:bg-white/[0.06] dark:text-gray-400'
-            >
-              {genre}
-            </li>
-          ))}
-        </ul>
-      )}
+      {genres.length > 0 && <GenreRow genres={genres} />}
       {ratingLine}
     </div>
   );
@@ -268,6 +342,18 @@ export const InfoTab: React.FC<InfoTabProps> = ({
   const actionRowClass = iconOnlyActions
     ? INFO_ACTION_ICON_ROW_CLASS
     : INFO_ACTION_ROW_CLASS;
+
+  const favoriteButton = (
+    <FavoriteHeartButton
+      favorited={favorited}
+      status={favoriteStatus}
+      onClick={onToggleFavorite}
+      className={actionButtonClass}
+      iconSize={14}
+      unfavoritedIconClassName='text-gray-500 dark:text-gray-400'
+      label={iconOnlyActions ? undefined : favorited ? '已收藏' : '收藏'}
+    />
+  );
 
   const reviewButton = onOpenReview && (
     <button
@@ -395,17 +481,7 @@ export const InfoTab: React.FC<InfoTabProps> = ({
           <div className={INFO_HEADER_TEXT_CLASS}>
             {titleBlock}
             <div className={actionRowClass}>
-              <FavoriteHeartButton
-                favorited={favorited}
-                status={favoriteStatus}
-                onClick={onToggleFavorite}
-                className={actionButtonClass}
-                iconSize={14}
-                unfavoritedIconClassName='text-gray-500 dark:text-gray-400'
-                label={
-                  iconOnlyActions ? undefined : favorited ? '已收藏' : '收藏'
-                }
-              />
+              {favoriteButton}
               {reviewButton}
               {downloadButton}
             </div>
@@ -442,21 +518,12 @@ export const InfoTab: React.FC<InfoTabProps> = ({
               quality={60}
               priority
             />
-            <FavoriteHeartButton
-              favorited={favorited}
-              status={favoriteStatus}
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                onToggleFavorite();
-              }}
-              className='absolute bottom-2.5 right-2.5 z-20'
-            />
           </div>
 
           <div className={INFO_HEADER_TEXT_CLASS}>
             {titleBlock}
             <div className={actionRowClass}>
+              {favoriteButton}
               {reviewButton}
               {downloadButton}
             </div>

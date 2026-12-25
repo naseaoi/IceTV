@@ -26,3 +26,21 @@ export function getVerticalScrollMaskStyle(
     maskImage,
   };
 }
+
+export function getHorizontalScrollMaskStyle(
+  hasLeftFade: boolean,
+  hasRightFade: boolean,
+): CSSProperties | undefined {
+  if (!hasLeftFade && !hasRightFade) return undefined;
+
+  const start = hasLeftFade ? 'transparent 0, #000 1.5rem' : '#000 0';
+  const end = hasRightFade
+    ? '#000 calc(100% - 1.5rem), transparent 100%'
+    : '#000 100%';
+  const maskImage = `linear-gradient(to right, ${start}, ${end})`;
+
+  return {
+    WebkitMaskImage: maskImage,
+    maskImage,
+  };
+}

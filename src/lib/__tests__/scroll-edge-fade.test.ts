@@ -1,4 +1,7 @@
-import { getVerticalScrollMaskStyle } from '@/lib/scroll-edge-fade';
+import {
+  getHorizontalScrollMaskStyle,
+  getVerticalScrollMaskStyle,
+} from '@/lib/scroll-edge-fade';
 
 describe('getVerticalScrollMaskStyle', () => {
   it.each([
@@ -20,5 +23,17 @@ describe('getVerticalScrollMaskStyle', () => {
 
     expect(style?.maskImage).toContain(expected);
     expect(style?.WebkitMaskImage).toBe(style?.maskImage);
+  });
+});
+
+describe('getHorizontalScrollMaskStyle', () => {
+  it('只在仍有内容的一侧淡出', () => {
+    expect(getHorizontalScrollMaskStyle(false, false)).toBeUndefined();
+    expect(getHorizontalScrollMaskStyle(false, true)?.maskImage).toBe(
+      'linear-gradient(to right, #000 0, #000 calc(100% - 1.5rem), transparent 100%)',
+    );
+    expect(getHorizontalScrollMaskStyle(true, false)?.maskImage).toBe(
+      'linear-gradient(to right, transparent 0, #000 1.5rem, #000 100%)',
+    );
   });
 });
