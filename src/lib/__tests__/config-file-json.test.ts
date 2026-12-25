@@ -102,6 +102,7 @@ describe('buildConfigFileFromAdminConfig', () => {
         EnableDanmaku: false,
         EnableUserDanmaku: false,
         EnableSourceBrowse: true,
+        EnableWatchParty: false,
         EnableDownload: false,
         EnableProxyDownload: false,
         DanmakuRequestTimeoutSeconds: 12,

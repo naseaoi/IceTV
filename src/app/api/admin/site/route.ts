@@ -40,6 +40,7 @@ export async function POST(request: NextRequest) {
       EnableUserDanmaku,
       EnableSourceBrowse,
       SeasonSkinMode,
+      EnableWatchParty,
       EnableDownload,
       EnableProxyDownload,
       SearchDownstreamMaxPage,
@@ -68,6 +69,7 @@ export async function POST(request: NextRequest) {
       EnableUserDanmaku?: boolean;
       EnableSourceBrowse?: boolean;
       SeasonSkinMode?: unknown;
+      EnableWatchParty?: boolean;
       EnableDownload?: boolean;
       EnableProxyDownload?: boolean;
       SearchDownstreamMaxPage: number;
@@ -99,6 +101,8 @@ export async function POST(request: NextRequest) {
       (EnableDanmaku !== undefined && typeof EnableDanmaku !== 'boolean') ||
       (EnableSourceBrowse !== undefined &&
         typeof EnableSourceBrowse !== 'boolean') ||
+      (EnableWatchParty !== undefined &&
+        typeof EnableWatchParty !== 'boolean') ||
       (EnableDownload !== undefined && typeof EnableDownload !== 'boolean') ||
       (EnableProxyDownload !== undefined &&
         typeof EnableProxyDownload !== 'boolean') ||
@@ -215,6 +219,8 @@ export async function POST(request: NextRequest) {
       ),
       EnableSourceBrowse:
         EnableSourceBrowse ?? adminConfig.SiteConfig.EnableSourceBrowse,
+      EnableWatchParty:
+        EnableWatchParty ?? adminConfig.SiteConfig.EnableWatchParty,
       EnableDownload: EnableDownload ?? adminConfig.SiteConfig.EnableDownload,
       EnableProxyDownload:
         EnableProxyDownload ?? adminConfig.SiteConfig.EnableProxyDownload,

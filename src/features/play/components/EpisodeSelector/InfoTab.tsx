@@ -1,4 +1,10 @@
-import { ExternalLink, PencilLine, Quote, Star } from 'lucide-react';
+import {
+  ExternalLink,
+  PencilLine,
+  Quote,
+  Star,
+  UsersRound,
+} from 'lucide-react';
 import React, {
   useCallback,
   useEffect,
@@ -15,6 +21,7 @@ import { PLAYER_PANEL_INSET_CLASS } from '@/components/PlayerPanelTabBar';
 import { POSTER_BADGE_NEUTRAL_CLASS } from '@/components/poster-card-layout';
 import RatingStars from '@/components/RatingStars';
 import SkeletonText from '@/components/SkeletonText';
+import Spinner from '@/components/Spinner';
 import { DownloadActionButton } from '@/features/play/components/DownloadActionButton';
 import { FollowedOpinionsButton } from '@/features/play/components/EpisodeSelector/FollowedOpinions';
 import { GenreRow } from '@/features/play/components/EpisodeSelector/GenreRow';
@@ -60,6 +67,9 @@ interface InfoTabProps {
   onToggleFavorite: () => void;
   // 站点开启下载时提供
   download?: VodDownloadControl | null;
+  // 桌面端「一起看」建房入口；移动端放操作行，不在此处重复
+  onCreateWatchParty?: () => void;
+  watchPartyCreating?: boolean;
   videoCover: string;
   videoDoubanId: number;
   // mobile：自带滚动的整块面板；desktop：由父级滚动容器承载，选集接在其后
@@ -139,6 +149,8 @@ export const InfoTab: React.FC<InfoTabProps> = ({
   favoriteStatus,
   onToggleFavorite,
   download,
+  onCreateWatchParty,
+  watchPartyCreating = false,
   videoCover,
   videoDoubanId,
   layout = 'mobile',
@@ -340,7 +352,10 @@ export const InfoTab: React.FC<InfoTabProps> = ({
     </div>
   );
 
-  const iconOnlyActions = Boolean(download);
+  const showWatchParty = desktop && Boolean(onCreateWatchParty);
+  const actionCount =
+    1 + (onOpenReview ? 1 : 0) + (download ? 1 : 0) + (showWatchParty ? 1 : 0);
+  const iconOnlyActions = actionCount >= 3;
   const actionButtonClass = iconOnlyActions
     ? INFO_ACTION_ICON_BUTTON_CLASS
     : INFO_ACTION_BUTTON_CLASS;
@@ -364,6 +379,7 @@ export const InfoTab: React.FC<InfoTabProps> = ({
     <button
       type='button'
       aria-label={myReview ? '编辑我的评价' : '写评价'}
+      title={myReview ? '编辑我的评价' : '写评价'}
       className={actionButtonClass}
       onClick={onOpenReview}
     >
@@ -400,6 +416,28 @@ export const InfoTab: React.FC<InfoTabProps> = ({
       className={actionButtonClass}
       iconOnly={iconOnlyActions}
     />
+  );
+
+  const watchPartyButton = showWatchParty && (
+    <button
+      type='button'
+      aria-label='一起看'
+      title='一起看'
+      disabled={watchPartyCreating}
+      aria-busy={watchPartyCreating}
+      className={actionButtonClass}
+      onClick={onCreateWatchParty}
+    >
+      {watchPartyCreating ? (
+        <Spinner className='h-3.5 w-3.5' />
+      ) : (
+        <UsersRound
+          aria-hidden='true'
+          className='h-3.5 w-3.5 text-gray-500 dark:text-gray-400'
+        />
+      )}
+      {!iconOnlyActions && '一起看'}
+    </button>
   );
 
   const followedOpinions = (
@@ -499,6 +537,7 @@ export const InfoTab: React.FC<InfoTabProps> = ({
               {favoriteButton}
               {reviewButton}
               {downloadButton}
+              {watchPartyButton}
             </div>
           </div>
         </div>

@@ -40,6 +40,9 @@ export function DownloadActionButton({
         aria-label={
           state.status === 'idle' ? '下载当前集' : `取消下载（${progressText}）`
         }
+        title={
+          state.status === 'idle' ? '下载当前集' : `取消下载（${progressText}）`
+        }
         className={className}
         onClick={() =>
           state.status === 'idle' ? download.start() : setConfirmingCancel(true)

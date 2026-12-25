@@ -272,6 +272,7 @@ describe('server config route', () => {
         SourceConfig: sites,
         SiteConfig: {
           ...createConfig().SiteConfig,
+          EnableWatchParty: true,
           EnableDownload: true,
           EnableProxyDownload: true,
         },
@@ -286,11 +287,14 @@ describe('server config route', () => {
             ]
           : [],
         SourceBrowseAvailable: true,
+        EnableWatchParty: authenticated,
         EnableDownload: authenticated,
         EnableProxyDownload: authenticated,
       });
+      config.SiteConfig.EnableWatchParty = false;
       config.SiteConfig.EnableDownload = false;
       expect(await (await GET(createRequest())).json()).toMatchObject({
+        EnableWatchParty: false,
         EnableDownload: false,
         EnableProxyDownload: false,
       });

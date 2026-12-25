@@ -82,6 +82,7 @@ it.each([
   [{ SeasonSkinMode: 'spring' }, '节日皮肤设置无效'],
   [{ SeasonSkinMode: null }, '节日皮肤设置无效'],
   [{ EnableSourceBrowse: 'false' }, '参数格式错误'],
+  [{ EnableWatchParty: 1 }, '参数格式错误'],
   [{ EnableDownload: 1 }, '参数格式错误'],
   [{ EnableProxyDownload: 'true' }, '参数格式错误'],
   [{ TmdbApiKey: 123 }, '参数格式错误'],
@@ -105,6 +106,7 @@ it('保存节日皮肤、源站浏览与下载开关，旧版表单未提交时�
   const settings = {
     SeasonSkinMode: 'always',
     EnableSourceBrowse: false,
+    EnableWatchParty: true,
     EnableDownload: true,
     EnableProxyDownload: true,
   };

@@ -43,6 +43,7 @@ export interface AdminConfig {
     EnableUserDanmaku: boolean;
     EnableSourceBrowse: boolean;
     SeasonSkinMode?: SeasonSkinMode;
+    EnableWatchParty: boolean;
     EnableDownload: boolean;
     EnableProxyDownload: boolean;
     DanmakuEpisodeLimit: number;

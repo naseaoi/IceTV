@@ -18,6 +18,7 @@ import {
   CompletionCard,
 } from '@/features/play/components/CompletionCard';
 import { PlayMainContent } from '@/features/play/components/PlayMainContent';
+import PlayPageLoading from '@/features/play/components/PlayPageLoading';
 import { PlayErrorView } from '@/features/play/components/PlayStateViews';
 import type { CurrentSourceVideoInfo } from '@/features/play/hooks/artPlayerTypes';
 import { useArtPlayer } from '@/features/play/hooks/useArtPlayer';
@@ -39,6 +40,7 @@ import { useSkipConfig } from '@/features/play/hooks/useSkipConfig';
 import { useSourcePlaybackStatsRecorder } from '@/features/play/hooks/useSourcePlaybackStatsRecorder';
 import { useSourceSwitch } from '@/features/play/hooks/useSourceSwitch';
 import { useVodDownload } from '@/features/play/hooks/useVodDownload';
+import { releasePlayerKeepingPosition } from '@/features/play/lib/artPlayerSettings';
 import {
   applyDanmakuHeatmapVisibility,
   emitUserDanmaku,
@@ -73,11 +75,18 @@ import {
   reportVodPlaybackOutcome,
 } from '@/features/play/lib/vodPlaybackIntent';
 import { usePlaybackStatsReporter } from '@/features/playback-stats/hooks/usePlaybackStatsReporter';
+import { PartyJoinErrorView } from '@/features/watch-party/components/PartyJoinErrorView';
+import {
+  type PartyPageEntry,
+  WatchPartyProvider,
+} from '@/features/watch-party/components/WatchPartyProvider';
+import { usePartyPlayback } from '@/features/watch-party/hooks/usePartyPlayback';
 import { useBackNavigation } from '@/hooks/useBackNavigation';
 import { usePlayerKeyboard } from '@/hooks/usePlayerKeyboard';
 import { deduplicatePlayRecords, generateStorageKey } from '@/lib/db.client';
 import { toDisplayText } from '@/lib/display-text';
 import { isLazyEpisodeUrl } from '@/lib/lazy-episodes';
+import { readBlockAdEnabled } from '@/lib/local-preferences';
 import { PLAYER_EXIT_EVENT } from '@/lib/navigation-return';
 import {
   destroyManagedHls,
@@ -87,12 +96,15 @@ import {
 import { destroyArtPlayer } from '@/lib/player-utils';
 import { preloadProxyModes } from '@/lib/proxy-modes';
 import { mergeSourceBundle } from '@/lib/source-bundle';
+import { showToast } from '@/lib/toast';
 import { SearchResult } from '@/lib/types';
 
 function AuthenticatedPlayPageClient({
   initialDanmakuEnabled,
+  partyEntry,
 }: {
   initialDanmakuEnabled: boolean | null;
+  partyEntry: PartyPageEntry;
 }) {
   const searchParams = useSearchParams();
   const goBack = useBackNavigation('/');
@@ -103,8 +115,10 @@ function AuthenticatedPlayPageClient({
     preloadDanmakuPluginIfEnabled();
   }, []);
 
-  const pathname = usePathname();
-  const state = usePlayPageState(searchParams, pathname);
+  const currentPathname = usePathname();
+  // 房主换源后地址栏要到新详情落定才更新，挂载目标以房间为准
+  const pathname = partyEntry?.pathname ?? currentPathname;
+  const state = usePlayPageState(searchParams, pathname, partyEntry?.blockAd);
   const {
     loading,
     setLoading,
@@ -353,6 +367,45 @@ function AuthenticatedPlayPageClient({
     setSourceRecommendation,
   });
 
+  const {
+    followerRef,
+    changeEpisodeRef: changePartyEpisodeRef,
+    resolveStart: resolvePartyStart,
+    isProgressHeld,
+    samplePlayback,
+  } = usePartyPlayback({
+    artPlayerRef,
+    artPlayer,
+    detailRef,
+    detail,
+    currentSource,
+    currentId,
+    currentEpisodeIndex,
+    currentEpisodeIndexRef,
+    videoTitleRef,
+    videoYearRef,
+    resumeTimeRef,
+    resumeModeRef,
+    clearTargetEpisodeProgressRef,
+    lastPlaybackRateRef,
+    blockAdEnabled,
+    loading,
+    isVideoLoading,
+    // 房内去广告跟随房主，退出后换回成员自己的设置
+    onLeave: () => {
+      const preferred = readBlockAdEnabled();
+      if (preferred === blockAdEnabled) return;
+      releasePlayerKeepingPosition({
+        artPlayerRef,
+        resumeTimeRef,
+        resumeModeRef,
+        stableCurrentTimeRef,
+        clearTargetEpisodeProgressRef,
+      });
+      setBlockAdEnabled(preferred);
+    },
+  });
+
   const resetAutoSourceSwitchRef = useRef<(() => void) | null>(null);
   const handleRestoreEpisodeChange = useCallback(() => {
     setIsVideoLoading(true);
@@ -408,6 +461,8 @@ function AuthenticatedPlayPageClient({
     skipConfigRef,
     getEpisodeEntry,
     onPlayRecordLoaded: acceptEpisodeProgressRecord,
+    resolveExternalStart: resolvePartyStart,
+    isProgressHeld,
     cleanupPlayer,
   });
 
@@ -567,7 +622,7 @@ function AuthenticatedPlayPageClient({
   const {
     sourceSwitchTarget,
     clearSourceSwitchTarget,
-    handleSourceChange,
+    handleSourceChange: changeSource,
     handleLoadingTimeout,
     handlePlaybackRecoveryExhausted,
     handlePlaybackResourceDeferred,
@@ -620,7 +675,19 @@ function AuthenticatedPlayPageClient({
     cleanupPlayer,
     registerSkipConfigMigration,
     onPlaybackStartFailed: handlePlaybackStartFailed,
+    followerRef,
   });
+
+  const handleSourceChange = useCallback<typeof changeSource>(
+    async (...args) => {
+      if (followerRef.current) {
+        showToast('观影室内由房主换源');
+        return;
+      }
+      await changeSource(...args);
+    },
+    [changeSource, followerRef],
+  );
 
   const deduplicatedPlayRecordKeysRef = useRef(new Set<string>());
   useEffect(() => {
@@ -681,9 +748,18 @@ function AuthenticatedPlayPageClient({
   }, [resetAutoSourceSwitch]);
 
   // 选集中实际更新了集索引才开启新意图；同集和边界导航保留仍在运行的播放器。
+  changePartyEpisodeRef.current = (index) => {
+    handleEpisodeChange(index);
+    resetAutoSourceSwitch();
+  };
+  const rejectFollowerEpisodeChange = useCallback(() => {
+    if (!followerRef.current) return false;
+    showToast('观影室内由房主选集');
+    return true;
+  }, [followerRef]);
   const handleEpisodeChangeRequest = useCallback(
     (episodeNumber: number) => {
-      if (loading) return;
+      if (loading || rejectFollowerEpisodeChange()) return;
       const previousIndex = currentEpisodeIndexRef.current;
       if (episodeNumber === previousIndex && startStateRef.current.parked) {
         void artPlayerRef.current?.play();
@@ -700,10 +776,11 @@ function AuthenticatedPlayPageClient({
       currentEpisodeIndexRef,
       startStateRef,
       artPlayerRef,
+      rejectFollowerEpisodeChange,
     ],
   );
   const handlePreviousEpisodeRequest = useCallback(() => {
-    if (loading) return;
+    if (loading || rejectFollowerEpisodeChange()) return;
     const previousIndex = currentEpisodeIndexRef.current;
     handlePreviousEpisode();
     if (currentEpisodeIndexRef.current !== previousIndex)
@@ -713,9 +790,10 @@ function AuthenticatedPlayPageClient({
     handlePreviousEpisode,
     resetAutoSourceSwitch,
     currentEpisodeIndexRef,
+    rejectFollowerEpisodeChange,
   ]);
   const handleNextEpisodeRequest = useCallback(() => {
-    if (loading) return;
+    if (loading || rejectFollowerEpisodeChange()) return;
     const previousIndex = currentEpisodeIndexRef.current;
     handleNextEpisode();
     if (currentEpisodeIndexRef.current !== previousIndex)
@@ -725,6 +803,7 @@ function AuthenticatedPlayPageClient({
     handleNextEpisode,
     resetAutoSourceSwitch,
     currentEpisodeIndexRef,
+    rejectFollowerEpisodeChange,
   ]);
 
   usePlayMediaSession({
@@ -1071,6 +1150,7 @@ function AuthenticatedPlayPageClient({
     onLastEpisodeNearEnd: handleLastEpisodeNearEnd,
     onLastEpisodeEnded: handleLastEpisodeEnded,
     onToggleFallbackFullscreen: toggleFullscreenIntent,
+    followerRef,
     onPlayerReady: setArtPlayer,
     onPlaybackStarted: useCallback(() => {
       ensureEpisodeProgressLoaded();
@@ -1242,6 +1322,7 @@ function AuthenticatedPlayPageClient({
         onLoadingTimeout={handleLoadingTimeout}
         playbackIntentRef={playbackIntentRef}
         playbackError={playbackError}
+        samplePlayback={samplePlayback}
       />
       <RotateFullscreenHint
         fullscreen={fullscreenMode !== 'none'}
@@ -1286,9 +1367,19 @@ export function PlayPageClient({
       contentMode='player'
       message='请先登录后再播放内容。'
     >
-      <AuthenticatedPlayPageClient
-        initialDanmakuEnabled={initialDanmakuEnabled}
-      />
+      <WatchPartyProvider
+        renderJoining={() => <PlayPageLoading />}
+        renderJoinError={(error, onWatchAlone) => (
+          <PartyJoinErrorView error={error} onWatchAlone={onWatchAlone} />
+        )}
+      >
+        {(partyEntry) => (
+          <AuthenticatedPlayPageClient
+            initialDanmakuEnabled={initialDanmakuEnabled}
+            partyEntry={partyEntry}
+          />
+        )}
+      </WatchPartyProvider>
     </AuthenticatedRoute>
   );
 }

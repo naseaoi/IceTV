@@ -53,6 +53,8 @@ export type SourceRecommendation = {
 export function usePlayPageState(
   searchParams: ReadonlyURLSearchParams,
   pathname?: string | null,
+  // 观影室成员跟随房主的去广告开关，只影响本次播放，不写入本机偏好
+  blockAdOverride?: boolean,
 ) {
   // 短地址的源与 ID 从当前地址解析：前进后退恢复的可能是缩址前的旧路由渲染结果，不能依赖服务端传参
   const [pathTarget] = useState(() =>
@@ -93,8 +95,9 @@ export function usePlayPageState(
 
   const lastSkipCheckRef = useRef(0);
 
-  const [blockAdEnabled, setBlockAdEnabled] =
-    useState<boolean>(readBlockAdEnabled);
+  const [blockAdEnabled, setBlockAdEnabled] = useState<boolean>(
+    () => blockAdOverride ?? readBlockAdEnabled(),
+  );
   const blockAdEnabledRef = useRef(blockAdEnabled);
   useEffect(() => {
     blockAdEnabledRef.current = blockAdEnabled;

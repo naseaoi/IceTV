@@ -28,6 +28,8 @@ export function getSourceBrowseConfig(
       ? sources.map(({ key, name }) => ({ key, name }))
       : [],
     SourceBrowseAvailable: sources.length > 0,
+    EnableWatchParty:
+      authenticated && config.SiteConfig.EnableWatchParty === true,
     EnableDownload: enableDownload,
     EnableProxyDownload:
       enableDownload && config.SiteConfig.EnableProxyDownload === true,

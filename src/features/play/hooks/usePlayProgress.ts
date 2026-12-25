@@ -437,6 +437,12 @@ interface UsePlayProgressParams {
   onRestoreEpisodeChange?: () => void;
   // 起播恢复读到的当前作品记录（含缺失），供每集进度表复用，避免重复读取
   onPlayRecordLoaded?: (key: string, record: PlayRecord | undefined) => void;
+  // 跟随观影室时由房间给出集与位置，优先于播放意图、恢复点与历史
+  resolveExternalStart?: (
+    detail: SearchResult,
+  ) => { episodeIndex: number; resumeTime: number } | null;
+  // 返回 true 时暂不写入个人进度
+  isProgressHeld?: () => boolean;
   cleanupPlayer: () => void;
 }
 
@@ -467,8 +473,12 @@ export function usePlayProgress({
   setCurrentEpisodeIndex,
   onRestoreEpisodeChange,
   onPlayRecordLoaded,
+  resolveExternalStart,
+  isProgressHeld,
   cleanupPlayer,
 }: UsePlayProgressParams) {
+  const resolveExternalStartRef = useRef(resolveExternalStart);
+  resolveExternalStartRef.current = resolveExternalStart;
   const detailReady =
     !!detail?.episodes.length &&
     detail.source === currentSource &&
@@ -519,6 +529,7 @@ export function usePlayProgress({
 
   const doSave = useCallback(
     async (immediate = false, leavingForNext = false) => {
+      if (isProgressHeld?.()) return;
       if (
         startStateRef.current.parked ||
         startStateRef.current.pendingDuration !== null ||
@@ -558,6 +569,7 @@ export function usePlayProgress({
     [
       artPlayerRef,
       historyRestoreGateRef,
+      isProgressHeld,
       clearTargetEpisodeProgressRef,
       currentEpisodeIndexRef,
       currentIdRef,
@@ -572,6 +584,7 @@ export function usePlayProgress({
 
   const doCheckpoint = useCallback(
     (reason?: SessionLostReason) => {
+      if (isProgressHeld?.()) return;
       if (
         startStateRef.current.parked ||
         startStateRef.current.pendingDuration !== null ||
@@ -601,6 +614,7 @@ export function usePlayProgress({
       artPlayerRef,
       detailRef,
       historyRestoreGateRef,
+      isProgressHeld,
       clearTargetEpisodeProgressRef,
       currentEpisodeIndexRef,
       currentIdRef,
@@ -675,6 +689,15 @@ export function usePlayProgress({
         resumeTimeRef.current = resumeTime;
         resumeModeRef.current = resumeMode;
       };
+
+      const externalStart = resolveExternalStartRef.current?.(
+        detailRef.current!,
+      );
+      if (externalStart) {
+        applyRestoreState({ ...externalStart, resumeMode: 'forced' });
+        settleHistoryRestore(historyRestoreGate, restoreKey);
+        return;
+      }
 
       const applyStartPolicy = async (
         target: PlaybackStartTarget & { resumeMode: ResumeMode },

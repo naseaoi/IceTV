@@ -35,6 +35,7 @@ type ArtPlayerSettingsOptions = {
   setBlockAdEnabled: Dispatch<SetStateAction<boolean>>;
   setAutoPlayNextEnabled: Dispatch<SetStateAction<boolean>>;
   handleSkipConfigChange: (newConfig: SkipConfig) => Promise<void>;
+  followerRef?: MutableRefObject<boolean>;
 };
 
 type ArtPlayerControlsOptions = {
@@ -55,6 +56,40 @@ const SKIP_INTRO_ICON =
 const SKIP_OUTRO_ICON =
   '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="5" cy="12" r="2" fill="#ffffff"/><path d="M7 12L15 12" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/><path d="M19 6L19 18" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/></svg>';
 
+/** 销毁当前播放器并记下位置，随后变更去广告等初始化参数即会原位重建。 */
+export function releasePlayerKeepingPosition({
+  artPlayerRef,
+  resumeTimeRef,
+  resumeModeRef,
+  stableCurrentTimeRef,
+  clearTargetEpisodeProgressRef,
+}: Pick<
+  ArtPlayerSettingsOptions,
+  | 'artPlayerRef'
+  | 'resumeTimeRef'
+  | 'resumeModeRef'
+  | 'stableCurrentTimeRef'
+  | 'clearTargetEpisodeProgressRef'
+>): void {
+  const player = artPlayerRef.current;
+  if (!player) return;
+  const resumeTime = resolveActivePlayTime({
+    targetEpisodePending: clearTargetEpisodeProgressRef.current,
+    playerCurrentTime: player.currentTime || 0,
+    pendingResumeTime: resumeTimeRef.current,
+    stableCurrentTime: stableCurrentTimeRef.current,
+  });
+  if (resumeTime > 1) {
+    resumeTimeRef.current = resumeTime;
+    resumeModeRef.current = 'forced';
+  }
+  artPlayerRef.current = null;
+  const managedVideo = player.video;
+  runManagedVideoCleanup(managedVideo);
+  destroyManagedHls(managedVideo);
+  destroyArtPlayer(player);
+}
+
 export function createArtPlayerSettings({
   artPlayerRef,
   blockAdEnabled,
@@ -68,6 +103,7 @@ export function createArtPlayerSettings({
   setBlockAdEnabled,
   setAutoPlayNextEnabled,
   handleSkipConfigChange,
+  followerRef,
 }: ArtPlayerSettingsOptions) {
   return [
     {
@@ -76,30 +112,23 @@ export function createArtPlayerSettings({
       icon: AD_BLOCK_ICON,
       switch: blockAdEnabled,
       onSwitch: function (item: { switch?: boolean }) {
+        if (followerRef?.current) {
+          showToast('观影室内去广告跟随房主设置');
+          return Boolean(item.switch);
+        }
         const newVal = !item.switch;
         try {
           if (!writeBlockAdEnabled(newVal))
             showToast('设置未能保存，刷新后会恢复', 'error', {
               key: 'local-preference-save',
             });
-          if (artPlayerRef.current) {
-            const resumeTime = resolveActivePlayTime({
-              targetEpisodePending: clearTargetEpisodeProgressRef.current,
-              playerCurrentTime: artPlayerRef.current.currentTime || 0,
-              pendingResumeTime: resumeTimeRef.current,
-              stableCurrentTime: stableCurrentTimeRef.current,
-            });
-            if (resumeTime > 1) {
-              resumeTimeRef.current = resumeTime;
-              resumeModeRef.current = 'forced';
-            }
-            const player = artPlayerRef.current;
-            artPlayerRef.current = null;
-            const managedVideo = player.video;
-            runManagedVideoCleanup(managedVideo);
-            destroyManagedHls(managedVideo);
-            destroyArtPlayer(player);
-          }
+          releasePlayerKeepingPosition({
+            artPlayerRef,
+            resumeTimeRef,
+            resumeModeRef,
+            stableCurrentTimeRef,
+            clearTargetEpisodeProgressRef,
+          });
           setBlockAdEnabled(newVal);
         } catch (error) {
           writeBlockAdEnabled(Boolean(item.switch));

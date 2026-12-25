@@ -6,6 +6,7 @@ import {
   MessageSquare,
   Smartphone,
   Star,
+  UsersRound,
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import { useSearchParams } from 'next/navigation';
@@ -61,6 +62,14 @@ import {
   SeasonMark,
   SeasonPanelDecor,
 } from '@/features/season-skin/components/SeasonDecor';
+import { PartyChatPanel } from '@/features/watch-party/components/PartyChatPanel';
+import {
+  useParty,
+  usePartyState,
+} from '@/features/watch-party/hooks/party-context';
+import { useCreateParty } from '@/features/watch-party/hooks/useCreateParty';
+import { usePartyChatUnread } from '@/features/watch-party/hooks/usePartyChatUnread';
+import type { PartyPlaybackInput } from '@/features/watch-party/types';
 import { MOBILE_QUERY } from '@/hooks/useIsMobileViewport';
 import { useVerticalScrollEdgeFade } from '@/hooks/useVerticalScrollEdgeFade';
 import { getDisplayEpisodeCount } from '@/lib/episode-groups';
@@ -191,10 +200,13 @@ interface EpisodeSelectorProps {
   onEnterVertical?: () => void;
   /** 每集观看进度，下标为集索引 */
   episodeProgress?: (EpisodeProgressView | null)[];
+  /** 采集当前播放状态，用于创建私密观影室 */
+  samplePlayback?: () => Omit<PartyPlaybackInput, 'seq'> | null;
 }
 
 type MobileSheetKey = 'episodes' | 'sources' | 'danmaku' | 'reviews';
-type DesktopTabKey = 'main' | 'sources' | 'danmaku' | 'reviews';
+type MobileContentTabKey = 'chat' | 'info';
+type DesktopTabKey = 'chat' | 'main' | 'sources' | 'danmaku' | 'reviews';
 
 export const MOBILE_EPISODE_STRIP_SIZE = 50;
 const MOBILE_EPISODE_STRIP_LEADING = 24;
@@ -257,9 +269,16 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   openDanmakuRequest = 0,
   immersive = false,
   onEnterVertical,
+  samplePlayback,
 }) => {
   const runtimeConfig = useRuntimeConfig();
   const danmakuEnabled = runtimeConfig.ENABLE_DANMAKU;
+  const watchPartyEnabled = runtimeConfig.ENABLE_WATCH_PARTY;
+
+  const { session } = useParty();
+  const inParty = usePartyState((state) => state.status === 'joined');
+  const canCreateParty =
+    watchPartyEnabled && !detailLoading && Boolean(detail) && !inParty;
 
   const variantSources = useMemo(() => {
     if (!detail) {
@@ -302,9 +321,30 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   const reviewsRequest =
     searchParams.get('tab') === 'reviews' ? searchParams.toString() : null;
   const [mobileSheet, setMobileSheet] = useState<MobileSheetKey | null>(null);
-  const [desktopTab, setDesktopTab] = useState<DesktopTabKey>(
-    reviewsRequest ? 'reviews' : 'main',
+  const [desktopTab, setDesktopTab] = useState<DesktopTabKey>(() => {
+    if (reviewsRequest) return 'reviews';
+    return session.getState().status === 'joined' ? 'chat' : 'main';
+  });
+  const [mobileContentTab, setMobileContentTab] = useState<MobileContentTabKey>(
+    () => (session.getState().status === 'joined' ? 'chat' : 'info'),
   );
+  const prevInPartyRef = useRef(inParty);
+  useEffect(() => {
+    const wasInParty = prevInPartyRef.current;
+    prevInPartyRef.current = inParty;
+    if (!wasInParty && inParty) {
+      setDesktopTab('chat');
+      setMobileContentTab('chat');
+    } else if (wasInParty && !inParty) {
+      setDesktopTab('main');
+      setMobileContentTab('info');
+    }
+  }, [inParty]);
+
+  const desktopChatUnread = usePartyChatUnread(desktopTab === 'chat');
+  const mobileChatUnread = usePartyChatUnread(mobileContentTab === 'chat');
+  const { creating: creatingParty, createParty: handleCreateParty } =
+    useCreateParty(samplePlayback);
   useEffect(() => {
     if (!reviewsRequest) return;
     setDesktopTab('reviews');
@@ -504,11 +544,28 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
     [availableSources, currentId, currentSource, sourceSearchLoading],
   );
 
-  const desktopTabs: { key: DesktopTabKey; label: string; count?: number }[] = [
+  const desktopTabs: {
+    key: DesktopTabKey;
+    label: string;
+    count?: number;
+    dot?: boolean;
+  }[] = [
+    ...(inParty
+      ? [{ key: 'chat' as const, label: '聊天', dot: desktopChatUnread }]
+      : []),
     { key: 'main', label: '详情' },
     { key: 'sources', label: '换源', count: sourceCount },
     ...(danmakuEnabled ? [{ key: 'danmaku', label: '弹幕' } as const] : []),
     { key: 'reviews', label: '评价' },
+  ];
+
+  const mobileContentTabs: {
+    key: MobileContentTabKey;
+    label: string;
+    dot?: boolean;
+  }[] = [
+    { key: 'chat', label: '聊天', dot: mobileChatUnread },
+    { key: 'info', label: '详情' },
   ];
 
   const renderEpisodesTab = (afterSelect?: () => void) => (
@@ -556,6 +613,12 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
           onToggleFavorite={onToggleFavorite || (() => {})}
           favoriteStatus={favoriteStatus}
           download={download}
+          onCreateWatchParty={
+            layout === 'desktop' && canCreateParty
+              ? handleCreateParty
+              : undefined
+          }
+          watchPartyCreating={creatingParty}
           videoCover={videoCover}
           videoDoubanId={resolvedDoubanId}
           layout={layout}
@@ -705,6 +768,22 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
             <Star className='h-3.5 w-3.5' />
             评价
           </button>
+          {canCreateParty && (
+            <button
+              type='button'
+              disabled={creatingParty}
+              aria-busy={creatingParty}
+              className={MOBILE_ACTION_BUTTON_CLASS}
+              onClick={() => void handleCreateParty()}
+            >
+              {creatingParty ? (
+                <Spinner className='h-3.5 w-3.5' />
+              ) : (
+                <UsersRound className='h-3.5 w-3.5' />
+              )}
+              一起看
+            </button>
+          )}
         </div>
 
         {stripEpisodes.length > 0 && (
@@ -748,7 +827,25 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
         )}
 
         <div className={MOBILE_INFO_SURFACE_CLASS}>
-          {renderInfoTab('mobile', openMobileReviewEditor)}
+          {inParty ? (
+            <>
+              <TabBar
+                tabs={mobileContentTabs}
+                active={mobileContentTab}
+                onChange={setMobileContentTab}
+                ariaLabel='观影室与详情'
+              />
+              <PlayerPanelContent>
+                {mobileContentTab === 'chat' ? (
+                  <PartyChatPanel mobile />
+                ) : (
+                  renderInfoTab('mobile', openMobileReviewEditor)
+                )}
+              </PlayerPanelContent>
+            </>
+          ) : (
+            renderInfoTab('mobile', openMobileReviewEditor)
+          )}
         </div>
 
         <MobileSheet
@@ -807,6 +904,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
         />
 
         <PlayerPanelContent>
+          {inParty && desktopTab === 'chat' && <PartyChatPanel />}
           {desktopTab === 'main' && (
             <div
               ref={detailScrollFade.ref}

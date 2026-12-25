@@ -142,6 +142,7 @@ export default async function RootLayout({
   const runtimeConfig = {
     SOURCE_BROWSE: browse.SourceBrowse,
     SOURCE_BROWSE_AVAILABLE: browse.SourceBrowseAvailable,
+    ENABLE_WATCH_PARTY: browse.EnableWatchParty,
     ENABLE_DOWNLOAD: browse.EnableDownload,
     ENABLE_PROXY_DOWNLOAD: browse.EnableProxyDownload,
     STORAGE_TYPE: storageType,

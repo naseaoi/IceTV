@@ -476,6 +476,7 @@ export async function initializeArtPlayer(
         setBlockAdEnabled,
         setAutoPlayNextEnabled,
         handleSkipConfigChange,
+        followerRef: params.followerRef,
       }),
       controls: createArtPlayerControls({
         handleNextEpisode,
@@ -723,8 +724,10 @@ export async function initializeArtPlayer(
         : null;
     };
 
+    const isFollowing = () => params.followerRef?.current === true;
+
     const tryAutoAdvanceEpisode = () => {
-      if (isStalePlayerSession() || isParked()) return false;
+      if (isStalePlayerSession() || isParked() || isFollowing()) return false;
       if (autoAdvanceCancelledUrl === player.option.url) return false;
       const currentDetail = detailRef.current;
       const episodeIndex = currentEpisodeIndexRef.current;
@@ -756,6 +759,7 @@ export async function initializeArtPlayer(
       const episodeCount = detailRef.current?.episodes?.length ?? 0;
       const eligible =
         !isParked() &&
+        !isFollowing() &&
         !!detailRef.current &&
         getNextPlaybackEpisode(
           detailRef.current,
@@ -810,7 +814,7 @@ export async function initializeArtPlayer(
     let resumePromptUrl: string | null = null;
     const showInitialResumePrompt = () => {
       resumePrompt.hide();
-      if (isStalePlayerSession() || isParked()) return;
+      if (isStalePlayerSession() || isParked() || isFollowing()) return;
       const resumedAt = player.currentTime || 0;
       const duration = player.duration || 0;
       // 续播点已在片末时马上会连播下一集，不提示
@@ -847,6 +851,7 @@ export async function initializeArtPlayer(
     };
     const canOpenCompletion = () =>
       !isStalePlayerSession() &&
+      !isFollowing() &&
       isLastPlaybackEpisode() &&
       detailRef.current?.series_status !== 'ongoing';
     const canPromptCompletion = () =>
@@ -1393,6 +1398,14 @@ export async function initializeArtPlayer(
       setIsPlaying(true);
     });
 
+    // 跟随观影室时点击播放会立刻跳到未缓冲的位置，播放器的 play 事件要等缓冲完成才派发；
+    // 自动播放被拒后拉流已停，须在原生 play 时恢复，否则两边互相等待
+    player.on('video:play', () => {
+      const activeVideo = player.video as HTMLVideoElement | undefined;
+      if (activeVideo && isFollowing() && !isStalePlayerSession())
+        resumeHlsLoadingIfStopped(activeVideo);
+    });
+
     player.on('video:playing', () => {
       if (isStalePlayerSession() || resolvePendingStart()) return;
       ensureInitialPlaybackPosition();
@@ -1441,11 +1454,14 @@ export async function initializeArtPlayer(
     });
 
     player.on('video:ratechange', () => {
-      if (isPlayerFastForwarding(player)) {
+      if (isPlayerFastForwarding(player) || isFollowing()) {
         return;
       }
-      lastPlaybackRateRef.current = player.playbackRate as number;
-      writePlaybackRate(lastPlaybackRateRef.current);
+      const rate = player.playbackRate as number;
+      // 接任观影室房主时程序已写入目标倍速，不属于用户调整
+      if (rate === lastPlaybackRateRef.current) return;
+      lastPlaybackRateRef.current = rate;
+      writePlaybackRate(rate);
     });
 
     player.on('video:canplay', () => {
@@ -1459,7 +1475,8 @@ export async function initializeArtPlayer(
           Math.abs(
             (player.playbackRate as number) - lastPlaybackRateRef.current,
           ) > 0.01 &&
-          !isPlayerFastForwarding(player)
+          !isPlayerFastForwarding(player) &&
+          !isFollowing()
         ) {
           player.playbackRate = lastPlaybackRateRef.current as
             | 0.5
@@ -1536,7 +1553,7 @@ export async function initializeArtPlayer(
       updateNextEpisodeCountdown();
       updateCompletionPrompt();
 
-      if (!skipConfigRef.current.enable) {
+      if (!skipConfigRef.current.enable || isFollowing()) {
         return;
       }
 

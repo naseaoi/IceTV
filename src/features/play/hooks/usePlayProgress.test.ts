@@ -819,6 +819,10 @@ describe('usePlayProgress 历史恢复与起播握手', () => {
     gate: HistoryRestoreGate,
     episodeIndex = 0,
     onPlayRecordLoaded?: (key: string, record: PlayRecord | undefined) => void,
+    party: Pick<
+      Parameters<typeof usePlayProgress>[0],
+      'resolveExternalStart' | 'isProgressHeld'
+    > = {},
   ) {
     const refs = {
       artPlayerRef: { current: null },
@@ -860,6 +864,7 @@ describe('usePlayProgress 历史恢复与起播握手', () => {
           onRestoreEpisodeChange,
           cleanupPlayer,
           onPlayRecordLoaded,
+          ...party,
         }),
       { initialProps: { currentDetail: detail } },
     );
@@ -922,6 +927,41 @@ describe('usePlayProgress 历史恢复与起播握手', () => {
 
   afterEach(() => {
     jest.useRealTimers();
+  });
+
+  it('跟随观影室时按房间的集与位置起播，不受个人历史影响', async () => {
+    mockedNetworkRecords.mockResolvedValue({ [recordKey]: recordAtEpisode9 });
+    const gate = createHistoryRestoreGate();
+    const { refs, setCurrentEpisodeIndex } = renderHistoryRestore(
+      gate,
+      0,
+      undefined,
+      { resolveExternalStart: () => ({ episodeIndex: 3, resumeTime: 77 }) },
+    );
+    const released = trackRelease(gate);
+    await flushMicrotasks();
+    expect(released).toHaveBeenCalled();
+    expect(setCurrentEpisodeIndex.mock.calls).toEqual([[3]]);
+    expect(refs.resumeTimeRef.current).toBe(77);
+    expect(refs.resumeModeRef.current).toBe('forced');
+  });
+
+  it('观影室内未看满时长前离开不写个人进度', async () => {
+    let held = true;
+    const { refs, unmount } = renderHistoryRestore(
+      createHistoryRestoreGate(),
+      0,
+      undefined,
+      { isProgressHeld: () => held },
+    );
+    await flushMicrotasks();
+    refs.artPlayerRef.current = { currentTime: 123, duration: 1500 } as any;
+    refs.stableCurrentTimeRef.current = 123;
+    await act(async () => window.dispatchEvent(new Event('pagehide')));
+    expect(savePlayRecord).not.toHaveBeenCalled();
+    held = false;
+    await act(async () => unmount());
+    expect(savePlayRecord).toHaveBeenCalledTimes(1);
   });
 
   it('写好续播的集和时间才放行起播，复用起播前已发出的播放记录请求', async () => {

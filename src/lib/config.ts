@@ -432,6 +432,7 @@ async function getInitConfig(
       EnableUserDanmaku: false,
       EnableSourceBrowse: true,
       SeasonSkinMode: DEFAULT_SEASON_SKIN_MODE,
+      EnableWatchParty: false,
       EnableDownload: false,
       EnableProxyDownload: false,
       ...normalizeRuntimeParams({
@@ -704,6 +705,7 @@ export function configSelfCheck(adminConfig: AdminConfig): AdminConfig {
       EnableUserDanmaku: false,
       EnableSourceBrowse: true,
       SeasonSkinMode: DEFAULT_SEASON_SKIN_MODE,
+      EnableWatchParty: false,
       EnableDownload: false,
       EnableProxyDownload: false,
       ...normalizeRuntimeParams({
@@ -775,6 +777,7 @@ export function configSelfCheck(adminConfig: AdminConfig): AdminConfig {
     EnableUserDanmaku: site.EnableUserDanmaku,
     SeasonSkinMode: normalizeSeasonSkinMode(site.SeasonSkinMode),
     EnableSourceBrowse: site.EnableSourceBrowse !== false,
+    EnableWatchParty: site.EnableWatchParty === true,
     EnableDownload: site.EnableDownload === true,
     EnableProxyDownload: site.EnableProxyDownload === true,
     ...normalizeRuntimeParams(site),

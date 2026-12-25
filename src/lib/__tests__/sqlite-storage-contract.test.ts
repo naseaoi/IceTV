@@ -182,6 +182,7 @@ const adminConfig: AdminConfig = {
     EnableDanmaku: false,
     EnableUserDanmaku: false,
     EnableSourceBrowse: true,
+    EnableWatchParty: false,
     EnableDownload: false,
     EnableProxyDownload: false,
     ...DEFAULT_RUNTIME_PARAMS,

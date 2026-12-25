@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { useSlidingIndicator } from '@/hooks/useSlidingIndicator';
 
 interface PlayerPanelTabBarProps<K extends string> {
-  tabs: { key: K; label: string; count?: number }[];
+  tabs: { key: K; label: string; count?: number; dot?: boolean }[];
   active: K;
   onChange: (key: K) => void;
   ariaLabel?: string;
@@ -29,7 +29,10 @@ export function PlayerPanelTabBar<K extends string>({
   onChange,
   ariaLabel = '面板标签',
 }: PlayerPanelTabBarProps<K>) {
-  const indicator = useSlidingIndicator<HTMLElement>(active);
+  // 标签增减会让当前项平移而尺寸不变，标签集合变化时也要重新定位
+  const indicator = useSlidingIndicator<HTMLElement>(
+    [active, ...tabs.map((tab) => tab.key)].join('|'),
+  );
   return (
     <nav
       ref={indicator.containerRef}
@@ -51,7 +54,16 @@ export function PlayerPanelTabBar<K extends string>({
                 : 'text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white'
             }`}
           >
-            {tab.label}
+            <span className='relative inline-flex items-center'>
+              {tab.label}
+              {tab.dot && (
+                <span
+                  aria-label='有未读消息'
+                  data-tab-dot=''
+                  className='absolute -right-2 -top-0.5 h-1.5 w-1.5 rounded-full bg-brand-500 dark:bg-brand-400'
+                />
+              )}
+            </span>
             {tab.count !== undefined && tab.count > 0 && (
               <span className='ml-1 text-xs font-normal tabular-nums text-gray-400 dark:text-gray-500'>
                 {tab.count}

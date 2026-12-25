@@ -326,4 +326,35 @@ describe('InfoTab', () => {
       screen.queryByRole('button', { name: /展开全文|收起/ }),
     ).not.toBeInTheDocument();
   });
+
+  it('桌面端提供一起看入口且达到 3 个操作时切为纯图标模式，移动端不重复显示', () => {
+    const onCreateWatchParty = jest.fn();
+    const { rerender } = render(
+      <InfoTab
+        {...baseProps}
+        detail={null}
+        layout='desktop'
+        onOpenReview={jest.fn()}
+        onCreateWatchParty={onCreateWatchParty}
+      />,
+    );
+
+    const watchBtn = screen.getByRole('button', { name: '一起看' });
+    expect(watchBtn).toHaveAttribute('title', '一起看');
+    // 收藏 + 写评价 + 一起看 = 3 个，切为纯图标模式，按钮内不含文字「一起看」
+    expect(watchBtn).toHaveTextContent('');
+    fireEvent.click(watchBtn);
+    expect(onCreateWatchParty).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <InfoTab
+        {...baseProps}
+        detail={null}
+        layout='mobile'
+        onOpenReview={jest.fn()}
+        onCreateWatchParty={onCreateWatchParty}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: '一起看' })).toBeNull();
+  });
 });

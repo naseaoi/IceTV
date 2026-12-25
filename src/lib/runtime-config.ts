@@ -28,6 +28,7 @@ export interface RuntimeConfig {
   ENABLE_USER_DANMAKU: boolean;
   SOURCE_BROWSE: { key: string; name: string }[];
   SOURCE_BROWSE_AVAILABLE: boolean;
+  ENABLE_WATCH_PARTY: boolean;
   ENABLE_DOWNLOAD: boolean;
   ENABLE_PROXY_DOWNLOAD: boolean;
   CUSTOM_CATEGORIES: PublicCustomCategory[];
@@ -59,6 +60,7 @@ export const DEFAULT_RUNTIME_CONFIG: RuntimeConfig = {
   ENABLE_USER_DANMAKU: false,
   SOURCE_BROWSE: [],
   SOURCE_BROWSE_AVAILABLE: false,
+  ENABLE_WATCH_PARTY: false,
   ENABLE_DOWNLOAD: false,
   ENABLE_PROXY_DOWNLOAD: false,
   CUSTOM_CATEGORIES: [],
@@ -93,6 +95,7 @@ export type ServerConfigPayload = {
   EnableUserDanmaku?: boolean;
   SourceBrowse?: RuntimeConfig['SOURCE_BROWSE'];
   SourceBrowseAvailable?: boolean;
+  EnableWatchParty?: boolean;
   EnableDownload?: boolean;
   EnableProxyDownload?: boolean;
   CustomCategories?: RuntimeConfig['CUSTOM_CATEGORIES'];
@@ -168,6 +171,7 @@ function runtimeConfigFromServerConfig(
         : data.EnableUserDanmaku,
     SOURCE_BROWSE: data.SourceBrowse ?? [],
     SOURCE_BROWSE_AVAILABLE: data.SourceBrowseAvailable ?? false,
+    ENABLE_WATCH_PARTY: data.EnableWatchParty === true,
     ENABLE_DOWNLOAD: data.EnableDownload === true,
     ENABLE_PROXY_DOWNLOAD:
       data.EnableDownload === true && data.EnableProxyDownload === true,

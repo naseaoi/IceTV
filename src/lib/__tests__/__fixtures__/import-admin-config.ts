@@ -16,6 +16,7 @@ export const IMPORT_ADMIN_CONFIG: AdminConfig = {
     EnableDanmaku: false,
     EnableUserDanmaku: false,
     EnableSourceBrowse: true,
+    EnableWatchParty: false,
     EnableDownload: false,
     EnableProxyDownload: false,
     ...DEFAULT_RUNTIME_PARAMS,

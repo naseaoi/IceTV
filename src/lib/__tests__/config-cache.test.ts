@@ -24,6 +24,7 @@ const baseConfig: AdminConfig = {
     EnableUserDanmaku: false,
     EnableSourceBrowse: true,
     SeasonSkinMode: 'auto',
+    EnableWatchParty: false,
     EnableDownload: false,
     EnableProxyDownload: false,
     ...DEFAULT_RUNTIME_PARAMS,
@@ -1509,6 +1510,7 @@ it('旧配置或错误类型的下载开关默认关闭，源站默认允许分�
   const { configSelfCheck } = await loadConfigModule(jest.fn());
   const config = cloneBaseConfig();
   Object.assign(config.SiteConfig, {
+    EnableWatchParty: 'true',
     EnableDownload: 'true',
     EnableProxyDownload: undefined,
     EnableSourceBrowse: undefined,
@@ -1525,6 +1527,7 @@ it('旧配置或错误类型的下载开关默认关闭，源站默认允许分�
   expect(checked.SiteConfig).toMatchObject({
     EnableSourceBrowse: true,
     SeasonSkinMode: 'auto',
+    EnableWatchParty: false,
     EnableDownload: false,
     EnableProxyDownload: false,
   });

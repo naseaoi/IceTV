@@ -99,5 +99,7 @@ export interface UseArtPlayerParams {
   // 最后一集真正播完（含跳片尾停在结尾）或用户主动打开观影小结时调用
   onLastEpisodeEnded?: (manual?: boolean) => void;
   onToggleFallbackFullscreen?: () => void;
+  // 跟随观影室房主：换集、片头片尾、倍速与完结提示都由房主决定
+  followerRef?: MutableRefObject<boolean>;
   onPlayerReady?: (player: Artplayer) => void;
 }

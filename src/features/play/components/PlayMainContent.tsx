@@ -39,6 +39,7 @@ import {
   resolveVodStartupTimeouts,
   VOD_STARTUP_PROGRESS_POLL_MS,
 } from '@/features/play/lib/vodSourcePlaybackPolicy';
+import type { PartyPlaybackInput } from '@/features/watch-party/types';
 import { useBackNavigation } from '@/hooks/useBackNavigation';
 import { useIsMobileViewport } from '@/hooks/useIsMobileViewport';
 import { SearchResult } from '@/lib/types';
@@ -105,6 +106,7 @@ interface PlayMainContentProps {
   onLoadingTimeout?: () => boolean | void;
   playbackError?: string | null;
   playbackIntentRef?: RefObject<VodPlaybackIntent>;
+  samplePlayback?: () => Omit<PartyPlaybackInput, 'seq'> | null;
 }
 
 const SOURCE_RECOMMENDATION_AUTO_DISMISS_MS = 5000;
@@ -316,6 +318,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
     realtimeLoadSpeed,
     playbackError,
     playbackIntentRef,
+    samplePlayback,
   } = props;
 
   const loadingAttemptKey = JSON.stringify([
@@ -713,6 +716,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
             openDanmakuRequest={openDanmakuRequest}
             immersive={immersive}
             onEnterVertical={canReenter ? reenter : undefined}
+            samplePlayback={samplePlayback}
           />
         </fieldset>
       }
