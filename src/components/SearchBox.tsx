@@ -25,12 +25,12 @@ const VARIANT_CLASS = {
   nav: {
     icon: 'left-3 h-4 w-4',
     input:
-      'h-9 rounded-full bg-gray-900/[0.06] pl-9 pr-8 text-sm focus:bg-gray-900/[0.09] focus:ring-1 focus:ring-brand-500/40 dark:bg-white/[0.07] dark:focus:bg-white/[0.11] dark:focus:ring-brand-400/40',
+      'h-9 rounded-full bg-gray-900/[0.06] pl-9 pr-8 text-sm focus:bg-gray-900/[0.09] focus:ring-1 focus:ring-input-focus/40 dark:bg-white/[0.07] dark:focus:bg-white/[0.11] dark:focus:ring-input-focus/50',
     clear: 'right-2 h-5 w-5',
   },
   page: {
     icon: 'left-4 h-[18px] w-[18px]',
-    input: `${SEARCH_BOX_PAGE_SHAPE_CLASS} bg-white pl-11 pr-11 text-base sm:text-[15px] ring-1 ring-gray-900/[0.08] focus:ring-2 focus:ring-brand-500/40 dark:bg-white/[0.06] dark:ring-white/10 dark:focus:ring-brand-400/40`,
+    input: `${SEARCH_BOX_PAGE_SHAPE_CLASS} bg-white pl-11 pr-11 text-base sm:text-[15px] ring-1 ring-gray-900/[0.08] focus:ring-2 focus:ring-input-focus/40 dark:bg-white/[0.06] dark:ring-white/10 dark:focus:ring-input-focus/50`,
     clear: 'right-3 h-6 w-6',
   },
 } as const;

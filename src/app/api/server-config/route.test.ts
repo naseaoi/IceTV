@@ -86,6 +86,19 @@ describe('server config route', () => {
     (getConfigFresh as jest.Mock).mockResolvedValue(createConfig());
   });
 
+  it.each(['spring', null])(
+    '透传公开配置解析的节日皮肤 %s',
+    async (SeasonSkin) => {
+      (getPublicConfig as jest.Mock).mockResolvedValue({
+        ...createPublicConfig(),
+        SeasonSkin,
+      });
+      const { GET } = require('./route');
+      const response = await GET(createRequest());
+      expect(await response.json()).toHaveProperty('SeasonSkin', SeasonSkin);
+    },
+  );
+
   it.each([
     ['admin', '?fresh=1', true],
     ['owner', '?fresh=1', true],

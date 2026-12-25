@@ -1,6 +1,7 @@
 'use client';
 
 import dynamic from 'next/dynamic';
+import { useRouter } from 'next/navigation';
 import {
   createContext,
   ReactNode,
@@ -83,14 +84,21 @@ export function MessageCenterProvider({ children }: { children: ReactNode }) {
     loadFirstPageRef.current();
   }, []);
 
+  const router = useRouter();
   const openPanelRef = useRef<() => void>(() => {});
-  const notify = useCallback((text: string) => {
-    showToast(text, 'notice', {
-      key: MESSAGE_TOAST_KEY,
-      duration: MESSAGE_TOAST_DURATION_MS,
-      action: { label: '查看', onClick: () => openPanelRef.current() },
-    });
-  }, []);
+  const notify = useCallback(
+    (text: string, message?: UserMessageSummary['latestUnread']) => {
+      showToast(text, 'notice', {
+        key: MESSAGE_TOAST_KEY,
+        duration: MESSAGE_TOAST_DURATION_MS,
+        action:
+          message?.type === 'season-skin'
+            ? { label: '去关闭', onClick: () => router.push('/settings') }
+            : { label: '查看', onClick: () => openPanelRef.current() },
+      });
+    },
+    [router],
+  );
 
   const { summary, setSummary, refreshSummary } = useMessageSummaryPolling({
     authenticated,

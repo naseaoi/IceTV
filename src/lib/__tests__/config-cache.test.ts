@@ -23,6 +23,7 @@ const baseConfig: AdminConfig = {
     EnableDanmaku: false,
     EnableUserDanmaku: false,
     EnableSourceBrowse: true,
+    SeasonSkinMode: 'auto',
     EnableDownload: false,
     EnableProxyDownload: false,
     ...DEFAULT_RUNTIME_PARAMS,
@@ -106,6 +107,21 @@ function createDeferred<T>() {
 
 describe('config cache persistence', () => {
   const originalConfigCacheTtl = process.env.CONFIG_CACHE_TTL_MS;
+
+  it('非法模式回退自动，复用同一配置快照时按请求时间切换皮肤', async () => {
+    const { configSelfCheck, getPublicConfig } = await loadConfigModule(
+      jest.fn(),
+    );
+    const config = cloneBaseConfig();
+    Object.assign(config.SiteConfig, { SeasonSkinMode: 'invalid' });
+    const checked = configSelfCheck(config);
+    expect(checked.SiteConfig.SeasonSkinMode).toBe('auto');
+    const start = Date.parse('2027-01-29T16:00:00Z');
+    const now = jest.spyOn(Date, 'now').mockReturnValue(start - 1);
+    expect((await getPublicConfig(checked)).SeasonSkin).toBeNull();
+    now.mockReturnValue(start);
+    expect((await getPublicConfig(checked)).SeasonSkin).toBe('spring');
+  });
 
   afterEach(() => {
     if (originalConfigCacheTtl === undefined) {
@@ -1481,6 +1497,7 @@ it('旧配置或错误类型的下载开关默认关闭，源站默认允许分�
     EnableDownload: 'true',
     EnableProxyDownload: undefined,
     EnableSourceBrowse: undefined,
+    SeasonSkinMode: undefined,
   });
   config.SourceConfig.push({
     key: 'cms',
@@ -1492,6 +1509,7 @@ it('旧配置或错误类型的下载开关默认关闭，源站默认允许分�
   const checked = configSelfCheck(config);
   expect(checked.SiteConfig).toMatchObject({
     EnableSourceBrowse: true,
+    SeasonSkinMode: 'auto',
     EnableDownload: false,
     EnableProxyDownload: false,
   });

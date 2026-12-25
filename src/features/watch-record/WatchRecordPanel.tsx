@@ -430,7 +430,7 @@ function WatchRecordForm({
                     setWatchedDate(event.target.value);
                     setChoice('completed');
                   }}
-                  className='h-7 rounded-md border-0 bg-gray-900/[0.04] px-2 py-0 text-xs tabular-nums text-gray-900 ring-1 ring-inset ring-gray-900/[0.08] focus:ring-2 focus:ring-inset focus:ring-brand-500 disabled:opacity-60 dark:bg-white/[0.06] dark:text-gray-100 dark:ring-white/[0.08] dark:[color-scheme:dark]'
+                  className='h-7 rounded-md border-0 bg-gray-900/[0.04] px-2 py-0 text-xs tabular-nums text-gray-900 ring-1 ring-inset ring-gray-900/[0.08] focus:ring-2 focus:ring-inset focus:ring-input-focus disabled:opacity-60 dark:bg-white/[0.06] dark:text-gray-100 dark:ring-white/[0.08] dark:[color-scheme:dark]'
                 />
               </label>
             )}
@@ -513,7 +513,7 @@ function WatchRecordForm({
                   if (canSave) void save().catch(() => {});
                 }
               }}
-              className={`block w-full resize-none border-0 bg-gray-900/[0.04] px-3.5 pb-6 pt-3 text-sm leading-relaxed text-gray-900 ring-1 ring-inset ring-gray-900/[0.08] placeholder:text-gray-400 focus:bg-white focus:ring-2 focus:ring-inset focus:ring-brand-500 disabled:opacity-60 dark:bg-white/[0.06] dark:text-gray-100 dark:ring-white/[0.08] dark:placeholder:text-gray-500 dark:focus:bg-gray-900 ${CONTENT_FIELD_CLASS}`}
+              className={`block w-full resize-none border-0 bg-gray-900/[0.04] px-3.5 pb-6 pt-3 text-sm leading-relaxed text-gray-900 ring-1 ring-inset ring-gray-900/[0.08] placeholder:text-gray-400 focus:bg-white focus:ring-2 focus:ring-inset focus:ring-input-focus disabled:opacity-60 dark:bg-white/[0.06] dark:text-gray-100 dark:ring-white/[0.08] dark:placeholder:text-gray-500 dark:focus:bg-gray-900 ${CONTENT_FIELD_CLASS}`}
             />
             <span className='pointer-events-none absolute bottom-2 right-3'>
               <ContentCounter length={trimmed.length} />

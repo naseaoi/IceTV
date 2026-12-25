@@ -23,6 +23,7 @@
 | 消息中心、关注动态、通知                             | [消息中心](docs/messages.md)                  |
 | 追更、更新提醒、元数据检查                           | [追更](docs/tracking.md)                      |
 | 页面、组件、样式、本地设置、后台界面                 | [前端界面](docs/frontend.md)                  |
+| 节日皮肤、主题色阶、节日装饰                         | [节日皮肤](docs/season-skin.md)               |
 | 列表页、加载态、骨架、封面加载                       | [加载反馈与骨架](docs/loading-skeletons.md)   |
 | 分类页、自定义分类                                   | [分类页](docs/category-page.md)               |
 | 文案输出、简繁转换、升级 Next                        | [简繁显示](docs/chinese-variants.md)          |

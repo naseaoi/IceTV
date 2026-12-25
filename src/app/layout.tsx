@@ -1,4 +1,5 @@
 import './globals.css';
+import '@/features/season-skin/season-skin.css';
 
 import type { Metadata, Viewport } from 'next';
 import localFont from 'next/font/local';
@@ -23,6 +24,12 @@ import { ThemeProvider } from '@/components/ThemeProvider';
 import ToastViewport from '@/components/ToastViewport';
 import { AdminAlertsProvider } from '@/features/admin/components/AdminAlertsProvider';
 import { ListPickerProvider } from '@/features/lists/components/ListPickerProvider';
+import { SeasonSkinProvider } from '@/features/season-skin/components/SeasonSkinProvider';
+import {
+  buildSeasonSkinInitScript,
+  isSeasonSkinDisabled,
+  SEASON_SKIN_COOKIE,
+} from '@/features/season-skin/lib/season-skin-preference';
 import { WatchRecordProvider } from '@/features/watch-record/WatchRecordProvider';
 import { getServerAuthSession } from '@/lib/auth-session.server';
 import {
@@ -158,7 +165,12 @@ export default async function RootLayout({
     VOD_FRAGMENT_TIMEOUT_SECONDS: publicConfig.VodFragmentTimeoutSeconds,
     IMAGE_PROXY_TIMEOUT_SECONDS: publicConfig.ImageProxyTimeoutSeconds,
     SOURCE_COVER_PROXY_MODE: publicConfig.SourceCoverProxyMode,
+    SEASON_SKIN: publicConfig.SeasonSkin,
   };
+  const seasonSkinEnabled = !isSeasonSkinDisabled(
+    cookieStore.get(SEASON_SKIN_COOKIE)?.value,
+  );
+  const seasonSkin = seasonSkinEnabled ? publicConfig.SeasonSkin : null;
   const serializedRuntimeConfig = serializeForInlineScript(runtimeConfig);
   const runtimeConfigReadyForGuest = initialAuthSession.status === 'guest';
 
@@ -166,6 +178,7 @@ export default async function RootLayout({
     <html
       lang={displayLanguage}
       className={DEFAULT_THEME}
+      data-skin={seasonSkin ?? undefined}
       suppressHydrationWarning
     >
       <head>
@@ -180,6 +193,11 @@ export default async function RootLayout({
             __html: buildThemeInitScript(),
           }}
         />
+        {seasonSkin && (
+          <script
+            dangerouslySetInnerHTML={{ __html: buildSeasonSkinInitScript() }}
+          />
+        )}
         <link
           rel='apple-touch-icon'
           href={initialSiteIcon || DEFAULT_APPLE_TOUCH_ICON}
@@ -209,9 +227,13 @@ export default async function RootLayout({
                     <CardInteractionProvider>
                       <WatchRecordProvider>
                         <ListPickerProvider>
-                          <SiteChromeHostProvider>
-                            {children}
-                          </SiteChromeHostProvider>
+                          <SeasonSkinProvider
+                            initialEnabled={seasonSkinEnabled}
+                          >
+                            <SiteChromeHostProvider>
+                              {children}
+                            </SiteChromeHostProvider>
+                          </SeasonSkinProvider>
                         </ListPickerProvider>
                       </WatchRecordProvider>
                       <PageScrollRestorer />

@@ -634,6 +634,7 @@ export interface UserMessageStateUpdate {
   userNotice?: { id: string; createdAt: number };
   userNoticeReadAt?: number;
   annualReportReadYear?: number;
+  seasonSkinReadAt?: number;
   notificationSettings?: {
     mutedKinds: import('@/lib/message-types').MessageNotificationKind[];
     now: number;
@@ -654,6 +655,7 @@ export interface UserMessageState {
   userNoticeReadAt?: number;
   userNoticeReadIds?: string[];
   annualReportReadYear?: number;
+  seasonSkinReadAt?: number;
   mutedKinds?: import('@/lib/message-types').MessageNotificationKind[];
   newFollowerReadAt?: number;
   newFollowerReadIds?: string[];

@@ -51,6 +51,14 @@ describe('runtime config', () => {
     delete window.__runtimeConfigReady;
   });
 
+  it('退出登录临时应用空配置时沿用皮肤，收到明确的 null 后清除', () => {
+    applyClientServerConfig({ SeasonSkin: 'spring' });
+    expect(applyClientServerConfig({}).SEASON_SKIN).toBe('spring');
+    expect(
+      applyClientServerConfig({ SeasonSkin: null }).SEASON_SKIN,
+    ).toBeNull();
+  });
+
   it('完成结果在五分钟内复用，过期重新获取', async () => {
     const now = jest.spyOn(Date, 'now').mockReturnValue(1000);
     global.fetch = jest.fn().mockResolvedValue(response('站点'));

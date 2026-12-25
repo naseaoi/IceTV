@@ -16,7 +16,7 @@
 
 ### 配色与图层
 
-- `gray` 是冷调中性灰，用于分区标题等装饰；冰蓝 `brand-*` 留给选中态、进度与主操作。`VersionPanel.tsx` 的 `CHANGE_KINDS` 语义色仅限版本面板。
+- `gray` 是冷调中性灰，用于分区标题等装饰；冰蓝 `brand-*` 留给选中态、进度与主操作，色值是可被[节日皮肤](season-skin.md#颜色)覆盖的变量，禁止写死。`VersionPanel.tsx` 的 `CHANGE_KINDS` 语义色仅限版本面板。
 - 浮层用实底 `bg-white` / `dark:bg-gray-900` 加细 ring；遮罩只压暗。吸顶栏用页面底色 `bg-gray-50` / `dark:bg-gray-950` 加底线。全站禁用毛玻璃。
 - 仅在桌面顶栏下吸附的子栏根元素标 `data-nav-subbar`，让 `TopNav` 隐去自身底线。分断点渲染时只标顶栏可见时吸附的元素。
 - 主题圆形扩散时圈外是静态快照。持续运动且与主题无关的播放器、海报墙标 `data-theme-transition="live"` 实时绘制；其上层面板或开关标 `data-theme-transition="reveal"` 防遮挡。

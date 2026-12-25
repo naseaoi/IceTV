@@ -36,6 +36,7 @@ import {
   INFO_TITLE_BLOCK_LARGE_CLASS,
 } from '@/features/play/components/EpisodeSelector/layout';
 import type { VodDownloadControl } from '@/features/play/hooks/useVodDownload';
+import { SeasonBranch } from '@/features/season-skin/components/SeasonDecor';
 import type { DoubanSubject } from '@/lib/douban-subject';
 import { formatRating } from '@/lib/rating';
 import { getVerticalScrollMaskStyle } from '@/lib/scroll-edge-fade';
@@ -533,6 +534,7 @@ export const InfoTab: React.FC<InfoTabProps> = ({
         {credits}
         {desc}
         {shortCommentCard}
+        <SeasonBranch className='-mb-4 -mr-6 ml-auto w-[190px]' />
       </div>
     </div>
   );

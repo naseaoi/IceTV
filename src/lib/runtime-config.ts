@@ -1,4 +1,5 @@
 import { clearSearchSnapshotCache } from '@/features/search/lib/searchSnapshotCache';
+import type { SeasonSkinId } from '@/features/season-skin/lib/season-skin';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth.client';
 import {
   DEFAULT_DOUBAN_IMAGE_PROXY_TYPE,
@@ -34,6 +35,7 @@ export interface RuntimeConfig {
   VOD_PAGE_TIMEOUT_SECONDS: number;
   VOD_FRAGMENT_TIMEOUT_SECONDS: number;
   IMAGE_PROXY_TIMEOUT_SECONDS: number;
+  SEASON_SKIN: SeasonSkinId | null;
   SOURCE_COVER_PROXY_MODE: SourceCoverProxyMode;
 }
 
@@ -64,6 +66,7 @@ export const DEFAULT_RUNTIME_CONFIG: RuntimeConfig = {
   VOD_PAGE_TIMEOUT_SECONDS: 15,
   VOD_FRAGMENT_TIMEOUT_SECONDS: 10,
   IMAGE_PROXY_TIMEOUT_SECONDS: 15,
+  SEASON_SKIN: null,
   SOURCE_COVER_PROXY_MODE: 'auto',
 };
 
@@ -97,6 +100,7 @@ export type ServerConfigPayload = {
   VodPageTimeoutSeconds?: number;
   VodFragmentTimeoutSeconds?: number;
   ImageProxyTimeoutSeconds?: number;
+  SeasonSkin?: SeasonSkinId | null;
   SourceCoverProxyMode?: SourceCoverProxyMode;
 };
 
@@ -182,6 +186,11 @@ function runtimeConfigFromServerConfig(
     IMAGE_PROXY_TIMEOUT_SECONDS:
       data.ImageProxyTimeoutSeconds ??
       DEFAULT_RUNTIME_CONFIG.IMAGE_PROXY_TIMEOUT_SECONDS,
+    // 退出登录会先应用空配置，保留当前皮肤避免闪烁。
+    SEASON_SKIN:
+      data.SeasonSkin === undefined
+        ? (getRuntimeConfig()?.SEASON_SKIN ?? null)
+        : data.SeasonSkin,
     SOURCE_COVER_PROXY_MODE:
       data.SourceCoverProxyMode ??
       DEFAULT_RUNTIME_CONFIG.SOURCE_COVER_PROXY_MODE,

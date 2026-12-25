@@ -589,7 +589,7 @@ function CustomProxyField({
           type='text'
           aria-label={label}
           aria-invalid={error ? true : undefined}
-          className='h-[42px] min-w-0 flex-1 rounded-lg border border-gray-300 bg-white px-3 text-sm text-gray-900 placeholder-gray-400 shadow-sm transition-colors hover:border-gray-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100 dark:placeholder-gray-500 dark:hover:border-gray-500'
+          className='h-[42px] min-w-0 flex-1 rounded-lg border border-gray-300 bg-white px-3 text-sm text-gray-900 placeholder-gray-400 shadow-sm transition-colors hover:border-gray-400 focus:border-input-focus focus:outline-none focus:ring-2 focus:ring-input-focus dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100 dark:placeholder-gray-500 dark:hover:border-gray-500'
           placeholder='例如: https://proxy.example.com/fetch?url='
           value={value}
           onChange={(event) => onChange(event.target.value)}

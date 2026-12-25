@@ -9,6 +9,10 @@ import { SiteIcon } from '@/components/SiteIcon';
 import { useSite } from '@/components/SiteProvider';
 import Spinner from '@/components/Spinner';
 import { ThemeToggle } from '@/components/ThemeToggle';
+import {
+  SeasonLoginEmblem,
+  SeasonLoginHangings,
+} from '@/features/season-skin/components/SeasonDecor';
 import { useNicknameAvailability } from '@/hooks/useNicknameAvailability';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth.client';
 import { getLinuxDoErrorMessage } from '@/lib/linuxdo-errors';
@@ -48,6 +52,7 @@ function FormNotice({
   return (
     <div
       role={tone === 'error' ? 'alert' : 'status'}
+      data-tone={tone}
       className={`mb-5 flex items-start gap-2 rounded-lg px-3 py-2.5 text-[13px] leading-5 ${
         tone === 'error'
           ? 'bg-rose-500/10 text-rose-600 dark:text-rose-300'
@@ -323,6 +328,7 @@ export function LoginPageClient({
         <div className='absolute inset-0 bg-[radial-gradient(120%_90%_at_30%_40%,transparent_20%,rgba(0,0,0,0.55)_100%)]' />
         <div className='absolute inset-x-0 bottom-0 h-3/4 bg-gradient-to-t from-black/90 via-black/45 to-transparent' />
         <div className='absolute inset-y-0 right-0 hidden w-1/3 bg-gradient-to-r from-transparent to-black/60 lg:block' />
+        <SeasonLoginHangings />
         <Link
           href='/'
           className='absolute bottom-12 left-6 flex items-center gap-3 transition-opacity hover:opacity-80 sm:left-8 lg:bottom-14 lg:left-14 lg:gap-4'
@@ -340,6 +346,7 @@ export function LoginPageClient({
         data-theme-transition='reveal'
         className='relative z-10 -mt-6 flex flex-1 flex-col rounded-t-[28px] bg-white dark:bg-gray-950 dark:ring-1 dark:ring-white/[0.06] lg:mt-0 lg:w-[480px] lg:flex-none lg:rounded-none xl:w-[520px]'
       >
+        <SeasonLoginEmblem />
         <ThemeToggle className='absolute right-4 top-5 flex h-10 w-10 items-center justify-center rounded-full p-2 text-gray-500 transition-colors hover:bg-gray-900/[0.05] hover:text-gray-700 dark:text-gray-400 dark:hover:bg-white/[0.08] dark:hover:text-gray-200 lg:right-6 lg:top-6' />
 
         <main className='flex flex-1 justify-center px-6 pb-[calc(2.5rem+env(safe-area-inset-bottom))] pt-7 sm:px-8 lg:items-center lg:px-14 lg:pb-16 lg:pt-16'>

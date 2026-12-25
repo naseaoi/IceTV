@@ -29,6 +29,10 @@ import {
 } from '@/features/admin/lib/buttonStyles';
 import { SiteConfig } from '@/features/admin/types/internal';
 import {
+  DEFAULT_SEASON_SKIN_MODE,
+  normalizeSeasonSkinMode,
+} from '@/features/season-skin/lib/season-skin';
+import {
   getThanksInfo,
   normalizeSiteDoubanImageProxyType,
   normalizeSiteDoubanProxyType,
@@ -76,6 +80,7 @@ const DEFAULT_SITE_SETTINGS: SiteConfig = {
   SourceCoverProxyMode: DEFAULT_SOURCE_COVER_PROXY_MODE,
   DisableYellowFilter: false,
   FluidSearch: true,
+  SeasonSkinMode: DEFAULT_SEASON_SKIN_MODE,
 };
 
 type EditableSiteSettings = Pick<
@@ -100,7 +105,14 @@ type EditableSiteSettings = Pick<
   | 'SourceCoverProxyMode'
   | 'DisableYellowFilter'
   | 'FluidSearch'
+  | 'SeasonSkinMode'
 >;
+
+const SEASON_SKIN_OPTIONS = [
+  { value: 'off', label: '关闭' },
+  { value: 'auto', label: '按日期自动' },
+  { value: 'always', label: '始终开启' },
+];
 
 const LIVE_ACCESS_OPTIONS = [
   { value: 'all', label: '所有用户' },
@@ -137,6 +149,7 @@ function buildSiteSettings(config: AdminConfig): SiteConfig {
     EnableProxyDownload: config.SiteConfig.EnableProxyDownload ?? false,
     DisableYellowFilter: config.SiteConfig.DisableYellowFilter ?? false,
     FluidSearch: config.SiteConfig.FluidSearch ?? true,
+    SeasonSkinMode: normalizeSeasonSkinMode(config.SiteConfig.SeasonSkinMode),
   };
 }
 
@@ -168,6 +181,7 @@ function normalizeEditableSiteSettings(
     ),
     DisableYellowFilter: value.DisableYellowFilter ?? false,
     FluidSearch: value.FluidSearch ?? true,
+    SeasonSkinMode: normalizeSeasonSkinMode(value.SeasonSkinMode),
   };
 }
 
@@ -695,6 +709,21 @@ const SiteConfigComponent = ({
       </AdminSettingsGroup>
 
       <AdminSettingsGroup title='功能'>
+        <AdminSettingRow label='节日皮肤' htmlFor='site-season-skin'>
+          <AdminSelect
+            id='site-season-skin'
+            size={ADMIN_SELECT_SIZE}
+            value={siteSettings.SeasonSkinMode}
+            onChange={(value) =>
+              setSiteSettings((prev) => ({
+                ...prev,
+                SeasonSkinMode: normalizeSeasonSkinMode(value),
+              }))
+            }
+            options={SEASON_SKIN_OPTIONS}
+            className='w-full sm:w-80'
+          />
+        </AdminSettingRow>
         <AdminSettingRow label='显示直播入口' layout='inline'>
           <AdminStatusSwitch
             enabled={siteSettings.EnableLiveEntry}

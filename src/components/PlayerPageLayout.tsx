@@ -6,6 +6,7 @@ import { ReactNode, RefObject } from 'react';
 import PageLayout from '@/components/PageLayout';
 import PlayerShortcutsModal from '@/components/PlayerShortcutsModal';
 import { useBodyScrollLock } from '@/components/user-menu/useBodyScrollLock';
+import { SeasonTitleGarland } from '@/features/season-skin/components/SeasonDecor';
 import { useBackNavigation } from '@/hooks/useBackNavigation';
 import { useCloseOnBack } from '@/hooks/useCloseOnBack';
 import type { PlayerShortcutMode } from '@/lib/player-shortcuts';
@@ -121,9 +122,10 @@ export function PlayerPageLayout({
           className={
             immersive
               ? 'hidden'
-              : 'hidden h-16 flex-shrink-0 items-center gap-3 md:flex'
+              : 'relative isolate hidden h-16 flex-shrink-0 items-center gap-3 md:flex'
           }
         >
+          {shortcutMode === 'vod' && <SeasonTitleGarland />}
           <DesktopBackButton />
           <h1 className='-ml-1 min-w-0 truncate text-lg font-semibold text-gray-900 dark:text-gray-100'>
             {title || titleFallback}

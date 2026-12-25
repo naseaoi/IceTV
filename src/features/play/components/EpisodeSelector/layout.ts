@@ -53,4 +53,4 @@ export const MOBILE_ICON_BUTTON_CLASS =
 export const MOBILE_ACTION_BUTTON_CLASS =
   'flex h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-gray-900/[0.05] px-3 text-xs text-gray-700 transition-colors active:bg-gray-900/[0.09] dark:bg-white/[0.06] dark:text-gray-200 dark:active:bg-white/[0.1]';
 export const MOBILE_INFO_SURFACE_CLASS = `mt-3 flex min-h-0 flex-1 flex-col ${PLAYER_PANEL_SURFACE_CLASS}`;
-export const DESKTOP_PANEL_CLASS = `hidden min-h-0 flex-1 flex-col md:flex ${PLAYER_PANEL_SURFACE_CLASS}`;
+export const DESKTOP_PANEL_CLASS = `relative isolate hidden min-h-0 flex-1 flex-col md:flex ${PLAYER_PANEL_SURFACE_CLASS}`;

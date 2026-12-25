@@ -4,15 +4,18 @@ export function SectionTitle({
   label,
   as: Heading = 'h4',
   count,
+  mark,
   children,
 }: {
   label: string;
   as?: 'h3' | 'h4';
   count?: number;
+  mark?: ReactNode;
   children?: ReactNode;
 }) {
   return (
     <div className='flex min-h-9 shrink-0 items-center gap-2'>
+      {mark}
       <Heading className='text-[15px] font-semibold text-gray-900 dark:text-gray-50'>
         {label}
       </Heading>

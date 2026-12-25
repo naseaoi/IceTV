@@ -6,6 +6,11 @@ import {
 } from '@/lib/play-records';
 import type { SiteAnnouncement } from '@/lib/types';
 
+const mockGetConfigForRead = jest.fn();
+jest.mock('@/lib/config', () => ({
+  getConfigForRead: () => mockGetConfigForRead(),
+}));
+
 const mockGetCapsuleMessages = jest.fn();
 const mockOpenCapsule = jest.fn();
 const mockReadAllCapsules = jest.fn();
@@ -1082,7 +1087,7 @@ describe('messages server', () => {
   });
 });
 
-describe('annual report messages', () => {
+describe('pinned period messages', () => {
   beforeEach(() => {
     invalidateMessageAnnouncementSnapshot();
     jest.clearAllMocks();
@@ -1113,6 +1118,102 @@ describe('annual report messages', () => {
     });
   });
   afterEach(() => jest.restoreAllMocks());
+
+  describe('节日皮肤消息', () => {
+    const createdAt = Date.parse('2027-01-29T16:00:00Z');
+    const message = {
+      id: 'season-skin:2027-01-30',
+      type: 'season-skin',
+      createdAt,
+    };
+    beforeEach(() => {
+      jest.spyOn(Date, 'now').mockReturnValue(createdAt);
+      mockHasPlaybackAnnualActivity.mockResolvedValue(false);
+      mockGetConfigForRead.mockResolvedValue({
+        SiteConfig: { SeasonSkinMode: 'auto' },
+      });
+    });
+
+    it('只在首屏置顶，计入总数、未读、最新预览和 revision', async () => {
+      mockGetUnreadTrackingPlayRecordPage.mockResolvedValue({
+        items: { 'source-a+video-1': updatedRecord },
+        total: 1,
+        nextCursor: null,
+      });
+      const first = await getUserMessagePage('reader', 1);
+      expect(first).toMatchObject({
+        items: [message],
+        total: 2,
+        nextCursor: expect.any(String),
+      });
+      const second = await getUserMessagePage('reader', 1, first.nextCursor);
+      expect(second).toMatchObject({
+        items: [{ type: 'tracking-update' }],
+        total: 2,
+        nextCursor: null,
+      });
+      const summary = await getUserMessageSummary('reader');
+      expect(summary).toMatchObject({
+        unreadCount: 2,
+        latestUnreadAt: createdAt,
+        latestUnread: { type: 'season-skin', createdAt },
+      });
+      const disabled = await getUserMessageSummary('reader', 'UTC', false);
+      expect(disabled.unreadCount).toBe(1);
+      expect(disabled.revision).not.toBe(summary.revision);
+    });
+
+    it('设备或站长关闭时不展示，全部已读也保留该档期资格', async () => {
+      expect(
+        (await getUserMessagePage('reader', 20, null, 'UTC', false)).items,
+      ).toEqual([]);
+      await readAllUserMessages('reader', 'UTC', false);
+      expect(mockGetConfigForRead).not.toHaveBeenCalled();
+      mockGetConfigForRead.mockResolvedValue({
+        SiteConfig: { SeasonSkinMode: 'off' },
+      });
+      expect((await getUserMessageSummary('reader')).unreadCount).toBe(0);
+      expect(await readUserMessage('reader', message.id)).toBeNull();
+      await readAllUserMessages('reader');
+      expect(await mockGetUserMessageState()).not.toHaveProperty(
+        'seasonSkinReadAt',
+      );
+    });
+
+    it('重复单读成功，下个档期重新出现，全部已读单调推进水位', async () => {
+      for (let i = 0; i < 2; i++) {
+        expect(await readUserMessage('reader', message.id)).toEqual({
+          message,
+        });
+      }
+      expect((await getUserMessagePage('reader', 20)).items).toEqual([]);
+      const next = Date.parse('2028-01-18T16:00:00Z');
+      jest.spyOn(Date, 'now').mockReturnValue(next);
+      expect(await readUserMessage('reader', message.id)).toBeNull();
+      expect((await getUserMessagePage('reader', 20)).items).toEqual([
+        { ...message, id: 'season-skin:2028-01-19', createdAt: next },
+      ]);
+      await readAllUserMessages('reader');
+      await mockUpdateUserMessageState('reader', {
+        seasonSkinReadAt: createdAt,
+      });
+      expect(await mockGetUserMessageState()).toMatchObject({
+        seasonSkinReadAt: next,
+      });
+      expect((await getUserMessageSummary('reader')).unreadCount).toBe(0);
+    });
+
+    it('常开模式也只在档期发消息，档期外跳过配置读取', async () => {
+      mockGetConfigForRead.mockResolvedValue({
+        SiteConfig: { SeasonSkinMode: 'always' },
+      });
+      jest.spyOn(Date, 'now').mockReturnValue(createdAt - 1);
+      expect((await getUserMessageSummary('reader')).unreadCount).toBe(0);
+      expect(mockGetConfigForRead).not.toHaveBeenCalled();
+      jest.spyOn(Date, 'now').mockReturnValue(createdAt);
+      expect((await getUserMessageSummary('reader')).unreadCount).toBe(1);
+    });
+  });
 
   it('opens at local midnight, affects revision and queries only during the window', async () => {
     const closed = await getUserMessageSummary('reader', 'UTC');

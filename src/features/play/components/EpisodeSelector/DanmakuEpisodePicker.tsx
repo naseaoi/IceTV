@@ -411,7 +411,7 @@ export const DanmakuEpisodePicker: React.FC<DanmakuEpisodePickerProps> = ({
             if (event.key === 'Enter') void runSearch(keyword);
           }}
           placeholder='搜索番剧名称'
-          className='h-9 min-w-0 flex-1 rounded-lg border-0 bg-gray-900/[0.04] px-3 text-sm text-gray-900 outline-none placeholder:text-gray-400 focus:ring-2 focus:ring-brand-500/40 supports-[-webkit-touch-callout:none]:text-base dark:bg-white/[0.05] dark:text-gray-100 dark:placeholder:text-gray-500'
+          className='h-9 min-w-0 flex-1 rounded-lg border-0 bg-gray-900/[0.04] px-3 text-sm text-gray-900 outline-none placeholder:text-gray-400 focus:ring-2 focus:ring-input-focus/40 supports-[-webkit-touch-callout:none]:text-base dark:bg-white/[0.05] dark:text-gray-100 dark:placeholder:text-gray-500'
         />
         <button
           type='button'

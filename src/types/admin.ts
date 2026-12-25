@@ -1,3 +1,4 @@
+import type { SeasonSkinMode } from '@/features/season-skin/lib/season-skin';
 import type { TrafficSettings } from '@/lib/host-traffic';
 import type { SourceProxyMode } from '@/lib/proxy-modes';
 
@@ -41,6 +42,7 @@ export interface AdminConfig {
     EnableDanmaku: boolean;
     EnableUserDanmaku: boolean;
     EnableSourceBrowse: boolean;
+    SeasonSkinMode?: SeasonSkinMode;
     EnableDownload: boolean;
     EnableProxyDownload: boolean;
     DanmakuEpisodeLimit: number;

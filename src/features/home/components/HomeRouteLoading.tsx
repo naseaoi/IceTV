@@ -24,6 +24,7 @@ import {
   HOME_SECTION_CLASS,
   HOME_SECTIONS_CLASS,
 } from '@/features/home/lib/home-layout';
+import { SeasonHomeLintel } from '@/features/season-skin/components/SeasonDecor';
 import { useClientHydrated } from '@/hooks/useClientHydrated';
 
 import HomeClient from './HomeClient';
@@ -78,6 +79,7 @@ function HomeLoadingSkeleton({
     <PageLayout transparentTopNav>
       <HomeHeroSkeleton backdrop={heroBackdrop} />
       <div className={HOME_BODY_CLASS}>
+        <SeasonHomeLintel still />
         <div className={PAGE_CONTAINER_CLASS}>
           <div className={HOME_SECTIONS_CLASS}>
             {continueWatchingCount > 0 && (

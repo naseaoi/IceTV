@@ -77,6 +77,7 @@ export async function GET(request: NextRequest) {
     VodPageTimeoutSeconds: publicConfig.VodPageTimeoutSeconds,
     VodFragmentTimeoutSeconds: publicConfig.VodFragmentTimeoutSeconds,
     ImageProxyTimeoutSeconds: publicConfig.ImageProxyTimeoutSeconds,
+    SeasonSkin: publicConfig.SeasonSkin,
     SourceCoverProxyMode: publicConfig.SourceCoverProxyMode,
   };
   return NextResponse.json(result, {

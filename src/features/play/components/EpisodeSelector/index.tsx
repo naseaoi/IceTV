@@ -56,6 +56,11 @@ import type { EpisodeProgressView } from '@/features/play/lib/episodeProgress';
 import type { SourcePlaybackDisplay } from '@/features/play/lib/playTypes';
 import type { VideoInfo } from '@/features/play/lib/sourceProbeStore';
 import { useVideoReviews } from '@/features/reviews/hooks/useVideoReviews';
+import {
+  SeasonEpisodeMark,
+  SeasonMark,
+  SeasonPanelDecor,
+} from '@/features/season-skin/components/SeasonDecor';
 import { MOBILE_QUERY } from '@/hooks/useIsMobileViewport';
 import { useVerticalScrollEdgeFade } from '@/hooks/useVerticalScrollEdgeFade';
 import { getDisplayEpisodeCount } from '@/lib/episode-groups';
@@ -702,7 +707,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
         {stripEpisodes.length > 0 && (
           <div
             ref={stripContainerRef}
-            className='scrollbar-hide relative -mx-4 mt-2 flex scroll-px-4 gap-2 overflow-x-auto px-4 pb-1'
+            className='scrollbar-hide relative -mx-4 mt-0.5 flex scroll-px-4 gap-2 overflow-x-auto px-4 pb-1 pt-1.5'
           >
             {stripEpisodes.map((episodeNumber) => {
               const active = episodeNumber === value;
@@ -713,14 +718,15 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                   key={episodeNumber}
                   type='button'
                   aria-current={active ? 'true' : undefined}
-                  className={`relative h-10 min-w-[44px] shrink-0 overflow-hidden rounded-lg px-2 text-sm font-medium tabular-nums transition-colors ${
+                  className={`relative h-10 min-w-[44px] shrink-0 rounded-lg px-2 text-sm font-medium tabular-nums transition-colors ${
                     active
                       ? 'bg-brand-600 text-white'
-                      : 'bg-gray-900/[0.05] text-gray-700 dark:bg-white/[0.06] dark:text-gray-200'
+                      : 'overflow-hidden bg-gray-900/[0.05] text-gray-700 dark:bg-white/[0.06] dark:text-gray-200'
                   }`}
                   onClick={() => onChange?.(episodeNumber - 1)}
                 >
                   <EpisodeProgressMark progress={progress} active={active} />
+                  {active && <SeasonEpisodeMark />}
                   <span className='relative'>{episodeNumber}</span>
                   {progressLabel && (
                     <span className='sr-only'>{progressLabel}</span>
@@ -790,6 +796,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
       </div>
 
       <div className={DESKTOP_PANEL_CLASS}>
+        <SeasonPanelDecor />
         <TabBar
           tabs={desktopTabs}
           active={desktopTab}
@@ -821,6 +828,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                       <div className={`pt-3 ${PLAYER_PANEL_INSET_CLASS}`}>
                         <SectionTitle
                           label='选集'
+                          mark={<SeasonMark className='w-[18px] shrink-0' />}
                           count={
                             displayEpisodeCount > 1
                               ? displayEpisodeCount

@@ -79,6 +79,8 @@ it.each([
   [{ TmdbApiKey: 'a'.repeat(513) }, 'TMDB 密钥格式错误'],
   [{ TmdbApiKey: 'a b' }, 'TMDB 密钥格式错误'],
   [{ TmdbApiKey: 'a\u0000b' }, 'TMDB 密钥格式错误'],
+  [{ SeasonSkinMode: 'spring' }, '节日皮肤设置无效'],
+  [{ SeasonSkinMode: null }, '节日皮肤设置无效'],
   [{ EnableSourceBrowse: 'false' }, '参数格式错误'],
   [{ EnableDownload: 1 }, '参数格式错误'],
   [{ EnableProxyDownload: 'true' }, '参数格式错误'],
@@ -99,8 +101,9 @@ it('上游确认无效时保持原值', async () => {
   expect(saveConfig).not.toHaveBeenCalled();
 });
 
-it('保存源站浏览与下载开关，旧版表单未提交时保留原值', async () => {
+it('保存节日皮肤、源站浏览与下载开关，旧版表单未提交时保留原值', async () => {
   const settings = {
+    SeasonSkinMode: 'always',
     EnableSourceBrowse: false,
     EnableDownload: true,
     EnableProxyDownload: true,

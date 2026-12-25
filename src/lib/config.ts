@@ -1,5 +1,10 @@
 import 'server-only';
 
+import {
+  DEFAULT_SEASON_SKIN_MODE,
+  normalizeSeasonSkinMode,
+  resolveSeasonSkin,
+} from '@/features/season-skin/lib/season-skin';
 import { isCatalogFavoriteSource } from '@/lib/catalog-favorites';
 import { type ConfigStateUpdate, stripConfigState } from '@/lib/config-state';
 import { db } from '@/lib/db';
@@ -425,6 +430,7 @@ async function getInitConfig(
       EnableDanmaku: false,
       EnableUserDanmaku: false,
       EnableSourceBrowse: true,
+      SeasonSkinMode: DEFAULT_SEASON_SKIN_MODE,
       EnableDownload: false,
       EnableProxyDownload: false,
       ...normalizeRuntimeParams({
@@ -694,6 +700,7 @@ export function configSelfCheck(adminConfig: AdminConfig): AdminConfig {
       EnableDanmaku: false,
       EnableUserDanmaku: false,
       EnableSourceBrowse: true,
+      SeasonSkinMode: DEFAULT_SEASON_SKIN_MODE,
       EnableDownload: false,
       EnableProxyDownload: false,
       ...normalizeRuntimeParams({
@@ -763,6 +770,7 @@ export function configSelfCheck(adminConfig: AdminConfig): AdminConfig {
     UpstreamProxyPoolSegments: site.UpstreamProxyPoolSegments,
     EnableDanmaku: site.EnableDanmaku,
     EnableUserDanmaku: site.EnableUserDanmaku,
+    SeasonSkinMode: normalizeSeasonSkinMode(site.SeasonSkinMode),
     EnableSourceBrowse: site.EnableSourceBrowse !== false,
     EnableDownload: site.EnableDownload === true,
     EnableProxyDownload: site.EnableProxyDownload === true,
@@ -1019,6 +1027,7 @@ export async function getPublicConfig(snapshot?: Readonly<AdminConfig>) {
     DoubanImageProxyType: getPublicDoubanImageProxyType(
       config.SiteConfig.DoubanImageProxyType,
     ),
+    SeasonSkin: resolveSeasonSkin(config.SiteConfig.SeasonSkinMode, Date.now()),
     SourceCoverProxyMode: normalizeSourceCoverProxyMode(
       config.SiteConfig.SourceCoverProxyMode,
     ),

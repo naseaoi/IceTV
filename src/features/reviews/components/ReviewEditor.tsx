@@ -284,7 +284,7 @@ export function ReviewEditor({
           className='space-y-2'
         >
           <div
-            className={`${surfaceClass} transition-shadow focus-within:ring-1 focus-within:ring-brand-500/40`}
+            className={`${surfaceClass} transition-shadow focus-within:ring-1 focus-within:ring-input-focus/40`}
           >
             <div className='flex items-center justify-between gap-2 px-3.5 pt-3.5'>
               <RatingInput

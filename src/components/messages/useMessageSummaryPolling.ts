@@ -20,7 +20,7 @@ interface MessageSummaryPollingOptions {
   username?: string;
   isPanelOpen: () => boolean;
   onRevisionChanged: () => void;
-  onNotify: (text: string) => void;
+  onNotify: (text: string, message: UserMessageSummary['latestUnread']) => void;
 }
 
 export interface MessageSummaryPolling {
@@ -63,7 +63,8 @@ export function useMessageSummaryPolling({
       if (!next.latestUnread || next.latestUnreadAt <= baseline) return;
       notifiedAtRef.current = next.latestUnreadAt;
       writeNotifiedMessageAt(username, next.latestUnreadAt);
-      if (!isPanelOpen()) onNotifyRef.current(buildToastText(next));
+      if (!isPanelOpen())
+        onNotifyRef.current(buildToastText(next), next.latestUnread);
     },
     [username, isPanelOpen],
   );

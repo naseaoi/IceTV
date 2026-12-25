@@ -23,6 +23,23 @@
 
 :root {
   --foreground-rgb: 255, 255, 255;
+  /* 强调色阶（冰蓝），经 tailwind.config.ts 供 brand-* 使用 */
+  --brand-50: 240 247 252;
+  --brand-100: 220 237 248;
+  --brand-200: 189 220 241;
+  --brand-300: 143 196 230;
+  --brand-400: 95 168 216;
+  --brand-500: 61 141 198;
+  --brand-600: 45 115 169;
+  --brand-700: 38 93 137;
+  --brand-800: 35 79 114;
+  --brand-900: 33 67 95;
+  --brand-950: 21 43 63;
+  --input-focus: var(--brand-500);
+  /* 播放器进度、音量与弹幕设置：深色画面上取 400 档更易辨认 */
+  --player-accent: var(--brand-400);
+  /* 桌面首页精选区到首个分区的间距，皮肤在此处挂横幅时加大 */
+  --home-lintel-gap: 0.5rem;
 }
 
 /*
@@ -1203,7 +1220,7 @@ div[data-media-provider] video {
 .art-video-player .art-loading .ice-spinner {
   width: 44px;
   height: 44px;
-  color: #8fc4e6;
+  color: rgb(var(--brand-300));
   filter: drop-shadow(0 1px 6px rgba(0, 0, 0, 0.45));
 }
 
@@ -1249,8 +1266,8 @@ div[data-media-provider] video {
 }
 
 .art-contextmenu:hover {
-  background: rgba(95, 168, 216, 0.16) !important;
-  color: #8fc4e6 !important;
+  background: rgb(var(--player-accent) / 0.16) !important;
+  color: rgb(var(--brand-300)) !important;
 }
 
 .art-contextmenu a {
@@ -1304,7 +1321,7 @@ div[data-media-provider] video {
 }
 
 .artplayer-plugin-danmuku .apd-send:not(.apd-lock) {
-  background-color: #3d8dc6;
+  background-color: rgb(var(--brand-500));
 }
 
 /* 允许中部弹幕栏随剩余空间收缩；input 默认 size=20 会抬高祖先 min-content 宽度，
@@ -1570,14 +1587,14 @@ div[data-media-provider] video {
 .art-video-player[data-danmuku-mode='0'] .apd-style-mode [data-mode='0'],
 .art-video-player[data-danmuku-mode='1'] .apd-style-mode [data-mode='1'],
 .art-video-player[data-danmuku-mode='2'] .apd-style-mode [data-mode='2'] {
-  color: #8fc4e6;
+  color: rgb(var(--brand-300));
 }
 
 .art-video-player[data-danmuku-mode='0'] .apd-style-mode [data-mode='0'] path,
 .art-video-player[data-danmuku-mode='1'] .apd-style-mode [data-mode='1'] path,
 .art-video-player[data-danmuku-mode='2'] .apd-style-mode [data-mode='2'] path,
 .art-video-player .artplayer-plugin-danmuku path[fill='#00AEEC'] {
-  fill: #5fa8d8;
+  fill: rgb(var(--player-accent));
 }
 
 .art-video-player .artplayer-plugin-danmuku .apd-config-other {
@@ -1611,7 +1628,7 @@ div[data-media-provider] video {
 
 .art-video-player .artplayer-plugin-danmuku .apd-config-slider .apd-value {
   width: 40px;
-  color: #8fc4e6;
+  color: rgb(var(--brand-300));
   font-size: 12px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
@@ -1623,14 +1640,14 @@ div[data-media-provider] video {
 }
 
 .art-video-player .artplayer-plugin-danmuku .apd-slider .apd-slider-progress {
-  background-color: #5fa8d8;
+  background-color: rgb(var(--player-accent));
 }
 
 .art-video-player .artplayer-plugin-danmuku .apd-slider .apd-slider-dot {
   box-sizing: border-box;
   background-color: #fff;
-  border: 2px solid #5fa8d8;
-  box-shadow: 0 0 6px rgba(95, 168, 216, 0.5);
+  border: 2px solid rgb(var(--player-accent));
+  box-shadow: 0 0 6px rgb(var(--player-accent) / 0.5);
 }
 
 .art-video-player .artplayer-plugin-danmuku .apd-slider .apd-slider-steps {
@@ -1722,15 +1739,15 @@ div[data-media-provider] video {
 
 .art-progress .art-progress-played {
   border-radius: 4px !important;
-  background: #5fa8d8 !important;
+  background: rgb(var(--player-accent)) !important;
 }
 
 /* 进度条拖拽手柄 */
 .art-progress .art-progress-indicator {
   border-radius: 50% !important;
   background: #fff !important;
-  box-shadow: 0 0 6px rgba(95, 168, 216, 0.5) !important;
-  border: 2px solid #5fa8d8 !important;
+  box-shadow: 0 0 6px rgb(var(--player-accent) / 0.5) !important;
+  border: 2px solid rgb(var(--player-accent)) !important;
   transition: transform 0.1s ease !important;
 }
 
@@ -1797,7 +1814,7 @@ div[data-media-provider] video {
 }
 
 .art-setting-item:hover {
-  background: rgba(95, 168, 216, 0.16) !important;
+  background: rgb(var(--player-accent) / 0.16) !important;
 }
 
 /* 设置面板内部项 */
@@ -1811,7 +1828,7 @@ div[data-media-provider] video {
 
 /* 设置面板开关 */
 .art-setting-item .art-setting-item-right-tooltip {
-  color: #8fc4e6 !important;
+  color: rgb(var(--brand-300)) !important;
   font-weight: 500 !important;
 }
 
@@ -1823,13 +1840,13 @@ div[data-media-provider] video {
 }
 
 .art-volume-panel .art-volume-slider-handle {
-  background: #5fa8d8 !important;
+  background: rgb(var(--player-accent)) !important;
 }
 
 .art-volume-panel .art-volume-slider-handle::before {
   background: #fff !important;
-  border: 2px solid #5fa8d8 !important;
-  box-shadow: 0 0 4px rgba(95, 168, 216, 0.4) !important;
+  border: 2px solid rgb(var(--player-accent)) !important;
+  box-shadow: 0 0 4px rgb(var(--player-accent) / 0.4) !important;
 }
 
 /* --- 提示文字（notice） --- */
@@ -1957,12 +1974,12 @@ div[data-media-provider] video {
 }
 
 .ice-player-prompt-action-primary {
-  color: #8fc4e6;
-  background: rgba(95, 168, 216, 0.16);
+  color: rgb(var(--brand-300));
+  background: rgb(var(--player-accent) / 0.16);
 }
 
 .ice-player-prompt-action-primary:hover {
-  background: rgba(95, 168, 216, 0.28);
+  background: rgb(var(--player-accent) / 0.28);
 }
 
 .art-video-player.art-mobile .ice-player-prompt {
@@ -2084,8 +2101,8 @@ div[data-media-provider] video {
 
 .art-video-player .art-selector-item:hover,
 .art-video-player .art-selector-item.art-current {
-  background: rgba(95, 168, 216, 0.16) !important;
-  color: #8fc4e6 !important;
+  background: rgb(var(--player-accent) / 0.16) !important;
+  color: rgb(var(--brand-300)) !important;
 }
 
 /* --- Tooltip --- */

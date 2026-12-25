@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+import { normalizeSeasonSkinMode } from '@/features/season-skin/lib/season-skin';
 import { isGuardFailure, requireAdmin } from '@/lib/api-auth';
 import { configConflictResponse } from '@/lib/api-config-error';
 import { getConfig, invalidateConfigCache, saveConfig } from '@/lib/config';
@@ -38,6 +39,7 @@ export async function POST(request: NextRequest) {
       EnableDanmaku,
       EnableUserDanmaku,
       EnableSourceBrowse,
+      SeasonSkinMode,
       EnableDownload,
       EnableProxyDownload,
       SearchDownstreamMaxPage,
@@ -65,6 +67,7 @@ export async function POST(request: NextRequest) {
       EnableDanmaku?: boolean;
       EnableUserDanmaku?: boolean;
       EnableSourceBrowse?: boolean;
+      SeasonSkinMode?: unknown;
       EnableDownload?: boolean;
       EnableProxyDownload?: boolean;
       SearchDownstreamMaxPage: number;
@@ -147,6 +150,13 @@ export async function POST(request: NextRequest) {
     }
 
     if (
+      SeasonSkinMode !== undefined &&
+      normalizeSeasonSkinMode(SeasonSkinMode) !== SeasonSkinMode
+    ) {
+      return NextResponse.json({ error: '节日皮肤设置无效' }, { status: 400 });
+    }
+
+    if (
       SourceCoverProxyMode !== undefined &&
       normalizeSourceCoverProxyMode(SourceCoverProxyMode) !==
         SourceCoverProxyMode
@@ -200,6 +210,9 @@ export async function POST(request: NextRequest) {
         UpstreamProxyPoolSegments ??
         adminConfig.SiteConfig.UpstreamProxyPoolSegments,
       EnableDanmaku: EnableDanmaku ?? adminConfig.SiteConfig.EnableDanmaku,
+      SeasonSkinMode: normalizeSeasonSkinMode(
+        SeasonSkinMode ?? adminConfig.SiteConfig.SeasonSkinMode,
+      ),
       EnableSourceBrowse:
         EnableSourceBrowse ?? adminConfig.SiteConfig.EnableSourceBrowse,
       EnableDownload: EnableDownload ?? adminConfig.SiteConfig.EnableDownload,

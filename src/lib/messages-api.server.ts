@@ -6,6 +6,10 @@ import {
   dateFormatter,
   PlaybackPeriodValidationError,
 } from '@/features/playback-stats/lib/period';
+import {
+  isSeasonSkinDisabled,
+  SEASON_SKIN_COOKIE,
+} from '@/features/season-skin/lib/season-skin-preference';
 import { isGuardFailure, requireActiveUser } from '@/lib/api-auth';
 import { NO_STORE_HEADERS } from '@/lib/http-cache';
 import { normalizeMessageLimit } from '@/lib/message-page';
@@ -18,6 +22,10 @@ import {
 } from '@/lib/messages.server';
 import { ReviewValidationError } from '@/lib/video-reviews';
 
+function seasonSkinEnabled(request: NextRequest): boolean {
+  return !isSeasonSkinDisabled(request.cookies.get(SEASON_SKIN_COOKIE)?.value);
+}
+
 export async function handleGetMessages(request: NextRequest) {
   try {
     const guardResult = await requireActiveUser(request);
@@ -28,12 +36,17 @@ export async function handleGetMessages(request: NextRequest) {
     dateFormatter(timeZone);
     const result =
       searchParams.get('view') === 'summary'
-        ? await getUserMessageSummary(guardResult.username, timeZone)
+        ? await getUserMessageSummary(
+            guardResult.username,
+            timeZone,
+            seasonSkinEnabled(request),
+          )
         : await getUserMessagePage(
             guardResult.username,
             normalizeMessageLimit(searchParams.get('limit')),
             searchParams.get('cursor'),
             timeZone,
+            seasonSkinEnabled(request),
           );
     return NextResponse.json(result, { headers: NO_STORE_HEADERS });
   } catch (error) {
@@ -85,7 +98,11 @@ export async function handlePatchMessages(request: NextRequest) {
 
     if (body.action === 'read-all') {
       return NextResponse.json(
-        await readAllUserMessages(guardResult.username, timeZone),
+        await readAllUserMessages(
+          guardResult.username,
+          timeZone,
+          seasonSkinEnabled(request),
+        ),
         { headers: NO_STORE_HEADERS },
       );
     }
@@ -101,6 +118,8 @@ export async function handlePatchMessages(request: NextRequest) {
       guardResult.username,
       body.messageId,
       timeZone,
+      // 点「去关闭」后，设备 cookie 可能先于已读请求更新。
+      true,
     );
     if (!result) {
       return NextResponse.json({ error: '消息不存在' }, { status: 404 });

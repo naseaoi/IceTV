@@ -22,6 +22,7 @@ import {
   HERO_ITEM_LIMIT,
   isBackdropHero,
 } from '@/features/home/lib/home-hero';
+import { SeasonFalling } from '@/features/season-skin/components/SeasonDecor';
 import { useIsMobileViewport } from '@/hooks/useIsMobileViewport';
 import {
   buildExternalSubjectUrl,
@@ -364,9 +365,11 @@ function DesktopBackdropBackground({
 function DesktopHero({
   items,
   priority,
+  routeFallback,
 }: {
   items: HomeHeroItem[];
   priority: boolean;
+  routeFallback: boolean;
 }) {
   const [slide, setSlide] = useState<HeroSlideState>({
     index: 0,
@@ -441,6 +444,7 @@ function DesktopHero({
           <DesktopPosterBackground items={items} activeIndex={activeIndex} />
         )}
       </div>
+      {!routeFallback && <SeasonFalling />}
 
       <div className={DESKTOP_HERO_CONTAINER_CLASS}>
         <div className='relative h-full min-w-0 flex-1'>
@@ -711,9 +715,12 @@ function MobileHero({
 export function HomeHero({
   items,
   likelyMobile,
+  routeFallback,
 }: {
   items: HomeHeroItem[];
   likelyMobile: boolean;
+  // 路由骨架阶段随后会重挂，花瓣等真实首页再飘
+  routeFallback: boolean;
 }) {
   const isMobile = useIsMobileViewport();
   if (items.length === 0) return null;
@@ -724,7 +731,11 @@ export function HomeHero({
   return (
     <>
       {isMobile !== true && (
-        <DesktopHero items={items} priority={!mobileFirst} />
+        <DesktopHero
+          items={items}
+          priority={!mobileFirst}
+          routeFallback={routeFallback}
+        />
       )}
       {isMobile !== false && (
         <MobileHero items={items} priority={mobileFirst} />

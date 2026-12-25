@@ -13,6 +13,7 @@ import {
   getEpisodeProgressLabel,
 } from '@/features/play/components/EpisodeSelector/EpisodeProgressMark';
 import type { EpisodeProgressView } from '@/features/play/lib/episodeProgress';
+import { SeasonEpisodeMark } from '@/features/season-skin/components/SeasonDecor';
 import { getDisplayEpisodeCount } from '@/lib/episode-groups';
 import { getVerticalScrollMaskStyle } from '@/lib/scroll-edge-fade';
 import { EpisodeGroup, SearchResult } from '@/lib/types';
@@ -479,7 +480,7 @@ export const EpisodesTab: React.FC<EpisodesTabProps> = ({
                   ? { gridColumn: `span ${dynamicSpan} / span ${dynamicSpan}` }
                   : undefined
               }
-              className={`relative h-10 min-w-0 overflow-hidden ${dynamicSpan > 1 ? 'px-2' : 'px-1'} flex items-center justify-center rounded-lg text-[13px] font-medium tabular-nums transition-colors
+              className={`relative h-10 min-w-0 ${isActive && !loading ? '' : 'overflow-hidden'} ${dynamicSpan > 1 ? 'px-2' : 'px-1'} flex items-center justify-center rounded-lg text-[13px] font-medium tabular-nums transition-colors
                 ${
                   loading
                     ? 'skeleton'
@@ -496,6 +497,7 @@ export const EpisodesTab: React.FC<EpisodesTabProps> = ({
                 .join(' · ')}
             >
               <EpisodeProgressMark progress={progress} active={isActive} />
+              {isActive && !loading && <SeasonEpisodeMark />}
               <span
                 className={`relative truncate ${loading ? 'invisible' : ''}`}
               >

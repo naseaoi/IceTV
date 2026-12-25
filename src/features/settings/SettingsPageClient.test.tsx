@@ -24,6 +24,17 @@ jest.mock('next/navigation', () => ({
   useRouter: () => ({ push: mockPush }),
 }));
 
+const mockSetSkinEnabled = jest.fn();
+let mockSkinAvailable = false;
+jest.mock('@/features/season-skin/components/SeasonSkinProvider', () => ({
+  useSeasonSkin: () => ({
+    skin: null,
+    available: mockSkinAvailable,
+    enabled: true,
+    setEnabled: mockSetSkinEnabled,
+  }),
+}));
+
 jest.mock('next-themes', () => ({
   useTheme: () => ({ theme: 'system', setTheme: jest.fn() }),
 }));
@@ -137,4 +148,18 @@ describe('SettingsPageClient 退出所有设备', () => {
     });
     expect(confirmButton).toBeDisabled();
   });
+});
+
+it('节日皮肤开关只在站点提供皮肤时出现，点击切换偏好', () => {
+  const view = render(<SettingsPageClient />);
+  expect(screen.queryByRole('switch', { name: '节日皮肤' })).toBeNull();
+  view.unmount();
+
+  mockSkinAvailable = true;
+  render(<SettingsPageClient />);
+  const toggle = screen.getByRole('switch', { name: '节日皮肤' });
+  expect(toggle).toHaveAttribute('aria-checked', 'true');
+  fireEvent.click(toggle);
+  expect(mockSetSkinEnabled).toHaveBeenCalledWith(false);
+  mockSkinAvailable = false;
 });

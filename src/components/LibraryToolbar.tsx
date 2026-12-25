@@ -98,7 +98,7 @@ export function LibrarySearchField({
 
   return (
     <label
-      className={`group relative flex h-10 min-w-0 items-center rounded-xl bg-white shadow-sm ring-1 ring-inset ring-black/[0.06] transition focus-within:bg-white focus-within:ring-brand-500/50 dark:bg-white/[0.06] dark:shadow-none dark:ring-white/[0.06] dark:focus-within:bg-gray-900 ${className}`}
+      className={`group relative flex h-10 min-w-0 items-center rounded-xl bg-white shadow-sm ring-1 ring-inset ring-black/[0.06] transition focus-within:bg-white focus-within:ring-input-focus/50 dark:bg-white/[0.06] dark:shadow-none dark:ring-white/[0.06] dark:focus-within:bg-gray-900 ${className}`}
     >
       <Search
         aria-hidden='true'

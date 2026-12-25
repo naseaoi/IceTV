@@ -1,0 +1,432 @@
+/* 节日皮肤：色阶覆盖 globals.css 的 :root 默认值，装饰只管位置、尺寸与摆动 */
+:root[data-skin='spring'] {
+  --brand-50: 254 244 242;
+  --brand-100: 253 229 225;
+  --brand-200: 251 207 200;
+  --brand-300: 245 168 159;
+  --brand-400: 236 122 110;
+  --brand-500: 217 79 69;
+  --brand-600: 191 58 51;
+  --brand-700: 156 47 42;
+  --brand-800: 127 41 37;
+  --brand-900: 104 39 35;
+  --brand-950: 58 17 15;
+  /* 红色聚焦描边会被看成报错，改用金色 */
+  --input-focus: 217 159 74;
+  --player-accent: 226 82 70;
+  --home-lintel-gap: 2.5rem;
+  --season-rope: #d99f4a;
+  --season-glow: 251 190 180 / 0.5;
+}
+
+:root[data-skin='spring']:not(.light) {
+  --season-glow: 140 34 30 / 0.42;
+}
+
+:root[data-skin='spring'] body {
+  background-image: radial-gradient(
+    70% 420px at 50% -40px,
+    rgb(var(--season-glow)),
+    transparent
+  );
+}
+
+/* 实底顶栏与子栏接着画同一片光晕，否则栏下会露出一条色带；首页顶部是精选大图，不需要 */
+[data-skin='spring']
+  body:not(:has([data-place='home']))
+  :is(header[data-solid='true'], [data-nav-subbar]) {
+  background-image: radial-gradient(
+    70% 420px at 50% var(--season-glow-y, -40px),
+    rgb(var(--season-glow)),
+    transparent
+  );
+}
+
+/* 成功提示用绿色，避免红色对勾被看成报错 */
+[data-skin='spring'] [data-tone='success'] {
+  --brand-50: 236 253 245;
+  --brand-300: 110 231 183;
+  --brand-500: 16 185 129;
+  --brand-600: 5 150 105;
+  --brand-700: 4 120 87;
+}
+
+[data-skin='spring'] [data-nav-subbar] {
+  --season-glow-y: -104px;
+}
+
+.season-hanging {
+  display: block;
+  position: absolute;
+  transform-origin: 50% 0;
+}
+
+.season-rope {
+  display: block;
+  /* 多出 1px 伸进挂件顶盖，避免缩放后露缝 */
+  background: linear-gradient(var(--season-rope), var(--season-rope)) center
+    top / 1.875% calc(100% + 1px) no-repeat;
+}
+
+.season-tail {
+  transform-origin: 50% var(--season-tail-origin);
+}
+
+.season-hanging[data-swing='gentle'] {
+  animation: season-swing-gentle 5s ease-in-out var(--season-delay) both;
+}
+
+.season-hanging[data-swing='lively'] {
+  animation: season-swing-lively 5s ease-in-out var(--season-delay) both;
+}
+
+.season-hanging[data-swing] .season-tail {
+  animation: season-swing-tail 5.2s ease-in-out
+    calc(var(--season-delay) + 0.12s) both;
+}
+
+@keyframes season-swing-gentle {
+  0%,
+  100% {
+    transform: rotate(0);
+  }
+  12% {
+    transform: rotate(2.2deg);
+  }
+  32% {
+    transform: rotate(-1.8deg);
+  }
+  52% {
+    transform: rotate(1.2deg);
+  }
+  72% {
+    transform: rotate(-0.6deg);
+  }
+}
+
+@keyframes season-swing-lively {
+  0%,
+  100% {
+    transform: rotate(0);
+  }
+  10% {
+    transform: rotate(5deg);
+  }
+  28% {
+    transform: rotate(-4deg);
+  }
+  46% {
+    transform: rotate(2.8deg);
+  }
+  64% {
+    transform: rotate(-1.7deg);
+  }
+  82% {
+    transform: rotate(0.8deg);
+  }
+}
+
+@keyframes season-swing-tail {
+  0%,
+  100% {
+    transform: rotate(0);
+  }
+  14% {
+    transform: rotate(7deg);
+  }
+  32% {
+    transform: rotate(-6deg);
+  }
+  50% {
+    transform: rotate(4deg);
+  }
+  68% {
+    transform: rotate(-2.5deg);
+  }
+  86% {
+    transform: rotate(1deg);
+  }
+}
+
+/* --- 顶部两角 --- */
+.season-corners {
+  display: none;
+  position: absolute;
+  inset: 0 0 auto;
+  height: 0;
+  /* 只裁横向：大灯笼有一半在屏幕外，不能撑出横向滚动 */
+  overflow-x: clip;
+  pointer-events: none;
+}
+
+@media (min-width: 768px) {
+  .season-corners {
+    display: block;
+  }
+}
+
+.season-corners[data-place='home'] {
+  z-index: 11;
+}
+
+/* 播放页绳子从屏幕顶端垂下，压在顶栏（z-40）之上 */
+.season-corners[data-place='play'] {
+  z-index: 41;
+}
+
+.season-corner-near {
+  top: 0;
+  width: 92px;
+}
+
+.season-corner-far {
+  top: 0;
+  width: 40px;
+  display: none;
+}
+
+[data-side='left'] > .season-corner-near {
+  left: -64px;
+}
+
+[data-side='right'] > .season-corner-near {
+  right: -64px;
+}
+
+@media (min-width: 1280px) {
+  [data-side='left'] > .season-corner-near {
+    left: -40px;
+  }
+
+  [data-side='right'] > .season-corner-near {
+    right: -40px;
+  }
+
+  [data-side='left'] > .season-corner-far {
+    left: 17px;
+  }
+
+  [data-side='right'] > .season-corner-far {
+    right: 17px;
+  }
+
+  [data-place='home'] .season-corner-far {
+    display: block;
+  }
+}
+
+@media (min-width: 1900px) {
+  .season-corner-near {
+    width: 128px;
+  }
+
+  [data-side='left'] > .season-corner-near {
+    left: -34px;
+  }
+
+  [data-side='right'] > .season-corner-near {
+    right: -34px;
+  }
+
+  .season-corners .season-corner-far {
+    display: block;
+    width: 60px;
+  }
+
+  [data-side='left'] > .season-corner-far {
+    left: 78px;
+  }
+
+  [data-side='right'] > .season-corner-far {
+    right: 78px;
+  }
+}
+
+/* --- 横幅 --- */
+.season-garland {
+  display: flex;
+  justify-content: center;
+}
+
+.season-garland > img {
+  flex: none;
+  width: 280px;
+  height: auto;
+}
+
+.season-garland-mobile {
+  top: calc(86px + env(safe-area-inset-top));
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 9%,
+    #000 91%,
+    transparent
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 9%,
+    #000 91%,
+    transparent
+  );
+}
+
+.season-garland-mobile > img {
+  width: 210px;
+}
+
+@media (min-width: 768px) {
+  .season-garland-mobile {
+    display: none;
+  }
+}
+
+.season-garland-title {
+  left: 34%;
+  justify-content: flex-end;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 22%,
+    #000 94%,
+    transparent
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 22%,
+    #000 94%,
+    transparent
+  );
+}
+
+/* 两端落在 1680px 正文容器边缘，鞭炮中心对准端点 */
+.season-lintel {
+  --season-edge: max(24px, calc(50% - 824px));
+  left: var(--season-edge);
+  right: var(--season-edge);
+  top: -24px;
+}
+
+.season-lintel .season-garland > img {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+
+.season-side {
+  top: 7px;
+  width: 36px;
+  margin-left: -18px;
+  display: none;
+}
+
+@media (min-width: 1280px) {
+  .season-side {
+    display: block;
+  }
+}
+
+@media (max-width: 1699px) {
+  .season-lintel .season-garland > img:last-child {
+    display: none;
+  }
+}
+
+@media (max-width: 1279px) {
+  .season-lintel .season-garland > img:nth-last-child(2) {
+    display: none;
+  }
+}
+
+/* --- 花瓣 --- */
+.season-falling {
+  container-type: size;
+}
+
+.season-falling > span {
+  position: absolute;
+  top: -30px;
+  opacity: 0;
+  animation: season-fall var(--fall-time) var(--fall-ease) var(--fall-delay)
+    both;
+}
+
+.season-drift,
+.season-flip {
+  display: block;
+  width: 100%;
+}
+
+.season-drift {
+  animation: season-drift var(--drift-time) ease-in-out var(--drift-delay)
+    infinite alternate;
+}
+
+.season-flip {
+  animation: season-flip var(--flip-time) linear infinite;
+}
+
+@keyframes season-fall {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, var(--fall-start), 0);
+  }
+  6%,
+  80% {
+    opacity: var(--fall-opacity);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--fall-shift), calc(100cqh + 40px), 0);
+  }
+}
+
+@keyframes season-drift {
+  from {
+    transform: translate3d(calc(var(--drift) * -1), 0, 0) rotate(-14deg);
+  }
+  to {
+    transform: translate3d(var(--drift), 0, 0) rotate(18deg);
+  }
+}
+
+@keyframes season-flip {
+  from {
+    transform: rotate3d(var(--flip-axis), var(--flip-from));
+  }
+  to {
+    transform: rotate3d(
+      var(--flip-axis),
+      calc(var(--flip-from) + var(--flip-by))
+    );
+  }
+}
+
+/* --- 播放器进度手柄 --- */
+[data-skin='spring'] .art-progress .art-progress-indicator {
+  background: none !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
+[data-skin='spring'] .art-progress .art-progress-indicator::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 19px;
+  height: 27px;
+  transform: translate(-50%, -50%);
+  background: url('./assets/mini-lantern.svg') center / contain no-repeat;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .season-hanging[data-swing],
+  .season-hanging[data-swing] .season-tail {
+    animation: none;
+  }
+}
