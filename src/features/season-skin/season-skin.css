@@ -303,8 +303,9 @@
   );
 }
 
-/* 两端落在 1680px 正文容器边缘，鞭炮中心对准端点 */
+/* 两端落在 1680px 正文容器边缘，绳结中心对准端点 */
 .season-lintel {
+  --season-tiles: 6;
   --season-edge: max(24px, calc(50% - 824px));
   left: var(--season-edge);
   right: var(--season-edge);
@@ -317,26 +318,30 @@
   min-width: 0;
 }
 
-.season-side {
-  top: 7px;
-  width: 36px;
-  margin-left: -18px;
-  display: none;
-}
-
-@media (min-width: 1280px) {
-  .season-side {
-    display: block;
-  }
+/* 素材宽 14，按每段横幅宽 280 的比例缩放，与段间绳结等大 */
+.season-knot {
+  position: absolute;
+  top: 0;
+  width: calc(100% / var(--season-tiles) * 0.05);
+  max-width: none;
+  transform: translateX(-50%);
 }
 
 @media (max-width: 1699px) {
+  .season-lintel {
+    --season-tiles: 5;
+  }
+
   .season-lintel .season-garland > img:last-child {
     display: none;
   }
 }
 
 @media (max-width: 1279px) {
+  .season-lintel {
+    --season-tiles: 4;
+  }
+
   .season-lintel .season-garland > img:nth-last-child(2) {
     display: none;
   }
@@ -404,6 +409,13 @@
       calc(var(--flip-from) + var(--flip-by))
     );
   }
+}
+
+/* --- 点击散开的金色火星，花瓣直接用素材 --- */
+.season-spark {
+  aspect-ratio: 1;
+  border-radius: 9999px;
+  background: #f3c877;
 }
 
 /* --- 播放器进度手柄 --- */

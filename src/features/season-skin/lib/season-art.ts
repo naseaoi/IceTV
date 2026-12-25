@@ -1,8 +1,7 @@
 import branch from '@/features/season-skin/assets/branch.svg';
-import firecrackers from '@/features/season-skin/assets/firecrackers.svg';
-import firecrackersTail from '@/features/season-skin/assets/firecrackers-tail.svg';
 import flower from '@/features/season-skin/assets/flower.svg';
 import garland from '@/features/season-skin/assets/garland.svg';
+import garlandKnot from '@/features/season-skin/assets/garland-knot.svg';
 import lantern from '@/features/season-skin/assets/lantern.svg';
 import lanternTail from '@/features/season-skin/assets/lantern-tail.svg';
 import miniLantern from '@/features/season-skin/assets/mini-lantern.svg';
@@ -20,9 +19,10 @@ interface HangingArt {
 // 页面只按摆放位置取素材，新增节日时补一套同名素材即可
 export interface SeasonArt {
   corner: HangingArt;
-  side: HangingArt;
   charm: string;
   garland: string;
+  // 横幅平铺时两端只剩半个绳结，用整结盖住
+  garlandKnot: string;
   mark: string;
   falling: string;
   branch: string;
@@ -36,13 +36,9 @@ export const SEASON_ART: Record<SeasonSkinId, SeasonArt> = {
       tail: lanternTail.src,
       tailOrigin: '54.35%',
     },
-    side: {
-      body: firecrackers.src,
-      tail: firecrackersTail.src,
-      tailOrigin: '85.45%',
-    },
     charm: miniLantern.src,
     garland: garland.src,
+    garlandKnot: garlandKnot.src,
     mark: flower.src,
     falling: petal.src,
     branch: branch.src,

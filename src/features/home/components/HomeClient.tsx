@@ -398,7 +398,7 @@ export default function HomeClient({
         />
       )}
       <div className={HOME_BODY_CLASS}>
-        <SeasonHomeLintel still={routeFallback} />
+        <SeasonHomeLintel />
         <div className={PAGE_CONTAINER_CLASS}>
           <div className={HOME_SECTIONS_CLASS}>
             <ContinueWatching

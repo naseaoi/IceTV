@@ -24,6 +24,7 @@ import { ThemeProvider } from '@/components/ThemeProvider';
 import ToastViewport from '@/components/ToastViewport';
 import { AdminAlertsProvider } from '@/features/admin/components/AdminAlertsProvider';
 import { ListPickerProvider } from '@/features/lists/components/ListPickerProvider';
+import { SeasonClickBurst } from '@/features/season-skin/components/SeasonClickBurst';
 import { SeasonSkinProvider } from '@/features/season-skin/components/SeasonSkinProvider';
 import {
   buildSeasonSkinInitScript,
@@ -233,6 +234,7 @@ export default async function RootLayout({
                             <SiteChromeHostProvider>
                               {children}
                             </SiteChromeHostProvider>
+                            <SeasonClickBurst />
                           </SeasonSkinProvider>
                         </ListPickerProvider>
                       </WatchRecordProvider>

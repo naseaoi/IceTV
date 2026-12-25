@@ -10,7 +10,7 @@ import {
 } from '@/features/season-skin/lib/season-art';
 
 // 装饰只在皮肤生效时渲染，全部不可点击、对读屏隐藏；尺寸与断点在 season-skin.css
-function useSeasonArt(): SeasonArt | null {
+export function useSeasonArt(): SeasonArt | null {
   const { skin } = useSeasonSkin();
   return skin && SEASON_ART[skin];
 }
@@ -40,21 +40,19 @@ function Hanging({
   art,
   rope,
   delay,
-  still = false,
   swing = 'gentle',
   className,
 }: {
   art: SeasonArt['corner'];
   rope?: number;
   delay: number;
-  still?: boolean;
   swing?: 'gentle' | 'lively';
   className: string;
 }) {
   return (
     <span
       className={`season-hanging ${className}`}
-      data-swing={still ? undefined : swing}
+      data-swing={swing}
       style={
         {
           '--season-delay': `${delay}s`,
@@ -144,8 +142,8 @@ export function SeasonCorners() {
   );
 }
 
-// 横幅挂在精选区与首个分区之间，骨架与真实首页都渲染；still 表示骨架阶段，静止等待真实内容
-export function SeasonHomeLintel({ still = false }: { still?: boolean }) {
+// 横幅挂在精选区与首个分区之间，骨架与真实首页都渲染
+export function SeasonHomeLintel() {
   const art = useSeasonArt();
   if (!art) return null;
   return (
@@ -154,18 +152,8 @@ export function SeasonHomeLintel({ still = false }: { still?: boolean }) {
       className='season-lintel pointer-events-none absolute hidden md:block'
     >
       <Garland art={art} count={6} className='inset-x-0 top-0' />
-      {(['left', 'right'] as const).map((side, index) => (
-        <Hanging
-          key={side}
-          art={art.side}
-          delay={0.6 + index * 0.2}
-          still={still}
-          swing='lively'
-          className={
-            side === 'left' ? 'season-side left-0' : 'season-side left-full'
-          }
-        />
-      ))}
+      <DecorImage src={art.garlandKnot} className='season-knot left-0' />
+      <DecorImage src={art.garlandKnot} className='season-knot left-full' />
     </div>
   );
 }
