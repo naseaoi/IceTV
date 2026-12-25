@@ -25,6 +25,13 @@ const SOURCE_AD_FILTER_STRATEGIES: Readonly<
     ],
     timeline: 'continuous-periodic',
   },
+  // 源站清单已无广告，每 5 片插一个 DISCONTINUITY 而时间戳连续；短区间全是正片
+  czzy: {
+    id: 'czzy-periodic-blocks',
+    signals: ['host-anomaly'],
+    adTemplates: [],
+    timeline: 'continuous-periodic',
+  },
 };
 
 export function getSourceAdFilterStrategy(
