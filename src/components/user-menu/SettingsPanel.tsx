@@ -11,6 +11,7 @@ import {
 } from '@/components/modals/modal-styles';
 import ModalShell, { useDeferredClose } from '@/components/modals/ModalShell';
 import { CustomProxyActions } from '@/components/proxy/CustomProxyActions';
+import { useRuntimeConfig } from '@/components/RuntimeConfigProvider';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth.client';
 import type { CustomProxyTestKind } from '@/lib/custom-proxy-test';
 import {
@@ -54,6 +55,10 @@ import {
   readLocalPreferenceToggleState,
   resetAllLocalPreferenceToggles,
 } from '@/lib/local-preference-toggles';
+import {
+  readPartyInviteEnabled,
+  writePartyInviteEnabled,
+} from '@/lib/local-preferences';
 import { showToast } from '@/lib/toast';
 import { getErrorMessage } from '@/lib/user-facing-error';
 
@@ -133,6 +138,10 @@ function SettingsPanelContent({ onClose }: SettingsPanelProps) {
     null,
   );
   const [showResetConfirm, setShowResetConfirm] = useState(false);
+  const watchPartyEnabled = useRuntimeConfig().ENABLE_WATCH_PARTY;
+  const [partyInviteEnabled, setPartyInviteEnabled] = useState(
+    readPartyInviteEnabled,
+  );
 
   // 已选自定义代理但地址失效时，把存储里的来源一并清回默认
   useEffect(() => {
@@ -207,6 +216,31 @@ function SettingsPanelContent({ onClose }: SettingsPanelProps) {
     );
     if (definition) checkSaved(definition.writeValue(value));
   };
+
+  const preferenceRows = [
+    ...localPreferenceToggleDefinitions.map((definition) => ({
+      id: definition.id as string,
+      title: definition.title,
+      description: definition.description,
+      checked: localPreferenceToggles[definition.id],
+      onChange: (value: boolean) =>
+        handleLocalPreferenceToggle(definition.id, value),
+    })),
+    ...(watchPartyEnabled
+      ? [
+          {
+            id: 'partyInvite',
+            title: '接收观影室邀请',
+            description: '有人邀请同看你正在看的作品时，在播放器内提示',
+            checked: partyInviteEnabled,
+            onChange: (value: boolean) => {
+              setPartyInviteEnabled(value);
+              checkSaved(writePartyInviteEnabled(value));
+            },
+          },
+        ]
+      : []),
+  ];
 
   const handleDoubanDataSourceChange = (value: string) => {
     if (!canSelectProxyValue(value, isAuthenticated)) {
@@ -313,6 +347,8 @@ function SettingsPanelContent({ onClose }: SettingsPanelProps) {
     setDoubanImageProxyUrl(defaultDoubanImageProxyUrl);
 
     resetAllLocalPreferenceToggles();
+    setPartyInviteEnabled(true);
+    writePartyInviteEnabled(true);
     resetDoubanProxyUrl();
     resetDoubanProxyType();
     resetDoubanImageProxyType();
@@ -418,7 +454,7 @@ function SettingsPanelContent({ onClose }: SettingsPanelProps) {
           </SettingsSection>
 
           <SettingsSection title='功能'>
-            {localPreferenceToggleDefinitions.map((definition) => (
+            {preferenceRows.map((definition) => (
               <label
                 key={definition.id}
                 htmlFor={`local-${definition.id}`}
@@ -438,12 +474,9 @@ function SettingsPanelContent({ onClose }: SettingsPanelProps) {
                     name={definition.id}
                     type='checkbox'
                     className='peer sr-only'
-                    checked={localPreferenceToggles[definition.id]}
+                    checked={definition.checked}
                     onChange={(event) =>
-                      handleLocalPreferenceToggle(
-                        definition.id,
-                        event.target.checked,
-                      )
+                      definition.onChange(event.target.checked)
                     }
                   />
                   <span className='block h-6 w-10 rounded-full bg-gray-200 transition-colors peer-checked:bg-brand-500 peer-focus-visible:ring-2 peer-focus-visible:ring-brand-500/40 dark:bg-white/[0.12]' />

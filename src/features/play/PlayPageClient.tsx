@@ -75,11 +75,15 @@ import {
   reportVodPlaybackOutcome,
 } from '@/features/play/lib/vodPlaybackIntent';
 import { usePlaybackStatsReporter } from '@/features/playback-stats/hooks/usePlaybackStatsReporter';
+import { PartyInviteCard } from '@/features/watch-party/components/PartyInviteCard';
 import { PartyJoinErrorView } from '@/features/watch-party/components/PartyJoinErrorView';
+import { PartyPlayerLayer } from '@/features/watch-party/components/PartyPlayerLayer';
 import {
   type PartyPageEntry,
   WatchPartyProvider,
 } from '@/features/watch-party/components/WatchPartyProvider';
+import { usePartyState } from '@/features/watch-party/hooks/party-context';
+import { usePartyInvite } from '@/features/watch-party/hooks/usePartyInvite';
 import { usePartyPlayback } from '@/features/watch-party/hooks/usePartyPlayback';
 import { useBackNavigation } from '@/hooks/useBackNavigation';
 import { usePlayerKeyboard } from '@/hooks/usePlayerKeyboard';
@@ -373,6 +377,7 @@ function AuthenticatedPlayPageClient({
     resolveStart: resolvePartyStart,
     isProgressHeld,
     samplePlayback,
+    sampleOwnPosition,
   } = usePartyPlayback({
     artPlayerRef,
     artPlayer,
@@ -466,6 +471,11 @@ function AuthenticatedPlayPageClient({
     cleanupPlayer,
   });
 
+  const partyInvite = usePartyInvite({
+    workKey: `${videoTitle}\n${videoYear}`,
+    sampleOwnPosition,
+    saveProgress: () => doSaveCurrentProgress(true),
+  });
   const {
     viewerCount,
     startPlaybackStatsSession,
@@ -479,6 +489,9 @@ function AuthenticatedPlayPageClient({
     detailRef,
     currentEpisodeIndexRef,
     stableCurrentTimeRef,
+    partyRoomId: usePartyState((state) => state.roomId),
+    acceptsPartyInvite: partyInvite.acceptsInvite,
+    onPartyInvite: partyInvite.receive,
   });
 
   const { handleEpisodeChange, handlePreviousEpisode, handleNextEpisode } =
@@ -822,6 +835,9 @@ function AuthenticatedPlayPageClient({
     onNextEpisode: handleNextEpisodeRequest,
   });
 
+  const inParty = usePartyState((state) => state.status === 'joined');
+  const [partyChatOpen, setPartyChatOpen] = useState(false);
+  const openPartyChat = inParty ? () => setPartyChatOpen(true) : undefined;
   usePlayerKeyboard({
     artPlayerRef,
     episodeHandlers: {
@@ -831,6 +847,7 @@ function AuthenticatedPlayPageClient({
       handleNextEpisode: handleNextEpisodeRequest,
     },
     onToggleFallbackFullscreen: toggleFullscreenIntent,
+    onOpenPartyChat: openPartyChat,
   });
 
   const lastResolvedLazyEpisodeRef = useRef<{
@@ -1175,7 +1192,9 @@ function AuthenticatedPlayPageClient({
         clearSourceSwitchTarget();
         releaseBackgroundSourceProbes();
         recordPlaybackStarted();
-        clearMatchingPlaybackCheckpoint(currentSourceRef, currentIdRef);
+        // 跟随观影室时个人恢复点仍要留给退出后使用
+        if (!isProgressHeld())
+          clearMatchingPlaybackCheckpoint(currentSourceRef, currentIdRef);
         if (playbackIntentRef)
           reportVodPlaybackOutcome(
             playbackIntentRef.current,
@@ -1205,6 +1224,7 @@ function AuthenticatedPlayPageClient({
       playbackStartedSourceRef,
       sourceSwitchEpisodeAnchorRef,
       clearTargetEpisodeProgressRef,
+      isProgressHeld,
     ]),
     onCurrentSourceVideoInfo: useCallback(
       (
@@ -1323,7 +1343,24 @@ function AuthenticatedPlayPageClient({
         playbackIntentRef={playbackIntentRef}
         playbackError={playbackError}
         samplePlayback={samplePlayback}
+        onOpenPartyChat={openPartyChat}
       />
+      <PartyPlayerLayer
+        artPlayer={artPlayer}
+        chatOpen={partyChatOpen}
+        onChatOpenChange={setPartyChatOpen}
+      >
+        {partyInvite.offer && (
+          <PartyInviteCard
+            offer={partyInvite.offer}
+            showEpisode={totalEpisodes > 1}
+            joining={partyInvite.joining}
+            onAccept={partyInvite.accept}
+            onDismiss={partyInvite.dismiss}
+            onOptOut={partyInvite.optOut}
+          />
+        )}
+      </PartyPlayerLayer>
       <RotateFullscreenHint
         fullscreen={fullscreenMode !== 'none'}
         artPlayerRef={artPlayerRef}
@@ -1369,8 +1406,8 @@ export function PlayPageClient({
     >
       <WatchPartyProvider
         renderJoining={() => <PlayPageLoading />}
-        renderJoinError={(error, onWatchAlone) => (
-          <PartyJoinErrorView error={error} onWatchAlone={onWatchAlone} />
+        renderJoinError={(failure, actions) => (
+          <PartyJoinErrorView failure={failure} {...actions} />
         )}
       >
         {(partyEntry) => (

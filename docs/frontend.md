@@ -41,7 +41,7 @@
 - 播放页 `main` 的 `data-player-main` 由外壳列的 `:has()` 直接子选择器识别以锁定一屏，禁止在 `PageLayout` 输出与外壳列之间加 DOM 包裹。
 - 页面用 `PAGE_CONTAINER_CLASS`（`src/components/page-container.ts`）对齐导航。桌面与移动频道共用 `channel-nav.ts` 的 `getChannelItems()` 和高亮规则。
 - `TopNav.tsx` 隐藏测量行与真实项共用 `NAV_ITEM_CLASS`，按选中字重测量。字号、内边距与间距同步改，否则「更多」收起判断偏差；当前项收起后指示条落在「更多」。
-- 首页、`/douban` 与片单广场按 `activePath` 使用 `MobileChannelHeader`，`mobileHeader` 的标题和操作会被忽略。其他页用 `MobileHeader`，自带顶部区域的页传 `mobileHeader={false}`。
+- 首页、`/douban` 与广场按 `activePath` 使用 `MobileChannelHeader`，`mobileHeader` 的标题和操作会被忽略。其他页用 `MobileHeader`，自带顶部区域的页传 `mobileHeader={false}`。
 - 首页图标与文字入口只按意图预取（悬停、聚焦、触摸）。页面挂载和消息刷新不主动刷新首页 RSC。
 - 仅同步地址参数时用 `window.history.replaceState(null, '', url)` 配 `useSearchParams()`。传 `window.history.state` 会携带 Next 的 `__NA`，路由跳过同步，重渲染或回退会恢复旧值。
 

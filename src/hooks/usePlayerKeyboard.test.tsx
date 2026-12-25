@@ -198,6 +198,20 @@ describe('usePlayerKeyboard', () => {
     },
   );
 
+  it('观影室聊天快捷键仅在传入回调时接管', () => {
+    const { artPlayerRef } = createPlayerHarness();
+    const onOpenPartyChat = jest.fn();
+    const { rerender } = renderHook(
+      (props: { onOpenPartyChat?: () => void }) =>
+        usePlayerKeyboard({ artPlayerRef, ...props }),
+      { initialProps: {} },
+    );
+    expect(dispatchShortcut('t').defaultPrevented).toBe(false);
+    rerender({ onOpenPartyChat });
+    expect(dispatchShortcut('t').defaultPrevented).toBe(true);
+    expect(onOpenPartyChat).toHaveBeenCalledTimes(1);
+  });
+
   it('ignores timeline and playback-rate shortcuts in live mode', () => {
     const { artPlayerRef, player } = createPlayerHarness();
     renderHook(() => usePlayerKeyboard({ artPlayerRef, mode: 'live' }));

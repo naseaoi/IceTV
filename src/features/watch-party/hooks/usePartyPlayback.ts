@@ -1,8 +1,15 @@
 'use client';
 
 import type Artplayer from 'artplayer';
-import { MutableRefObject, useCallback, useEffect, useRef } from 'react';
+import {
+  MutableRefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+} from 'react';
 
+import { formatTimeSimple } from '@/features/play/lib/formatTime';
 import { createPlayerPrompt } from '@/features/play/lib/playerPrompt';
 import {
   type ResumeMode,
@@ -29,6 +36,7 @@ import {
   resolvePlayRecordEpisode,
 } from '@/lib/episode-groups';
 import type { SearchResult } from '@/lib/types';
+import { normalizeWorkTitle, normalizeWorkYear } from '@/lib/work-identity';
 
 const HOST_REPORT_INTERVAL_MS = 5_000;
 // 合并同一操作连续触发的事件
@@ -38,8 +46,6 @@ const HOST_STALL_MS = 1_500;
 const FOLLOW_INTERVAL_MS = 1_000;
 // 解码器跳帧、恢复跳洞等内部跳转幅度小；更大的跳转才视为成员自己拖动
 const USER_SEEK_MIN_SECONDS = 2.5;
-// 进房看一眼就走不应改写个人进度
-const PROGRESS_HOLD_SECONDS = 180;
 const END_WAIT_SECONDS = 5;
 
 type DetachReason = 'paused' | 'seeked';
@@ -72,6 +78,18 @@ function fromPartyEpisode(detail: SearchResult, episode: PartyEpisode): number {
     detail.episodes.length,
   ).episodeIndex;
 }
+
+function isSameWork(
+  a: { title: string; year?: string },
+  b: { title: string; year?: string },
+): boolean {
+  return (
+    normalizeWorkTitle(a.title) === normalizeWorkTitle(b.title) &&
+    normalizeWorkYear(a.year) === normalizeWorkYear(b.year)
+  );
+}
+
+export type PartyOwnPosition = { episode: PartyEpisode; time: number };
 
 export function usePartyPlayback({
   artPlayerRef,
@@ -113,7 +131,7 @@ export function usePartyPlayback({
   // 不再身处房间时调用，用于恢复成员本机设置
   onLeave?: () => void;
 }) {
-  const { session, pageTargetRef, remount } = useParty();
+  const { session, progressGuard, pageTargetRef, remount } = useParty();
   const isHost = usePartyState(selectIsHost);
   const isFollower = usePartyState(selectIsFollower);
   const joined = usePartyState((state) => state.status === 'joined');
@@ -139,9 +157,8 @@ export function usePartyPlayback({
   const lastSeekAtRef = useRef(0);
   const lastPositionRef = useRef(0);
   const programmaticPauseRef = useRef(false);
-  const watchedSecondsRef = useRef(0);
-  const heldRef = useRef(false);
-  if (isFollower) heldRef.current = true;
+  // 挂载后才成为成员说明是播放中途进房，此刻的位置就是个人进度
+  const watchedAloneRef = useRef(!isFollower);
 
   const matchesPage = useCallback(
     (playback: PartyPlayback) =>
@@ -188,6 +205,7 @@ export function usePartyPlayback({
       videoId: current.id,
       title: videoTitleRef.current || current.title,
       year: videoYearRef.current || current.year || '',
+      cover: current.poster || undefined,
       episode,
       position: Math.max(0, video ? video.currentTime : pendingPosition),
       playing: !!video && !video.paused && !video.ended && !stalled,
@@ -207,6 +225,18 @@ export function usePartyPlayback({
     videoTitleRef,
     videoYearRef,
   ]);
+
+  // 本人当前看到的位置，供收到邀请时与房间进度对照
+  const sampleOwnPosition = useCallback((): PartyOwnPosition | null => {
+    const current = detailRef.current;
+    const video = getSettledVideo();
+    return current && video
+      ? {
+          episode: toPartyEpisode(current, currentEpisodeIndexRef.current),
+          time: video.currentTime,
+        }
+      : null;
+  }, [currentEpisodeIndexRef, detailRef, getSettledVideo]);
 
   // 房主：操作即时上报，另定时校准
   const reportTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -251,6 +281,40 @@ export function usePartyPlayback({
     scheduleReport,
   ]);
 
+  const work = usePartyState((state) => state.playback?.title);
+  const workYear = usePartyState((state) => state.playback?.year);
+  useLayoutEffect(() => {
+    if (!isFollower || work === undefined) return;
+    const current = detailRef.current;
+    const video = watchedAloneRef.current ? getSettledVideo() : null;
+    watchedAloneRef.current = false;
+    const sameWork =
+      !!current &&
+      isSameWork(
+        { title: videoTitleRef.current || current.title, year: current.year },
+        { title: work, year: workYear },
+      );
+    progressGuard.enter(
+      { title: work, year: workYear ?? '' },
+      sameWork && video && video.currentTime > 1
+        ? {
+            episode: toPartyEpisode(current, currentEpisodeIndexRef.current),
+            time: video.currentTime,
+            duration: video.duration || 0,
+          }
+        : null,
+    );
+  }, [
+    currentEpisodeIndexRef,
+    detailRef,
+    getSettledVideo,
+    isFollower,
+    progressGuard,
+    videoTitleRef,
+    work,
+    workYear,
+  ]);
+
   const changeEpisodeRef = useRef<(index: number) => void>(() => undefined);
   const promptRef = useRef<ReturnType<typeof createPlayerPrompt> | null>(null);
   const promptKindRef = useRef('');
@@ -265,11 +329,38 @@ export function usePartyPlayback({
       else if (detachedRef.current) kind = 'detached';
       else if (needsGestureRef.current) kind = 'gesture';
     }
+    const own =
+      session.getState().status === 'idle'
+        ? progressGuard.pendingReturn()
+        : null;
+    if (own) kind = 'progress';
     if (kind === promptKindRef.current && prompt.visible === (kind !== ''))
       return;
     promptKindRef.current = kind;
     if (!kind) {
       prompt.hide();
+      return;
+    }
+    if (own) {
+      const { index, groupIndex } = own.episode;
+      const label =
+        (detailRef.current?.episodes.length ?? 0) > 1
+          ? `第${groupIndex ?? index + 1}集 `
+          : '';
+      prompt.show(`你原来看到${label}${formatTimeSimple(own.time)}`, [
+        {
+          label: '回到原进度',
+          primary: true,
+          onClick: () => returnToOwnRef.current(),
+        },
+        {
+          label: '从这里继续',
+          onClick: () => {
+            progressGuard.release();
+            refreshPromptRef.current();
+          },
+        },
+      ]);
       return;
     }
     if (kind === 'unavailable') {
@@ -285,7 +376,28 @@ export function usePartyPlayback({
         onClick: () => rejoinRef.current(),
       },
     ]);
-  }, [matchesPage, remount, session]);
+  }, [detailRef, matchesPage, progressGuard, remount, session]);
+  const refreshPromptRef = useRef(refreshPrompt);
+  refreshPromptRef.current = refreshPrompt;
+
+  const returnToOwnRef = useRef<() => void>(() => undefined);
+  returnToOwnRef.current = () => {
+    const own = progressGuard.pendingReturn();
+    const current = detailRef.current;
+    const player = artPlayerRef.current;
+    if (!own || !current || !player) return;
+    const episodeIndex = fromPartyEpisode(current, own.episode);
+    if (episodeIndex !== currentEpisodeIndexRef.current) {
+      // 切集会保存离开的那一集，须在解除保护之前完成
+      changeEpisodeRef.current(episodeIndex);
+      resumeTimeRef.current = own.time;
+      resumeModeRef.current = 'forced';
+    } else if (!applyResumeTime(player, own.time)) {
+      player.currentTime = own.time;
+    }
+    progressGuard.release();
+    refreshPrompt();
+  };
 
   const follow = useCallback(() => {
     refreshPrompt();
@@ -409,21 +521,65 @@ export function usePartyPlayback({
     };
   }, [isFollower, getSettledVideo, stopFollowing]);
 
-  // 退出房间后继续计时：刚被移出就离开页面，同样不应改写个人进度
+  // 退出房间后继续判断：刚被移出就离开页面，同样不应改写个人进度
   useEffect(() => {
     const timer = setInterval(() => {
-      const video = heldRef.current ? getSettledVideo() : null;
-      if (video && !video.paused && !video.seeking)
-        watchedSecondsRef.current += 1;
+      const current = detailRef.current;
+      const video = getSettledVideo();
+      if (!current || !video) return;
+      const { playback } = session.getState();
+      const following = followerRef.current && !detachedRef.current;
+      // 跟随期间以房间位置为准，本机画面可能还停在进房前的位置
+      if (!following || (playback && matchesPage(playback))) {
+        progressGuard.locate(
+          following && playback
+            ? fromPartyEpisode(current, playback.episode)
+            : currentEpisodeIndexRef.current,
+          following && playback
+            ? projectPartyPosition(
+                playback,
+                session.clock.now(),
+                video.duration,
+              )
+            : video.currentTime,
+          (episode) => fromPartyEpisode(current, episode),
+        );
+      }
+      if (!video.paused && !video.seeking) progressGuard.addWatchedSecond();
+      if (session.getState().status === 'idle') refreshPrompt();
     }, 1_000);
     return () => clearInterval(timer);
-  }, [getSettledVideo]);
+  }, [
+    currentEpisodeIndexRef,
+    detailRef,
+    getSettledVideo,
+    matchesPage,
+    progressGuard,
+    refreshPrompt,
+    session,
+  ]);
+
+  // 退出后自己选集或换源，即已决定从新的位置看
+  const pageKey = `${currentSource}\n${currentId}\n${currentEpisodeIndex}`;
+  const idle = usePartyState((state) => state.status === 'idle');
+  const idlePageRef = useRef<string | null>(null);
+  useEffect(() => {
+    const previous = idlePageRef.current;
+    idlePageRef.current = idle ? pageKey : null;
+    // 房主换集后随即关房时两者同次提交，那次换集不是本人的选择
+    if (!idle || previous === null || previous === pageKey) return;
+    progressGuard.release();
+    refreshPrompt();
+  }, [idle, pageKey, progressGuard, refreshPrompt]);
 
   const onLeaveRef = useRef(onLeave);
   onLeaveRef.current = onLeave;
   const wasJoinedRef = useRef(joined);
   useEffect(() => {
-    if (wasJoinedRef.current && !joined) onLeaveRef.current?.();
+    if (wasJoinedRef.current && !joined) {
+      onLeaveRef.current?.();
+      refreshPromptRef.current();
+    }
     wasJoinedRef.current = joined;
   }, [joined]);
 
@@ -540,8 +696,8 @@ export function usePartyPlayback({
   );
 
   const isProgressHeld = useCallback(
-    () => heldRef.current && watchedSecondsRef.current < PROGRESS_HOLD_SECONDS,
-    [],
+    () => progressGuard.isHeld(),
+    [progressGuard],
   );
 
   return {
@@ -550,5 +706,6 @@ export function usePartyPlayback({
     resolveStart,
     isProgressHeld,
     samplePlayback,
+    sampleOwnPosition,
   };
 }

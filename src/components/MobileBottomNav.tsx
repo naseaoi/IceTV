@@ -24,8 +24,7 @@ const NAV_ITEMS: MobileNavItem[] = [
     href: '/',
     match: (pathname) =>
       pathname === '/' ||
-      pathname === '/lists' ||
-      ['/continue-watching', '/douban', '/live'].some((path) =>
+      ['/continue-watching', '/douban', '/live', '/plaza'].some((path) =>
         pathname.startsWith(path),
       ),
   },

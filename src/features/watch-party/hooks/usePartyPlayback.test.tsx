@@ -1,6 +1,10 @@
 import { act, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 
+import {
+  type PersonalProgress,
+  PartyProgressGuard,
+} from '@/features/watch-party/lib/party-progress';
 import type { PartyState } from '@/features/watch-party/lib/party-session';
 import { ServerClock } from '@/features/watch-party/lib/party-sync';
 import type { PartyPlayback } from '@/features/watch-party/types';
@@ -72,11 +76,22 @@ function setup({
   selfId = 'me',
   room = playback,
   resumeTime = null as number | null,
+  own = null as PersonalProgress | null,
 } = {}) {
+  const progressGuard = new PartyProgressGuard();
+  const enter = progressGuard.enter.bind(progressGuard);
+  // 省去异步读取：没有个人记录时直接放行
+  progressGuard.enter = (work, live) => {
+    enter(work, live ?? own ?? { episode: { index: 0 }, time: 0, duration: 0 });
+  };
   let state: PartyState = {
     status: 'joined',
     connected: true,
-    invite: { roomId: 'r', inviteCode: 'c' },
+    roomId: 'r',
+    code: 'K7M2P9QX',
+    listed: false,
+    hasPassword: false,
+    password: null,
     selfId,
     hostId: 'host',
     members: [],
@@ -104,6 +119,7 @@ function setup({
   const onLeave = jest.fn();
   const context = {
     session,
+    progressGuard,
     pageTargetRef: { current: null },
     remount,
   } as unknown as React.ContextType<typeof PartyContext>;
@@ -420,5 +436,52 @@ describe('房主上报', () => {
     expect(session.publish).toHaveBeenCalledWith(
       expect.objectContaining({ playing: false }),
     );
+  });
+
+  const ahead = {
+    own: { episode: { index: 0 }, time: 90, duration: 1_000 },
+    room: { ...playback, episode: { index: 2 }, position: 300 },
+  };
+  const joinAhead = () => {
+    const party = setup(ahead);
+    const changeEpisode = jest.fn((index: number) => {
+      party.refs.currentEpisodeIndexRef.current = index;
+    });
+    party.view.result.current.changeEpisodeRef.current = changeEpisode;
+    party.refs.currentEpisodeIndexRef.current = 2;
+    party.tick(200_000);
+    return { ...party, changeEpisode };
+  };
+
+  it('房间在个人进度之后时不写进度，退出后可回到原来的集与位置', () => {
+    const { view, $player, refs, update, changeEpisode } = joinAhead();
+    expect(view.result.current.isProgressHeld()).toBe(true);
+    expect($player.textContent).not.toContain('你原来看到');
+    // 切集会保存离开的那一集，此时仍须处于保护中
+    changeEpisode.mockImplementation((index) => {
+      expect(view.result.current.isProgressHeld()).toBe(true);
+      refs.currentEpisodeIndexRef.current = index;
+    });
+    update({ status: 'idle', playback: null });
+    expect($player.textContent).toContain('你原来看到第1集 01:30');
+    act(() => $player.querySelectorAll('button')[0].click());
+    expect(changeEpisode).toHaveBeenLastCalledWith(0);
+    expect(refs.resumeTimeRef.current).toBe(90);
+    expect(refs.resumeModeRef.current).toBe('forced');
+    expect(view.result.current.isProgressHeld()).toBe(false);
+    expect($player.textContent).not.toContain('你原来看到');
+  });
+
+  it('退出后选择从这里继续才开始写个人进度', () => {
+    const { view, $player, update, tick, changeEpisode } = joinAhead();
+    update({ status: 'idle', playback: null });
+    tick(200_000);
+    expect(view.result.current.isProgressHeld()).toBe(true);
+    changeEpisode.mockClear();
+    act(() => $player.querySelectorAll('button')[1].click());
+    expect(view.result.current.isProgressHeld()).toBe(false);
+    expect(changeEpisode).not.toHaveBeenCalled();
+    tick(5_000);
+    expect($player.textContent).not.toContain('你原来看到');
   });
 });

@@ -68,6 +68,9 @@ function setup(episode = 0) {
     },
     currentEpisodeIndexRef: { current: episode },
     stableCurrentTimeRef: { current: 0 },
+    partyRoomId: '',
+    acceptsPartyInvite: jest.fn(() => false),
+    onPartyInvite: jest.fn(),
   };
   const hook = renderHook(() => usePlaybackStatsReporter(params));
   const event = (value: PlaybackStatsEvent) =>
@@ -461,6 +464,36 @@ describe('usePlaybackStatsReporter', () => {
     expect(h.result.current.viewerCount).toBe(0);
   });
 
+  it('仅在播放中且愿意接收时声明接收邀请，收到后转交', async () => {
+    const h = setup();
+    h.event('playing');
+    h.tick();
+    await h.flush();
+    h.params.acceptsPartyInvite.mockReturnValue(true);
+    const partyInvite = { code: 'K7M2P9QX' };
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        success: true,
+        historyId: 'history-1',
+        partyInvite,
+      }),
+    });
+    h.tick();
+    await h.flush();
+    expect(h.params.onPartyInvite).toHaveBeenCalledWith(partyInvite);
+
+    fetchMock.mockResolvedValue(response());
+    h.tick();
+    await act(async () => h.event('pause'));
+    expect(reports().map((report) => report.acceptPartyInvite)).toEqual([
+      undefined,
+      true,
+      undefined,
+    ]);
+    expect(h.params.onPartyInvite).toHaveBeenCalledTimes(1);
+  });
+
   it('换到不计数的来源后隐藏旧人数', async () => {
     const reply = (extra: object) => ({
       ok: true,
@@ -499,5 +532,39 @@ describe('usePlaybackStatsReporter', () => {
     h.advance(60_000, 0);
     act(() => jest.advanceTimersByTime(60_000));
     expect(h.result.current.viewerCount).toBe(0);
+  });
+
+  it('进出观影室时换新会话，在途与失败重发仍按原归属', async () => {
+    const h = setup();
+    const moveTo = async (roomId: string) => {
+      h.params.partyRoomId = roomId;
+      await act(async () => h.rerender());
+    };
+    const first = deferred();
+    h.event('playing');
+    h.tick(1000);
+    fetchMock.mockReturnValueOnce(first.promise);
+    await h.flush();
+    h.tick(1000);
+    await moveTo('room-1');
+    await act(async () => first.resolve(response()));
+    h.tick(3000);
+    fetchMock.mockRejectedValueOnce(new Error('offline'));
+    await moveTo('');
+    h.tick(1000);
+    await h.flush();
+    expect(
+      reports().map(({ partyRoomId, buckets }) => [
+        partyRoomId,
+        buckets[0].watch_ms,
+      ]),
+    ).toEqual([
+      [undefined, 1000],
+      [undefined, 2000],
+      ['room-1', 3000],
+      ['room-1', 3000],
+      [undefined, 1000],
+    ]);
+    expect(reports().every((report) => report.watching)).toBe(true);
   });
 });

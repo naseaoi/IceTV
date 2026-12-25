@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 
 import { useAuthSession } from '@/components/AuthProvider';
+import { LIST_PLAZA_ROUTE } from '@/components/channel-nav';
 import { LIBRARY_PILL_BUTTON_CLASS } from '@/components/LibraryPage';
 import {
   ListEmptySkeleton,
@@ -12,12 +13,11 @@ import {
   ListLoadingState,
 } from '@/components/ListState';
 import LoadErrorState from '@/components/LoadErrorState';
-import { PAGE_CONTAINER_CLASS } from '@/components/page-container';
-import PageLayout from '@/components/PageLayout';
 import Spinner from '@/components/Spinner';
 import { useInfiniteScroll } from '@/features/douban/hooks/useInfiniteScroll';
 import { fetchPlazaLists } from '@/features/lists/lib/lists-client';
 import { type PlazaSort, PLAZA_PAGE_SIZE } from '@/features/lists/types';
+import { PlazaShell } from '@/features/plaza/components/PlazaShell';
 import { usePagedQuery } from '@/hooks/usePagedQuery';
 import { writeListCountCookie } from '@/lib/list-count-cookies';
 
@@ -75,7 +75,7 @@ function PlazaContentSkeleton({
   return <ListGridSkeleton count={Math.min(total, PLAZA_PAGE_SIZE)} />;
 }
 
-function PlazaShell({
+function ListPlazaShell({
   sort,
   onSortChange,
   authenticated,
@@ -87,25 +87,26 @@ function PlazaShell({
   children: ReactNode;
 }) {
   return (
-    <PageLayout activePath='/lists'>
-      <div className={`${PAGE_CONTAINER_CLASS} pb-12 pt-4 sm:pt-8`}>
-        <h1 className='sr-only'>片单广场</h1>
-        <div className='mb-5 flex items-center justify-between gap-3'>
-          <ListPillSwitch
-            label='排序'
-            options={SORT_OPTIONS}
-            value={sort}
-            onChange={onSortChange}
-          />
-          {authenticated && (
-            <Link href='/me/lists' className={LIBRARY_PILL_BUTTON_CLASS}>
-              我的片单
-            </Link>
-          )}
-        </div>
-        {children}
-      </div>
-    </PageLayout>
+    <PlazaShell
+      active={LIST_PLAZA_ROUTE}
+      toolbar={
+        <ListPillSwitch
+          label='排序'
+          options={SORT_OPTIONS}
+          value={sort}
+          onChange={onSortChange}
+        />
+      }
+      action={
+        authenticated ? (
+          <Link href='/me/lists' className={LIBRARY_PILL_BUTTON_CLASS}>
+            我的片单
+          </Link>
+        ) : null
+      }
+    >
+      {children}
+    </PlazaShell>
   );
 }
 
@@ -117,9 +118,9 @@ export function ListPlazaPageSkeleton({
 }) {
   const authenticated = useAuthSession().session.status === 'authenticated';
   return (
-    <PlazaShell sort='hot' authenticated={authenticated}>
+    <ListPlazaShell sort='hot' authenticated={authenticated}>
       <PlazaContentSkeleton total={knownTotal} authenticated={authenticated} />
-    </PlazaShell>
+    </ListPlazaShell>
   );
 }
 
@@ -201,7 +202,7 @@ export function ListPlazaPageClient({
   }
 
   return (
-    <PlazaShell
+    <ListPlazaShell
       sort={sort}
       onSortChange={setSort}
       authenticated={authenticated}
@@ -240,6 +241,6 @@ export function ListPlazaPageClient({
           )}
         </div>
       )}
-    </PlazaShell>
+    </ListPlazaShell>
   );
 }

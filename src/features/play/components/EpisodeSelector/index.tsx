@@ -64,6 +64,11 @@ import {
 } from '@/features/season-skin/components/SeasonDecor';
 import { PartyChatPanel } from '@/features/watch-party/components/PartyChatPanel';
 import {
+  type PartyInviteViewersTarget,
+  PartyInviteViewersDialog,
+} from '@/features/watch-party/components/PartyInviteViewersDialog';
+import {
+  selectIsHost,
   useParty,
   usePartyState,
 } from '@/features/watch-party/hooks/party-context';
@@ -277,8 +282,19 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
 
   const { session } = useParty();
   const inParty = usePartyState((state) => state.status === 'joined');
+  const hostedMemberCount = usePartyState((state) =>
+    selectIsHost(state) ? state.members.length : 0,
+  );
   const canCreateParty =
     watchPartyEnabled && !detailLoading && Boolean(detail) && !inParty;
+  const [inviteTarget, setInviteTarget] =
+    useState<PartyInviteViewersTarget | null>(null);
+  // 在看人数含本人与同房成员，房外还有人时才能邀请
+  const handleInviteViewers =
+    viewerCount > Math.max(1, hostedMemberCount) &&
+    (canCreateParty || hostedMemberCount > 0)
+      ? () => setInviteTarget(inParty ? 'room' : 'new')
+      : undefined;
 
   const variantSources = useMemo(() => {
     if (!detail) {
@@ -609,6 +625,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
           detail={detail}
           videoYear={videoYear}
           viewerCount={viewerCount}
+          onInviteViewers={handleInviteViewers}
           favorited={favorited}
           onToggleFavorite={onToggleFavorite || (() => {})}
           favoriteStatus={favoriteStatus}
@@ -837,7 +854,10 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
               />
               <PlayerPanelContent>
                 {mobileContentTab === 'chat' ? (
-                  <PartyChatPanel mobile />
+                  <PartyChatPanel
+                    mobile
+                    onInviteViewers={handleInviteViewers}
+                  />
                 ) : (
                   renderInfoTab('mobile', openMobileReviewEditor)
                 )}
@@ -904,7 +924,9 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
         />
 
         <PlayerPanelContent>
-          {inParty && desktopTab === 'chat' && <PartyChatPanel />}
+          {inParty && desktopTab === 'chat' && (
+            <PartyChatPanel onInviteViewers={handleInviteViewers} />
+          )}
           {desktopTab === 'main' && (
             <div
               ref={detailScrollFade.ref}
@@ -962,6 +984,11 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
           {desktopTab === 'reviews' && renderReviewsTab()}
         </PlayerPanelContent>
       </div>
+      <PartyInviteViewersDialog
+        target={inviteTarget}
+        onCreate={handleCreateParty}
+        onClose={() => setInviteTarget(null)}
+      />
     </div>
   );
 };

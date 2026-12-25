@@ -40,6 +40,8 @@ export const FLUID_SEARCH_STORAGE_KEY = 'fluidSearch';
 export const AUTO_SWITCH_SOURCE_STORAGE_KEY = 'autoSwitchSource';
 export const BLOCK_AD_STORAGE_KEY = 'enable_blockad';
 export const AUTO_PLAY_NEXT_STORAGE_KEY = 'enable_autoplay_next';
+export const PARTY_INVITE_STORAGE_KEY = 'acceptPartyInvite';
+export const PARTY_BUBBLE_STORAGE_KEY = 'partyChatBubble';
 export const PLAYBACK_RATE_STORAGE_KEY = 'playbackRate';
 export const SOURCE_PREFERRED_QUALITY_STORAGE_PREFIX = 'preferredQuality:';
 export const SEEN_ANNOUNCEMENT_STORAGE_KEY = 'hasSeenAnnouncement';
@@ -191,6 +193,22 @@ export function readAutoPlayNextEnabled(): boolean {
 
 export function writeAutoPlayNextEnabled(value: boolean) {
   return writeStoredBoolean(AUTO_PLAY_NEXT_STORAGE_KEY, value);
+}
+
+export function readPartyInviteEnabled(): boolean {
+  return readStoredBoolean(PARTY_INVITE_STORAGE_KEY) ?? true;
+}
+
+export function writePartyInviteEnabled(value: boolean) {
+  return writeStoredBoolean(PARTY_INVITE_STORAGE_KEY, value);
+}
+
+export function readPartyBubbleEnabled(): boolean {
+  return readStoredBoolean(PARTY_BUBBLE_STORAGE_KEY) ?? true;
+}
+
+export function writePartyBubbleEnabled(value: boolean) {
+  return writeStoredBoolean(PARTY_BUBBLE_STORAGE_KEY, value);
 }
 
 const MIN_PLAYBACK_RATE = 0.25;

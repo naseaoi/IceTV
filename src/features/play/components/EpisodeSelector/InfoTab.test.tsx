@@ -72,6 +72,28 @@ describe('InfoTab', () => {
     expect(screen.getByText('2人在看')).toBeInTheDocument();
   });
 
+  it('可以邀请时在看人数可点击，否则只展示', () => {
+    const onInviteViewers = jest.fn();
+    const props = {
+      videoTitle: '测试影片',
+      detail: null,
+      videoYear: '2026',
+      favorited: false,
+      onToggleFavorite: jest.fn(),
+      videoCover: '/poster.webp',
+      videoDoubanId: 0,
+      viewerCount: 2,
+    };
+    const { rerender } = render(
+      <InfoTab {...props} onInviteViewers={onInviteViewers} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /2人在看/ }));
+    expect(onInviteViewers).toHaveBeenCalledTimes(1);
+    rerender(<InfoTab {...props} />);
+    expect(screen.queryByRole('button', { name: /2人在看/ })).toBeNull();
+    expect(screen.getByText('2人在看')).toBeInTheDocument();
+  });
+
   it('头部按站内、豆瓣、暂无的顺序展示评分', () => {
     const props = {
       videoTitle: '测试影片',

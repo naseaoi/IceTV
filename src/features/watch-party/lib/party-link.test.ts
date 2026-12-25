@@ -1,28 +1,21 @@
-import {
-  buildPartyInviteUrl,
-  parsePartyParam,
-  writePartyParam,
-} from './party-link';
+import { buildPartyPath, parsePartyCode, writePartyParam } from './party-link';
 
-const invite = { roomId: 'room_1', inviteCode: 'code-2' };
-
-it('邀请链接可还原出房间与邀请码', () => {
-  const url = new URL(
-    buildPartyInviteUrl('https://tv.test', { source: 'a', id: '1' }, invite),
-  );
-  expect(url.pathname).toBe('/play/a/1');
-  expect(parsePartyParam(url.searchParams.get('party'))).toEqual(invite);
+it('手输的房间码归一后可识别', () => {
+  expect(parsePartyCode('K7M2P9QX')).toBe('K7M2P9QX');
+  expect(parsePartyCode(' k7m2-p9qx ')).toBe('K7M2P9QX');
+  expect(parsePartyCode('oIl2P9QX')).toBe('0112P9QX');
+  expect(buildPartyPath('K7M2P9QX')).toBe('/party/K7M2P9QX');
 });
 
-it.each([null, '', 'room', 'room.', '.code', 'a.b.c', 'a/b.c'])(
-  '拒绝无效参数 %s',
-  (value) => expect(parsePartyParam(value)).toBeNull(),
+it.each([null, '', 'K7M2P9Q', 'K7M2P9QXX', 'K7M2P9Q!', 'room.code'])(
+  '拒绝无效房间码 %s',
+  (value) => expect(parsePartyCode(value)).toBeNull(),
 );
 
 it('写入与清除只影响房间参数', () => {
   window.history.replaceState(null, '', '/play/a/1?tab=x');
-  writePartyParam(invite);
-  expect(window.location.search).toBe('?tab=x&party=room_1.code-2');
+  writePartyParam('K7M2P9QX');
+  expect(window.location.search).toBe('?tab=x&party=K7M2P9QX');
   writePartyParam(null);
   expect(window.location.search).toBe('?tab=x');
 });

@@ -624,6 +624,11 @@ function createFakePool() {
         );
       return [{ affectedRows: 1 }, []];
     }
+    if (
+      normalized === 'DELETE FROM watch_party_stats WHERE username = ?' ||
+      normalized.startsWith('DELETE FROM watch_party_companions WHERE ')
+    )
+      return [{ affectedRows: 0 }, []];
     if (normalized === 'DELETE FROM user_watch_totals WHERE username = ?') {
       currentState.watchTotals.delete(String(params[0]));
       return [{ affectedRows: 1 }, []];

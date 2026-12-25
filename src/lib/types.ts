@@ -687,6 +687,34 @@ export interface SiteAnnouncement {
 
 import type { ListStore } from '@/features/lists/lib/list-storage';
 
+export type WatchPartySummary = {
+  roomCount: number;
+  hostedRoomCount: number;
+  watchMs: number;
+  messageCount: number;
+  maxMembers: number;
+  topWorks: { title: string; year: string; watchMs: number }[];
+  topCompanions: {
+    profileId: string;
+    nickname: string | null;
+    avatarSeed: string | null;
+    watchMs: number;
+    roomCount: number;
+  }[];
+};
+
+export type PartyStatsContext = {
+  companionIds: string[];
+  roomId: string;
+  titleNorm: string;
+  title: string;
+  year: string;
+  isHost: boolean;
+  maxMembers: number;
+  joinedAt: number;
+  lastAt: number;
+};
+
 // 存储接口
 export interface IStorage extends ListStore, ViewingHappinessStore {
   getAnnualActivity(
@@ -1208,11 +1236,18 @@ export interface IStorage extends ListStore, ViewingHappinessStore {
   getWatchLevel(
     userName: string,
   ): Promise<import('@/lib/watch-level-types').WatchLevelResponse>;
+  getWatchPartySummary(
+    userName: string,
+    start: number,
+    end: number,
+  ): Promise<WatchPartySummary>;
+  recordPartyMessage(userName: string, stats: PartyStatsContext): Promise<void>;
   saveWatchSessionReport(
     userName: string,
     session: PlaybackSession,
     buckets: PlaybackWatchBucket[],
     history?: WatchHistoryWrite,
+    party?: PartyStatsContext,
   ): Promise<import('@/lib/watch-level-types').WatchSessionSaveResult>;
   getWatchHistoryPage(
     userName: string,

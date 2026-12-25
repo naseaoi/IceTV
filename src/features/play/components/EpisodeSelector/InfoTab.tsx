@@ -3,6 +3,7 @@ import {
   PencilLine,
   Quote,
   Star,
+  UserPlus,
   UsersRound,
 } from 'lucide-react';
 import React, {
@@ -68,6 +69,7 @@ interface InfoTabProps {
   // 站点开启下载时提供
   download?: VodDownloadControl | null;
   // 桌面端「一起看」建房入口；移动端放操作行，不在此处重复
+  onInviteViewers?: () => void;
   onCreateWatchParty?: () => void;
   watchPartyCreating?: boolean;
   videoCover: string;
@@ -149,6 +151,7 @@ export const InfoTab: React.FC<InfoTabProps> = ({
   favoriteStatus,
   onToggleFavorite,
   download,
+  onInviteViewers,
   onCreateWatchParty,
   watchPartyCreating = false,
   videoCover,
@@ -504,13 +507,25 @@ export const InfoTab: React.FC<InfoTabProps> = ({
   ) : null;
 
   // 叠在封面底部：头部高度须与封面对齐，出现和消失都不能推动排版
-  const viewerCountLabel = viewerCount >= 2 && (
-    <span
-      className={`absolute bottom-1.5 left-1.5 ${POSTER_BADGE_NEUTRAL_CLASS}`}
-    >
-      {viewerCount}人在看
-    </span>
-  );
+  const viewerCountLabel =
+    viewerCount >= 2 &&
+    (onInviteViewers ? (
+      <button
+        type='button'
+        title='邀请在看的人一起看'
+        onClick={onInviteViewers}
+        className={`absolute bottom-1.5 left-1.5 gap-1 transition-colors hover:bg-black/90 ${POSTER_BADGE_NEUTRAL_CLASS}`}
+      >
+        {viewerCount}人在看
+        <UserPlus aria-hidden='true' className='h-3 w-3' />
+      </button>
+    ) : (
+      <span
+        className={`absolute bottom-1.5 left-1.5 ${POSTER_BADGE_NEUTRAL_CLASS}`}
+      >
+        {viewerCount}人在看
+      </span>
+    ));
 
   if (desktop) {
     return (

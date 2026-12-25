@@ -14,6 +14,7 @@ import {
   type PlaybackSessionReportResponse,
   PLAYBACK_BUCKET_MS,
 } from '@/features/playback-stats/types';
+import type { PartyInviteOffer } from '@/features/watch-party/types';
 import { resolveEpisodeGroupPosition } from '@/lib/episode-groups';
 import { showToast } from '@/lib/toast';
 import type { SearchResult, WatchHistoryWrite } from '@/lib/types';
@@ -46,6 +47,7 @@ function announceWatchLevelUp(level: WatchLevel) {
 
 type Sample = { monotonic: number; wall: number; position: number };
 type SessionState = {
+  partyRoomId: string;
   session: PlaybackSessionReport['session'];
   history: WatchHistoryWrite;
   buckets: Map<number, { total: number; acknowledged: number }>;
@@ -63,6 +65,11 @@ type UsePlaybackStatsReporterParams = {
   detailRef: MutableRefObject<SearchResult | null>;
   currentEpisodeIndexRef: MutableRefObject<number>;
   stableCurrentTimeRef: MutableRefObject<number>;
+  // 所在观影室，空串表示不在房内
+  partyRoomId?: string;
+  // 上报时询问当前是否愿意接收观影室邀请
+  acceptsPartyInvite?: () => boolean;
+  onPartyInvite?: (offer: PartyInviteOffer) => void;
 };
 
 const REPORT_INTERVAL_MS = 60_000;
@@ -100,8 +107,14 @@ export function usePlaybackStatsReporter({
   detailRef,
   currentEpisodeIndexRef,
   stableCurrentTimeRef,
+  partyRoomId = '',
+  acceptsPartyInvite,
+  onPartyInvite,
 }: UsePlaybackStatsReporterParams) {
+  const partyInviteRef = useRef({ acceptsPartyInvite, onPartyInvite });
+  partyInviteRef.current = { acceptsPartyInvite, onPartyInvite };
   const activeRef = useRef<SessionState | null>(null);
+  const partyRoomIdRef = useRef(partyRoomId);
   const sessionsRef = useRef(new Map<string, SessionState>());
   const lastReportAtRef = useRef(0);
   // null 是本页删除墓碑，迟到的成功响应不能覆盖它。
@@ -197,10 +210,19 @@ export function usePlaybackStatsReporter({
       for (let offset = 0; offset < buckets.length; offset += 100) {
         const key = workKey(state.session);
         const historyId = historyIdsRef.current.get(key);
+        // 进出观影室会换新会话，补报旧会话时本人仍在看
+        const active = activeRef.current;
+        const watching =
+          !!active?.playing &&
+          viewerWorkKey(active.session) === viewerWorkKey(state.session);
         const report: PlaybackSessionReport = {
           session: { ...state.session },
           buckets: buckets.slice(offset, offset + 100),
-          watching: activeRef.current === state && state.playing,
+          watching,
+          ...(watching && partyInviteRef.current.acceptsPartyInvite?.()
+            ? { acceptPartyInvite: true }
+            : {}),
+          ...(state.partyRoomId ? { partyRoomId: state.partyRoomId } : {}),
           ...(historyId === null
             ? {}
             : {
@@ -228,6 +250,8 @@ export function usePlaybackStatsReporter({
         ) {
           viewerCountAtRef.current = performance.now();
           setViewerCount(result.viewerCount ?? 0);
+          if (result.partyInvite)
+            partyInviteRef.current.onPartyInvite?.(result.partyInvite);
         }
         if (isWatchLevel(result.levelUp?.level)) {
           announceWatchLevelUp(result.levelUp.level);
@@ -280,6 +304,63 @@ export function usePlaybackStatsReporter({
     [getActiveSession, refreshMetadata, flushSession],
   );
 
+  const openSession = useCallback(() => {
+    const now = Date.now();
+    const state: SessionState = {
+      session: {
+        id: createSessionId(),
+        source: currentSourceRef.current,
+        video_id: currentIdRef.current,
+        episode_index: currentEpisodeIndexRef.current + 1,
+        title: videoTitleRef.current,
+        source_name: '',
+        cover: '',
+        year: '',
+        started_at: now,
+        ended_at: now,
+        created_at: now,
+        last_position: 0,
+        total_time: 0,
+      },
+      partyRoomId: partyRoomIdRef.current,
+      history: { total_episodes: 1 },
+      buckets: new Map(),
+      sample: null,
+      playing: false,
+      inFlight: false,
+      queued: false,
+    };
+    refreshMetadata(state);
+    activeRef.current = state;
+    sessionsRef.current.set(state.session.id, state);
+    return state;
+  }, [
+    currentSourceRef,
+    currentIdRef,
+    videoTitleRef,
+    currentEpisodeIndexRef,
+    refreshMetadata,
+  ]);
+
+  // 时长按会话归属房间：在途或失败的上报会延后重发，沿用旧会话会算到另一侧
+  useEffect(() => {
+    if (partyRoomIdRef.current === partyRoomId) return;
+    const previous = getActiveSession();
+    if (previous) refreshMetadata(previous);
+    partyRoomIdRef.current = partyRoomId;
+    if (!previous) return;
+    const next = openSession();
+    next.playing = previous.playing;
+    next.sample = previous.sample;
+    void flushSession(previous);
+  }, [
+    partyRoomId,
+    getActiveSession,
+    refreshMetadata,
+    openSession,
+    flushSession,
+  ]);
+
   const startPlaybackStatsSession = useCallback(() => {
     const existing = getActiveSession();
     if (existing) return;
@@ -298,47 +379,20 @@ export function usePlaybackStatsReporter({
       !videoTitleRef.current
     )
       return;
-    const now = Date.now();
-    const state: SessionState = {
-      session: {
-        id: createSessionId(),
-        source: currentSourceRef.current,
-        video_id: currentIdRef.current,
-        episode_index: currentEpisodeIndexRef.current + 1,
-        title: videoTitleRef.current,
-        source_name: '',
-        cover: '',
-        year: '',
-        started_at: now,
-        ended_at: now,
-        created_at: now,
-        last_position: 0,
-        total_time: 0,
-      },
-      history: { total_episodes: 1 },
-      buckets: new Map(),
-      sample: null,
-      playing: false,
-      inFlight: false,
-      queued: false,
-    };
-    refreshMetadata(state);
+    const state = openSession();
     if (
       previous &&
       viewerWorkKey(previous.session) !== viewerWorkKey(state.session)
     ) {
       setViewerCount(0);
     }
-    activeRef.current = state;
-    sessionsRef.current.set(state.session.id, state);
   }, [
     getActiveSession,
     flushSession,
     currentSourceRef,
     currentIdRef,
     videoTitleRef,
-    currentEpisodeIndexRef,
-    refreshMetadata,
+    openSession,
   ]);
 
   const handlePlaybackStatsEvent = useCallback(

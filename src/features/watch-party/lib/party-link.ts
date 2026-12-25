@@ -1,29 +1,30 @@
-import { buildPlayPagePath } from '@/features/play/lib/playPageUrl';
+import {
+  normalizePartyCode,
+  PARTY_CODE_ALPHABET,
+  PARTY_CODE_LENGTH,
+} from '@/features/watch-party/lib/party-code';
 
 export const PARTY_PARAM = 'party';
 
-export type PartyInvite = { roomId: string; inviteCode: string };
+const CODE_PATTERN = new RegExp(
+  `^[${PARTY_CODE_ALPHABET}]{${PARTY_CODE_LENGTH}}$`,
+);
 
-export function parsePartyParam(value: string | null): PartyInvite | null {
-  const match = /^([\w-]+)\.([\w-]+)$/.exec(value ?? '');
-  return match ? { roomId: match[1], inviteCode: match[2] } : null;
+/** 还原房间码；手输的大小写、连字符与易混字符会先归一。 */
+export function parsePartyCode(value: string | null): string | null {
+  const code = normalizePartyCode(value ?? '');
+  return CODE_PATTERN.test(code) ? code : null;
 }
 
-export function buildPartyInviteUrl(
-  origin: string,
-  target: { source: string; id: string },
-  invite: PartyInvite,
-): string {
-  const url = new URL(buildPlayPagePath(target), origin);
-  url.searchParams.set(PARTY_PARAM, `${invite.roomId}.${invite.inviteCode}`);
-  return url.toString();
+export function buildPartyPath(code: string): string {
+  return `/party/${code}`;
 }
 
-// 地址带上房间参数，刷新后能回到房间；state 传 null 的原因见 replacePlayPageUrl
-export function writePartyParam(invite: PartyInvite | null): void {
+// 地址带上房间码，刷新后能回到房间；state 传 null 的原因见 replacePlayPageUrl
+export function writePartyParam(code: string | null): void {
   const url = new URL(window.location.href);
-  if (invite) {
-    url.searchParams.set(PARTY_PARAM, `${invite.roomId}.${invite.inviteCode}`);
+  if (code) {
+    url.searchParams.set(PARTY_PARAM, code);
   } else {
     if (!url.searchParams.has(PARTY_PARAM)) return;
     url.searchParams.delete(PARTY_PARAM);

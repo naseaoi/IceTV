@@ -9,6 +9,7 @@ import {
   MessageCircle,
   MessageSquareOff,
   MessageSquareText,
+  MessagesSquare,
   Play,
   RectangleHorizontal,
   Settings,
@@ -50,6 +51,8 @@ interface VerticalImmersiveOverlayProps {
   onOpenEpisodes: () => void;
   onOpenSources: () => void;
   onOpenReviews: () => void;
+  // 仅在观影室内传入
+  onOpenPartyChat?: () => void;
   onOpenDanmakuSettings?: () => void;
   onBack: () => void;
   onSwitchToNormal: () => void;
@@ -112,6 +115,7 @@ export function VerticalImmersiveOverlay({
   onOpenEpisodes,
   onOpenSources,
   onOpenReviews,
+  onOpenPartyChat,
   onOpenDanmakuSettings,
   onBack,
   onSwitchToNormal,
@@ -489,6 +493,24 @@ export function VerticalImmersiveOverlay({
                 </span>
               }
             />
+
+            {onOpenPartyChat && (
+              <button
+                type='button'
+                aria-label='观影室聊天'
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onOpenPartyChat();
+                }}
+                className={ACTION_BUTTON_CLASS}
+              >
+                <MessagesSquare
+                  strokeWidth={2.5}
+                  className={`h-7 w-7 text-white ${ACTION_ICON_SHADOW_CLASS}`}
+                />
+                <span className={ACTION_LABEL_CLASS}>聊天</span>
+              </button>
+            )}
 
             <button
               type='button'

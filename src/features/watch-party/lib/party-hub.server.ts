@@ -7,7 +7,9 @@ import {
   type PartyClosedReason,
   type PartyCreateResult,
   type PartyEvents,
+  type PartyInviteOffer,
   type PartyJoinResult,
+  type PartyListing,
   type PartyMember,
   type PartyMessage,
   type PartyPlayback,
@@ -16,8 +18,23 @@ import {
   PARTY_MEMBER_LIMIT,
   PARTY_MESSAGE_LENGTH,
   PARTY_MESSAGE_LIMIT,
+  PARTY_PASSWORD_LENGTH,
 } from '@/features/watch-party/types';
 import { FixedWindowRateLimiter } from '@/lib/fixed-window-rate-limit';
+import type { PartyStatsContext } from '@/lib/types';
+import { normalizeWorkTitle, normalizeWorkYear } from '@/lib/work-identity';
+
+import {
+  normalizePartyCode,
+  PARTY_CODE_ALPHABET,
+  PARTY_CODE_LENGTH,
+} from './party-code';
+import { projectPartyPosition } from './party-sync';
+
+const INVITE_DURATION = 3 * 60_000;
+const INVITE_COOLDOWN = 10 * 60_000;
+const OFFER_INTERVAL = 30 * 60_000;
+type Work = Pick<PartyPlayback, 'title' | 'year'>;
 
 type Identity = Pick<PartyMember, 'id' | 'nickname' | 'avatar'>;
 type Send = <K extends keyof PartyEvents>(
@@ -31,7 +48,30 @@ type Session = {
   send?: Send;
   timeout?: NodeJS.Timeout;
 };
+type Attendance = {
+  participants: Map<string, { joinedAt: number; isHost: boolean }>;
+  maxMembers: number;
+  lastOnline: Map<string, number>;
+};
+// 保留最后在线时刻而非移出时刻，避免把掉线宽限期叠加到统计窗口。
+function recentMembers(attendance: Attendance, now: number) {
+  const ids: string[] = [];
+  for (const [id, at] of attendance.lastOnline) {
+    if (now - at <= 90_000) ids.push(id);
+    else attendance.lastOnline.delete(id);
+  }
+  return ids;
+}
 type Room = {
+  createdAt: number;
+  lastInviteAt?: number;
+  offered: Set<string>;
+  attendance: Attendance;
+  codes: Set<string>;
+  admitted: Set<string>;
+  attempts: Map<string, { count: number; lockedUntil: number }>;
+  listed: boolean;
+  password: string | null;
   id: string;
   inviteCode: string;
   hostId: string;
@@ -90,6 +130,13 @@ function numeric(
     invalid();
   return value;
 }
+function readCover(value: unknown) {
+  if (typeof value !== 'string') return '';
+  const url = value.trim();
+  if (url.length > 2048 || /[\\\r\n\t]/.test(url)) return '';
+  if (url.startsWith('/') && !url.startsWith('//')) return url;
+  return /^https?:\/\/[^/]/i.test(url) && URL.canParse(url) ? url : '';
+}
 function parsePlayback(value: unknown): PartyPlaybackInput {
   const p = partyObject(value);
   const episode = partyObject(p.episode);
@@ -100,6 +147,7 @@ function parsePlayback(value: unknown): PartyPlaybackInput {
     videoId: text(p.videoId, 512),
     title: text(p.title, 300),
     year: text(p.year, 32, true),
+    cover: readCover(p.cover),
     episode: {
       index: numeric(episode.index, 0, 1_000_000),
       groupLabel:
@@ -152,7 +200,46 @@ function later(ms: number, fn: () => void) {
   return timer;
 }
 
+function settings(room: Room) {
+  return { listed: room.listed, hasPassword: room.password !== null };
+}
+function secrets(room: Room, id: string) {
+  return room.hostId === id
+    ? { inviteCode: room.inviteCode, password: room.password }
+    : {};
+}
+function newCode() {
+  // 每个随机字节取低 5 位，恰好对应 32 个字符。
+  return Array.from(
+    randomBytes(PARTY_CODE_LENGTH),
+    (byte) => PARTY_CODE_ALPHABET[byte & 31],
+  ).join('');
+}
+function readPassword(value: unknown) {
+  if (
+    typeof value !== 'string' ||
+    !value ||
+    value.length > PARTY_PASSWORD_LENGTH * 2 ||
+    Array.from(value).length > PARTY_PASSWORD_LENGTH
+  )
+    invalid();
+  return value;
+}
+
 export class PartyHub {
+  private openInvites = new Map<Room, number>();
+  private nextOfferAt = new Map<string, number>();
+  private byCode = new Map<string, Room>();
+  private ended = new Map<
+    string,
+    {
+      attendance: Attendance;
+      title: string;
+      year: string;
+      expires: number;
+      recent: string[];
+    }
+  >();
   private rooms = new Map<string, Room>();
   private failedJoins = new FixedWindowRateLimiter(10, 60_000);
   private chats = new FixedWindowRateLimiter(5, 5000);
@@ -160,6 +247,119 @@ export class PartyHub {
     private now = () => Date.now(),
     private token = () => randomBytes(24).toString('base64url'),
   ) {}
+
+  private revokeInvites(room: Room) {
+    this.openInvites.delete(room);
+    room.admitted = new Set(room.sessions.keys());
+  }
+
+  private issueCode(room: Room) {
+    let code = newCode();
+    while (this.byCode.has(code)) code = newCode();
+    this.byCode.set(code, room);
+    room.codes.add(code);
+    room.inviteCode = code;
+    this.revokeInvites(room);
+  }
+
+  list(id: string, sources: ReadonlySet<string>): PartyListing[] {
+    return Array.from(this.rooms.values())
+      .filter(
+        (room) =>
+          room.listed &&
+          sources.has(room.playback.source) &&
+          !room.kicked.has(id) &&
+          Array.from(room.sessions.values()).some((session) => session.send),
+      )
+      .sort(
+        (a, b) =>
+          b.sessions.size - a.sessions.size || b.createdAt - a.createdAt,
+      )
+      .map((room) => {
+        const { title, year, cover, episode, playing } = room.playback;
+        return {
+          code: room.inviteCode,
+          host: room.sessions.get(room.hostId)!.user,
+          title,
+          year,
+          cover: cover ?? '',
+          episode,
+          playing,
+          memberCount: room.sessions.size,
+          hasPassword: room.password !== null,
+        };
+      });
+  }
+
+  closeByCode(raw: unknown) {
+    const code = typeof raw === 'string' ? normalizePartyCode(raw) : '';
+    const room = this.byCode.get(code);
+    if (!room || room.inviteCode !== code)
+      throw new PartyError(404, 'INVALID_INVITE', '观影室不存在或邀请已失效');
+    this.end(room, 'moderated');
+    return room.playback.title;
+  }
+
+  private findInvite(
+    work: Work,
+    now: number,
+    eligible?: (room: Room) => boolean,
+  ) {
+    if (!this.openInvites.size) return;
+    const title = normalizeWorkTitle(work.title);
+    const year = normalizeWorkYear(work.year);
+    if (!title) return;
+    for (const [room, expires] of this.openInvites) {
+      if (expires <= now) {
+        this.openInvites.delete(room);
+        continue;
+      }
+      if (
+        room.sessions.size < PARTY_MEMBER_LIMIT &&
+        normalizeWorkTitle(room.playback.title) === title &&
+        normalizeWorkYear(room.playback.year) === year &&
+        (!eligible || eligible(room))
+      )
+        return room;
+    }
+  }
+
+  hasOpenInvite(work: Work) {
+    return !!this.findInvite(work, this.now());
+  }
+
+  claimInvite(
+    id: string,
+    work: Work,
+    sources: ReadonlySet<string>,
+  ): PartyInviteOffer | undefined {
+    const now = this.now();
+    // 领取时间有序，每次仅清理已到期的前缀。
+    for (const [recipient, next] of this.nextOfferAt) {
+      if (next > now) break;
+      this.nextOfferAt.delete(recipient);
+    }
+    if (this.nextOfferAt.has(id)) return;
+    for (const room of this.rooms.values()) if (room.sessions.has(id)) return;
+    const room = this.findInvite(
+      work,
+      now,
+      (candidate) =>
+        sources.has(candidate.playback.source) &&
+        !candidate.kicked.has(id) &&
+        !candidate.offered.has(id),
+    );
+    if (!room) return;
+    room.offered.add(id);
+    room.admitted.add(id);
+    this.nextOfferAt.set(id, now + OFFER_INTERVAL);
+    return {
+      code: room.inviteCode,
+      host: room.sessions.get(room.hostId)!.user,
+      episode: room.playback.episode,
+      position: projectPartyPosition(room.playback, now),
+    };
+  }
 
   create(
     user: Identity,
@@ -174,7 +374,19 @@ export class PartyHub {
       throw new PartyError(409, 'ROOM_LIMIT', '观影室数量已达上限');
     const room: Room = {
       id: this.token(),
-      inviteCode: this.token(),
+      createdAt: this.now(),
+      offered: new Set(),
+      inviteCode: '',
+      codes: new Set(),
+      listed: false,
+      password: null,
+      attempts: new Map(),
+      admitted: new Set(),
+      attendance: {
+        participants: new Map(),
+        maxMembers: 0,
+        lastOnline: new Map(),
+      },
       hostId: user.id,
       sessions: new Map(),
       kicked: new Set(),
@@ -183,6 +395,7 @@ export class PartyHub {
       messageId: 0,
       expiry: later(12 * 3600_000, () => this.end(room)),
     };
+    this.issueCode(room);
     this.rooms.set(room.id, room);
     return {
       ...this.admit(room, user, input.seq),
@@ -191,22 +404,63 @@ export class PartyHub {
     };
   }
 
-  join(
-    user: Identity,
-    roomId: unknown,
-    code: unknown,
-    sources: ReadonlySet<string>,
-  ): PartyJoinResult {
-    const room =
-      typeof roomId === 'string' ? this.rooms.get(roomId) : undefined;
+  private resolve(id: string, raw: unknown) {
+    const now = this.now();
+    const code = typeof raw === 'string' ? normalizePartyCode(raw) : '';
+    if (this.failedJoins.isLimited(id, now)) {
+      // 限流后只在已获准的房间内匹配，不查询全局码表。
+      for (const room of this.rooms.values())
+        if (room.admitted.has(id) && room.codes.has(code)) return room;
+      limited();
+    }
+    const room = this.byCode.get(code);
     if (
       !room ||
-      room.kicked.has(user.id) ||
-      (!room.sessions.has(user.id) && !matches(code, room.inviteCode))
+      room.kicked.has(id) ||
+      (room.inviteCode !== code && !room.admitted.has(id))
     ) {
-      if (!this.failedJoins.check(user.id, this.now()).allowed) limited();
+      this.failedJoins.check(id, now);
       throw new PartyError(404, 'INVALID_INVITE', '观影室不存在或邀请已失效');
     }
+    return room;
+  }
+
+  locate(id: string, code: unknown) {
+    const { source, videoId } = this.resolve(id, code).playback;
+    return { source, videoId };
+  }
+
+  private verifyPassword(room: Room, id: string, password: unknown) {
+    if (room.password === null || room.admitted.has(id)) return;
+    const now = this.now();
+    const attempt = room.attempts.get(id);
+    const locked = () =>
+      new PartyError(429, 'PASSWORD_LOCKED', '密码错误次数过多，请稍后再试');
+    if (attempt && attempt.lockedUntil > now) throw locked();
+    if (password === undefined)
+      throw new PartyError(403, 'PASSWORD_REQUIRED', '请输入观影室密码');
+    if (matches(password, room.password)) {
+      room.attempts.delete(id);
+      return;
+    }
+    // 锁定已到期时从第一次错误重新计算。
+    const count = attempt && !attempt.lockedUntil ? attempt.count + 1 : 1;
+    room.attempts.set(id, {
+      count,
+      lockedUntil: count >= 5 ? now + 600_000 : 0,
+    });
+    if (count >= 5) throw locked();
+    throw new PartyError(403, 'WRONG_PASSWORD', '观影室密码错误');
+  }
+
+  join(
+    user: Identity,
+    code: unknown,
+    password: unknown,
+    sources: ReadonlySet<string>,
+  ): PartyJoinResult {
+    const room = this.resolve(user.id, code);
+    this.verifyPassword(room, user.id, password);
     checkSource(sources, room.playback.source);
     if (!room.sessions.has(user.id) && room.sessions.size >= PARTY_MEMBER_LIMIT)
       throw new PartyError(409, 'ROOM_FULL', '观影室已满');
@@ -218,6 +472,18 @@ export class PartyHub {
     const session: Session = { user, sessionId: this.token(), seq };
     // 覆盖同一键保留首次加入顺序，旧连接的清理不能影响新会话。
     room.sessions.set(user.id, session);
+    room.admitted.add(user.id);
+    room.attendance.lastOnline.set(user.id, this.now());
+    const { participants } = room.attendance;
+    if (!participants.has(user.id))
+      participants.set(user.id, {
+        joinedAt: this.now(),
+        isHost: user.id === room.hostId,
+      });
+    room.attendance.maxMembers = Math.max(
+      room.attendance.maxMembers,
+      room.sessions.size,
+    );
     if (old) this.stop(old, 'replaced');
     else this.message(room, user, 'system', `${user.nickname} 加入了观影室`);
     session.timeout = later(30_000, () => this.remove(room, session));
@@ -225,7 +491,7 @@ export class PartyHub {
     return {
       sessionId: session.sessionId,
       snapshot: this.snapshot(room, user.id),
-      ...(room.hostId === user.id ? { inviteCode: room.inviteCode } : {}),
+      ...secrets(room, user.id),
     };
   }
 
@@ -256,7 +522,7 @@ export class PartyHub {
         return {
           serverNow,
           playback: room.playback,
-          ...(id === room.hostId ? { inviteCode: room.inviteCode } : {}),
+          ...secrets(room, id),
         };
       case 'leave':
         this.remove(room, session);
@@ -281,9 +547,35 @@ export class PartyHub {
         }
         return { serverNow, playback: room.playback };
       }
+      case 'invite':
+        if (
+          room.lastInviteAt !== undefined &&
+          serverNow - room.lastInviteAt < INVITE_COOLDOWN
+        )
+          throw new PartyError(429, 'INVITE_COOLDOWN', '10 分钟内只能邀请一次');
+        room.lastInviteAt = serverNow;
+        this.openInvites.set(room, serverNow + INVITE_DURATION);
+        return { serverNow };
       case 'resetInvite':
-        room.inviteCode = this.token();
-        return { serverNow, inviteCode: room.inviteCode };
+        this.issueCode(room);
+        return { serverNow, ...secrets(room, id) };
+      case 'settings': {
+        if (body.listed !== undefined && typeof body.listed !== 'boolean')
+          invalid();
+        const password =
+          body.password === undefined
+            ? room.password
+            : body.password === null
+              ? null
+              : readPassword(body.password);
+        if (password !== room.password) {
+          room.password = password;
+          this.revokeInvites(room);
+        }
+        if (body.listed !== undefined) room.listed = body.listed;
+        this.broadcast(room, 'settings', settings(room));
+        return { serverNow, ...secrets(room, id) };
+      }
       case 'close':
         this.end(room);
         return { serverNow };
@@ -291,6 +583,7 @@ export class PartyHub {
         const target = room.sessions.get(text(body.memberId, 128));
         if (!target || target === session) invalid();
         room.kicked.add(target.user.id);
+        room.admitted.delete(target.user.id);
         this.remove(room, target, 'kicked');
         return { serverNow };
       }
@@ -303,6 +596,7 @@ export class PartyHub {
     const { room, session } = this.lookup(id, roomId, sessionId);
     this.stop(session, 'replaced');
     session.send = send;
+    room.attendance.lastOnline.set(id, Infinity);
     send('snapshot', this.snapshot(room, id));
     this.members(room, session);
     return (reason?: 'unauthorized' | 'disabled') => {
@@ -310,12 +604,56 @@ export class PartyHub {
       if (reason === 'disabled') this.disable();
       else if (reason) this.remove(room, session, reason);
       else {
+        room.attendance.lastOnline.set(id, this.now());
         session.send = undefined;
         session.timeout = later(room.hostId === id ? 120_000 : 30_000, () =>
           this.remove(room, session),
         );
         this.members(room);
       }
+    };
+  }
+
+  stats(
+    id: string,
+    roomId: string,
+    work?: { title: string; year: string },
+  ): PartyStatsContext | undefined {
+    const room = this.rooms.get(roomId);
+    const ended = this.ended.get(roomId);
+    const attendance = room?.attendance ?? ended?.attendance;
+    const participant = attendance?.participants.get(id);
+    const playback = room?.playback ?? ended;
+    if (
+      !participant ||
+      !attendance ||
+      !playback ||
+      (ended && ended.expires <= this.now())
+    )
+      return;
+    const titleNorm = normalizeWorkTitle(playback.title);
+    const year = normalizeWorkYear(playback.year);
+    if (!titleNorm || Array.from(titleNorm).length > 500) return;
+    const recent = work
+      ? (ended?.recent ?? recentMembers(attendance, this.now()))
+      : [];
+    if (
+      work &&
+      (normalizeWorkTitle(work.title) !== titleNorm ||
+        normalizeWorkYear(work.year) !== year ||
+        recent.length < 2 ||
+        !recent.includes(id))
+    )
+      return;
+    return {
+      ...participant,
+      companionIds: recent.filter((member) => member !== id),
+      roomId,
+      title: playback.title,
+      titleNorm,
+      year,
+      maxMembers: attendance.maxMembers,
+      lastAt: this.now(),
     };
   }
 
@@ -331,6 +669,25 @@ export class PartyHub {
   private end(room: Room, reason: PartyClosedReason = 'ended') {
     clearTimeout(room.expiry);
     this.rooms.delete(room.id);
+    this.openInvites.delete(room);
+    for (const code of room.codes) this.byCode.delete(code);
+    const {
+      attendance,
+      id,
+      playback: { title, year },
+    } = room;
+    // 关房时冻结多人资格，末次上报可在五分钟内抵达。定时器只引用房间 ID。
+    const recent = recentMembers(attendance, this.now());
+    if (recent.length >= 2) {
+      this.ended.set(id, {
+        recent,
+        attendance,
+        title,
+        year,
+        expires: this.now() + 300_000,
+      });
+      later(300_000, () => this.ended.delete(id));
+    }
     for (const session of room.sessions.values()) this.stop(session, reason);
     room.sessions.clear();
   }
@@ -341,6 +698,7 @@ export class PartyHub {
   ) {
     const { user } = session;
     if (room.sessions.get(user.id) !== session) return;
+    if (session.send) room.attendance.lastOnline.set(user.id, this.now());
     room.sessions.delete(user.id);
     this.stop(session, reason);
     this.message(
@@ -353,6 +711,9 @@ export class PartyHub {
       const next = Array.from(room.sessions.values()).find((s) => s.send);
       if (!next) return this.end(room);
       room.hostId = next.user.id;
+      // 未领取的邀请会以新房主的名义投递
+      this.openInvites.delete(room);
+      room.attendance.participants.get(next.user.id)!.isHost = true;
       this.message(room, next.user, 'system', `${next.user.nickname} 成为房主`);
     }
     this.members(room);
@@ -374,6 +735,7 @@ export class PartyHub {
       roomId: room.id,
       selfId,
       ...this.roster(room),
+      ...settings(room),
       messages: room.messages.slice(),
       playback: room.playback,
       serverNow: this.now(),

@@ -1,4 +1,3 @@
-import type { PartyInvite } from '@/features/watch-party/lib/party-link';
 import { ServerClock } from '@/features/watch-party/lib/party-sync';
 import {
   type PartyAction,
@@ -25,7 +24,12 @@ const CLOCK_SAMPLE_COUNT = 3;
 export type PartyState = {
   status: 'idle' | 'joining' | 'joined';
   connected: boolean;
-  invite: PartyInvite | null;
+  roomId: string;
+  code: string;
+  listed: boolean;
+  hasPassword: boolean;
+  // 仅房主持有
+  password: string | null;
   selfId: string;
   hostId: string;
   members: PartyMember[];
@@ -36,7 +40,11 @@ export type PartyState = {
 const IDLE_STATE: PartyState = {
   status: 'idle',
   connected: false,
-  invite: null,
+  roomId: '',
+  code: '',
+  listed: false,
+  hasPassword: false,
+  password: null,
   selfId: '',
   hostId: '',
   members: [],
@@ -88,6 +96,8 @@ export class PartySession {
   private listeners = new Set<() => void>();
   private stream: EventSource | null = null;
   private sessionId = '';
+  // 掉线过久被移出房间后重新加入时使用
+  private joinPassword: string | undefined;
   private seq = 0;
   private generation = 0;
   private lastEventAt = 0;
@@ -122,11 +132,7 @@ export class PartySession {
         { signal: this.entry.signal },
       );
       if (generation !== this.generation) return;
-      this.enter(
-        { roomId: result.roomId, inviteCode: result.inviteCode },
-        result,
-        sentAt,
-      );
+      this.enter(result.inviteCode, result, sentAt);
     } catch (error) {
       if (generation !== this.generation) return;
       this.dispose();
@@ -134,15 +140,18 @@ export class PartySession {
     }
   }
 
-  async join(invite: PartyInvite): Promise<void> {
+  async join(code: string, password?: string): Promise<void> {
     const generation = this.restart('joining');
+    this.joinPassword = password;
     try {
       const sentAt = Date.now();
-      const result = await post<PartyJoinResult>('/join', invite, {
-        signal: this.entry.signal,
-      });
+      const result = await post<PartyJoinResult>(
+        '/join',
+        { code, password },
+        { signal: this.entry.signal },
+      );
       if (generation !== this.generation) return;
-      this.enter(invite, result, sentAt);
+      this.enter(code, result, sentAt);
     } catch (error) {
       if (generation !== this.generation) return;
       this.dispose();
@@ -151,21 +160,19 @@ export class PartySession {
   }
 
   async send(action: PartyAction): Promise<PartyActionResult> {
-    const { invite } = this.state;
-    if (!invite) throw new PartyError('你已不在观影室中', 'NOT_IN_PARTY', 0);
+    const { roomId } = this.state;
+    if (!roomId) throw new PartyError('你已不在观影室中', 'NOT_IN_PARTY', 0);
     const generation = this.generation;
     const sentAt = Date.now();
     const result = await post<PartyActionResult>(
       '/action',
-      { roomId: invite.roomId, sessionId: this.sessionId, ...action },
+      { roomId, sessionId: this.sessionId, ...action },
       // 离开常伴随页面关闭，其余请求不必在页面消失后继续
       { keepalive: action.action === 'leave' },
     );
     if (generation === this.generation) {
       this.clock.sample(sentAt, Date.now(), result.serverNow);
-      if (result.inviteCode) {
-        this.update({ invite: { ...invite, inviteCode: result.inviteCode } });
-      }
+      this.applyHostSecrets(result);
       // sync 用于切回前台时立即对齐，比等下一条推送快
       if (result.playback) this.applyPlayback(result.playback);
     }
@@ -214,22 +221,17 @@ export class PartySession {
     return this.generation;
   }
 
-  private enter(
-    invite: PartyInvite,
-    result: PartyJoinResult,
-    sentAt: number,
-  ): void {
+  private enter(code: string, result: PartyJoinResult, sentAt: number): void {
     this.stopRejoin();
     this.sessionId = result.sessionId;
     this.seq = 0;
     this.clock.sample(sentAt, Date.now(), result.snapshot.serverNow);
     this.update({
       status: 'joined',
-      invite: {
-        roomId: invite.roomId,
-        inviteCode: result.inviteCode ?? invite.inviteCode,
-      },
+      roomId: result.snapshot.roomId,
+      code,
     });
+    this.applyHostSecrets(result);
     this.applySnapshot(result.snapshot);
     this.openStream();
     this.sampleClock();
@@ -238,6 +240,17 @@ export class PartySession {
       if (Date.now() - this.lastEventAt > STREAM_SILENCE_MS) this.openStream();
       else if (this.state.connected) this.sampleClock(1);
     }, WATCHDOG_INTERVAL_MS);
+  }
+
+  // 邀请码与密码只下发给房主，其余响应不带这两个字段
+  private applyHostSecrets({
+    inviteCode,
+    password,
+  }: Pick<PartyActionResult, 'inviteCode' | 'password'>): void {
+    this.update({
+      ...(inviteCode ? { code: inviteCode } : {}),
+      ...(password !== undefined ? { password } : {}),
+    });
   }
 
   private sampleClock(count = CLOCK_SAMPLE_COUNT): void {
@@ -275,13 +288,13 @@ export class PartySession {
   }
 
   private openStream(): void {
-    const { invite } = this.state;
-    if (!invite) return;
+    const { roomId } = this.state;
+    if (!roomId) return;
     this.closeStream();
     this.lastEventAt = Date.now();
     const stream = new EventSource(
       `/api/watch-party/events?${new URLSearchParams({
-        room: invite.roomId,
+        room: roomId,
         session: this.sessionId,
       })}`,
     );
@@ -308,6 +321,7 @@ export class PartySession {
       if (!wasHost && this.isHost()) this.sampleClock(1);
     });
     on('playback', (playback) => this.applyPlayback(playback));
+    on('settings', (settings) => this.update(settings));
     on('message', (message) => this.appendMessage(message));
     on('ping', () => undefined);
     on('closed', ({ reason }) => this.close(reason));
@@ -343,14 +357,16 @@ export class PartySession {
     this.rejoinAttempts += 1;
     this.rejoinTimer = setTimeout(async () => {
       this.rejoinTimer = null;
-      const { invite } = this.state;
-      if (generation !== this.generation || !invite) return;
+      const { code } = this.state;
+      if (generation !== this.generation || !code) return;
       try {
         const sentAt = Date.now();
-        const result = await post<PartyJoinResult>('/join', invite, {
-          signal: this.entry.signal,
-        });
-        if (generation === this.generation) this.enter(invite, result, sentAt);
+        const result = await post<PartyJoinResult>(
+          '/join',
+          { code, password: this.joinPassword },
+          { signal: this.entry.signal },
+        );
+        if (generation === this.generation) this.enter(code, result, sentAt);
       } catch (error) {
         if (generation !== this.generation) return;
         const status = error instanceof PartyError ? error.status : 0;
@@ -370,8 +386,8 @@ export class PartySession {
   }
 
   private applySnapshot(snapshot: PartySnapshot): void {
-    const { selfId, hostId, members, messages } = snapshot;
-    this.update({ selfId, hostId, members, messages });
+    const { selfId, hostId, members, messages, listed, hasPassword } = snapshot;
+    this.update({ selfId, hostId, members, messages, listed, hasPassword });
     this.applyPlayback(snapshot.playback);
   }
 

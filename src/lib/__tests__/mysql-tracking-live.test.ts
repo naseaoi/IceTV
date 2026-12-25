@@ -37,7 +37,10 @@ import {
 } from '@/lib/__tests__/__fixtures__/source-route-contract';
 import { assertStatsReuse } from '@/lib/__tests__/__fixtures__/stats-reuse-contract';
 import { userNoticeContract } from '@/lib/__tests__/__fixtures__/user-notice-contract';
-import { assertWatchHistoryContract } from '@/lib/__tests__/__fixtures__/watch-history-contract';
+import {
+  assertPartyStatsContract,
+  assertWatchHistoryContract,
+} from '@/lib/__tests__/__fixtures__/watch-history-contract';
 import {
   assertWatchLevelContract,
   watchLevelSession,
@@ -535,6 +538,20 @@ describeLive('MySQL 追更查询（真实实例）', () => {
 
   describe('announcements', () => {
     announcementContract(() => storage);
+  });
+
+  it('观影室按实际增量统计，消息与删号清理跨后端一致', async () => {
+    const pool = (storage as unknown as { pool: import('mysql2/promise').Pool })
+      .pool;
+    await assertPartyStatsContract(
+      storage,
+      async () =>
+        (
+          await pool.query<import('mysql2/promise').RowDataPacket[]>(
+            "SELECT * FROM watch_party_stats WHERE username = 'party-contract'",
+          )
+        )[0],
+    );
   });
 
   it('历史与桶统计双后端契约', async () => {

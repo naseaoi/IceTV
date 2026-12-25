@@ -12,16 +12,21 @@ import {
 } from 'react';
 
 import { buildPlayPagePath } from '@/features/play/lib/playPageUrl';
+import type { PartyJoinFailure } from '@/features/watch-party/components/PartyJoinErrorView';
 import {
   type PartyPageTarget,
   PartyContext,
 } from '@/features/watch-party/hooks/party-context';
 import {
-  parsePartyParam,
+  parsePartyCode,
   PARTY_PARAM,
   writePartyParam,
 } from '@/features/watch-party/lib/party-link';
-import { PartySession } from '@/features/watch-party/lib/party-session';
+import { PartyProgressGuard } from '@/features/watch-party/lib/party-progress';
+import {
+  PartyError,
+  PartySession,
+} from '@/features/watch-party/lib/party-session';
 import type { PartyClosedReason } from '@/features/watch-party/types';
 import { showToast } from '@/lib/toast';
 import { getErrorMessage } from '@/lib/user-facing-error';
@@ -31,6 +36,7 @@ const CLOSED_MESSAGES: Record<PartyClosedReason, string> = {
   kicked: '你已被移出观影室',
   replaced: '已在其他页面进入该观影室',
   disabled: '观影室功能已关闭',
+  moderated: '观影室已被管理员关闭',
   unauthorized: '登录状态已失效，已退出观影室',
 };
 
@@ -48,17 +54,26 @@ export function WatchPartyProvider({
   children,
 }: {
   renderJoining: () => ReactNode;
-  renderJoinError: (error: string, onWatchAlone: () => void) => ReactNode;
+  renderJoinError: (
+    failure: PartyJoinFailure,
+    actions: {
+      onWatchAlone: () => void;
+      onSubmitPassword: (password: string) => void;
+    },
+  ) => ReactNode;
   children: (entry: PartyPageEntry) => ReactNode;
 }) {
   const searchParams = useSearchParams();
-  const [initialInvite] = useState(() =>
-    parsePartyParam(searchParams.get(PARTY_PARAM)),
+  const [initialCode] = useState(() =>
+    parsePartyCode(searchParams.get(PARTY_PARAM)),
   );
   const [phase, setPhase] = useState<'joining' | 'ready'>(
-    initialInvite ? 'joining' : 'ready',
+    initialCode ? 'joining' : 'ready',
   );
-  const [joinError, setJoinError] = useState<string | null>(null);
+  const [joinError, setJoinError] = useState<PartyJoinFailure | null>(null);
+  const [password, setPassword] = useState<string>();
+  // 同一密码可在解除锁定后再次提交
+  const [attempt, setAttempt] = useState(0);
   const [mount, setMount] = useState<Mount>({ key: 0, entry: null });
   const pageTargetRef = useRef<PartyPageTarget | null>(null);
   const followedKeyRef = useRef('');
@@ -70,6 +85,9 @@ export function WatchPartyProvider({
         showToast(CLOSED_MESSAGES[reason], 'info', { key: 'watch-party' });
       }),
   );
+
+  const [progressGuard] = useState(() => new PartyProgressGuard());
+  useEffect(() => () => progressGuard.dispose(), [progressGuard]);
 
   const remount = useCallback(() => {
     const playback = session.getState().playback;
@@ -87,18 +105,21 @@ export function WatchPartyProvider({
 
   // 不在卸载时主动离开：刷新与开发模式的重复挂载都会经过这里，服务端按断线宽限处理
   useEffect(() => {
-    if (!initialInvite) return () => session.dispose();
+    if (!initialCode) return () => session.dispose();
     let active = true;
     setPhase('joining');
     // 推迟到下一个任务：重复挂载时只发一次加入，否则后到的请求会顶掉先建立的会话
     const timer = setTimeout(() => {
-      session.join(initialInvite).then(
+      session.join(initialCode, password).then(
         () => {
           if (active) setPhase('ready');
         },
         (error: unknown) => {
           if (active)
-            setJoinError(getErrorMessage(error, '暂时无法加入观影室'));
+            setJoinError({
+              message: getErrorMessage(error, '暂时无法加入观影室'),
+              code: error instanceof PartyError ? error.code : '',
+            });
         },
       );
     });
@@ -107,25 +128,19 @@ export function WatchPartyProvider({
       clearTimeout(timer);
       session.dispose();
     };
-  }, [initialInvite, session]);
+  }, [initialCode, password, attempt, session]);
 
   useEffect(() => {
     const sync = () => {
-      const { status, invite, playback } = session.getState();
+      const { status, code, playback } = session.getState();
       if (status !== 'joined' || !playback) {
         followedKeyRef.current = '';
         return;
       }
-      if (invite) {
-        const current = parsePartyParam(
-          new URL(window.location.href).searchParams.get(PARTY_PARAM),
-        );
-        if (
-          current?.roomId !== invite.roomId ||
-          current.inviteCode !== invite.inviteCode
-        )
-          writePartyParam(invite);
-      }
+      const current = new URL(window.location.href).searchParams.get(
+        PARTY_PARAM,
+      );
+      if (current !== code) writePartyParam(code);
       if (session.isHost()) {
         followedKeyRef.current = '';
         return;
@@ -152,8 +167,8 @@ export function WatchPartyProvider({
   }, [remount, session]);
 
   const context = useMemo(
-    () => ({ session, pageTargetRef, remount }),
-    [remount, session],
+    () => ({ session, progressGuard, pageTargetRef, remount }),
+    [progressGuard, remount, session],
   );
 
   const watchAlone = () => {
@@ -162,10 +177,19 @@ export function WatchPartyProvider({
     setPhase('ready');
   };
 
+  const submitPassword = (value: string) => {
+    setJoinError(null);
+    setPassword(value);
+    setAttempt((current) => current + 1);
+  };
+
   return (
     <PartyContext.Provider value={context}>
       {joinError ? (
-        renderJoinError(joinError, watchAlone)
+        renderJoinError(joinError, {
+          onWatchAlone: watchAlone,
+          onSubmitPassword: submitPassword,
+        })
       ) : phase === 'joining' ? (
         renderJoining()
       ) : (

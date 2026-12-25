@@ -107,6 +107,7 @@ interface PlayMainContentProps {
   playbackError?: string | null;
   playbackIntentRef?: RefObject<VodPlaybackIntent>;
   samplePlayback?: () => Omit<PartyPlaybackInput, 'seq'> | null;
+  onOpenPartyChat?: () => void;
 }
 
 const SOURCE_RECOMMENDATION_AUTO_DISMISS_MS = 5000;
@@ -319,6 +320,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
     playbackError,
     playbackIntentRef,
     samplePlayback,
+    onOpenPartyChat,
   } = props;
 
   const loadingAttemptKey = JSON.stringify([
@@ -591,6 +593,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
           onOpenEpisodes={handleOpenEpisodes}
           onOpenSources={onOpenSources}
           onOpenReviews={handleOpenReviews}
+          onOpenPartyChat={onOpenPartyChat}
           onOpenDanmakuSettings={handleOpenDanmakuSettings}
           onBack={goBack}
           onSwitchToNormal={switchToNormal}

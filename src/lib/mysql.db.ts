@@ -72,6 +72,12 @@ import {
   viewingHappinessSchema,
 } from '@/features/time-capsule/storage';
 import {
+  deletePartyStats,
+  partyStatsSchema,
+  partyStatsWrite,
+  partySummary,
+} from '@/features/watch-party/lib/party-stats-storage';
+import {
   type AnnouncementRow,
   ANNOUNCEMENT_INSERT_SQL,
   ANNOUNCEMENT_LIST_SQL,
@@ -196,6 +202,7 @@ import {
   Favorite,
   IStorage,
   MetadataRecordPage,
+  PartyStatsContext,
   PlaybackAnnualData,
   PlaybackPeriodSession,
   PlaybackSession,
@@ -515,6 +522,7 @@ export class MySqlStorage implements IStorage {
       source VARCHAR(191) NOT NULL, video_id VARCHAR(255) NOT NULL, title VARCHAR(255) NOT NULL,
       year VARCHAR(32) NOT NULL, episode_index INT NOT NULL, PRIMARY KEY(username, level)
     ) ENGINE=InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_bin`,
+      ...partyStatsSchema('mysql'),
       `CREATE TABLE IF NOT EXISTS playback_watch_buckets (
       username VARCHAR(191) NOT NULL, session_id VARCHAR(80) NOT NULL, bucket_start BIGINT NOT NULL,
       watch_ms BIGINT NOT NULL, PRIMARY KEY(username, session_id, bucket_start),
@@ -2879,6 +2887,7 @@ export class MySqlStorage implements IStorage {
         'DELETE FROM user_profile_showcase WHERE username = ?',
         [username],
       );
+      await this.runListPlan(deletePartyStats(username), connection);
       await connection.execute('DELETE FROM user_profiles WHERE username = ?', [
         username,
       ]);
@@ -3730,11 +3739,24 @@ export class MySqlStorage implements IStorage {
     });
   }
 
+  async getWatchPartySummary(
+    ...args: Parameters<IStorage['getWatchPartySummary']>
+  ) {
+    return this.runListPlan(partySummary(...args));
+  }
+
+  async recordPartyMessage(userName: string, stats: PartyStatsContext) {
+    return this.runListPlan(
+      partyStatsWrite('mysql', userName, stats, 'message'),
+    );
+  }
+
   async saveWatchSessionReport(
     userName: string,
     session: PlaybackSession,
     buckets: PlaybackWatchBucket[],
     history?: WatchHistoryWrite,
+    party?: PartyStatsContext,
   ): Promise<WatchSessionSaveResult> {
     const username = normalizeUsername(userName);
     return this.withTransaction(async (connection) => {
@@ -3804,6 +3826,8 @@ export class MySqlStorage implements IStorage {
         ],
       );
       let delta = 0;
+      // 事务内同一账号串行写桶，前后差仅来自本会话，不套用观影等级封顶。
+      let addedMs = 0;
       for (const bucket of buckets) {
         const [beforeRows] = await connection.query<RowDataPacket[]>(
           'SELECT COALESCE(SUM(watch_ms), 0) AS total FROM playback_watch_buckets WHERE username = ? AND bucket_start = ?',
@@ -3818,16 +3842,18 @@ export class MySqlStorage implements IStorage {
           'SELECT COALESCE(SUM(watch_ms), 0) AS total FROM playback_watch_buckets WHERE username = ? AND bucket_start = ?',
           [username, bucket.start],
         );
+        const before = Number(beforeRows[0]?.total ?? 0);
+        const after = Number(afterRows[0]?.total ?? 0);
+        addedMs += after - before;
         delta +=
-          Math.min(
-            Number(afterRows[0]?.total ?? 0),
-            WATCH_LEVEL_BUCKET_CAP_MS,
-          ) -
-          Math.min(
-            Number(beforeRows[0]?.total ?? 0),
-            WATCH_LEVEL_BUCKET_CAP_MS,
-          );
+          Math.min(after, WATCH_LEVEL_BUCKET_CAP_MS) -
+          Math.min(before, WATCH_LEVEL_BUCKET_CAP_MS);
       }
+      if (party && addedMs > 0)
+        await this.runListPlan(
+          partyStatsWrite('mysql', username, party, addedMs),
+          connection,
+        );
       const levelUp = await this.addWatchLevel(
         connection,
         username,

@@ -3,7 +3,11 @@ import 'server-only';
 import { unstable_rethrow } from 'next/navigation';
 import { type NextRequest, NextResponse } from 'next/server';
 
-import { isGuardFailure, requireActiveUser } from '@/lib/api-auth';
+import {
+  isGuardFailure,
+  requireActiveUser,
+  requireAdmin,
+} from '@/lib/api-auth';
 import { getAvailableApiSites, getConfigForRead } from '@/lib/config';
 import { db } from '@/lib/db';
 import { NO_STORE_HEADERS } from '@/lib/http-cache';
@@ -106,12 +110,17 @@ function stream(request: NextRequest, id: string) {
 
 export async function handleParty(
   request: NextRequest,
-  operation: 'create' | 'join' | 'action' | 'events',
+  operation: 'create' | 'join' | 'action' | 'events' | 'rooms' | 'close',
 ) {
   try {
-    const guard = await requireActiveUser(request);
-    if (isGuardFailure(guard))
+    const guard = await (operation === 'close'
+      ? requireAdmin(request)
+      : requireActiveUser(request));
+    if (isGuardFailure(guard)) {
+      if (operation === 'close' && guard.response.status === 403)
+        throw new PartyError(403, 'FORBIDDEN', '权限不足');
       throw new PartyError(guard.response.status, 'UNAUTHORIZED', '请重新登录');
+    }
     const config = await getConfigForRead();
     if (!config.SiteConfig.EnableWatchParty) {
       partyHub.disable();
@@ -120,6 +129,22 @@ export async function handleParty(
     const profile = await db.ensureUserProfile(
       normalizeUsername(guard.username),
     );
+    const availableSites = () =>
+      getAvailableApiSites(guard.username, config, guard.userAccess);
+    if (operation === 'rooms') {
+      const adult = new Set(
+        config.SourceConfig.filter((site) => site.nsfw).map((site) => site.key),
+      );
+      const sources = new Set(
+        (await availableSites())
+          .map((site) => site.key)
+          .filter((key) => !adult.has(key)),
+      );
+      return NextResponse.json(
+        { rooms: partyHub.list(profile.profile_id, sources) },
+        { headers: NO_STORE_HEADERS },
+      );
+    }
     if (!profile.nickname)
       throw new PartyError(403, 'NICKNAME_REQUIRED', '请先设置昵称');
     const user = {
@@ -129,29 +154,48 @@ export async function handleParty(
     };
     if (operation === 'events') return stream(request, user.id);
     const body = partyObject(await request.json().catch(invalid));
+    if (operation === 'close') {
+      const title = partyHub.closeByCode(body.code);
+      console.warn('管理员关闭观影室', { operator: guard.username, title });
+      return NextResponse.json(
+        { success: true },
+        { headers: NO_STORE_HEADERS },
+      );
+    }
     const sources = new Set<string>();
     if (operation !== 'action' || body.action === 'playback') {
-      for (const site of await getAvailableApiSites(
-        guard.username,
-        config,
-        guard.userAccess,
-      ))
-        sources.add(site.key);
+      for (const site of await availableSites()) sources.add(site.key);
     }
     const result =
       operation === 'create'
         ? partyHub.create(user, body.playback, sources)
         : operation === 'join'
-          ? partyHub.join(user, body.roomId, body.inviteCode, sources)
+          ? partyHub.join(user, body.code, body.password, sources)
           : partyHub.action(user.id, body, sources);
+    if (
+      operation === 'action' &&
+      body.action === 'message' &&
+      typeof body.roomId === 'string'
+    ) {
+      const stats = partyHub.stats(user.id, body.roomId);
+      if (stats) {
+        try {
+          await db.recordPartyMessage(normalizeUsername(guard.username), stats);
+        } catch (error) {
+          unstable_rethrow(error);
+          console.warn('观影室消息统计失败', error);
+        }
+      }
+    }
     return NextResponse.json(result, { headers: NO_STORE_HEADERS });
   } catch (error) {
     unstable_rethrow(error);
     // 全局 hub 抛出的错误可能来自另一条路由的 bundle。
-    const failure =
-      error instanceof Error && error.name === 'PartyError'
-        ? (error as PartyError)
-        : new PartyError(500, 'INTERNAL_ERROR', '观影室操作失败，请稍后重试');
+    const known = error instanceof Error && error.name === 'PartyError';
+    if (!known) console.error('观影室请求失败', { operation, error });
+    const failure = known
+      ? (error as PartyError)
+      : new PartyError(500, 'INTERNAL_ERROR', '观影室操作失败，请稍后重试');
     return NextResponse.json(
       {
         error: failure.message,

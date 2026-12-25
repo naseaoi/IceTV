@@ -9,6 +9,7 @@ import {
   MODAL_TITLE_CLASS,
 } from '@/components/modals/modal-styles';
 import ModalShell from '@/components/modals/ModalShell';
+import { useRuntimeConfig } from '@/components/RuntimeConfigProvider';
 import {
   type PlayerShortcutAction,
   type PlayerShortcutMap,
@@ -73,8 +74,11 @@ export default function PlayerShortcutsModal({
   const [recording, setRecording] = useState<PlayerShortcutAction | null>(null);
   const [conflict, setConflict] = useState<string | null>(null);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
-  const availableActions = PLAYER_SHORTCUT_ACTIONS.filter(({ action }) =>
-    isPlayerShortcutActionEnabled(mode, action),
+  const watchPartyEnabled = useRuntimeConfig().ENABLE_WATCH_PARTY;
+  const availableActions = PLAYER_SHORTCUT_ACTIONS.filter(
+    ({ action }) =>
+      isPlayerShortcutActionEnabled(mode, action) &&
+      (action !== 'partyChat' || watchPartyEnabled),
   );
 
   useEffect(() => {

@@ -35,7 +35,10 @@ import {
 } from '@/lib/__tests__/__fixtures__/source-route-contract';
 import { assertStatsReuse } from '@/lib/__tests__/__fixtures__/stats-reuse-contract';
 import { userNoticeContract } from '@/lib/__tests__/__fixtures__/user-notice-contract';
-import { assertWatchHistoryContract } from '@/lib/__tests__/__fixtures__/watch-history-contract';
+import {
+  assertPartyStatsContract,
+  assertWatchHistoryContract,
+} from '@/lib/__tests__/__fixtures__/watch-history-contract';
 import { watchLevelSession } from '@/lib/__tests__/__fixtures__/watch-level-contract';
 import { DEFAULT_RUNTIME_PARAMS } from '@/lib/runtime-params';
 import type { AdminConfig } from '@/types/admin';
@@ -1128,6 +1131,20 @@ describe('sqlite storage contract', () => {
     ).resolves.toEqual([
       expect.objectContaining({ watch_seconds: playbackSession.watch_seconds }),
     ]);
+  });
+
+  it('观影室按实际增量统计，消息与删号清理跨后端一致', async () => {
+    const storage = new LocalSqliteStorage(':memory:');
+    const raw = (
+      storage as unknown as { db: import('better-sqlite3').Database }
+    ).db;
+    await assertPartyStatsContract(storage, async () =>
+      raw
+        .prepare(
+          "SELECT * FROM watch_party_stats WHERE username = 'party-contract'",
+        )
+        .all(),
+    );
   });
 
   it('历史与桶统计双后端契约', async () => {

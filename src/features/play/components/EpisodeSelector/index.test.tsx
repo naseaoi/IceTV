@@ -13,6 +13,7 @@ import EpisodeSelector, {
   MOBILE_EPISODE_STRIP_SIZE,
 } from '@/features/play/components/EpisodeSelector';
 import { PartyContext } from '@/features/watch-party/hooks/party-context';
+import { PartyProgressGuard } from '@/features/watch-party/lib/party-progress';
 import type {
   PartySession,
   PartyState,
@@ -217,7 +218,11 @@ jest.mock('@/lib/toast', () => ({
 const IDLE_PARTY_STATE: PartyState = {
   status: 'idle',
   connected: false,
-  invite: null,
+  roomId: '',
+  code: '',
+  listed: false,
+  hasPassword: false,
+  password: null,
   selfId: '',
   hostId: '',
   members: [],
@@ -236,7 +241,8 @@ function createTestPartySession(initial: Partial<PartyState> = {}) {
     update({
       status: 'joined',
       connected: true,
-      invite: { roomId: 'r1', inviteCode: 'c1' },
+      roomId: 'r1',
+      code: 'K7M2P9QX',
       selfId: 'self',
       hostId: 'self',
       members: [
@@ -295,6 +301,7 @@ function render(
       <PartyContext.Provider
         value={{
           session,
+          progressGuard: new PartyProgressGuard(),
           pageTargetRef: { current: null },
           remount: jest.fn(),
         }}
@@ -857,7 +864,8 @@ describe('EpisodeSelector', () => {
         party.update({
           status: 'joined',
           connected: true,
-          invite: { roomId: 'r1', inviteCode: 'c1' },
+          roomId: 'r1',
+          code: 'K7M2P9QX',
           selfId: 'self',
           hostId: 'self',
         });
@@ -881,7 +889,8 @@ describe('EpisodeSelector', () => {
       const joinedState: Partial<PartyState> = {
         status: 'joined',
         connected: true,
-        invite: { roomId: 'r1', inviteCode: 'c1' },
+        roomId: 'r1',
+        code: 'K7M2P9QX',
         selfId: 'self',
         hostId: 'host',
       };
@@ -936,7 +945,8 @@ describe('EpisodeSelector', () => {
       const party = createTestPartySession({
         status: 'joined',
         connected: true,
-        invite: { roomId: 'r1', inviteCode: 'c1' },
+        roomId: 'r1',
+        code: 'K7M2P9QX',
         selfId: 'self',
         hostId: 'host',
         messages: [],

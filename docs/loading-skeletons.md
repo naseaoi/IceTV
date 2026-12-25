@@ -29,8 +29,8 @@
 ### 导航与路由外壳
 
 - 服务端渲染前等待会话、计数或资料的页须配 `loading.tsx`。动态路由预取只到最近的 loading 边界，缺边界会停在旧页等服务端返回。
-- loading 自身等待也会推迟未预取的切页。优先读标签页计数，冷启动直达页如片单广场读 `plaza_count`，只查 cookie 不查库，未知时内容区转圈。
-- 父级 loading 覆盖子路由。仅本页使用时把 page 与 loading 放同一路由组，如 `/u/[profileId]/(profile)`、`/lists/(plaza)`。
+- loading 自身等待也会推迟未预取的切页。优先读标签页计数，冷启动直达页如广场的片单读 `plaza_count`，只查 cookie 不查库，未知时内容区转圈。
+- 父级 loading 覆盖子路由。仅本页使用时把 page 与 loading 放同一路由组，如 `/u/[profileId]/(profile)`、`/plaza/(lists)`。
 - 高频入口加入根布局 `RouteShellPrefetcher`，空闲预取分类与登录后的播放外壳，省流量时跳过。可见时每 30 秒及回前台复查。
 - `staleTimes.static` 在取回时确定到期时间，未过期再预取只命中内存、不会续期。拉长检查周期会增加过期后点击等往返的空档。
 - 升级 Next 回归「预取在途时点击」：生产构建前置延迟代理，悬停导航后在响应到达前点击，逐帧检查顶栏和 loading 是否同时消失。

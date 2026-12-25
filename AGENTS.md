@@ -7,7 +7,7 @@
 | 改动涉及                                             | 先读                                          |
 | ---------------------------------------------------- | --------------------------------------------- |
 | 播放器外壳、全屏、竖屏沉浸、播放偏好、下载           | [播放器](docs/playback.md)                    |
-| 私密观影室                                           | [私密观影室](docs/watch-party.md)             |
+| 观影室、在看邀请、播放器内聊天                       | [观影室](docs/watch-party.md)                 |
 | 起播、卡顿与出错恢复、换源                           | [起播、容错与换源](docs/playback-recovery.md) |
 | 线路测速与检测、流畅度统计                           | [线路检测](docs/playback-lines.md)            |
 | 缓冲、分片缓存与预取、去广告                         | [分片缓存与去广告](docs/playback-segments.md) |
@@ -62,7 +62,7 @@
 - 根布局经 `src/lib/auth-session.server.ts` 校验后把初始会话注入 `AuthProvider`，客户端统一用 `useAuthSession()` 消费。`/api/auth/session` 只用于显式重新验证，首次渲染与普通路由切换不调用。登录态失效派发 `AUTH_SESSION_LOST_EVENT`，由 `AuthProvider` 统一处理。
 - 受保护路由在对应 `layout.tsx` 挂 `AuthenticatedRoute`，确保门禁先于 `loading.tsx` 和页面内 `Suspense`。
 - 游客点受保护入口时先进目标页展示统一登录提示，**不在入口组件直接跳 `/login`**。
-- 前端拦截不算防线，服务端仍需对应 Guard。代理模式、播放路由统计等辅助接口同属登录后能力。公开能力仅限：首页、分类、版本信息、登录注册、受限封面缓存、TMDB 横图中转（固定图床、尺寸与文件名白名单）、Bangumi 日历（固定地址的共享缓存）、设为游客可见的片单详情与片单广场（仅游客可见等级，见 [评价与收藏](docs/reviews-favorites.md#片单)）、本人设为游客可见的个人主页与其公开年度报告（见 [游客可见的主页](docs/reviews-favorites.md#游客可见的主页)）。
+- 前端拦截不算防线，服务端仍需对应 Guard。代理模式、播放路由统计等辅助接口同属登录后能力。公开能力仅限：首页、分类、版本信息、登录注册、受限封面缓存、TMDB 横图中转（固定图床、尺寸与文件名白名单）、Bangumi 日历（固定地址的共享缓存）、设为游客可见的片单详情与广场的片单列表（仅游客可见等级，见 [评价与收藏](docs/reviews-favorites.md#片单)）、本人设为游客可见的个人主页与其公开年度报告（见 [游客可见的主页](docs/reviews-favorites.md#游客可见的主页)）。
 
 ## 外部请求与客户端 IP
 

@@ -7,6 +7,8 @@ import {
   LogOut,
   Power,
   RefreshCw,
+  Settings,
+  UserPlus,
 } from 'lucide-react';
 import {
   type ChangeEvent,
@@ -26,6 +28,7 @@ import ProfileAvatar from '@/components/ProfileAvatar';
 import Spinner from '@/components/Spinner';
 import { PartyMemberList } from '@/features/watch-party/components/PartyMemberList';
 import { PartyMessageList } from '@/features/watch-party/components/PartyMessageList';
+import { PartySettingsDialog } from '@/features/watch-party/components/PartySettingsDialog';
 import {
   selectIsHost,
   useParty,
@@ -60,9 +63,14 @@ function truncateCodePoints(value: string, max: number): string {
 interface PartyChatPanelProps {
   /** 移动端内嵌面板：软键盘遮挡或空间受限时输入区固定贴合可视视口底边 */
   mobile?: boolean;
+  /** 有房外的人在看同一作品时传入 */
+  onInviteViewers?: () => void;
 }
 
-export function PartyChatPanel({ mobile = false }: PartyChatPanelProps) {
+export function PartyChatPanel({
+  mobile = false,
+  onInviteViewers,
+}: PartyChatPanelProps) {
   const { session } = useParty();
   const connected = usePartyState((state) => state.connected);
   const selfId = usePartyState((state) => state.selfId);
@@ -71,6 +79,7 @@ export function PartyChatPanel({ mobile = false }: PartyChatPanelProps) {
   const isHost = usePartyState(selectIsHost);
 
   const [membersOpen, setMembersOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [confirmKind, setConfirmKind] = useState<ConfirmKind | null>(null);
   const [kickTarget, setKickTarget] = useState<PartyMember | null>(null);
   const retainedConfirmKind = useRetainedValue(confirmKind);
@@ -121,7 +130,18 @@ export function PartyChatPanel({ mobile = false }: PartyChatPanelProps) {
   const menuItems = useMemo<MoreMenuItem[]>(() => {
     const items: MoreMenuItem[] = [];
     if (isHost) {
+      if (onInviteViewers)
+        items.push({
+          label: '邀请在看的人',
+          icon: UserPlus,
+          onSelect: onInviteViewers,
+        });
       items.push(
+        {
+          label: '观影室设置',
+          icon: Settings,
+          onSelect: () => setSettingsOpen(true),
+        },
         {
           label: '重置邀请链接',
           icon: RefreshCw,
@@ -148,7 +168,7 @@ export function PartyChatPanel({ mobile = false }: PartyChatPanelProps) {
       },
     });
     return items;
-  }, [isHost, leaveRoom]);
+  }, [isHost, leaveRoom, onInviteViewers]);
 
   const handleConfirmRoomAction = useCallback(async () => {
     if (confirmKind === 'hostLeave') {
@@ -479,6 +499,11 @@ export function PartyChatPanel({ mobile = false }: PartyChatPanelProps) {
           </button>
         </div>
       </div>
+
+      <PartySettingsDialog
+        isOpen={settingsOpen && isHost}
+        onClose={() => setSettingsOpen(false)}
+      />
 
       {/* 房间管理确认弹窗 */}
       <ConfirmModal

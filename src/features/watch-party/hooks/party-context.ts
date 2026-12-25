@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useSyncExternalStore } from 'react';
 
+import type { PartyProgressGuard } from '@/features/watch-party/lib/party-progress';
 import type {
   PartySession,
   PartyState,
@@ -15,6 +16,7 @@ export type PartyPageTarget = {
 
 type PartyContextValue = {
   session: PartySession;
+  progressGuard: PartyProgressGuard;
   // 播放页上报当前实际播放目标，供判断跟随房主时是否需要重新挂载
   pageTargetRef: { current: PartyPageTarget | null };
   // 按房主的源重新进入播放页

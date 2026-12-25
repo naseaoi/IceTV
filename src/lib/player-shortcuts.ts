@@ -32,7 +32,8 @@ export type PlayerShortcutAction =
   | 'prevEpisode'
   | 'nextEpisode'
   | 'prevChannel'
-  | 'nextChannel';
+  | 'nextChannel'
+  | 'partyChat';
 
 export type PlayerShortcutMode = 'vod' | 'live';
 
@@ -65,6 +66,7 @@ export const DEFAULT_PLAYER_SHORTCUTS: PlayerShortcutMap = {
   toggleMute: { key: 'm' },
   prevChannel: { key: 'PageUp' },
   nextChannel: { key: 'PageDown' },
+  partyChat: { key: 't' },
 };
 
 export const PLAYER_SHORTCUT_ACTIONS: {
@@ -89,6 +91,7 @@ export const PLAYER_SHORTCUT_ACTIONS: {
   { action: 'nextEpisode', label: '下一集' },
   { action: 'prevChannel', label: '上一台' },
   { action: 'nextChannel', label: '下一台' },
+  { action: 'partyChat', label: '观影室聊天' },
 ];
 
 const LIVE_PLAYER_SHORTCUT_ACTIONS = new Set<PlayerShortcutAction>([

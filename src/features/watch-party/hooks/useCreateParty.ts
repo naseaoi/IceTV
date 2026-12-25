@@ -13,22 +13,25 @@ export function useCreateParty(
   const creatingRef = useRef(false);
   const [creating, setCreating] = useState(false);
 
-  const createParty = useCallback(async () => {
-    if (creatingRef.current) return;
+  const createParty = useCallback(async (): Promise<boolean> => {
+    if (creatingRef.current) return false;
     const playback = samplePlayback?.() ?? null;
     if (!playback) {
       showToast('影片尚未就绪', 'info');
-      return;
+      return false;
     }
     creatingRef.current = true;
     setCreating(true);
     try {
       await session.create(playback);
-      // 浏览器拒绝时不提示，聊天面板内有复制入口
-      if (await copyPartyInvite(session))
-        showToast('邀请链接已复制', 'success');
+      // 剪贴板授权可能长时间无人应答，不计入创建过程；浏览器拒绝时不提示，聊天面板内有复制入口
+      void copyPartyInvite(session).then((copied) => {
+        if (copied) showToast('邀请链接已复制', 'success');
+      });
+      return true;
     } catch (error) {
       showToast(getErrorMessage(error, '创建观影室失败'), 'error');
+      return false;
     } finally {
       creatingRef.current = false;
       setCreating(false);

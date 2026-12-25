@@ -46,6 +46,8 @@ const member = (id: string, isHost = false) => ({
 });
 const snapshot = (overrides: Partial<PartySnapshot> = {}): PartySnapshot => ({
   roomId: 'r',
+  listed: false,
+  hasPassword: false,
   selfId: 'me',
   hostId: 'host',
   members: [member('host', true), member('me')],
@@ -54,7 +56,7 @@ const snapshot = (overrides: Partial<PartySnapshot> = {}): PartySnapshot => ({
   serverNow: Date.now(),
   ...overrides,
 });
-const invite = { roomId: 'r', inviteCode: 'c' };
+const code = 'K7M2P9QX';
 
 type Reply = { status?: number; body: unknown };
 let requests: { path: string; body: Record<string, unknown> }[];
@@ -97,7 +99,7 @@ afterEach(() => {
 });
 
 async function join() {
-  await session.join(invite);
+  await session.join(code);
   await flush();
 }
 
@@ -144,7 +146,7 @@ it('加入失败抛出服务端文案并回到未进房状态', async () => {
     status: 409,
     body: { error: '观影室已满', code: 'ROOM_FULL' },
   });
-  await expect(session.join(invite)).rejects.toMatchObject({
+  await expect(session.join(code)).rejects.toMatchObject({
     message: '观影室已满',
     code: 'ROOM_FULL',
   });
@@ -153,7 +155,7 @@ it('加入失败抛出服务端文案并回到未进房状态', async () => {
 });
 
 it('加入途中离开时迟到的响应不会进房', async () => {
-  const joining = session.join(invite);
+  const joining = session.join(code);
   session.dispose();
   await joining;
   expect(session.getState().status).toBe('idle');
@@ -217,10 +219,7 @@ it('接任房主时立即取得当前邀请码', async () => {
   });
   await flush();
   expect(session.isHost()).toBe(true);
-  expect(session.getState().invite).toEqual({
-    roomId: 'r',
-    inviteCode: 'new',
-  });
+  expect(session.getState()).toMatchObject({ roomId: 'r', code: 'new' });
 });
 
 it('被移出后停止一切请求并通知原因', async () => {
