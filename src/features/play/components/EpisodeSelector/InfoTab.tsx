@@ -12,6 +12,7 @@ import CoverImage from '@/components/CoverImage';
 import ExpandableText from '@/components/ExpandableText';
 import { FavoriteHeartButton } from '@/components/FavoriteHeartButton';
 import { PLAYER_PANEL_INSET_CLASS } from '@/components/PlayerPanelTabBar';
+import { POSTER_BADGE_NEUTRAL_CLASS } from '@/components/poster-card-layout';
 import RatingStars from '@/components/RatingStars';
 import SkeletonText from '@/components/SkeletonText';
 import { DownloadActionButton } from '@/features/play/components/DownloadActionButton';
@@ -52,6 +53,8 @@ interface InfoTabProps {
   videoTitle: string;
   detail: SearchResult | null;
   videoYear: string;
+  // 含本人的同作品在看人数
+  viewerCount?: number;
   favorited: boolean;
   favoriteStatus?: 'loading' | 'error';
   onToggleFavorite: () => void;
@@ -131,6 +134,7 @@ export const InfoTab: React.FC<InfoTabProps> = ({
   videoTitle,
   detail,
   videoYear,
+  viewerCount = 0,
   favorited,
   favoriteStatus,
   onToggleFavorite,
@@ -461,6 +465,15 @@ export const InfoTab: React.FC<InfoTabProps> = ({
     </figure>
   ) : null;
 
+  // 叠在封面底部：头部高度须与封面对齐，出现和消失都不能推动排版
+  const viewerCountLabel = viewerCount >= 2 && (
+    <span
+      className={`absolute bottom-1.5 left-1.5 ${POSTER_BADGE_NEUTRAL_CLASS}`}
+    >
+      {viewerCount}人在看
+    </span>
+  );
+
   if (desktop) {
     return (
       <div className={DESKTOP_INFO_BODY_CLASS}>
@@ -478,6 +491,7 @@ export const InfoTab: React.FC<InfoTabProps> = ({
               quality={60}
               priority
             />
+            {viewerCountLabel}
           </div>
           <div className={INFO_HEADER_TEXT_CLASS}>
             {titleBlock}
@@ -519,6 +533,7 @@ export const InfoTab: React.FC<InfoTabProps> = ({
               quality={60}
               priority
             />
+            {viewerCountLabel}
           </div>
 
           <div className={INFO_HEADER_TEXT_CLASS}>

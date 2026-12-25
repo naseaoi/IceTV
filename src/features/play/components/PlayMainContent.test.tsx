@@ -182,6 +182,7 @@ describe('PlayMainContent', () => {
     sourceSearchError: null,
     precomputedVideoInfo: new Map(),
     videoYear: '2026',
+    viewerCount: 0,
     favorited: false,
     onToggleFavorite: jest.fn(),
     videoCover: '',

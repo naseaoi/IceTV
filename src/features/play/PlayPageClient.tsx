@@ -412,6 +412,7 @@ function AuthenticatedPlayPageClient({
   });
 
   const {
+    viewerCount,
     startPlaybackStatsSession,
     reportPlaybackStats,
     handlePlaybackStatsEvent,
@@ -1227,6 +1228,7 @@ function AuthenticatedPlayPageClient({
         sourceRecommendation={sourceRecommendation}
         onDismissSourceRecommendation={dismissSourceRecommendation}
         videoYear={videoYear}
+        viewerCount={viewerCount}
         favorited={favorited}
         onToggleFavorite={handleToggleFavorite}
         download={download}

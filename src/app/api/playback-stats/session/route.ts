@@ -1,7 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+import { updateViewerPresence } from '@/features/playback-stats/lib/viewer-presence.server';
 import { PLAYBACK_BUCKET_MS } from '@/features/playback-stats/types';
-import { isGuardFailure, requireActiveUser } from '@/lib/api-auth';
+import {
+  type ActiveUserInfo,
+  isGuardFailure,
+  requireActiveUser,
+} from '@/lib/api-auth';
+import { getAvailableApiSites, getConfigForRead } from '@/lib/config';
 import { db } from '@/lib/db';
 import { NO_STORE_HEADERS } from '@/lib/http-cache';
 import type {
@@ -133,6 +139,37 @@ function normalizeHistory(input: unknown): WatchHistoryWrite | null {
   };
 }
 
+async function reportViewerPresence(
+  user: ActiveUserInfo,
+  session: PlaybackSession,
+  watching: boolean,
+): Promise<number | null> {
+  try {
+    const config = await getConfigForRead();
+    const sites = await getAvailableApiSites(
+      user.username,
+      config,
+      user.userAccess,
+    );
+    const countable =
+      sites.some((site) => site.key === session.source) &&
+      !config.SourceConfig.some(
+        (source) => source.key === session.source && source.nsfw,
+      );
+    return updateViewerPresence({
+      username: user.username,
+      sessionId: session.id,
+      title: session.title,
+      year: session.year,
+      watching: watching && countable,
+    });
+  } catch (error) {
+    // 统计已入库，人数失败不能让客户端重发并丢失升级提示
+    console.warn('在看人数更新失败', error);
+    return null;
+  }
+}
+
 export async function POST(request: NextRequest) {
   try {
     const guardResult = await requireActiveUser(request);
@@ -142,6 +179,7 @@ export async function POST(request: NextRequest) {
       session?: unknown;
       buckets?: unknown;
       history?: unknown;
+      watching?: unknown;
     } | null;
     const session = normalizeSession(body?.session);
     if (!session) {
@@ -177,8 +215,18 @@ export async function POST(request: NextRequest) {
       levelUp = await db.savePlaybackSession(guardResult.username, session);
     }
 
+    const viewerCount =
+      typeof body?.watching === 'boolean'
+        ? await reportViewerPresence(guardResult, session, body.watching)
+        : null;
+
     return NextResponse.json(
-      { success: true, historyId, levelUp },
+      {
+        success: true,
+        historyId,
+        levelUp,
+        ...(viewerCount === null ? {} : { viewerCount }),
+      },
       { status: 200, headers: NO_STORE_HEADERS },
     );
   } catch (err) {

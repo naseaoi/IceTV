@@ -1,7 +1,13 @@
 'use client';
 
 import type Artplayer from 'artplayer';
-import { MutableRefObject, useCallback, useEffect, useRef } from 'react';
+import {
+  MutableRefObject,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import {
   type PlaybackSessionReport,
@@ -17,6 +23,7 @@ import {
   WATCH_LEVEL_UP_EVENT,
   watchLevelName,
 } from '@/lib/watch-level';
+import { normalizeWorkTitle, normalizeWorkYear } from '@/lib/work-identity';
 
 export type PlaybackStatsEvent =
   | 'playing'
@@ -60,6 +67,8 @@ type UsePlaybackStatsReporterParams = {
 
 const REPORT_INTERVAL_MS = 60_000;
 const MAX_TICK_MS = 5_000;
+// 暂停或断线后不再收到新人数，过期即隐藏
+const VIEWER_COUNT_TTL_MS = 150_000;
 
 function createSessionId(): string {
   if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
@@ -73,6 +82,14 @@ function createSessionId(): string {
 
 function workKey(session: PlaybackSessionReport['session']): string {
   return JSON.stringify([session.source, session.video_id]);
+}
+
+// 与服务端在看人数的合计口径一致
+function viewerWorkKey(session: PlaybackSessionReport['session']): string {
+  return JSON.stringify([
+    normalizeWorkTitle(session.title),
+    normalizeWorkYear(session.year),
+  ]);
 }
 
 export function usePlaybackStatsReporter({
@@ -89,6 +106,8 @@ export function usePlaybackStatsReporter({
   const lastReportAtRef = useRef(0);
   // null 是本页删除墓碑，迟到的成功响应不能覆盖它。
   const historyIdsRef = useRef(new Map<string, string | null>());
+  const [viewerCount, setViewerCount] = useState(0);
+  const viewerCountAtRef = useRef(0);
 
   const getActiveSession = useCallback(() => {
     const state = activeRef.current;
@@ -181,6 +200,7 @@ export function usePlaybackStatsReporter({
         const report: PlaybackSessionReport = {
           session: { ...state.session },
           buckets: buckets.slice(offset, offset + 100),
+          watching: activeRef.current === state && state.playing,
           ...(historyId === null
             ? {}
             : {
@@ -200,6 +220,15 @@ export function usePlaybackStatsReporter({
           throw new Error(`Playback stats request failed: ${response.status}`);
         }
         const result: PlaybackSessionReportResponse = await response.json();
+        if (
+          report.watching &&
+          activeRef.current &&
+          viewerWorkKey(activeRef.current.session) ===
+            viewerWorkKey(report.session)
+        ) {
+          viewerCountAtRef.current = performance.now();
+          setViewerCount(result.viewerCount ?? 0);
+        }
         if (isWatchLevel(result.levelUp?.level)) {
           announceWatchLevelUp(result.levelUp.level);
         }
@@ -294,6 +323,12 @@ export function usePlaybackStatsReporter({
       queued: false,
     };
     refreshMetadata(state);
+    if (
+      previous &&
+      viewerWorkKey(previous.session) !== viewerWorkKey(state.session)
+    ) {
+      setViewerCount(0);
+    }
     activeRef.current = state;
     sessionsRef.current.set(state.session.id, state);
   }, [
@@ -414,24 +449,33 @@ export function usePlaybackStatsReporter({
       // 恢复可见性后从新采样点计时，避免跨页面冻结周期补算。
       if (activeRef.current) activeRef.current.sample = null;
     };
-    const timer = window.setInterval(flush, REPORT_INTERVAL_MS);
-    window.addEventListener('beforeunload', flush);
-    window.addEventListener('pagehide', flush);
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener('beforeunload', flush);
-      window.removeEventListener('pagehide', flush);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      flush();
+    // 先停止计时再上报，服务端据此立即移除在看记录
+    const flushOnLeave = () => {
       if (activeRef.current) {
         activeRef.current.playing = false;
         activeRef.current.sample = null;
       }
+      flush();
+    };
+    const timer = window.setInterval(() => {
+      if (performance.now() - viewerCountAtRef.current >= VIEWER_COUNT_TTL_MS)
+        setViewerCount(0);
+      flush();
+    }, REPORT_INTERVAL_MS);
+    window.addEventListener('beforeunload', flushOnLeave);
+    window.addEventListener('pagehide', flushOnLeave);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('beforeunload', flushOnLeave);
+      window.removeEventListener('pagehide', flushOnLeave);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      flushOnLeave();
     };
   }, [reportPlaybackStats]);
 
   return {
+    viewerCount,
     startPlaybackStatsSession,
     reportPlaybackStats,
     handlePlaybackStatsEvent,

@@ -24,6 +24,8 @@ export type PlaybackSessionReport = {
   session: Omit<PlaybackSession, 'watch_seconds' | 'updated_at'>;
   buckets: PlaybackWatchBucket[];
   history?: WatchHistoryWrite;
+  // 上报时是否正在播放；旧客户端不带，不参与在看人数
+  watching?: boolean;
 };
 
 // historyId 为 null：未请求写历史，或携带的历史 id 已被用户删除，客户端本页内不再为该作品写历史
@@ -31,6 +33,8 @@ export type PlaybackSessionReportResponse = {
   success: true;
   historyId: string | null;
   levelUp: WatchLevelUp;
+  // 含本人的同作品在看人数，仅正在播放且来源可计数时返回
+  viewerCount?: number;
 };
 
 export type PlaybackPeriodType = 'week' | 'month' | 'year';

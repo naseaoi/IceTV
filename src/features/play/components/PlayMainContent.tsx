@@ -90,6 +90,7 @@ interface PlayMainContentProps {
   sourceRecommendation?: SourceRecommendation | null;
   onDismissSourceRecommendation?: () => void;
   videoYear: string;
+  viewerCount: number;
   favorited: boolean;
   favoriteStatus?: 'loading' | 'error';
   onToggleFavorite: () => void;
@@ -300,6 +301,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
     sourceRecommendation,
     onDismissSourceRecommendation,
     videoYear,
+    viewerCount,
     favorited,
     favoriteStatus,
     onToggleFavorite,
@@ -693,6 +695,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
             detail={detail}
             detailLoading={detailLoading}
             videoYear={videoYear}
+            viewerCount={viewerCount}
             favorited={favorited}
             favoriteStatus={favoriteStatus}
             onToggleFavorite={onToggleFavorite}

@@ -165,6 +165,7 @@ interface EpisodeSelectorProps {
   detail?: SearchResult | null;
   detailLoading?: boolean;
   videoYear?: string;
+  viewerCount?: number;
   favorited?: boolean;
   favoriteStatus?: 'loading' | 'error';
   onToggleFavorite?: () => void;
@@ -238,6 +239,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   detail = null,
   detailLoading = false,
   videoYear = '',
+  viewerCount = 0,
   favorited = false,
   favoriteStatus,
   onToggleFavorite,
@@ -549,6 +551,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
           videoTitle={videoTitle || ''}
           detail={detail}
           videoYear={videoYear}
+          viewerCount={viewerCount}
           favorited={favorited}
           onToggleFavorite={onToggleFavorite || (() => {})}
           favoriteStatus={favoriteStatus}

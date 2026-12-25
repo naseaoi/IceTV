@@ -17,6 +17,17 @@ jest.mock('@/lib/db', () => ({
     saveWatchSessionReport: (...args: unknown[]) => mockV2(...args),
   },
 }));
+const mockSites = jest.fn();
+jest.mock('@/lib/config', () => ({
+  getAvailableApiSites: (...args: unknown[]) => mockSites(...args),
+  getConfigForRead: async () => ({
+    SourceConfig: [
+      { key: 'source' },
+      { key: 'other' },
+      { key: 'adult', nsfw: true },
+    ],
+  }),
+}));
 const { POST } = require('./route') as typeof import('./route');
 const start = Math.floor(Date.now() / PLAYBACK_BUCKET_MS) * PLAYBACK_BUCKET_MS;
 const session = {
@@ -37,6 +48,9 @@ const request = (body: unknown) => ({ json: async () => body }) as NextRequest;
 beforeEach(() => {
   jest.clearAllMocks();
   mockGuard.mockResolvedValue({ username: 'demo' });
+  mockSites.mockResolvedValue(
+    ['source', 'other', 'adult'].map((key) => ({ key })),
+  );
   mockV1.mockResolvedValue(null);
   mockV2.mockResolvedValue({
     historyId: 'history_1234',
@@ -146,5 +160,46 @@ it('异常信息留在服务端', async () => {
   const response = await POST(request({ session, buckets: [bucket] }));
   expect(response.status).toBe(500);
   expect(await response.json()).toEqual({ error: 'Internal Server Error' });
+  spy.mockRestore();
+});
+it('只有正在播放且来源可计数时返回在看人数', async () => {
+  const send = async (
+    username: string,
+    overrides: Record<string, unknown>,
+    watching?: boolean,
+  ) => {
+    mockGuard.mockResolvedValue({ username });
+    const response = await POST(
+      request({
+        session: { ...session, id: `session_${username}`, ...overrides },
+        buckets: [bucket],
+        watching,
+      }),
+    );
+    expect(response.status).toBe(200);
+    return (await response.json()).viewerCount;
+  };
+  expect(await send('alice', {}, true)).toBe(1);
+  expect(await send('bob', { source: 'other', episode_index: 5 }, true)).toBe(
+    2,
+  );
+  expect(await send('carol', { source: 'adult' }, true)).toBeUndefined();
+  expect(await send('dave', { source: 'no-access' }, true)).toBeUndefined();
+  expect(await send('erin', {})).toBeUndefined();
+  expect(await send('bob', { source: 'other' }, false)).toBeUndefined();
+  expect(await send('alice', {}, true)).toBe(1);
+});
+it('人数统计失败不影响已入库的上报', async () => {
+  const spy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  mockSites.mockRejectedValue(new Error('config'));
+  const response = await POST(
+    request({ session, buckets: [bucket], watching: true }),
+  );
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({
+    success: true,
+    historyId: 'history_1234',
+    levelUp: { level: 2 },
+  });
   spy.mockRestore();
 });
