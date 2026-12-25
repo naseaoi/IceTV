@@ -207,6 +207,21 @@ describe('config cache persistence', () => {
     },
   );
 
+  it('公共配置的邀请码要求只看账号通道，旧配置对两个通道都生效', async () => {
+    const config = cloneBaseConfig();
+    config.UserConfig.RequireInviteCode = true;
+    const { configSelfCheck, getPublicConfig } = await loadConfigModule(
+      jest.fn(),
+    );
+    expect(configSelfCheck(config).UserConfig.InviteCodeChannels).toEqual({
+      Password: true,
+      LinuxDo: true,
+    });
+    expect((await getPublicConfig(config)).RequireInviteCode).toBe(true);
+    config.UserConfig.InviteCodeChannels = { Password: false, LinuxDo: true };
+    expect((await getPublicConfig(config)).RequireInviteCode).toBe(false);
+  });
+
   it('discards retired runtime keys when reading and saving legacy config', async () => {
     const legacy = cloneBaseConfig();
     const retired = {

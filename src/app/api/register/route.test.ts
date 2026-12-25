@@ -120,6 +120,21 @@ describe('register route', () => {
     expect(reserveInviteCode).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [{ Password: true, LinuxDo: false }, 403],
+    [{ Password: false, LinuxDo: true }, 200],
+  ])('邀请码适用通道 %o 时缺码注册返回 %i', async (channels, status) => {
+    const { POST } = require('./route');
+    Object.assign(withInviteCode().UserConfig, {
+      InviteCodeChannels: channels,
+    });
+    const response = await POST(
+      createRequest({ username: 'demo-user', password: 'strong-password' }),
+    );
+    expect(response.status).toBe(status);
+    expect(reserveInviteCode).not.toHaveBeenCalled();
+  });
+
   it('registers a user successfully', async () => {
     const { POST } = require('./route');
 

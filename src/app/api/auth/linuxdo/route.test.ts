@@ -20,6 +20,7 @@ const mockConfig = {
     OpenRegister: true,
     RegisterChannels: { Password: true, LinuxDo: true },
     RequireInviteCode: false,
+    InviteCodeChannels: { Password: true, LinuxDo: true },
     DefaultUserGroup: 'members',
   },
 };
@@ -145,6 +146,10 @@ describe('LinuxDo 路由', () => {
     mockConfig.UserConfig.OpenRegister = true;
     mockConfig.UserConfig.RegisterChannels = { Password: true, LinuxDo: true };
     mockConfig.UserConfig.RequireInviteCode = false;
+    mockConfig.UserConfig.InviteCodeChannels = {
+      Password: true,
+      LinuxDo: true,
+    };
     mockDb.getOAuthIdentity.mockResolvedValue(null);
     mockDb.getUserOAuthIdentity.mockResolvedValue(null);
     mockDb.getUserSessionAccess.mockResolvedValue({
@@ -363,6 +368,17 @@ describe('LinuxDo 路由', () => {
       404,
     );
   });
+  it('邀请码只要求账号注册时直接建号', async () => {
+    Object.assign(mockConfig.UserConfig, {
+      RequireInviteCode: true,
+      InviteCodeChannels: { Password: true, LinuxDo: false },
+    });
+    mockDb.checkUserExist.mockResolvedValueOnce(false).mockResolvedValue(true);
+    const response = await finish();
+    expect(response.headers.get('location')).toBe('http://localhost/');
+    expect(mockDb.registerUser).toHaveBeenCalledTimes(1);
+    expect(mockDb.reserveInviteCodeUse).not.toHaveBeenCalled();
+  });
   it('邀请码失败不建号也不释放未占用名额', async () => {
     mockConfig.UserConfig.RequireInviteCode = true;
     mockDb.reserveInviteCodeUse.mockResolvedValue(false);
@@ -376,6 +392,44 @@ describe('LinuxDo 路由', () => {
     expect(response.status).toBe(403);
     expect(mockDb.registerUser).not.toHaveBeenCalled();
     expect(mockDb.releaseInviteCodeUse).not.toHaveBeenCalled();
+  });
+  it('仅 LinuxDo 要求邀请码时提交仍校验并占用', async () => {
+    Object.assign(mockConfig.UserConfig, {
+      RequireInviteCode: true,
+      InviteCodeChannels: { Password: false, LinuxDo: true },
+    });
+    const submit = () =>
+      register.POST(
+        req(
+          '/api/auth/linuxdo/register',
+          { linuxdo_pending: pending() },
+          { inviteCode: 'test-code' },
+        ),
+      );
+    mockDb.reserveInviteCodeUse.mockResolvedValueOnce(false);
+    expect((await submit()).status).toBe(403);
+    expect(mockDb.registerUser).not.toHaveBeenCalled();
+
+    mockDb.checkUserExist.mockResolvedValueOnce(false).mockResolvedValue(true);
+    expect((await submit()).status).toBe(200);
+    expect(mockDb.registerUser.mock.calls[0][5]).toBe('TEST-CODE');
+  });
+  it('待注册期间取消 LinuxDo 邀请码要求后不占用名额', async () => {
+    Object.assign(mockConfig.UserConfig, {
+      RequireInviteCode: true,
+      InviteCodeChannels: { Password: true, LinuxDo: false },
+    });
+    mockDb.checkUserExist.mockResolvedValueOnce(false).mockResolvedValue(true);
+    const response = await register.POST(
+      req(
+        '/api/auth/linuxdo/register',
+        { linuxdo_pending: pending() },
+        { inviteCode: 'test-code' },
+      ),
+    );
+    expect(response.status).toBe(200);
+    expect(mockDb.reserveInviteCodeUse).not.toHaveBeenCalled();
+    expect(mockDb.registerUser.mock.calls[0][5]).toBeUndefined();
   });
   it('已占用邀请码在建号失败时释放', async () => {
     mockConfig.UserConfig.RequireInviteCode = true;

@@ -191,7 +191,7 @@ DATABASE_URL=mysql://user:password@host:3306/dbname
 3. 回调留空时按请求推导。仅 `TRUSTED_PROXY_COUNT` 为正整数时使用 `x-forwarded-proto` / `x-forwarded-host`，代理须覆盖客户端传入的转发头。
 4. 多实例共用 `AUTH_SECRET`，用于验证十分钟有效的 HttpOnly OAuth 状态和待注册 cookie。开启 LinuxDo 登录并选择最低信任等级，刷新页面查看登录入口。
 
-- 「开放注册」控制所有新注册。账号密码与 LinuxDo 通道分别控制普通注册和未绑定身份自动建号，至少勾选一个。邀请码与默认用户组对两者统一生效。
+- 「开放注册」控制所有新注册。账号密码与 LinuxDo 通道分别控制普通注册和未绑定身份自动建号，至少勾选一个。默认用户组对两者统一生效；邀请码可在「适用通道」中只要求其中一种。
 - 关闭 LinuxDo 注册仍允许已绑定用户登录、已有账号登录后绑定。自动建号账号须保留绑定，见 [LinuxDo 身份](accounts.md#linuxdo-身份)。
 
 ## TMDB 首页横图

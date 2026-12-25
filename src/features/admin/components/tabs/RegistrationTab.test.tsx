@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 
 import RegistrationTab from '@/features/admin/components/tabs/RegistrationTab';
@@ -38,6 +39,7 @@ const mockActions = {
   deleteInviteCode: jest.fn(),
   purgeInactiveInviteCodes: jest.fn(),
   setRequireInviteCode: jest.fn(),
+  setInviteCodeChannels: jest.fn(),
   setLinuxDo: jest.fn(),
   setLinuxDoCredentials: jest.fn(),
   setRegisterChannels: jest.fn(),
@@ -107,6 +109,19 @@ it('shows register channels while registration is open', () => {
   );
   expect(screen.getByRole('group', { name: '注册通道' })).toBeInTheDocument();
 });
+
+it.each([true, false])(
+  'limits the invite code requirement to selected channels while open registration is %s',
+  (OpenRegister) => {
+    renderTab(makeConfig({ OpenRegister, RequireInviteCode: true }));
+    const group = screen.getByRole('group', { name: '邀请码适用通道' });
+    fireEvent.click(within(group).getByRole('button', { name: 'LinuxDo' }));
+    expect(mockActions.setInviteCodeChannels).toHaveBeenCalledWith({
+      Password: true,
+      LinuxDo: false,
+    });
+  },
+);
 
 it('keeps LinuxDo login off until credentials are saved', () => {
   renderTab(makeConfig());

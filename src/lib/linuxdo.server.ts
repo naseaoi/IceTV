@@ -32,6 +32,7 @@ import {
 } from '@/lib/oauth-identity';
 import { readJsonLimited } from '@/lib/proxy-response-limits';
 import { checkRegistrationRateLimit } from '@/lib/register.server';
+import { isInviteCodeRequired } from '@/lib/register-channels';
 import { NicknameTakenError } from '@/lib/review-social-storage';
 import { getAuthSigningSecret } from '@/lib/signing-secret.server';
 import { fetchUpstream } from '@/lib/upstream-fetch.server';
@@ -412,10 +413,11 @@ async function createAccount(
     throw new LinuxDoError('linuxdo_not_bound', 403);
   if (await db.getOAuthIdentity(profile.providerUserId))
     throw new LinuxDoError('linuxdo_identity_taken', 409);
-  const reserved = config.UserConfig.RequireInviteCode
+  const inviteCodeRequired = isInviteCodeRequired(config.UserConfig, 'LinuxDo');
+  const reserved = inviteCodeRequired
     ? await reserveInviteCode(inviteCode)
     : false;
-  if (config.UserConfig.RequireInviteCode && !reserved)
+  if (inviteCodeRequired && !reserved)
     throw new LinuxDoError('linuxdo_invite_invalid', 403);
   try {
     const raw = normalizeUsername(profile.providerUsername);
@@ -530,7 +532,7 @@ export async function callbackLinuxDo(request: NextRequest) {
           config.UserConfig.RegisterChannels?.LinuxDo === false
         )
           throw new LinuxDoError('linuxdo_not_bound', 403);
-        if (config.UserConfig.RequireInviteCode) {
+        if (isInviteCodeRequired(config.UserConfig, 'LinuxDo')) {
           response = redirectResponse(request, '/login?linuxdo=invite');
           writeCookie(response, request, LINUXDO_PENDING_COOKIE, profile);
         } else {

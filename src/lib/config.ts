@@ -21,6 +21,7 @@ import {
 import { getOwnerUsername } from '@/lib/env.server';
 import { normalizeTrafficSettings } from '@/lib/host-traffic';
 import { isLinuxDoLoginEnabled } from '@/lib/linuxdo-config.server';
+import { isInviteCodeRequired } from '@/lib/register-channels';
 import {
   DEFAULT_RUNTIME_PARAMS,
   normalizeRuntimeParams,
@@ -640,12 +641,14 @@ export function configSelfCheck(adminConfig: AdminConfig): AdminConfig {
   ) {
     delete adminConfig.UserConfig.DefaultUserGroup;
   }
-  const channels = adminConfig.UserConfig.RegisterChannels;
-  adminConfig.UserConfig.RegisterChannels = {
-    Password:
-      typeof channels?.Password === 'boolean' ? channels.Password : true,
-    LinuxDo: typeof channels?.LinuxDo === 'boolean' ? channels.LinuxDo : true,
-  };
+  for (const key of ['RegisterChannels', 'InviteCodeChannels'] as const) {
+    const channels = adminConfig.UserConfig[key];
+    adminConfig.UserConfig[key] = {
+      Password:
+        typeof channels?.Password === 'boolean' ? channels.Password : true,
+      LinuxDo: typeof channels?.LinuxDo === 'boolean' ? channels.LinuxDo : true,
+    };
+  }
   const linuxDo = adminConfig.UserConfig.LinuxDo;
   adminConfig.UserConfig.LinuxDo = {
     ClientId:
@@ -1013,7 +1016,8 @@ export async function getPublicConfig(snapshot?: Readonly<AdminConfig>) {
       !!config.UserConfig.OpenRegister &&
       config.UserConfig.RegisterChannels?.Password !== false,
     LinuxDoLogin: isLinuxDoLoginEnabled(config),
-    RequireInviteCode: !!config.UserConfig.RequireInviteCode,
+    // 供账号注册表单使用；LinuxDo 是否需要邀请码由回调在服务端决定
+    RequireInviteCode: isInviteCodeRequired(config.UserConfig, 'Password'),
     EnableLiveEntry: config.SiteConfig.EnableLiveEntry,
     DefaultAggregateSearch: config.SiteConfig.DefaultAggregateSearch,
     EnableOptimization: config.SiteConfig.EnableOptimization,

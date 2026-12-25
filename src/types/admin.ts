@@ -65,6 +65,8 @@ export interface AdminConfig {
     OpenRegister?: boolean;
     RegisterChannels?: RegisterChannels;
     RequireInviteCode?: boolean;
+    // 仅在 RequireInviteCode 开启时生效，用 isInviteCodeRequired() 判断
+    InviteCodeChannels?: RegisterChannels;
     LinuxDo?: LinuxDoLoginSettings;
     LinuxDoConfigured?: boolean;
     DefaultUserGroup?: string;

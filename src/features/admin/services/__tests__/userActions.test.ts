@@ -934,43 +934,64 @@ describe('后台凭证与注册通道写入', () => {
     expect(config.UserConfig.RegisterChannels).toEqual(channels);
     expect(callOrder).toEqual(['invalidateConfigCache', 'getConfig']);
   });
-  it.each(['setLinuxDoCredentials', 'setRegisterChannels'])(
-    '新动作冲突重试重新读取配置：%s',
-    async (action) => {
-      const latest = makeConfig([]);
-      latest.UserConfig.LinuxDo = {
-        Enabled: true,
-        MinTrustLevel: 2,
-        ClientId: 'old',
-        ClientSecret: 'latest-secret',
-        RedirectUri: '',
-      };
-      config.UserConfig.LinuxDo = {
-        ...latest.UserConfig.LinuxDo,
-        ClientSecret: 'old-secret',
-      };
-      mockGetConfig.mockResolvedValueOnce(config).mockResolvedValueOnce(latest);
-      mockSaveConfig.mockRejectedValueOnce(new ConfigConflictError());
+  it('邀请码适用通道独立保存且至少保留一个', async () => {
+    const channels = { Password: true, LinuxDo: false };
+    expect(
+      (await act({ action: 'setInviteCodeChannels', channels })).body,
+    ).toEqual({ ok: true });
+    expect(config.UserConfig.InviteCodeChannels).toEqual(channels);
+    expect(config.UserConfig.RegisterChannels).not.toEqual(channels);
+
+    mockSaveConfig.mockClear();
+    for (const invalid of [
+      null,
+      { Password: true },
+      { Password: false, LinuxDo: false },
+    ])
       expect(
-        (
-          await act({
-            ...credentials,
-            action,
-            clientSecret: '',
-            channels: { Password: false, LinuxDo: true },
-          })
-        ).body,
-      ).toEqual({ ok: true });
-      expect(mockSaveConfig).toHaveBeenLastCalledWith(latest);
-      expect(latest.UserConfig.LinuxDo?.ClientSecret).toBe('latest-secret');
-      expect(callOrder).toEqual([
-        'invalidateConfigCache',
-        'getConfig',
-        'invalidateConfigCache',
-        'getConfig',
-      ]);
-    },
-  );
+        (await act({ action: 'setInviteCodeChannels', channels: invalid }))
+          .status,
+      ).toBe(400);
+    expect(mockSaveConfig).not.toHaveBeenCalled();
+  });
+  it.each([
+    'setLinuxDoCredentials',
+    'setRegisterChannels',
+    'setInviteCodeChannels',
+  ])('新动作冲突重试重新读取配置：%s', async (action) => {
+    const latest = makeConfig([]);
+    latest.UserConfig.LinuxDo = {
+      Enabled: true,
+      MinTrustLevel: 2,
+      ClientId: 'old',
+      ClientSecret: 'latest-secret',
+      RedirectUri: '',
+    };
+    config.UserConfig.LinuxDo = {
+      ...latest.UserConfig.LinuxDo,
+      ClientSecret: 'old-secret',
+    };
+    mockGetConfig.mockResolvedValueOnce(config).mockResolvedValueOnce(latest);
+    mockSaveConfig.mockRejectedValueOnce(new ConfigConflictError());
+    expect(
+      (
+        await act({
+          ...credentials,
+          action,
+          clientSecret: '',
+          channels: { Password: false, LinuxDo: true },
+        })
+      ).body,
+    ).toEqual({ ok: true });
+    expect(mockSaveConfig).toHaveBeenLastCalledWith(latest);
+    expect(latest.UserConfig.LinuxDo?.ClientSecret).toBe('latest-secret');
+    expect(callOrder).toEqual([
+      'invalidateConfigCache',
+      'getConfig',
+      'invalidateConfigCache',
+      'getConfig',
+    ]);
+  });
 });
 
 describe('强制下线权限', () => {

@@ -42,6 +42,7 @@
 ## 邀请码
 
 - 定义与用量只存 `invite_codes`，配置 JSON 仅保留注册开关。`/api/admin/invite-codes` 用 SQL 游标分页，摘要用 COUNT；列表、计数共用筛选，游标绑定筛选。
+- 是否需要邀请码按注册通道判断，统一走 `isInviteCodeRequired()`（`src/lib/register-channels.ts`），不直接读 `RequireInviteCode`。公共配置的 `RequireInviteCode` 只代表账号注册，LinuxDo 由回调在服务端决定。
 - 「未使用」要求零用量且仍有效，过期零用量码归「已过期」。
 - 单条和批量创建均在 SQLite 即时事务或 MySQL 配置行锁内按有效码余量截断（上限 200）。仅校验并返回实际选中的批次；无容量报错，冲突或写入失败整批回滚。
 - `reserveInviteCodeUse()` 按库内有效期和次数上限条件 UPDATE，以影响行数判断占用。注册后续失败用 `releaseInviteCode()` 补偿。

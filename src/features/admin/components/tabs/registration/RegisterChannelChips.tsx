@@ -84,3 +84,48 @@ export function RegisterChannelChips({
     </div>
   );
 }
+
+// 注册通道未开放时仍可预先调整，仅以淡化提示暂不生效
+export function InviteChannelChips({
+  channels,
+  openChannels,
+  busy,
+  onChange,
+}: {
+  channels: RegisterChannels;
+  // 当前实际开放注册的通道
+  openChannels: RegisterChannels;
+  busy: boolean;
+  onChange: (next: RegisterChannels) => void;
+}) {
+  return (
+    <div role='group' aria-label='邀请码适用通道' className='flex gap-1.5'>
+      {(
+        [
+          ['Password', '账号'],
+          ['LinuxDo', 'LinuxDo'],
+        ] as const
+      ).map(([key, label]) => {
+        const isLast =
+          channels[key] && !(channels.Password && channels.LinuxDo);
+        return (
+          <ChannelChip
+            key={key}
+            label={label}
+            pressed={channels[key]}
+            inactive={!openChannels[key]}
+            disabled={busy || isLast}
+            title={
+              isLast
+                ? '至少保留一个适用通道'
+                : openChannels[key]
+                  ? undefined
+                  : '此注册通道未开放'
+            }
+            onToggle={() => onChange({ ...channels, [key]: !channels[key] })}
+          />
+        );
+      })}
+    </div>
+  );
+}
