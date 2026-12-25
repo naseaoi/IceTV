@@ -6,12 +6,18 @@ import { isDevProxyActive } from '@/lib/dev-proxy';
 import { createTimedAbortController } from '@/lib/downstream-sources/shared';
 import { UpstreamCooldownError } from '@/lib/server-resource-errors';
 import {
+  type UpstreamRoute,
   fetchViaUpstreamRoute,
   getUpstreamRoutes,
+  isProxyRecentlyAlive,
   isUpstreamConnectFailure,
   isUpstreamNetworkFailure,
+  isUpstreamSiteFailure,
+  pauseDirectCheck,
+  reportEgressRejected,
   reportUpstreamRouteFailure,
   reportUpstreamRouteSuccess,
+  shouldCheckDirect,
 } from '@/lib/upstream-proxy-pool.server';
 import { withUpstreamResponse } from '@/lib/upstream-resource-guard.server';
 import type { UpstreamResourceContext } from '@/lib/upstream-resource-policy';
@@ -179,7 +185,8 @@ export async function fetchWithUrlGuard(
   }
 }
 
-// 换出口只发生在响应交付之前；节点网络失败或对该站处于冷却时按请求体安全性顺延
+// 换出口只发生在响应交付之前；节点网络失败或对该站处于冷却时按请求体安全性顺延。
+// 代理出口收到 403 / 5xx 时用直连对照一次：直连正常说明是出口被站点拒绝，记住并改用直连结果。
 async function loadUpstream(
   url: string,
   fetchInit: RequestInit,
@@ -195,8 +202,7 @@ async function loadUpstream(
     proxyPoolStickyKey ?? resourceContext?.identity,
     useProxyPool,
   );
-  for (let index = 0; ; index++) {
-    const route = routes[index];
+  const requestVia = async (route: UpstreamRoute) => {
     try {
       const response = await withUpstreamResponse(
         url,
@@ -220,10 +226,48 @@ async function loadUpstream(
       if (useProxyPool) reportUpstreamRouteSuccess(route, hostname);
       return response;
     } catch (error) {
+      if (useProxyPool && !signal.aborted && isUpstreamNetworkFailure(error))
+        reportUpstreamRouteFailure(route, hostname);
+      throw error;
+    }
+  };
+  // 本次请求中被怀疑只对该站点失效的出口，换出口后响应正常才落实
+  const suspects: UpstreamRoute[] = [];
+  const settleSuspects = (response: Response) => {
+    if (!isUpstreamSiteFailure(response.status))
+      suspects.forEach((route) => reportEgressRejected(route, hostname));
+    return response;
+  };
+  for (let index = 0; ; index++) {
+    const route = routes[index];
+    try {
+      const response = await requestVia(route);
+      const direct =
+        fetchInit.body == null &&
+        shouldCheckDirect(route, hostname, response.status)
+          ? routes.slice(index + 1).find(({ proxyUrl }) => !proxyUrl)
+          : undefined;
+      if (!direct) return settleSuspects(response);
+      // 先释放原响应占用的连接租约，再申请直连的
+      await response.body?.cancel().catch(() => {});
+      try {
+        const checked = await requestVia(direct);
+        suspects.push(route);
+        if (isUpstreamSiteFailure(checked.status)) pauseDirectCheck(hostname);
+        return settleSuspects(checked);
+      } catch (error) {
+        if (signal.aborted) throw error;
+        pauseDirectCheck(hostname);
+        return new Response(null, {
+          status: response.status,
+          statusText: response.statusText,
+          headers: response.headers,
+        });
+      }
+    } catch (error) {
       if (signal.aborted) throw error;
       const networkFailed = isUpstreamNetworkFailure(error);
-      if (useProxyPool && networkFailed)
-        reportUpstreamRouteFailure(route, hostname);
+      if (networkFailed && isProxyRecentlyAlive(route)) suspects.push(route);
       const retryable = networkFailed || error instanceof UpstreamCooldownError;
       // 发送前冷却可安全顺延；收到响应后保留单次发送，网络失败只重放未发出或显式只读的可复用正文。
       const bodyBlocksRetry =

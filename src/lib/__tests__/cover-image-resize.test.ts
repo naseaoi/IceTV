@@ -7,10 +7,12 @@ import {
   resizeCoverImage,
 } from '@/lib/cover-image-resize';
 import { ResourceLimitError } from '@/lib/server-resource-errors';
+import { upstreamResourcePolicy } from '@/lib/upstream-resource-policy';
 
 jest.mock('server-only', () => ({}));
 
 const pendingTranscodes: Array<() => void> = [];
+const options = { width: 300, quality: 75 };
 
 jest.mock('sharp', () => ({
   __esModule: true,
@@ -34,7 +36,6 @@ async function flushMicrotasks() {
 }
 
 it('转码并发与排队均有上限，超出时报繁忙', async () => {
-  const options = { width: 300, quality: 75 };
   const accepted = Array.from({ length: 4 + 16 }, () =>
     resizeCoverImage(new ArrayBuffer(8), options),
   );
@@ -52,69 +53,103 @@ it('转码并发与排队均有上限，超出时报繁忙', async () => {
   await expect(Promise.all(accepted)).resolves.toHaveLength(20);
 });
 
-it('reserves source bytes before downloading and releases failed reservations', async () => {
-  const rejectors: Array<(error: Error) => void> = [];
-  const download = jest.fn(
-    () =>
-      new Promise<ArrayBuffer>((_resolve, reject) => rejectors.push(reject)),
-  );
-  const tasks = Array.from({ length: 6 }, () =>
-    downloadAndResizeCoverImage(download, { width: 300, quality: 75 }).catch(
-      () => null,
+function bodyOf(bytes: number, cancel = jest.fn(async () => {})): Response {
+  const read = jest
+    .fn()
+    .mockResolvedValueOnce({ done: false, value: new Uint8Array(bytes) })
+    .mockResolvedValue({ done: true });
+  return {
+    headers: { get: () => null },
+    body: { getReader: () => ({ read, cancel }) },
+  } as unknown as Response;
+}
+
+async function drainTranscodes(until: Promise<unknown>) {
+  let settled = false;
+  void until.finally(() => (settled = true)).catch(() => {});
+  while (!settled) {
+    pendingTranscodes.shift()?.();
+    await flushMicrotasks();
+  }
+}
+
+it('整页封面排队下载而不是直接报繁忙，同时下载数低于单主机回源并发', async () => {
+  let active = 0;
+  let peak = 0;
+  const tasks = Promise.all(
+    Array.from({ length: 50 }, () =>
+      downloadAndResizeCoverImage(async () => {
+        active += 1;
+        peak = Math.max(peak, active);
+        await flushMicrotasks();
+        active -= 1;
+        return bodyOf(8);
+      }, options),
     ),
   );
   const overflow = jest.fn();
   await expect(
-    downloadAndResizeCoverImage(overflow, { width: 300, quality: 75 }),
-  ).rejects.toMatchObject({ status: 503, retryAfterSeconds: 2 });
+    downloadAndResizeCoverImage(overflow, options),
+  ).rejects.toMatchObject({ status: 503 });
   expect(overflow).not.toHaveBeenCalled();
-  expect(download).toHaveBeenCalledTimes(6);
-  rejectors.forEach((reject) => reject(new Error('download failed')));
-  await Promise.all(tasks);
-  const retry = downloadAndResizeCoverImage(async () => new ArrayBuffer(8), {
-    width: 300,
-    quality: 75,
-  });
-  await flushMicrotasks();
-  pendingTranscodes.shift()?.();
+  await drainTranscodes(tasks);
+  await expect(tasks).resolves.toHaveLength(50);
+  expect(peak).toBeLessThan(upstreamResourcePolicy('metadata').hostConcurrency);
+});
+
+it('排队超时报繁忙，下载失败后释放名额', async () => {
+  jest.useFakeTimers();
+  try {
+    const rejectors: Array<(error: Error) => void> = [];
+    const stalled = Array.from({ length: 10 }, () =>
+      downloadAndResizeCoverImage(
+        () => new Promise((_resolve, reject) => rejectors.push(reject)),
+        options,
+      ).catch(() => null),
+    );
+    const queued = jest.fn();
+    const waiting = expect(
+      downloadAndResizeCoverImage(queued, options),
+    ).rejects.toMatchObject({ status: 503 });
+    await flushMicrotasks();
+    jest.advanceTimersByTime(8_000);
+    await waiting;
+    expect(queued).not.toHaveBeenCalled();
+    rejectors.forEach((reject) => reject(new Error('download failed')));
+    await Promise.all(stalled);
+  } finally {
+    jest.useRealTimers();
+  }
+  const retry = downloadAndResizeCoverImage(async () => bodyOf(8), options);
+  await drainTranscodes(retry);
   await expect(retry).resolves.toBeInstanceOf(ArrayBuffer);
 });
 
-it('keeps full-size sources charged during transcode and shrinks small reservations', async () => {
-  const tasks = Array.from({ length: 6 }, () =>
-    downloadAndResizeCoverImage(
-      async () => new ArrayBuffer(MAX_COVER_IMAGE_BYTES),
-      { width: 300, quality: 75 },
+it('原图字节预算覆盖到转码结束，超出时报繁忙并取消正文', async () => {
+  const held = Promise.all(
+    Array.from({ length: 6 }, () =>
+      downloadAndResizeCoverImage(
+        async () => bodyOf(MAX_COVER_IMAGE_BYTES),
+        options,
+      ),
     ),
   );
   await flushMicrotasks();
-  const overflow = jest.fn();
+  await flushMicrotasks();
+  const cancel = jest.fn(async () => {});
   await expect(
-    downloadAndResizeCoverImage(overflow, { width: 300, quality: 75 }),
+    downloadAndResizeCoverImage(
+      async () => bodyOf(MAX_COVER_IMAGE_BYTES, cancel),
+      options,
+    ),
   ).rejects.toBeInstanceOf(ResourceLimitError);
-  expect(overflow).not.toHaveBeenCalled();
-  while (pendingTranscodes.length) {
-    pendingTranscodes.shift()?.();
-    await flushMicrotasks();
-  }
-  await Promise.all(tasks);
-  const small: Promise<ArrayBuffer>[] = [];
-  for (let index = 0; index < 20; index++) {
-    small.push(
-      downloadAndResizeCoverImage(async () => new ArrayBuffer(8), {
-        width: 300,
-        quality: 75,
-      }),
-    );
-    await flushMicrotasks();
-  }
-  await expect(
-    downloadAndResizeCoverImage(overflow, { width: 300, quality: 75 }),
-  ).rejects.toBeInstanceOf(ResourceLimitError);
-  expect(overflow).not.toHaveBeenCalled();
-  while (pendingTranscodes.length) {
-    pendingTranscodes.shift()?.();
-    await flushMicrotasks();
-  }
-  await expect(Promise.all(small)).resolves.toHaveLength(20);
+  expect(cancel).toHaveBeenCalledTimes(1);
+  await drainTranscodes(held);
+  await expect(held).resolves.toHaveLength(6);
+  const retry = downloadAndResizeCoverImage(
+    async () => bodyOf(MAX_COVER_IMAGE_BYTES),
+    options,
+  );
+  await drainTranscodes(retry);
+  await expect(retry).resolves.toBeInstanceOf(ArrayBuffer);
 });

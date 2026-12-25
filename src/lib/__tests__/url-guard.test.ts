@@ -111,6 +111,109 @@ describe('upstream route failover', () => {
     expect(failed).not.toHaveBeenCalled();
   });
 
+  describe('direct check after a proxy exit is refused', () => {
+    const cancel = jest.fn(async () => {});
+    const reply = (status: number, body: unknown = null) =>
+      ({ status, body, statusText: '', headers: new Map() }) as never;
+    const networkError = () =>
+      Object.assign(new TypeError('fetch failed'), {
+        cause: { code: 'UND_ERR_SOCKET' },
+      });
+    const originalResponse = global.Response;
+    let byRoute: jest.Mock;
+
+    beforeEach(() => {
+      cancel.mockClear();
+      process.env.UPSTREAM_PROXY_POOL = proxy;
+      jest.spyOn(console, 'warn').mockImplementation(() => {});
+      global.Response = jest.fn((body, init) => ({
+        ...init,
+        body,
+      })) as unknown as typeof Response;
+      byRoute = jest.fn();
+      jest
+        .spyOn(upstreamPool, 'fetchViaUpstreamRoute')
+        .mockImplementation(async (route) =>
+          byRoute(route.proxyUrl ? 'proxy' : 'direct'),
+        );
+    });
+    afterEach(() => {
+      global.Response = originalResponse;
+      jest.useRealTimers();
+    });
+
+    const request = (init = {}) =>
+      fetchWithUrlGuard(url, { skipInitialValidation: true, ...init });
+    const via = () => byRoute.mock.calls.map(([name]) => name);
+
+    it.each([403, 500, 502, 503, 525])(
+      'uses direct and avoids the refused exit for that host only (%s)',
+      async (status) => {
+        jest.useFakeTimers();
+        byRoute.mockImplementation((name) =>
+          name === 'proxy' ? reply(status, { cancel }) : reply(200),
+        );
+        await expect(request()).resolves.toMatchObject({ status: 200 });
+        expect(cancel).toHaveBeenCalledTimes(1);
+        await request();
+        expect(via()).toEqual(['proxy', 'direct', 'direct']);
+        expect(upstreamPool.getUpstreamRoutes('other.example')[0].id).toBe(
+          proxy,
+        );
+        jest.advanceTimersByTime(30 * 60_000);
+        expect(upstreamPool.getUpstreamRoutes('example.com')[0].id).toBe(proxy);
+      },
+    );
+
+    it('pauses checks when direct fails too, so an outage does not double requests', async () => {
+      jest.useFakeTimers();
+      byRoute.mockImplementation(() => reply(500));
+      await expect(request()).resolves.toMatchObject({ status: 500 });
+      await request();
+      expect(via()).toEqual(['proxy', 'direct', 'proxy']);
+      jest.advanceTimersByTime(5 * 60_000);
+      await request();
+      expect(via().slice(3)).toEqual(['proxy', 'direct']);
+    });
+
+    it('keeps the original status when direct cannot connect', async () => {
+      byRoute.mockImplementation((name) => {
+        if (name === 'direct') throw networkError();
+        return reply(403);
+      });
+      await expect(request()).resolves.toMatchObject({ status: 403 });
+      await request();
+      expect(via()).toEqual(['proxy', 'direct', 'proxy']);
+    });
+
+    it.each([
+      [404, {}],
+      [504, {}],
+      [403, { method: 'POST', body: 'q=1' }],
+    ])('delivers %s without a check (init=%j)', async (status, init) => {
+      byRoute.mockImplementation(() => reply(status));
+      await expect(request(init)).resolves.toMatchObject({ status });
+      expect(via()).toEqual(['proxy']);
+    });
+
+    it('blames the exit for network failures only while the node works elsewhere', async () => {
+      byRoute.mockImplementation((name) => {
+        if (name === 'proxy') throw networkError();
+        return reply(200);
+      });
+      await request();
+      expect(upstreamPool.getUpstreamRoutes('example.com')[0].id).toBe(proxy);
+      upstreamPool.reportUpstreamRouteSuccess(
+        { id: proxy, proxyUrl: proxy },
+        'other.example',
+      );
+      await request();
+      expect(
+        upstreamPool.getUpstreamRoutes('example.com').map(({ id }) => id),
+      ).toEqual(['direct']);
+    });
+  });
+
   it('keeps body read failures on the delivered response', async () => {
     const error = new TypeError('fetch failed');
     const delivered = {

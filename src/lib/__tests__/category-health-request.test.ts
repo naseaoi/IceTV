@@ -47,8 +47,13 @@ jest.mock('@/lib/upstream-proxy-pool.server', () => ({
   getUpstreamRoutes: () => [{ id: 'direct' }],
   isUpstreamConnectFailure: () => false,
   isUpstreamNetworkFailure: () => false,
+  isUpstreamSiteFailure: () => false,
+  isProxyRecentlyAlive: () => false,
+  pauseDirectCheck: jest.fn(),
+  reportEgressRejected: jest.fn(),
   reportUpstreamRouteFailure: jest.fn(),
   reportUpstreamRouteSuccess: jest.fn(),
+  shouldCheckDirect: () => false,
 }));
 installStreamPolyfills();
 

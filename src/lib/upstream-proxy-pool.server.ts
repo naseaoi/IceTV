@@ -24,11 +24,21 @@ const MIN_DOWN_MS = 30_000;
 const MAX_DOWN_MS = 300_000;
 const DEFAULT_CONNECT_TIMEOUT_MS = 5_000;
 const MAX_DIRECT_HEALTH_ENTRIES = 1024;
+const EGRESS_REJECTED_MS = 30 * 60_000;
+const DIRECT_CHECK_PAUSE_MS = 5 * 60_000;
+// 出口近期对任一站点成功过，才能把网络失败归因到「该出口访问该站点」而不是节点故障
+const NODE_ALIVE_WINDOW_MS = 2 * 60_000;
+const MAX_EGRESS_RECORDS = 1024;
 
 let pool: { raw: string; routes: UpstreamRoute[] } | undefined;
 let roundRobin = 0;
 const health = new Map<string, NodeHealth>();
 const directHealth = new Map<string, NodeHealth>();
+const proxyLastSuccess = new Map<string, number>();
+// 键为「出口@域名」，值为恢复使用的时间
+const rejectedEgress = new Map<string, number>();
+// 直连同样失败的域名，暂停用直连对照，避免站点故障时请求翻倍
+const directCheckPaused = new Map<string, number>();
 const dispatchers = new Map<string, Promise<Dispatcher>>();
 
 function loadPool(): UpstreamRoute[] {
@@ -39,6 +49,9 @@ function loadPool(): UpstreamRoute[] {
   dispatchers.clear();
   health.clear();
   directHealth.clear();
+  proxyLastSuccess.clear();
+  rejectedEgress.clear();
+  directCheckPaused.clear();
   roundRobin = 0;
   pool = { raw, routes: parsePool(raw) };
   return pool.routes;
@@ -99,13 +112,30 @@ function stickyScore(key: string, id: string): number {
   return hash >>> 0;
 }
 
+function normalizeHost(hostname: string): string {
+  return hostname.toLowerCase().replace(/\.$/, '');
+}
+
 function healthStore(
   route: UpstreamRoute,
   hostname: string,
 ): [Map<string, NodeHealth>, string] {
   return route.proxyUrl
     ? [health, route.id]
-    : [directHealth, hostname.toLowerCase().replace(/\.$/, '')];
+    : [directHealth, normalizeHost(hostname)];
+}
+
+function egressKey(route: UpstreamRoute, hostname: string): string {
+  return `${route.id}@${normalizeHost(hostname)}`;
+}
+
+function setBounded(map: Map<string, number>, key: string, until: number) {
+  map.delete(key);
+  map.set(key, until);
+  if (map.size > MAX_EGRESS_RECORDS) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
 }
 
 function isAvailable(
@@ -114,7 +144,11 @@ function isAvailable(
   now: number,
 ): boolean {
   const [states, key] = healthStore(route, hostname);
-  return (states.get(key)?.downUntil ?? 0) <= now;
+  if ((states.get(key)?.downUntil ?? 0) > now) return false;
+  return (
+    !route.proxyUrl ||
+    (rejectedEgress.get(egressKey(route, hostname)) ?? 0) <= now
+  );
 }
 
 // 有标识时按最高随机权重哈希固定出口：节点下线只让原本分到它的标识顺延
@@ -216,6 +250,7 @@ export function reportUpstreamRouteSuccess(
   hostname: string,
 ): void {
   if (!route.proxyUrl && !isUpstreamProxyPoolConfigured()) return;
+  if (route.proxyUrl) proxyLastSuccess.set(route.id, Date.now());
   const [states, key] = healthStore(route, hostname);
   const state = states.get(key);
   if (!state) return;
@@ -261,4 +296,53 @@ export function reportUpstreamRouteFailure(
     const oldest = directHealth.keys().next().value;
     if (oldest !== undefined) directHealth.delete(oldest);
   }
+}
+
+// 这些状态可能是站点拒绝了某个出口 IP，也可能是站点自身故障，需要直连对照才能区分
+export function isUpstreamSiteFailure(status: number): boolean {
+  return status === 403 || status >= 500;
+}
+
+// 504 多半已耗掉大半预算，不再追加请求
+export function shouldCheckDirect(
+  route: UpstreamRoute,
+  hostname: string,
+  status: number,
+): boolean {
+  return (
+    Boolean(route.proxyUrl) &&
+    isUpstreamSiteFailure(status) &&
+    status !== 504 &&
+    (directCheckPaused.get(normalizeHost(hostname)) ?? 0) <= Date.now()
+  );
+}
+
+export function pauseDirectCheck(hostname: string): void {
+  setBounded(
+    directCheckPaused,
+    normalizeHost(hostname),
+    Date.now() + DIRECT_CHECK_PAUSE_MS,
+  );
+}
+
+export function isProxyRecentlyAlive(route: UpstreamRoute): boolean {
+  const last = proxyLastSuccess.get(route.id);
+  return last !== undefined && Date.now() - last <= NODE_ALIVE_WINDOW_MS;
+}
+
+// 仅在同一请求换出口后得到正常响应时调用，期间该域名不再选用此出口
+export function reportEgressRejected(
+  route: UpstreamRoute,
+  hostname: string,
+): void {
+  if (!route.proxyUrl) return;
+  const key = egressKey(route, hostname);
+  const now = Date.now();
+  if ((rejectedEgress.get(key) ?? 0) <= now)
+    console.warn('Upstream egress rejected by host', {
+      node: route.id,
+      hostname: normalizeHost(hostname),
+      seconds: EGRESS_REJECTED_MS / 1000,
+    });
+  setBounded(rejectedEgress, key, now + EGRESS_REJECTED_MS);
 }

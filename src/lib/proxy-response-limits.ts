@@ -28,6 +28,7 @@ export function assertContentLength(headers: Headers, maxBytes: number): void {
 export async function readArrayBufferLimited(
   response: Response,
   maxBytes: number,
+  onBytes?: (bytes: number) => void,
 ): Promise<ArrayBuffer> {
   try {
     assertContentLength(response.headers, maxBytes);
@@ -54,6 +55,12 @@ export async function readArrayBufferLimited(
     if (total > maxBytes) {
       await reader.cancel();
       throw new ResponseSizeLimitError(maxBytes);
+    }
+    try {
+      onBytes?.(value.byteLength);
+    } catch (error) {
+      await reader.cancel().catch(() => {});
+      throw error;
     }
 
     chunks.push(value);

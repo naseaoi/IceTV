@@ -22,7 +22,6 @@ import { getUpstreamFailureStatus } from '@/lib/proxy-diagnostics';
 import {
   assertContentLength,
   createLimitedReadableStream,
-  readArrayBufferLimited,
   ResponseSizeLimitError,
 } from '@/lib/proxy-response-limits';
 import { normalizeRuntimeParams } from '@/lib/runtime-params';
@@ -224,7 +223,7 @@ async function proxyImage(request: NextRequest, method: 'GET' | 'HEAD') {
                 originTimeoutMs,
                 { transcode: true },
               );
-              return readArrayBufferLimited(response, MAX_IMAGE_BYTES);
+              return response;
             }, resizeTarget),
           ),
         request.signal,
