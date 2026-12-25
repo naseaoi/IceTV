@@ -2,7 +2,7 @@ import eslintConfigNext from 'eslint-config-next';
 import simpleImportSortPlugin from 'eslint-plugin-simple-import-sort';
 import unusedImportsPlugin from 'eslint-plugin-unused-imports';
 
-// 项目约定的静默失效点，规则说明见 AGENTS.md 与 docs/frontend.md
+// 项目约定的静默失效点，规则说明见 docs/frontend.md「静默失效点」
 const classRule = (pattern, message) => [
   { selector: `Literal[value=${pattern}]`, message },
   { selector: `TemplateElement[value.raw=${pattern}]`, message },

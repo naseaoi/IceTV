@@ -37,7 +37,7 @@
 
 - 一条一句话，写用户感知的结果，不写按钮位置、颜色、字号等实现细节。
 - 用户侧条目只写他们能直接用到的变化。新源站适配、源站解析能力这类须站长在后台添加或配置后才生效的改动写进 `Admin`，配置方式随条目说明；用户看到的只是源列表变化，不另写前台条目。
-- 本周期新增、尚未发布的功能，后续调整与修复并入它原来的条目或不写；`Fixed` 只写上一个正式版已存在的问题。
+- 本周期新增、尚未发布的功能与修复，后续调整和连带瑕疵并入它原来的条目或不写；`Fixed` 只写上一个正式版已存在的问题。
 - 整版以 15 条以内为目标，`[Unreleased]` 接近上限时先合并已有条目再写新条目。
 - 发版时把 `## [Unreleased]` 改为 `## [X.Y.Z] - YYYY-MM-DD`，按上述规则复查归并后再同步 `package.json` 版本。
 
@@ -108,6 +108,9 @@ git push origin vX.Y.Z
 - `Build & Push Docker image` 的整个运行成功，**包括最后的 `merge` job**，仅架构构建成功不算镜像发布完成。
 - 正式版的 `Sync GitHub Release` 成功，Release 为非 draft、非 prerelease；dev tag 不要求 Release。
 - 状态检查按本次 tag / 提交筛选，不能把另一轮成功运行当作本次结果。
+- 推送后约 1 分钟仍没有新运行时，先到仓库 Actions 页面确认是否被关闭（API 的 `actions/permissions` 仍可能返回 enabled）；重新开启后删除远端 tag 再推同一 tag 即可触发。
+- `workflow_dispatch` 会把镜像版本写成 `CHANGELOG.md` 顶部的正式版，dev 镜像只通过推送 dev tag 构建。
+- 等待运行的脚本设置上限，超时后输出当前状态。
 
 ```powershell
 gh run list --workflow "Build & Push Docker image" --limit 5
