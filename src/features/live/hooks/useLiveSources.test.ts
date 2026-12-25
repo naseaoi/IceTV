@@ -104,6 +104,32 @@ describe('useLiveSources', () => {
     expect(second.result.current.currentChannel?.id).toBe('ch1');
   });
 
+  it('合并规则调整前保存的上次频道与收藏链接仍定位到合并后的组', async () => {
+    const hookArgs = {
+      cleanupPlayer: jest.fn(),
+      channelListRef: { current: null },
+      groupContainerRef: { current: null },
+    };
+    const saved = channels.map((channel) => channel.name);
+    channels[1].name = 'CCTV6电影';
+    try {
+      writeLastLiveChannel({ sourceKey: 'src', groupKey: 'cctv6电影' });
+      const last = renderHook(() => useLiveSources(hookArgs));
+      await waitFor(() => expect(last.result.current.loading).toBe(false));
+      expect(last.result.current.currentChannel?.id).toBe('ch2');
+      last.unmount();
+
+      window.localStorage.clear();
+      mockSearchParams.set('source', 'src');
+      mockSearchParams.set('id', `group_${encodeURIComponent('cctv6电影')}`);
+      const link = renderHook(() => useLiveSources(hookArgs));
+      await waitFor(() => expect(link.result.current.loading).toBe(false));
+      expect(link.result.current.currentChannel?.id).toBe('ch2');
+    } finally {
+      channels[1].name = saved[1];
+    }
+  });
+
   it('ends loading as soon as sources and channels are ready without advancing timers', async () => {
     const { result } = renderHook(() =>
       useLiveSources({

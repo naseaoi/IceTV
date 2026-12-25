@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   type LiveChannelGroup,
   liveGroupFavoriteId,
+  liveGroupStoredKeys,
 } from '@/features/live/lib/liveChannelGroups';
 import type { LiveSource } from '@/features/live/types';
 import {
@@ -62,7 +63,7 @@ export function useLiveFavorite({
     };
   }, [version]);
   const idsFor = (group: LiveChannelGroup) => [
-    liveGroupFavoriteId(group.groupKey),
+    ...liveGroupStoredKeys(group).map(liveGroupFavoriteId),
     ...group.lines.map((line) => `live_${line.id}`),
   ];
   const isGroupFavorited = (group: LiveChannelGroup) =>

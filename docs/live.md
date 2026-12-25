@@ -6,8 +6,9 @@
 
 ### 频道与收藏
 
-- 同一直播源按 `normalizeLiveChannelName()` 合组，`+` 区分频道。展示取订阅首条，列表、搜索与收藏按组计。编号始终按订阅顺序，健康排序只影响选线。
-- 收藏键为 `live_<sourceKey>` 与 `live_group_<encodeURIComponent(groupKey)>`，跳转再编码 ID。入口兼容旧 `live_<channel.id>`，取消收藏删除组内全部新旧键。旧索引只能按当前订阅解释，无法还原重排前的对应关系。
+- 同一直播源按 `normalizeLiveChannelName()` 合组，`+` 区分频道。央视副名仅在与编号相符时并入（`CCTV6电影` 归 `CCTV6`），表外后缀如 `CCTV4美洲` 保持独立；`CCTV4K`、`CCTV8K` 是频道名而非画质。
+- 展示取订阅首条，列表、搜索与收藏按组计。编号始终按订阅顺序，健康排序只影响选线。
+- 收藏键为 `live_<sourceKey>` 与 `live_group_<encodeURIComponent(groupKey)>`，跳转再编码 ID。入口兼容旧 `live_<channel.id>`，取消收藏删除组内全部新旧键。收藏与上次频道的旧组键由 `liveGroupStoredKeys()` 按 `stripLiveChannelName()` 还原，新增合并规则写在 `normalizeLiveChannelName()`，改动前者会让旧数据失配。旧索引只能按当前订阅解释，无法还原重排前的对应关系。
 - HTTPS 台标先 `no-referrer` 直取，失败再代理；HTTP 直接代理以避混合内容。失败显示占位，标签页有界记忆。代理走 URL guard 和代理池，按完整 URL 做实例负缓存，502 可短时私缓存，限额和 URL 校验失败单独处理。
 - 加载与就绪共用 `PlayerPageLayout`，数据就绪即结束页面加载。横屏沉浸仅直播放宽至宽屏手机，`live.css` 与 `LivePageClient` 媒体条件保持一致，保留全站 `phone-landscape` 与点播分栏断点。抽屉和侧栏只挂一份，避免滚动 ref 和操作入口分叉。
 
