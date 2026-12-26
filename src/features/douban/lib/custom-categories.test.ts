@@ -200,7 +200,49 @@ describe('custom categories', () => {
       ],
       secondaryOptions: [{ label: '全部', value: '' }],
       hidePrimary: false,
+      primaryAsSelect: true,
     });
+    expect(
+      resolveCustomSelectorOptions({
+        categories: group,
+        primarySelection: 'source:cz:5',
+        standalone: false,
+        canAccessSources: true,
+      }),
+    ).toEqual({
+      primaryOptions: [
+        { label: '源站甲', value: 'source:cz:5' },
+        { label: '源站乙', value: 'source:hh:5' },
+      ],
+      secondaryOptions: [{ label: '全部', value: '' }],
+      hidePrimary: false,
+      primaryAsSelect: false,
+    });
+    expect(
+      resolveCustomSelectorOptions({
+        categories: [sci, ...group],
+        primarySelection: 'source:cz:5',
+        standalone: true,
+        canAccessSources: true,
+      }),
+    ).toEqual({
+      primaryOptions: [
+        { label: '电影', value: 'movie' },
+        { label: '源站甲', value: 'source:cz:5' },
+        { label: '源站乙', value: 'source:hh:5' },
+      ],
+      secondaryOptions: [{ label: '全部', value: '' }],
+      hidePrimary: false,
+      primaryAsSelect: false,
+    });
+    expect(
+      resolveCustomSelectorOptions({
+        categories: group,
+        primarySelection: 'source:cz:5',
+        standalone: true,
+        canAccessSources: false,
+      }),
+    ).toBeNull();
     expect(
       resolveCustomSelectorOptions({
         categories: [drama],
@@ -212,6 +254,7 @@ describe('custom categories', () => {
       primaryOptions: [{ label: '短剧', value: 'source:cz:5' }],
       secondaryOptions: [{ label: '全部', value: '' }],
       hidePrimary: true,
+      primaryAsSelect: false,
     });
     expect(
       resolveCustomSelectorOptions({
@@ -243,6 +286,7 @@ describe('custom categories', () => {
       ],
       secondaryOptions: [],
       hidePrimary: false,
+      primaryAsSelect: false,
     });
     expect(
       resolveCustomSelectorOptions({

@@ -10,7 +10,9 @@ jest.mock('@/components/CoverImage', () => ({
 }));
 
 jest.mock('@/components/FavoriteHeartButton', () => ({
-  FavoriteHeartButton: () => null,
+  FavoriteHeartButton: ({ label }: { label?: string }) => (
+    <button type='button'>{label}</button>
+  ),
 }));
 
 jest.mock(
@@ -19,6 +21,23 @@ jest.mock(
     FollowedOpinionsButton: () => null,
   }),
 );
+
+// jsdom 无排版，按行高给出标题高度模拟折行
+function mockTitleLines(lines: number) {
+  jest
+    .spyOn(HTMLHeadingElement.prototype, 'clientHeight', 'get')
+    .mockReturnValue(lines * 24);
+  const getComputedStyle = window.getComputedStyle;
+  jest
+    .spyOn(window, 'getComputedStyle')
+    .mockImplementation((element, pseudo) =>
+      element instanceof HTMLHeadingElement
+        ? ({ lineHeight: '24px' } as CSSStyleDeclaration)
+        : getComputedStyle(element, pseudo),
+    );
+}
+
+afterEach(() => jest.restoreAllMocks());
 
 describe('InfoTab', () => {
   it('点播详情使用统一封面组件', () => {
@@ -35,6 +54,44 @@ describe('InfoTab', () => {
     );
 
     expect(screen.getByTestId('detail-cover')).toBeInTheDocument();
+  });
+
+  it('至少两人同时在看时才显示人数', () => {
+    const props = {
+      videoTitle: '测试影片',
+      detail: null,
+      videoYear: '2026',
+      favorited: false,
+      onToggleFavorite: jest.fn(),
+      videoCover: '/poster.webp',
+      videoDoubanId: 0,
+    };
+    const { rerender } = render(<InfoTab {...props} viewerCount={1} />);
+    expect(screen.queryByText(/人在看/)).toBeNull();
+    rerender(<InfoTab {...props} viewerCount={2} />);
+    expect(screen.getByText('2人在看')).toBeInTheDocument();
+  });
+
+  it('可以邀请时在看人数可点击，否则只展示', () => {
+    const onInviteViewers = jest.fn();
+    const props = {
+      videoTitle: '测试影片',
+      detail: null,
+      videoYear: '2026',
+      favorited: false,
+      onToggleFavorite: jest.fn(),
+      videoCover: '/poster.webp',
+      videoDoubanId: 0,
+      viewerCount: 2,
+    };
+    const { rerender } = render(
+      <InfoTab {...props} onInviteViewers={onInviteViewers} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /2人在看/ }));
+    expect(onInviteViewers).toHaveBeenCalledTimes(1);
+    rerender(<InfoTab {...props} />);
+    expect(screen.queryByRole('button', { name: /2人在看/ })).toBeNull();
+    expect(screen.getByText('2人在看')).toBeInTheDocument();
   });
 
   it('头部按站内、豆瓣、暂无的顺序展示评分', () => {
@@ -136,10 +193,11 @@ describe('InfoTab', () => {
       />,
     );
 
-    // 年份地区一行，片长与豆瓣入口一行
+    // 单行标题：年份地区一行，片长与豆瓣入口一行
     expect(screen.getByText('2026 · 中国大陆')).toBeInTheDocument();
-    const doubanLink = screen.getByRole('link', { name: '豆瓣' });
-    expect(doubanLink.parentElement).toHaveTextContent('173分钟 · 豆瓣');
+    expect(
+      screen.getByRole('link', { name: '豆瓣' }).parentElement,
+    ).toHaveTextContent('173分钟 · 豆瓣');
     expect(screen.getByRole('list', { name: '类型' })).toHaveTextContent(
       '科幻冒险',
     );
@@ -150,6 +208,85 @@ describe('InfoTab', () => {
     ).toBeInTheDocument();
     // 短评去掉首尾引号与末尾星级
     expect(screen.getByText('这是一条短评')).toBeInTheDocument();
+  });
+
+  it('单行标题只在片长行提供豆瓣入口', () => {
+    mockTitleLines(1);
+    render(
+      <InfoTab
+        {...baseProps}
+        detail={null}
+        rating={{ kind: 'douban', average: 8.3 }}
+      />,
+    );
+    expect(screen.getByText('豆瓣评分').closest('a')).toBeNull();
+    expect(screen.getAllByRole('link')).toHaveLength(1);
+  });
+
+  it('标题折成两行时片长并入年份地区行', () => {
+    mockTitleLines(2);
+    render(<InfoTab {...baseProps} detail={null} douban={doubanSubject} />);
+    expect(screen.getByText('2026 · 中国大陆').parentElement).toHaveTextContent(
+      '2026 · 中国大陆 · 173分钟',
+    );
+  });
+
+  it.each(['mobile', 'desktop'] as const)(
+    '%s 收藏按钮在操作行而不在封面内',
+    (layout) => {
+      const { container } = render(
+        <InfoTab
+          {...baseProps}
+          detail={null}
+          layout={layout}
+          onOpenReview={jest.fn()}
+        />,
+      );
+      const favorite = screen.getByRole('button', { name: '收藏' });
+      expect(
+        container.querySelector('[data-play-detail-cover]'),
+      ).not.toContainElement(favorite);
+      expect(favorite.parentElement).toContainElement(
+        screen.getByRole('button', { name: '写评价' }),
+      );
+    },
+  );
+
+  it('标题折行后豆瓣评分可点击跳转，其他评分状态保留独立的豆瓣入口', () => {
+    mockTitleLines(2);
+    const href = 'https://movie.douban.com/subject/123';
+    const { rerender } = render(
+      <InfoTab
+        {...baseProps}
+        detail={null}
+        rating={{ kind: 'douban', average: 8.3 }}
+      />,
+    );
+    expect(screen.getByRole('link', { name: /豆瓣评分/ })).toHaveAttribute(
+      'href',
+      href,
+    );
+
+    rerender(
+      <InfoTab
+        {...baseProps}
+        detail={null}
+        rating={{ kind: 'site', average: 8.6, count: 12 }}
+      />,
+    );
+    expect(screen.getByText('12 人')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '豆瓣' })).toHaveAttribute(
+      'href',
+      href,
+    );
+
+    rerender(
+      <InfoTab {...baseProps} detail={null} rating={{ kind: 'none' }} />,
+    );
+    expect(screen.getByRole('link', { name: '豆瓣' })).toHaveAttribute(
+      'href',
+      href,
+    );
   });
 
   it('源站类型优先于豆瓣类型，未要求时不展示短评', () => {
@@ -210,5 +347,36 @@ describe('InfoTab', () => {
     expect(
       screen.queryByRole('button', { name: /展开全文|收起/ }),
     ).not.toBeInTheDocument();
+  });
+
+  it('桌面端提供一起看入口且达到 3 个操作时切为纯图标模式，移动端不重复显示', () => {
+    const onCreateWatchParty = jest.fn();
+    const { rerender } = render(
+      <InfoTab
+        {...baseProps}
+        detail={null}
+        layout='desktop'
+        onOpenReview={jest.fn()}
+        onCreateWatchParty={onCreateWatchParty}
+      />,
+    );
+
+    const watchBtn = screen.getByRole('button', { name: '一起看' });
+    expect(watchBtn).toHaveAttribute('title', '一起看');
+    // 收藏 + 写评价 + 一起看 = 3 个，切为纯图标模式，按钮内不含文字「一起看」
+    expect(watchBtn).toHaveTextContent('');
+    fireEvent.click(watchBtn);
+    expect(onCreateWatchParty).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <InfoTab
+        {...baseProps}
+        detail={null}
+        layout='mobile'
+        onOpenReview={jest.fn()}
+        onCreateWatchParty={onCreateWatchParty}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: '一起看' })).toBeNull();
   });
 });

@@ -8,7 +8,6 @@ import {
   DEFAULT_RUNTIME_CONFIG,
   fetchClientServerConfig,
   getClientAuthRuntimeConfig,
-  getCustomCategoryLabel,
   invalidateClientServerConfig,
   syncClientConfigAfterSave,
 } from '@/lib/runtime-config';
@@ -50,6 +49,14 @@ describe('runtime config', () => {
     jest.restoreAllMocks();
     delete window.RUNTIME_CONFIG;
     delete window.__runtimeConfigReady;
+  });
+
+  it('退出登录临时应用空配置时沿用皮肤，收到明确的 null 后清除', () => {
+    applyClientServerConfig({ SeasonSkin: 'spring' });
+    expect(applyClientServerConfig({}).SEASON_SKIN).toBe('spring');
+    expect(
+      applyClientServerConfig({ SeasonSkin: null }).SEASON_SKIN,
+    ).toBeNull();
   });
 
   it('完成结果在五分钟内复用，过期重新获取', async () => {
@@ -232,17 +239,5 @@ describe('runtime config', () => {
     const config = applyClientServerConfig({ CustomCategories: categories });
     expect(config.CUSTOM_CATEGORIES).toEqual(categories);
     expect(window.RUNTIME_CONFIG?.CUSTOM_CATEGORIES).toEqual(categories);
-  });
-
-  it('uses the first configured category name as the custom entry label', () => {
-    const config = applyClientServerConfig({
-      CustomCategories: [
-        { name: ' test ', type: 'movie', query: 'test', channel: false },
-        { name: '剧集', type: 'tv', query: '剧集', channel: false },
-      ],
-    });
-
-    expect(getCustomCategoryLabel(config)).toBe('test');
-    expect(getCustomCategoryLabel()).toBe('自定义');
   });
 });

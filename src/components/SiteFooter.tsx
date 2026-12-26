@@ -7,6 +7,7 @@ import { PAGE_CONTAINER_CLASS } from '@/components/page-container';
 import { SiteIcon } from '@/components/SiteIcon';
 import { useSite } from '@/components/SiteProvider';
 import { VersionPanel } from '@/components/user-menu/lazy-panels';
+import { SeasonFooterBranch } from '@/features/season-skin/components/SeasonDecor';
 import { DEFAULT_SITE_FOOTER_TEXT } from '@/lib/site-footer';
 import { getPrimaryRepoUrl } from '@/lib/update-source';
 import { CURRENT_VERSION } from '@/lib/version';
@@ -34,8 +35,9 @@ export function SiteFooter() {
     currentYear > FIRST_YEAR ? `${FIRST_YEAR}–${currentYear}` : FIRST_YEAR;
 
   return (
-    <footer className='mt-8 border-t border-gray-200/70 dark:border-white/[0.06] sm:mt-12'>
-      <div className={`${PAGE_CONTAINER_CLASS} py-6 sm:pb-14 sm:pt-8`}>
+    <footer className='relative mt-8 border-t border-gray-200/70 dark:border-white/[0.06] sm:mt-12'>
+      <SeasonFooterBranch />
+      <div className={`${PAGE_CONTAINER_CLASS} relative py-6 sm:pb-14 sm:pt-8`}>
         <div className='flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between'>
           <div className='flex items-center gap-3'>
             <span className='h-8 w-8 shrink-0'>

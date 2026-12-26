@@ -179,3 +179,27 @@ it('SQLite 已有表加列幂等，保留存量与回填行的空密钥', async 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it('SQLite 旧资料表补游客可见列，存量用户默认仅登录可见，重复初始化保留选择', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'icetv-guest-visible-'));
+  const filename = path.join(dir, 'legacy.db');
+  let storage = new LocalSqliteStorage(filename);
+  let sql = (storage as unknown as { db: Database.Database }).db;
+  const reopen = () => {
+    sql.close();
+    storage = new LocalSqliteStorage(filename);
+    sql = (storage as unknown as { db: Database.Database }).db;
+  };
+  try {
+    await storage.registerUser('legacy', 'password');
+    sql.exec('ALTER TABLE user_profiles DROP COLUMN guest_visible');
+    reopen();
+    expect((await storage.getUserProfile('legacy'))?.guest_visible).toBe(false);
+    await storage.updateUserProfile('legacy', { guestVisible: true });
+    reopen();
+    expect((await storage.getUserProfile('legacy'))?.guest_visible).toBe(true);
+  } finally {
+    if (sql.open) sql.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

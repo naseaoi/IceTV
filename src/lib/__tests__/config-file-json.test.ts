@@ -101,6 +101,10 @@ describe('buildConfigFileFromAdminConfig', () => {
         AutoSwitchSource: false,
         EnableDanmaku: false,
         EnableUserDanmaku: false,
+        EnableSourceBrowse: true,
+        EnableWatchParty: false,
+        EnableDownload: false,
+        EnableProxyDownload: false,
         DanmakuRequestTimeoutSeconds: 12,
         DanmakuEpisodeLimit: 8000,
         SearchDownstreamMaxPage: 5,
@@ -163,6 +167,7 @@ describe('buildConfigFileFromAdminConfig', () => {
         disabled: false,
         proxy_mode: DEFAULT_SOURCE_PROXY_MODE,
         admin_only: false,
+        browse_disabled: false,
       },
     });
     expect(result.lives).toEqual({
@@ -187,6 +192,7 @@ describe('buildConfigFileFromAdminConfig', () => {
       disabled: true,
       proxyMode: 'relay',
       adminOnly: true,
+      browseDisabled: true,
       nsfw: false,
     };
     config.LiveConfig![0].disabled = true;
@@ -196,6 +202,7 @@ describe('buildConfigFileFromAdminConfig', () => {
       disabled: true,
       proxy_mode: 'relay',
       admin_only: true,
+      browse_disabled: true,
       nsfw: false,
     });
     expect(withStates.lives.github.disabled).toBe(true);

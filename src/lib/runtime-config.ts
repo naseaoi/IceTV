@@ -1,4 +1,5 @@
 import { clearSearchSnapshotCache } from '@/features/search/lib/searchSnapshotCache';
+import type { SeasonSkinId } from '@/features/season-skin/lib/season-skin';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth.client';
 import {
   DEFAULT_DOUBAN_IMAGE_PROXY_TYPE,
@@ -25,11 +26,17 @@ export interface RuntimeConfig {
   AUTO_SWITCH_SOURCE: boolean;
   ENABLE_DANMAKU: boolean;
   ENABLE_USER_DANMAKU: boolean;
+  SOURCE_BROWSE: { key: string; name: string }[];
+  SOURCE_BROWSE_AVAILABLE: boolean;
+  ENABLE_WATCH_PARTY: boolean;
+  ENABLE_DOWNLOAD: boolean;
+  ENABLE_PROXY_DOWNLOAD: boolean;
   CUSTOM_CATEGORIES: PublicCustomCategory[];
   FLUID_SEARCH: boolean;
   VOD_PAGE_TIMEOUT_SECONDS: number;
   VOD_FRAGMENT_TIMEOUT_SECONDS: number;
   IMAGE_PROXY_TIMEOUT_SECONDS: number;
+  SEASON_SKIN: SeasonSkinId | null;
   SOURCE_COVER_PROXY_MODE: SourceCoverProxyMode;
 }
 
@@ -51,21 +58,19 @@ export const DEFAULT_RUNTIME_CONFIG: RuntimeConfig = {
   AUTO_SWITCH_SOURCE: true,
   ENABLE_DANMAKU: false,
   ENABLE_USER_DANMAKU: false,
+  SOURCE_BROWSE: [],
+  SOURCE_BROWSE_AVAILABLE: false,
+  ENABLE_WATCH_PARTY: false,
+  ENABLE_DOWNLOAD: false,
+  ENABLE_PROXY_DOWNLOAD: false,
   CUSTOM_CATEGORIES: [],
   FLUID_SEARCH: true,
   VOD_PAGE_TIMEOUT_SECONDS: 15,
   VOD_FRAGMENT_TIMEOUT_SECONDS: 10,
   IMAGE_PROXY_TIMEOUT_SECONDS: 15,
+  SEASON_SKIN: null,
   SOURCE_COVER_PROXY_MODE: 'auto',
 };
-
-export function getCustomCategoryLabel(runtimeConfig?: RuntimeConfig): string {
-  return (
-    runtimeConfig?.CUSTOM_CATEGORIES.find(
-      (category) => !category.channel && category.name.trim(),
-    )?.name.trim() || '自定义'
-  );
-}
 
 export type ServerConfigPayload = {
   SiteName?: string;
@@ -88,11 +93,17 @@ export type ServerConfigPayload = {
   AutoSwitchSource?: boolean;
   EnableDanmaku?: boolean;
   EnableUserDanmaku?: boolean;
+  SourceBrowse?: RuntimeConfig['SOURCE_BROWSE'];
+  SourceBrowseAvailable?: boolean;
+  EnableWatchParty?: boolean;
+  EnableDownload?: boolean;
+  EnableProxyDownload?: boolean;
   CustomCategories?: RuntimeConfig['CUSTOM_CATEGORIES'];
   FluidSearch?: boolean;
   VodPageTimeoutSeconds?: number;
   VodFragmentTimeoutSeconds?: number;
   ImageProxyTimeoutSeconds?: number;
+  SeasonSkin?: SeasonSkinId | null;
   SourceCoverProxyMode?: SourceCoverProxyMode;
 };
 
@@ -158,6 +169,12 @@ function runtimeConfigFromServerConfig(
       data.EnableUserDanmaku === undefined
         ? DEFAULT_RUNTIME_CONFIG.ENABLE_USER_DANMAKU
         : data.EnableUserDanmaku,
+    SOURCE_BROWSE: data.SourceBrowse ?? [],
+    SOURCE_BROWSE_AVAILABLE: data.SourceBrowseAvailable ?? false,
+    ENABLE_WATCH_PARTY: data.EnableWatchParty === true,
+    ENABLE_DOWNLOAD: data.EnableDownload === true,
+    ENABLE_PROXY_DOWNLOAD:
+      data.EnableDownload === true && data.EnableProxyDownload === true,
     CUSTOM_CATEGORIES:
       data.CustomCategories || DEFAULT_RUNTIME_CONFIG.CUSTOM_CATEGORIES,
     FLUID_SEARCH:
@@ -173,6 +190,11 @@ function runtimeConfigFromServerConfig(
     IMAGE_PROXY_TIMEOUT_SECONDS:
       data.ImageProxyTimeoutSeconds ??
       DEFAULT_RUNTIME_CONFIG.IMAGE_PROXY_TIMEOUT_SECONDS,
+    // 退出登录会先应用空配置，保留当前皮肤避免闪烁。
+    SEASON_SKIN:
+      data.SeasonSkin === undefined
+        ? (getRuntimeConfig()?.SEASON_SKIN ?? null)
+        : data.SeasonSkin,
     SOURCE_COVER_PROXY_MODE:
       data.SourceCoverProxyMode ??
       DEFAULT_RUNTIME_CONFIG.SOURCE_COVER_PROXY_MODE,

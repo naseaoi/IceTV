@@ -1,4 +1,5 @@
 import './globals.css';
+import '@/features/season-skin/season-skin.css';
 
 import type { Metadata, Viewport } from 'next';
 import localFont from 'next/font/local';
@@ -23,6 +24,13 @@ import { ThemeProvider } from '@/components/ThemeProvider';
 import ToastViewport from '@/components/ToastViewport';
 import { AdminAlertsProvider } from '@/features/admin/components/AdminAlertsProvider';
 import { ListPickerProvider } from '@/features/lists/components/ListPickerProvider';
+import { SeasonClickBurst } from '@/features/season-skin/components/SeasonClickBurst';
+import { SeasonSkinProvider } from '@/features/season-skin/components/SeasonSkinProvider';
+import {
+  buildSeasonSkinInitScript,
+  isSeasonSkinDisabled,
+  SEASON_SKIN_COOKIE,
+} from '@/features/season-skin/lib/season-skin-preference';
 import { WatchRecordProvider } from '@/features/watch-record/WatchRecordProvider';
 import { getServerAuthSession } from '@/lib/auth-session.server';
 import {
@@ -38,6 +46,7 @@ import { serializeForInlineScript } from '@/lib/script-serialization';
 import { DEFAULT_SITE_FOOTER_TEXT } from '@/lib/site-footer';
 import { DEFAULT_APPLE_TOUCH_ICON, DEFAULT_FAVICON } from '@/lib/site-icon';
 import { resolveSiteName } from '@/lib/site-name';
+import { getSourceBrowseConfig } from '@/lib/source-browse-config.server';
 import { filterPublicCustomCategories } from '@/lib/source-category';
 import { getStorageType } from '@/lib/storage-type';
 import { buildThemeInitScript, DEFAULT_THEME } from '@/lib/theme-preference';
@@ -125,7 +134,17 @@ export default async function RootLayout({
   const initialSiteIcon = publicConfig.SiteIcon || siteIcon;
   const initialAnnouncement = publicConfig.Announcement || announcement;
   const initialFooterText = publicConfig.FooterText || footerText;
+  const browse = getSourceBrowseConfig(
+    await configPromise,
+    accessibleSources,
+    initialAuthSession.status === 'authenticated',
+  );
   const runtimeConfig = {
+    SOURCE_BROWSE: browse.SourceBrowse,
+    SOURCE_BROWSE_AVAILABLE: browse.SourceBrowseAvailable,
+    ENABLE_WATCH_PARTY: browse.EnableWatchParty,
+    ENABLE_DOWNLOAD: browse.EnableDownload,
+    ENABLE_PROXY_DOWNLOAD: browse.EnableProxyDownload,
     STORAGE_TYPE: storageType,
     PASSWORD_REGISTER: publicConfig.PasswordRegister,
     LINUXDO_LOGIN: publicConfig.LinuxDoLogin,
@@ -148,7 +167,12 @@ export default async function RootLayout({
     VOD_FRAGMENT_TIMEOUT_SECONDS: publicConfig.VodFragmentTimeoutSeconds,
     IMAGE_PROXY_TIMEOUT_SECONDS: publicConfig.ImageProxyTimeoutSeconds,
     SOURCE_COVER_PROXY_MODE: publicConfig.SourceCoverProxyMode,
+    SEASON_SKIN: publicConfig.SeasonSkin,
   };
+  const seasonSkinEnabled = !isSeasonSkinDisabled(
+    cookieStore.get(SEASON_SKIN_COOKIE)?.value,
+  );
+  const seasonSkin = seasonSkinEnabled ? publicConfig.SeasonSkin : null;
   const serializedRuntimeConfig = serializeForInlineScript(runtimeConfig);
   const runtimeConfigReadyForGuest = initialAuthSession.status === 'guest';
 
@@ -156,6 +180,7 @@ export default async function RootLayout({
     <html
       lang={displayLanguage}
       className={DEFAULT_THEME}
+      data-skin={seasonSkin ?? undefined}
       suppressHydrationWarning
     >
       <head>
@@ -170,6 +195,11 @@ export default async function RootLayout({
             __html: buildThemeInitScript(),
           }}
         />
+        {seasonSkin && (
+          <script
+            dangerouslySetInnerHTML={{ __html: buildSeasonSkinInitScript() }}
+          />
+        )}
         <link
           rel='apple-touch-icon'
           href={initialSiteIcon || DEFAULT_APPLE_TOUCH_ICON}
@@ -199,9 +229,14 @@ export default async function RootLayout({
                     <CardInteractionProvider>
                       <WatchRecordProvider>
                         <ListPickerProvider>
-                          <SiteChromeHostProvider>
-                            {children}
-                          </SiteChromeHostProvider>
+                          <SeasonSkinProvider
+                            initialEnabled={seasonSkinEnabled}
+                          >
+                            <SiteChromeHostProvider>
+                              {children}
+                            </SiteChromeHostProvider>
+                            <SeasonClickBurst />
+                          </SeasonSkinProvider>
                         </ListPickerProvider>
                       </WatchRecordProvider>
                       <PageScrollRestorer />

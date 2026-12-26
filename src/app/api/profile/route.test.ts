@@ -103,6 +103,7 @@ it('returns only public profile fields and validates updates', async () => {
     bio: null,
     showcase: [],
     watchTimePublic: false,
+    guestVisible: false,
   });
   db.updateUserProfile.mockResolvedValue({
     profile_id: 'Reader012345',
@@ -315,6 +316,7 @@ it.each(['Avatar012345', 'a'.repeat(8), 'Z'.repeat(24), null])(
       bio: null,
       showcase: [],
       watchTimePublic: false,
+      guestVisible: false,
     });
     expect(db.updateUserProfile).toHaveBeenCalledWith('reader', { avatarSeed });
   },
@@ -667,6 +669,7 @@ it.each([
   [{ bio: null }, '简介必须为字符串'],
   [{ bio: '字'.repeat(61) }, '简介最多 60 个字'],
   [{ watchTimePublic: 1 }, '观影时长公开状态必须为布尔值'],
+  [{ guestVisible: 1 }, '游客可见状态必须为布尔值'],
   [{ showcaseKeys: ['vod+1', 1] }, '本命作品必须为收藏键数组'],
   [{ showcaseKeys: ['bad'] }, '本命作品收藏键无效'],
   [
@@ -709,6 +712,7 @@ it('服务端首屏预取与公开接口共用资料投影', async () => {
   getServerAuthSession.mockResolvedValue({
     status: 'authenticated',
     username: 'reader',
+    profileId: 'Reader012345',
   });
   const view = {
     bio: '简介',
@@ -716,8 +720,104 @@ it('服务端首屏预取与公开接口共用资料投影', async () => {
     watchHours: 12,
   };
   db.getUserProfileView.mockResolvedValue(view);
-  expect(await getInitialProfileView(target.profileId)).toEqual(
-    await (await user.GET(request(), context)).json(),
-  );
+  expect(await getInitialProfileView(target.profileId)).toEqual({
+    profile: await (await user.GET(request(), context)).json(),
+    viewerId: 'Reader012345',
+  });
   expect(db.getUserProfileView).toHaveBeenCalledWith('author', 'reader');
+});
+
+describe('游客访问个人主页', () => {
+  const denied = (status = 401) =>
+    requireActiveUser.mockResolvedValue({
+      response: NextResponse.json({ error: 'Unauthorized' }, { status }),
+    });
+  const open = (extra = {}) =>
+    db.getUserProfileById.mockResolvedValue({
+      username: 'author',
+      profile_id: target.profileId,
+      favorites_public: 1,
+      guest_visible: true,
+      ...extra,
+    });
+
+  it('可保存游客可见状态', async () => {
+    db.updateUserProfile.mockResolvedValue({ guest_visible: true });
+    const response = await profile.PUT(request('PUT', { guestVisible: true }));
+    expect(db.updateUserProfile).toHaveBeenCalledWith('reader', {
+      guestVisible: true,
+    });
+    expect(await response.json()).toMatchObject({ guestVisible: true });
+  });
+
+  it('未开放与不存在的主页返回相同的 401，且不读取任何内容', async () => {
+    denied();
+    for (const row of [{ username: 'author', guest_visible: false }, null]) {
+      db.getUserProfileById.mockResolvedValue(row);
+      for (const route of [user, reviews, favorites]) {
+        const response = await route.GET(request(), context);
+        expect(response.status).toBe(401);
+        expect(await response.json()).toEqual({ error: 'Unauthorized' });
+      }
+    }
+    expect(db.getUserProfileView).not.toHaveBeenCalled();
+    expect(db.getUserPublicReviewPage).not.toHaveBeenCalled();
+    expect(db.getFavoriteLibraryPage).not.toHaveBeenCalled();
+  });
+
+  it('开放后以游客身份读取资料、评价与公开收藏', async () => {
+    denied();
+    open();
+    db.getUserProfileView.mockResolvedValue({ isSelf: false });
+    expect((await user.GET(request(), context)).status).toBe(200);
+    expect(db.getUserProfileView).toHaveBeenCalledWith('author', null);
+    expect((await reviews.GET(request(), context)).status).toBe(200);
+    expect(db.getUserPublicReviewPage).toHaveBeenCalledWith(
+      'author',
+      null,
+      undefined,
+    );
+    expect((await favorites.GET(request(), context)).status).toBe(200);
+    expect(db.getFavoriteLibraryPage).toHaveBeenCalledWith(
+      'author',
+      expect.objectContaining({ profileScope: 'public' }),
+    );
+    open({ favorites_public: 0 });
+    expect(await (await favorites.GET(request(), context)).json()).toEqual({
+      hidden: true,
+      libraryVisibility: 0,
+    });
+  });
+
+  it('关注名单始终要求登录，封禁账号只能读到对游客开放的主页', async () => {
+    denied();
+    open();
+    expect(
+      (await followList.GET(request('GET', null, '?type=followers'), context))
+        .status,
+    ).toBe(401);
+    expect(db.getUserFollowPage).not.toHaveBeenCalled();
+    denied(403);
+    db.getUserProfileView.mockResolvedValue({ isSelf: false });
+    expect((await user.GET(request(), context)).status).toBe(200);
+    expect(db.getUserProfileView).toHaveBeenCalledWith('author', null);
+    open({ guest_visible: false });
+    expect((await user.GET(request(), context)).status).toBe(403);
+  });
+
+  it('首屏预取只对开放的主页返回资料', async () => {
+    const { cookies } = require('next/headers');
+    const { getServerAuthSession } = require('@/lib/auth-session.server');
+    const { getInitialProfileView } = require('@/lib/user-profile.server');
+    cookies.mockResolvedValue({ get: () => undefined });
+    getServerAuthSession.mockResolvedValue({ status: 'guest' });
+    db.getUserProfileView.mockResolvedValue({ isSelf: false });
+    expect(await getInitialProfileView(target.profileId)).toBeNull();
+    open();
+    expect(await getInitialProfileView(target.profileId)).toEqual({
+      profile: { isSelf: false },
+      viewerId: null,
+    });
+    expect(db.getUserProfileView).toHaveBeenCalledWith('author', null);
+  });
 });

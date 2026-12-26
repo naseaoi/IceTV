@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import {
   type CardAction,
@@ -16,6 +22,8 @@ export interface CardActionContent {
   title: string;
   actions: CardAction[];
   poster?: string;
+  // 底部面板标题前的图形，默认显示海报
+  leading?: ReactNode;
   // 聚合卡片的全部来源名
   sources?: string[];
   sourceName?: string;
@@ -99,6 +107,7 @@ export default function CardActionOverlay({
       title={visible.title}
       subtitle={summarizeSources(visible.sources) || visible.sourceName}
       poster={visible.poster}
+      leading={visible.leading}
       live={visible.origin === 'live'}
       actions={visible.actions}
       onAction={handleAction}

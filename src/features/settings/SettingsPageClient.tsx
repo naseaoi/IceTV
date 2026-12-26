@@ -8,6 +8,7 @@ import {
   Languages,
   MonitorSmartphone,
   Palette,
+  PartyPopper,
   Shield,
   SlidersHorizontal,
 } from 'lucide-react';
@@ -35,6 +36,7 @@ import {
 import { ProfilePanel } from '@/components/user-menu/ProfilePanel';
 import { UserAvatar } from '@/components/user-menu/UserAvatar';
 import { AdminAlertBadge } from '@/features/admin/components/AdminAlertBadge';
+import { useSeasonSkin } from '@/features/season-skin/components/SeasonSkinProvider';
 import { useClientHydrated } from '@/hooks/useClientHydrated';
 import {
   getDisplayLanguagePreference,
@@ -195,6 +197,36 @@ function ThemeRow() {
   );
 }
 
+// 只在站点正提供节日皮肤时出现
+function SeasonSkinRow() {
+  const { available, enabled, setEnabled } = useSeasonSkin();
+  if (!available) return null;
+  return (
+    <button
+      type='button'
+      role='switch'
+      aria-checked={enabled}
+      onClick={() => setEnabled(!enabled)}
+      className={`${PRESSABLE_ROW_CLASS} group outline-none`}
+    >
+      <RowIcon icon={PartyPopper} />
+      <span className='min-w-0 flex-1'>节日皮肤</span>
+      <span
+        aria-hidden='true'
+        className={`relative h-6 w-10 shrink-0 rounded-full transition-colors group-focus-visible:ring-2 group-focus-visible:ring-brand-500/40 ${
+          enabled ? 'bg-brand-500' : 'bg-gray-200 dark:bg-white/[0.12]'
+        }`}
+      >
+        <span
+          className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-transform ${
+            enabled ? 'translate-x-4' : ''
+          }`}
+        />
+      </span>
+    </button>
+  );
+}
+
 export function SettingsPageClient() {
   const router = useRouter();
   const { session } = useAuthSession();
@@ -250,6 +282,7 @@ export function SettingsPageClient() {
 
         <div className={GROUP_CLASS}>
           <ThemeRow />
+          <SeasonSkinRow />
           <LanguageRow />
           <ActionRow
             icon={SlidersHorizontal}

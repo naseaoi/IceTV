@@ -50,6 +50,11 @@ jest.mock('@/features/play/lib/sourceSelectionContext', () => ({
   peekSourceSelectionContext: () => mockSelectionContext,
 }));
 
+let mockSkin: 'spring' | null = null;
+jest.mock('@/features/season-skin/components/SeasonSkinProvider', () => ({
+  useSeasonSkin: () => ({ skin: mockSkin }),
+}));
+
 const mockEmptyHealthSummary = {};
 jest.mock('@/features/play/lib/sourceHealthSummary', () => ({
   useSourceHealthSummary: () => ({
@@ -330,7 +335,6 @@ describe('SourcesTab source sorting', () => {
   });
 
   it('面板与自动换源对同一组已测源给出相同相对顺序', () => {
-    const now = Date.now();
     const sources = [
       createSource({ id: 'w', source: 'work-failed' }),
       createSource({ id: 'w', source: 'unreliable-fast' }),
@@ -342,6 +346,8 @@ describe('SourcesTab source sorting', () => {
       createSource({ id: 'w', source: 'trusted-slow' }),
     ];
     recordSourceWorkFailure('work-failed', 'w');
+    // 晚于失败记录取时间，否则跨毫秒时失败落在未来而不生效
+    const now = Date.now();
 
     const infos = new Map<string, VideoInfo>([
       [
@@ -608,6 +614,23 @@ describe('SourcesTab probe status', () => {
       expect.objectContaining({ force: true }),
     );
     expect(onSourceChange).not.toHaveBeenCalled();
+  });
+
+  it('红色皮肤下检测失败改用灰字加图标，避免与当前线路混淆', () => {
+    mockSkin = 'spring';
+    mockProbeSnapshot.set('source-a-1', createEntry(failure));
+    render(
+      <SourcesTab
+        availableSources={[source]}
+        sourceSearchLoading={false}
+        sourceSearchError={null}
+      />,
+    );
+    mockSkin = null;
+
+    const label = screen.getByText('检测失败');
+    expect(label.className).not.toMatch(/red|brand/);
+    expect(label.querySelector('svg')).not.toBeNull();
   });
 
   it('繁忙显示检测暂缓而非失败，并允许稍后重试', () => {

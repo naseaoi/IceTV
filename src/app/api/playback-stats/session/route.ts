@@ -1,7 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+import { updateViewerPresence } from '@/features/playback-stats/lib/viewer-presence.server';
 import { PLAYBACK_BUCKET_MS } from '@/features/playback-stats/types';
-import { isGuardFailure, requireActiveUser } from '@/lib/api-auth';
+import { partyHub } from '@/features/watch-party/lib/party-hub.server';
+import {
+  type ActiveUserInfo,
+  isGuardFailure,
+  requireActiveUser,
+} from '@/lib/api-auth';
+import { getAvailableApiSites, getConfigForRead } from '@/lib/config';
 import { db } from '@/lib/db';
 import { NO_STORE_HEADERS } from '@/lib/http-cache';
 import type {
@@ -9,6 +16,7 @@ import type {
   PlaybackWatchBucket,
   WatchHistoryWrite,
 } from '@/lib/types';
+import { normalizeUsername } from '@/lib/username';
 import type { WatchLevelUp } from '@/lib/watch-level-types';
 
 export const runtime = 'nodejs';
@@ -16,6 +24,7 @@ export const runtime = 'nodejs';
 const MAX_TEXT_LENGTH = 255;
 const MAX_LONG_TEXT_LENGTH = 2048;
 const MAX_SESSION_SECONDS = 24 * 60 * 60;
+const MAX_MUTED_HOSTS = 50;
 
 function readString(value: unknown, maxLength: number): string {
   if (typeof value !== 'string') return '';
@@ -133,6 +142,69 @@ function normalizeHistory(input: unknown): WatchHistoryWrite | null {
   };
 }
 
+function normalizeMutedHosts(input: unknown): ReadonlySet<string> {
+  if (!Array.isArray(input)) return new Set();
+  return new Set(
+    input.slice(0, MAX_MUTED_HOSTS).filter((id) => typeof id === 'string'),
+  );
+}
+
+async function reportViewerPresence(
+  user: ActiveUserInfo,
+  session: PlaybackSession,
+  watching: boolean,
+  acceptInvite: boolean,
+  mutedHosts: ReadonlySet<string>,
+  getProfile: () => ReturnType<typeof db.getUserProfile>,
+) {
+  try {
+    const config = await getConfigForRead();
+    const sites = await getAvailableApiSites(
+      user.username,
+      config,
+      user.userAccess,
+    );
+    const countable =
+      sites.some((site) => site.key === session.source) &&
+      !config.SourceConfig.some(
+        (source) => source.key === session.source && source.nsfw,
+      );
+    const viewerCount = updateViewerPresence({
+      username: user.username,
+      sessionId: session.id,
+      title: session.title,
+      year: session.year,
+      watching: watching && countable,
+    });
+    if (viewerCount === null) return {};
+    try {
+      if (
+        acceptInvite &&
+        config.SiteConfig.EnableWatchParty &&
+        partyHub.hasOpenInvite(session)
+      ) {
+        const profile = await getProfile();
+        if (profile?.nickname) {
+          const partyInvite = partyHub.claimInvite(
+            profile.profile_id,
+            session,
+            new Set(sites.map((site) => site.key)),
+            mutedHosts,
+          );
+          if (partyInvite) return { viewerCount, partyInvite };
+        }
+      }
+    } catch (error) {
+      console.warn('观影室邀请领取失败', error);
+    }
+    return { viewerCount };
+  } catch (error) {
+    // 统计已入库，人数失败不能让客户端重发并丢失升级提示
+    console.warn('在看人数更新失败', error);
+    return {};
+  }
+}
+
 export async function POST(request: NextRequest) {
   try {
     const guardResult = await requireActiveUser(request);
@@ -142,6 +214,10 @@ export async function POST(request: NextRequest) {
       session?: unknown;
       buckets?: unknown;
       history?: unknown;
+      watching?: unknown;
+      acceptPartyInvite?: unknown;
+      mutedPartyHosts?: unknown;
+      partyRoomId?: unknown;
     } | null;
     const session = normalizeSession(body?.session);
     if (!session) {
@@ -151,6 +227,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const username = normalizeUsername(guardResult.username);
+    let profileRequest: ReturnType<typeof db.getUserProfile> | undefined;
+    const getProfile = () => (profileRequest ??= db.getUserProfile(username));
     let historyId: string | null = null;
     let levelUp: WatchLevelUp = null;
     if (body && Object.prototype.hasOwnProperty.call(body, 'buckets')) {
@@ -167,18 +246,45 @@ export async function POST(request: NextRequest) {
           { status: 400 },
         );
       }
+      const roomId = body.partyRoomId;
+      const profile =
+        typeof roomId === 'string' && /^[a-zA-Z0-9_-]{32}$/.test(roomId)
+          ? await getProfile()
+          : null;
+      const party =
+        profile && typeof roomId === 'string'
+          ? partyHub.stats(profile.profile_id, roomId, session)
+          : undefined;
       ({ historyId, levelUp } = await db.saveWatchSessionReport(
-        guardResult.username,
+        username,
         session,
         buckets,
         history,
+        party,
       ));
     } else if (session.watch_seconds > 0) {
       levelUp = await db.savePlaybackSession(guardResult.username, session);
     }
 
+    const presence =
+      typeof body?.watching === 'boolean'
+        ? await reportViewerPresence(
+            guardResult,
+            session,
+            body.watching,
+            body.acceptPartyInvite === true,
+            normalizeMutedHosts(body.mutedPartyHosts),
+            getProfile,
+          )
+        : {};
+
     return NextResponse.json(
-      { success: true, historyId, levelUp },
+      {
+        success: true,
+        historyId,
+        levelUp,
+        ...presence,
+      },
       { status: 200, headers: NO_STORE_HEADERS },
     );
   } catch (err) {

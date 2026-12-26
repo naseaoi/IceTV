@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+import { normalizeSeasonSkinMode } from '@/features/season-skin/lib/season-skin';
 import { isGuardFailure, requireAdmin } from '@/lib/api-auth';
 import { configConflictResponse } from '@/lib/api-config-error';
 import { getConfig, invalidateConfigCache, saveConfig } from '@/lib/config';
@@ -37,6 +38,11 @@ export async function POST(request: NextRequest) {
       UpstreamProxyPoolSegments,
       EnableDanmaku,
       EnableUserDanmaku,
+      EnableSourceBrowse,
+      SeasonSkinMode,
+      EnableWatchParty,
+      EnableDownload,
+      EnableProxyDownload,
       SearchDownstreamMaxPage,
       SiteInterfaceCacheTime,
       DoubanProxyType,
@@ -61,6 +67,11 @@ export async function POST(request: NextRequest) {
       UpstreamProxyPoolSegments?: boolean;
       EnableDanmaku?: boolean;
       EnableUserDanmaku?: boolean;
+      EnableSourceBrowse?: boolean;
+      SeasonSkinMode?: unknown;
+      EnableWatchParty?: boolean;
+      EnableDownload?: boolean;
+      EnableProxyDownload?: boolean;
       SearchDownstreamMaxPage: number;
       SiteInterfaceCacheTime: number;
       DoubanProxyType: string;
@@ -88,6 +99,13 @@ export async function POST(request: NextRequest) {
       (UpstreamProxyPoolSegments !== undefined &&
         typeof UpstreamProxyPoolSegments !== 'boolean') ||
       (EnableDanmaku !== undefined && typeof EnableDanmaku !== 'boolean') ||
+      (EnableSourceBrowse !== undefined &&
+        typeof EnableSourceBrowse !== 'boolean') ||
+      (EnableWatchParty !== undefined &&
+        typeof EnableWatchParty !== 'boolean') ||
+      (EnableDownload !== undefined && typeof EnableDownload !== 'boolean') ||
+      (EnableProxyDownload !== undefined &&
+        typeof EnableProxyDownload !== 'boolean') ||
       (EnableUserDanmaku !== undefined &&
         typeof EnableUserDanmaku !== 'boolean') ||
       typeof SearchDownstreamMaxPage !== 'number' ||
@@ -133,6 +151,13 @@ export async function POST(request: NextRequest) {
         { error: '站点配置不支持自定义代理，请在本地设置中配置' },
         { status: 400 },
       );
+    }
+
+    if (
+      SeasonSkinMode !== undefined &&
+      normalizeSeasonSkinMode(SeasonSkinMode) !== SeasonSkinMode
+    ) {
+      return NextResponse.json({ error: '节日皮肤设置无效' }, { status: 400 });
     }
 
     if (
@@ -189,6 +214,16 @@ export async function POST(request: NextRequest) {
         UpstreamProxyPoolSegments ??
         adminConfig.SiteConfig.UpstreamProxyPoolSegments,
       EnableDanmaku: EnableDanmaku ?? adminConfig.SiteConfig.EnableDanmaku,
+      SeasonSkinMode: normalizeSeasonSkinMode(
+        SeasonSkinMode ?? adminConfig.SiteConfig.SeasonSkinMode,
+      ),
+      EnableSourceBrowse:
+        EnableSourceBrowse ?? adminConfig.SiteConfig.EnableSourceBrowse,
+      EnableWatchParty:
+        EnableWatchParty ?? adminConfig.SiteConfig.EnableWatchParty,
+      EnableDownload: EnableDownload ?? adminConfig.SiteConfig.EnableDownload,
+      EnableProxyDownload:
+        EnableProxyDownload ?? adminConfig.SiteConfig.EnableProxyDownload,
       EnableUserDanmaku:
         EnableUserDanmaku ?? adminConfig.SiteConfig.EnableUserDanmaku,
       SearchDownstreamMaxPage,

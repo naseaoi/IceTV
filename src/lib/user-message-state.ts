@@ -39,6 +39,11 @@ export function mergeUserMessageState(
       );
   }
   const next = { ...current };
+  if (update.seasonSkinReadAt !== undefined)
+    next.seasonSkinReadAt = Math.max(
+      current.seasonSkinReadAt ?? 0,
+      update.seasonSkinReadAt,
+    );
   if (update.annualReportReadYear !== undefined)
     next.annualReportReadYear = Math.max(
       current.annualReportReadYear ?? 0,

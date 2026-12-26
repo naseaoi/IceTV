@@ -23,6 +23,7 @@ import { getSpecialSourceAdapter } from '@/lib/downstream-sources/registry.serve
 import { requestSourceJson } from '@/lib/downstream-sources/request.server';
 import { createTimedAbortController } from '@/lib/downstream-sources/shared';
 import { createSharedServerCache } from '@/lib/shared-server-cache';
+import { supportsSourceCategories } from '@/lib/source-browse-config.server';
 import { getSourceCacheKey } from '@/lib/source-cache-key';
 import {
   type SourceCategoryPage,
@@ -31,6 +32,7 @@ import {
   SourceCategoryError,
 } from '@/lib/source-category';
 import { normalizeInlineText } from '@/lib/utils';
+import { yellowWords } from '@/lib/yellow';
 
 export { type SourceClass, SourceCategoryError } from '@/lib/source-category';
 
@@ -55,8 +57,7 @@ const pagesCache = createSharedServerCache<SourceCategoryPage>({
 });
 
 export function assertCategorySourceSupported(site: ApiSite): void {
-  const adapter = getSpecialSourceAdapter(site);
-  if (adapter && !adapter.categories) {
+  if (!supportsSourceCategories(site)) {
     throw new SourceCategoryError(400, '该源不支持按分类浏览');
   }
 }
@@ -338,6 +339,70 @@ export async function getSourceCategory(
     page,
     sample,
     typeId === binding.typeId && children.length > 0,
+  );
+  return { classes: children.map(({ id, name }) => ({ id, name })), ...result };
+}
+
+function filterBrowseClasses(classes: SourceClass[]) {
+  const blocked = new Set<number>();
+  const children = new Map<number, number[]>();
+  for (const { id, pid, name } of classes) {
+    if (yellowWords.some((word) => name.includes(word))) blocked.add(id);
+    const siblings = children.get(pid);
+    if (siblings) siblings.push(id);
+    else children.set(pid, [id]);
+  }
+  // Set 遍历也覆盖新加入的后代，异常循环引用不会重复入队。
+  for (const id of blocked) {
+    for (const child of children.get(id) ?? []) blocked.add(child);
+  }
+  return classes.filter((entry) => !blocked.has(entry.id));
+}
+
+export async function getSourceBrowse(
+  params: URLSearchParams,
+  user: ActiveUserInfo,
+) {
+  const key = params.get('source')?.trim();
+  if (!key) throw new SourceCategoryError(400, '缺少源站参数');
+  const typeId = params.has('t') ? parseInteger(params.get('t'), 1) : undefined;
+  const page = params.has('page') ? parseInteger(params.get('page'), 1) : 1;
+  if (
+    typeId === null ||
+    page === null ||
+    page > 10000 ||
+    (typeId === undefined && params.has('page'))
+  )
+    throw new SourceCategoryError(400, '分类或页码参数格式错误');
+  const config = await getConfigForRead();
+  const sites = await getAvailableApiSites(
+    user.username,
+    config,
+    user.userAccess,
+  );
+  const site = sites.find((entry) => entry.key === key);
+  if (config.SiteConfig.EnableSourceBrowse === false)
+    throw new SourceCategoryError(403, '站点未开放源站浏览');
+  if (
+    !site ||
+    config.SourceConfig.find((entry) => entry.key === key)?.browseDisabled
+  )
+    throw new SourceCategoryError(403, '无权浏览该源站');
+  assertCategorySourceSupported(site);
+  const allClasses = await loadSourceClasses(site);
+  const classes = config.SiteConfig.DisableYellowFilter
+    ? allClasses
+    : filterBrowseClasses(allClasses);
+  if (typeId === undefined) return { classes };
+  if (!classes.some((entry) => entry.id === typeId))
+    throw new SourceCategoryError(400, '分类不存在');
+  const children = classes.filter((entry) => entry.pid === typeId);
+  const result = await loadSourceCategoryPage(
+    site,
+    typeId,
+    page,
+    undefined,
+    children.length > 0,
   );
   return { classes: children.map(({ id, name }) => ({ id, name })), ...result };
 }

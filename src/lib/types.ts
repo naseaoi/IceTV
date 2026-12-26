@@ -138,6 +138,7 @@ export interface UserProfile {
   favorites_public: LibraryVisibility;
   bio: string | null;
   watch_time_public: boolean;
+  guest_visible: boolean;
   counted_ms?: number;
   updated_at: number;
 }
@@ -176,6 +177,8 @@ export interface UserProfileView extends PublicUserRef {
   listCount: number;
   favoriteCount: number;
   libraryVisibility: LibraryVisibility;
+  // 仅本人返回：未登录访客能否查看主页
+  guestVisible?: boolean;
 }
 
 export interface FollowListItem extends PublicUserRef {
@@ -631,6 +634,7 @@ export interface UserMessageStateUpdate {
   userNotice?: { id: string; createdAt: number };
   userNoticeReadAt?: number;
   annualReportReadYear?: number;
+  seasonSkinReadAt?: number;
   notificationSettings?: {
     mutedKinds: import('@/lib/message-types').MessageNotificationKind[];
     now: number;
@@ -651,6 +655,7 @@ export interface UserMessageState {
   userNoticeReadAt?: number;
   userNoticeReadIds?: string[];
   annualReportReadYear?: number;
+  seasonSkinReadAt?: number;
   mutedKinds?: import('@/lib/message-types').MessageNotificationKind[];
   newFollowerReadAt?: number;
   newFollowerReadIds?: string[];
@@ -681,6 +686,34 @@ export interface SiteAnnouncement {
 }
 
 import type { ListStore } from '@/features/lists/lib/list-storage';
+
+export type WatchPartySummary = {
+  roomCount: number;
+  hostedRoomCount: number;
+  watchMs: number;
+  messageCount: number;
+  maxMembers: number;
+  topWorks: { title: string; year: string; watchMs: number }[];
+  topCompanions: {
+    profileId: string;
+    nickname: string | null;
+    avatarSeed: string | null;
+    watchMs: number;
+    roomCount: number;
+  }[];
+};
+
+export type PartyStatsContext = {
+  companionIds: string[];
+  roomId: string;
+  titleNorm: string;
+  title: string;
+  year: string;
+  isHost: boolean;
+  maxMembers: number;
+  joinedAt: number;
+  lastAt: number;
+};
 
 // 存储接口
 export interface IStorage extends ListStore, ViewingHappinessStore {
@@ -906,6 +939,7 @@ export interface IStorage extends ListStore, ViewingHappinessStore {
       bio?: string | null;
       showcaseKeys?: string[];
       watchTimePublic?: boolean;
+      guestVisible?: boolean;
     },
   ): Promise<UserProfile>;
   isNicknameAvailable(
@@ -913,9 +947,10 @@ export interface IStorage extends ListStore, ViewingHappinessStore {
     exceptUsername?: string,
   ): Promise<boolean>;
   getProfileShowcase(username: string): Promise<ProfileShowcaseItem[]>;
+  // viewer 为 null 表示游客
   getUserProfileView(
     username: string,
-    viewer: string,
+    viewer: string | null,
   ): Promise<UserProfileView | null>;
   setUserFollow(
     follower: string,
@@ -929,7 +964,7 @@ export interface IStorage extends ListStore, ViewingHappinessStore {
   ): Promise<FollowListPage>;
   getUserPublicReviewPage(
     username: string,
-    viewer: string,
+    viewer: string | null,
     cursor?: string,
   ): Promise<PublicVideoReviewPage>;
   setVideoReviewLike(
@@ -1201,11 +1236,18 @@ export interface IStorage extends ListStore, ViewingHappinessStore {
   getWatchLevel(
     userName: string,
   ): Promise<import('@/lib/watch-level-types').WatchLevelResponse>;
+  getWatchPartySummary(
+    userName: string,
+    start: number,
+    end: number,
+  ): Promise<WatchPartySummary>;
+  recordPartyMessage(userName: string, stats: PartyStatsContext): Promise<void>;
   saveWatchSessionReport(
     userName: string,
     session: PlaybackSession,
     buckets: PlaybackWatchBucket[],
     history?: WatchHistoryWrite,
+    party?: PartyStatsContext,
   ): Promise<import('@/lib/watch-level-types').WatchSessionSaveResult>;
   getWatchHistoryPage(
     userName: string,

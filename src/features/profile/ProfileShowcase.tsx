@@ -41,15 +41,15 @@ export function showcasePlayUrl(item: { title: string; year: string }) {
 
 export function ProfileShowcase({
   items,
-  isSelf,
   favoriteCount,
   onChange,
 }: {
   items: ProfileShowcaseItem[];
-  isSelf: boolean;
   favoriteCount: number;
-  onChange: (items: ProfileShowcaseItem[]) => void;
+  // 仅本人可编辑时传入
+  onChange?: (items: ProfileShowcaseItem[]) => void;
 }) {
+  const editable = !!onChange;
   const [picking, setPicking] = useState(false);
   const isEmpty = items.length === 0;
   // 空位始终补满：本人可点击挑选，他人显示空白封面框
@@ -61,8 +61,8 @@ export function ProfileShowcase({
         <h2 id='profile-showcase-title' className={SECTION_LABEL_CLASS}>
           本命
         </h2>
-        {!isSelf && isEmpty && <span className='sr-only'>暂无</span>}
-        {isSelf && !isEmpty && (
+        {!editable && isEmpty && <span className='sr-only'>暂无</span>}
+        {editable && !isEmpty && (
           <button
             type='button'
             aria-label='编辑本命作品'
@@ -106,10 +106,10 @@ export function ProfileShowcase({
         {Array.from({ length: emptySlots }, (_, index) => (
           <li
             key={`empty-${index}`}
-            aria-hidden={isSelf ? undefined : true}
+            aria-hidden={editable ? undefined : true}
             className='min-w-0'
           >
-            {isSelf ? (
+            {editable ? (
               <button
                 type='button'
                 aria-label='挑选本命作品'
@@ -129,7 +129,7 @@ export function ProfileShowcase({
           </li>
         ))}
       </ul>
-      {picking && (
+      {picking && onChange && (
         <ShowcasePicker
           initialKeys={items.map((item) => item.key)}
           favoriteCount={favoriteCount}

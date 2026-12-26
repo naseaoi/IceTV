@@ -12,6 +12,10 @@ const mockGetMessagePage = jest.fn();
 const mockReadMessage = jest.fn();
 const mockReadAllMessages = jest.fn();
 const mockLoadPanel = jest.fn();
+const mockPush = jest.fn();
+const mockRouter = { push: mockPush };
+
+jest.mock('next/navigation', () => ({ useRouter: () => mockRouter }));
 
 jest.mock('next/dynamic', () => {
   const dynamic = jest.requireActual('next/dynamic').default;
@@ -194,6 +198,21 @@ describe('MessageCenterProvider', () => {
     await act(async () => screen.getByTestId('open').click());
     await screen.findByTestId('panel');
     expect(mockLoadPanel).toHaveBeenCalledTimes(1);
+  });
+
+  it('节日皮肤提示直接跳设置，其他消息打开面板', async () => {
+    mockGetMessageSummary.mockResolvedValue({
+      ...summaryOf('rev-1', 1),
+      latestUnread: { type: 'season-skin', createdAt: 1000 },
+    });
+    renderProvider();
+    await waitFor(() => expect(showToast).toHaveBeenCalledTimes(1));
+    const [text, , options] = jest.mocked(showToast).mock.calls[0];
+    expect(text).toBe('节日皮肤已开启，可在设置中关闭');
+    expect(options?.action?.label).toBe('去关闭');
+    options?.action?.onClick();
+    expect(mockPush).toHaveBeenCalledWith('/settings');
+    expect(mockLoadPanel).not.toHaveBeenCalled();
   });
 
   it('revision 改变但事件时间未推进时只更新角标', async () => {

@@ -20,6 +20,11 @@ export class FixedWindowRateLimiter {
     private readonly windowMs: number,
   ) {}
 
+  isLimited(key: string, now = Date.now()): boolean {
+    const bucket = this.buckets.get(key);
+    return !!bucket && bucket.resetAt > now && bucket.count >= this.maxRequests;
+  }
+
   check(key: string, now = Date.now()): RateLimitVerdict {
     this.prune(now);
 

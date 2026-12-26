@@ -5,15 +5,19 @@ import { useSearchParams } from 'next/navigation';
 import { useAuthSession } from '@/components/AuthProvider';
 import { CoverLoadingImmediateContext } from '@/components/cover-image-context';
 import DoubanCardSkeleton from '@/components/DoubanCardSkeleton';
-import DoubanCustomSelector from '@/components/DoubanCustomSelector';
 import DoubanSelector from '@/components/DoubanSelector';
 import LoadErrorState from '@/components/LoadErrorState';
 import { PAGE_CONTAINER_CLASS } from '@/components/page-container';
 import PageLayout from '@/components/PageLayout';
 import PosterCard from '@/components/PosterCard';
+import { useRuntimeConfig } from '@/components/RuntimeConfigProvider';
 import Spinner from '@/components/Spinner';
 import VideoCard from '@/components/VideoCard';
 import { VirtualizedGrid } from '@/components/VirtualizedGrid';
+import {
+  CustomCategoryFilter,
+  useBrowseClasses,
+} from '@/features/douban/components/CustomCategoryFilter';
 import {
   DoubanFeedLoading,
   SourceCategoryLoginPrompt,
@@ -40,6 +44,10 @@ import {
   normalizeDoubanType,
 } from '@/features/douban/lib/pageMeta';
 import {
+  getBrowseClassNames,
+  resolveBrowsePrimary,
+} from '@/features/douban/lib/source-browse-feed';
+import {
   getKnownSourceClasses,
   isSourceFeedItem,
 } from '@/features/douban/lib/source-category-feed';
@@ -51,6 +59,7 @@ export function DoubanPageClient() {
   const categoryId = type === 'custom' ? searchParams.get('c') : null;
   const { session } = useAuthSession();
   const isAuthenticated = session.status === 'authenticated';
+  const { SOURCE_BROWSE } = useRuntimeConfig();
 
   const {
     doubanData,
@@ -62,7 +71,10 @@ export function DoubanPageClient() {
     multiLevelValues,
     selectedWeekday,
     customCategories,
+    browseSources,
+    browseSource,
     sourceCategoryLocked,
+    handleSourceChange,
     handlePrimaryChange,
     handleSecondaryChange,
     handleMultiLevelChange,
@@ -72,24 +84,40 @@ export function DoubanPageClient() {
     retryLoad,
     calendarStale,
   } = useDoubanFeed(type, categoryId, isAuthenticated);
+  const browseClasses = useBrowseClasses(browseSource);
+  const browseOptions = (SOURCE_BROWSE ?? []).filter((item) =>
+    browseSources.includes(item.key),
+  );
   const sourceCategory =
-    type === 'custom'
+    type === 'custom' && !browseSource
       ? findSourceCategory(customCategories, primarySelection)
       : undefined;
-  const categoryLabels = sourceCategory
-    ? [
-        sourceCategory.name,
-        getKnownSourceClasses(sourceCategory.query).find(
-          (category) => String(category.id) === secondarySelection,
-        )?.name,
-      ]
-        .filter(Boolean)
-        .join(',')
-    : undefined;
+  const browseClassNames = browseSource
+    ? getBrowseClassNames(
+        browseClasses,
+        resolveBrowsePrimary(browseClasses, primarySelection),
+        secondarySelection,
+      )
+    : [];
+  const categoryLabels = browseSource
+    ? browseClassNames.join(',') || undefined
+    : sourceCategory
+      ? [
+          sourceCategory.name,
+          getKnownSourceClasses(sourceCategory.query).find(
+            (category) => String(category.id) === secondarySelection,
+          )?.name,
+        ]
+          .filter(Boolean)
+          .join(',')
+      : undefined;
+  const feedClassName = browseSource
+    ? browseClassNames[0]
+    : sourceCategory?.name;
   const hasSubtitle =
     doubanData.length > 0
       ? isSourceFeedItem(doubanData[0])
-      : Boolean(sourceCategory);
+      : Boolean(sourceCategory || browseSource);
   const pageTitle =
     categoryId && customCategories[0]
       ? getCustomCategoryName(customCategories[0])
@@ -119,6 +147,7 @@ export function DoubanPageClient() {
 
   const showFilterBar =
     type !== 'custom' ||
+    browseOptions.length > 0 ||
     resolveCustomSelectorOptions({
       categories: customCategories,
       primarySelection,
@@ -141,13 +170,17 @@ export function DoubanPageClient() {
         onWeekdayChange={handleWeekdayChange}
       />
     ) : (
-      <DoubanCustomSelector
-        customCategories={customCategories}
-        sourceClasses={sourceClasses}
+      <CustomCategoryFilter
+        categories={customCategories}
         standalone={!!categoryId}
         canAccessSources={isAuthenticated}
+        source={browseSource}
+        browseSources={browseOptions}
         primarySelection={primarySelection}
         secondarySelection={secondarySelection}
+        sourceClasses={sourceClasses}
+        loadFailed={loadFailed}
+        onSourceChange={handleSourceChange}
         onPrimaryChange={handlePrimaryChange}
         onSecondaryChange={handleSecondaryChange}
       />
@@ -198,8 +231,7 @@ export function DoubanPageClient() {
                       animateEntrance={false}
                       categoryLabels={categoryLabels}
                       portraitHint={
-                        getContentKind({ type_name: sourceCategory?.name }) !==
-                        'film'
+                        getContentKind({ type_name: feedClassName }) !== 'film'
                       }
                       type={item.episodes > 1 ? 'tv' : 'movie'}
                     />

@@ -3,6 +3,14 @@
 import { FixedWindowRateLimiter } from '@/lib/fixed-window-rate-limit';
 
 describe('FixedWindowRateLimiter', () => {
+  it('预检不消耗额度，达到上限时立即拦截', () => {
+    const limiter = new FixedWindowRateLimiter(1, 1000);
+    expect(limiter.isLimited('a', 0)).toBe(false);
+    expect(limiter.check('a', 0).allowed).toBe(true);
+    expect(limiter.isLimited('a', 999)).toBe(true);
+    expect(limiter.isLimited('a', 1000)).toBe(false);
+  });
+
   it('allows requests up to the limit', () => {
     const limiter = new FixedWindowRateLimiter(3, 60_000);
 

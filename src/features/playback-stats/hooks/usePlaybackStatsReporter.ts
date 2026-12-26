@@ -1,13 +1,20 @@
 'use client';
 
 import type Artplayer from 'artplayer';
-import { MutableRefObject, useCallback, useEffect, useRef } from 'react';
+import {
+  MutableRefObject,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import {
   type PlaybackSessionReport,
   type PlaybackSessionReportResponse,
   PLAYBACK_BUCKET_MS,
 } from '@/features/playback-stats/types';
+import type { PartyInviteOffer } from '@/features/watch-party/types';
 import { resolveEpisodeGroupPosition } from '@/lib/episode-groups';
 import { showToast } from '@/lib/toast';
 import type { SearchResult, WatchHistoryWrite } from '@/lib/types';
@@ -17,6 +24,7 @@ import {
   WATCH_LEVEL_UP_EVENT,
   watchLevelName,
 } from '@/lib/watch-level';
+import { normalizeWorkTitle, normalizeWorkYear } from '@/lib/work-identity';
 
 export type PlaybackStatsEvent =
   | 'playing'
@@ -39,6 +47,7 @@ function announceWatchLevelUp(level: WatchLevel) {
 
 type Sample = { monotonic: number; wall: number; position: number };
 type SessionState = {
+  partyRoomId: string;
   session: PlaybackSessionReport['session'];
   history: WatchHistoryWrite;
   buckets: Map<number, { total: number; acknowledged: number }>;
@@ -56,10 +65,18 @@ type UsePlaybackStatsReporterParams = {
   detailRef: MutableRefObject<SearchResult | null>;
   currentEpisodeIndexRef: MutableRefObject<number>;
   stableCurrentTimeRef: MutableRefObject<number>;
+  // 所在观影室，空串表示不在房内
+  partyRoomId?: string;
+  // 上报时询问当前是否愿意接收观影室邀请
+  acceptsPartyInvite?: () => boolean;
+  readMutedPartyHosts?: () => string[];
+  onPartyInvite?: (offer: PartyInviteOffer) => void;
 };
 
 const REPORT_INTERVAL_MS = 60_000;
 const MAX_TICK_MS = 5_000;
+// 暂停或断线后不再收到新人数，过期即隐藏
+const VIEWER_COUNT_TTL_MS = 150_000;
 
 function createSessionId(): string {
   if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
@@ -75,6 +92,14 @@ function workKey(session: PlaybackSessionReport['session']): string {
   return JSON.stringify([session.source, session.video_id]);
 }
 
+// 与服务端在看人数的合计口径一致
+function viewerWorkKey(session: PlaybackSessionReport['session']): string {
+  return JSON.stringify([
+    normalizeWorkTitle(session.title),
+    normalizeWorkYear(session.year),
+  ]);
+}
+
 export function usePlaybackStatsReporter({
   artPlayerRef,
   currentSourceRef,
@@ -83,12 +108,26 @@ export function usePlaybackStatsReporter({
   detailRef,
   currentEpisodeIndexRef,
   stableCurrentTimeRef,
+  partyRoomId = '',
+  acceptsPartyInvite,
+  readMutedPartyHosts,
+  onPartyInvite,
 }: UsePlaybackStatsReporterParams) {
+  const partyInvite = {
+    acceptsPartyInvite,
+    readMutedPartyHosts,
+    onPartyInvite,
+  };
+  const partyInviteRef = useRef(partyInvite);
+  partyInviteRef.current = partyInvite;
   const activeRef = useRef<SessionState | null>(null);
+  const partyRoomIdRef = useRef(partyRoomId);
   const sessionsRef = useRef(new Map<string, SessionState>());
   const lastReportAtRef = useRef(0);
   // null 是本页删除墓碑，迟到的成功响应不能覆盖它。
   const historyIdsRef = useRef(new Map<string, string | null>());
+  const [viewerCount, setViewerCount] = useState(0);
+  const viewerCountAtRef = useRef(0);
 
   const getActiveSession = useCallback(() => {
     const state = activeRef.current;
@@ -178,9 +217,24 @@ export function usePlaybackStatsReporter({
       for (let offset = 0; offset < buckets.length; offset += 100) {
         const key = workKey(state.session);
         const historyId = historyIdsRef.current.get(key);
+        // 进出观影室会换新会话，补报旧会话时本人仍在看
+        const active = activeRef.current;
+        const watching =
+          !!active?.playing &&
+          viewerWorkKey(active.session) === viewerWorkKey(state.session);
+        const mutedPartyHosts =
+          partyInviteRef.current.readMutedPartyHosts?.() ?? [];
         const report: PlaybackSessionReport = {
           session: { ...state.session },
           buckets: buckets.slice(offset, offset + 100),
+          watching,
+          ...(watching && partyInviteRef.current.acceptsPartyInvite?.()
+            ? {
+                acceptPartyInvite: true,
+                ...(mutedPartyHosts.length ? { mutedPartyHosts } : {}),
+              }
+            : {}),
+          ...(state.partyRoomId ? { partyRoomId: state.partyRoomId } : {}),
           ...(historyId === null
             ? {}
             : {
@@ -200,6 +254,17 @@ export function usePlaybackStatsReporter({
           throw new Error(`Playback stats request failed: ${response.status}`);
         }
         const result: PlaybackSessionReportResponse = await response.json();
+        if (
+          report.watching &&
+          activeRef.current &&
+          viewerWorkKey(activeRef.current.session) ===
+            viewerWorkKey(report.session)
+        ) {
+          viewerCountAtRef.current = performance.now();
+          setViewerCount(result.viewerCount ?? 0);
+          if (result.partyInvite)
+            partyInviteRef.current.onPartyInvite?.(result.partyInvite);
+        }
         if (isWatchLevel(result.levelUp?.level)) {
           announceWatchLevelUp(result.levelUp.level);
         }
@@ -251,6 +316,63 @@ export function usePlaybackStatsReporter({
     [getActiveSession, refreshMetadata, flushSession],
   );
 
+  const openSession = useCallback(() => {
+    const now = Date.now();
+    const state: SessionState = {
+      session: {
+        id: createSessionId(),
+        source: currentSourceRef.current,
+        video_id: currentIdRef.current,
+        episode_index: currentEpisodeIndexRef.current + 1,
+        title: videoTitleRef.current,
+        source_name: '',
+        cover: '',
+        year: '',
+        started_at: now,
+        ended_at: now,
+        created_at: now,
+        last_position: 0,
+        total_time: 0,
+      },
+      partyRoomId: partyRoomIdRef.current,
+      history: { total_episodes: 1 },
+      buckets: new Map(),
+      sample: null,
+      playing: false,
+      inFlight: false,
+      queued: false,
+    };
+    refreshMetadata(state);
+    activeRef.current = state;
+    sessionsRef.current.set(state.session.id, state);
+    return state;
+  }, [
+    currentSourceRef,
+    currentIdRef,
+    videoTitleRef,
+    currentEpisodeIndexRef,
+    refreshMetadata,
+  ]);
+
+  // 时长按会话归属房间：在途或失败的上报会延后重发，沿用旧会话会算到另一侧
+  useEffect(() => {
+    if (partyRoomIdRef.current === partyRoomId) return;
+    const previous = getActiveSession();
+    if (previous) refreshMetadata(previous);
+    partyRoomIdRef.current = partyRoomId;
+    if (!previous) return;
+    const next = openSession();
+    next.playing = previous.playing;
+    next.sample = previous.sample;
+    void flushSession(previous);
+  }, [
+    partyRoomId,
+    getActiveSession,
+    refreshMetadata,
+    openSession,
+    flushSession,
+  ]);
+
   const startPlaybackStatsSession = useCallback(() => {
     const existing = getActiveSession();
     if (existing) return;
@@ -269,41 +391,20 @@ export function usePlaybackStatsReporter({
       !videoTitleRef.current
     )
       return;
-    const now = Date.now();
-    const state: SessionState = {
-      session: {
-        id: createSessionId(),
-        source: currentSourceRef.current,
-        video_id: currentIdRef.current,
-        episode_index: currentEpisodeIndexRef.current + 1,
-        title: videoTitleRef.current,
-        source_name: '',
-        cover: '',
-        year: '',
-        started_at: now,
-        ended_at: now,
-        created_at: now,
-        last_position: 0,
-        total_time: 0,
-      },
-      history: { total_episodes: 1 },
-      buckets: new Map(),
-      sample: null,
-      playing: false,
-      inFlight: false,
-      queued: false,
-    };
-    refreshMetadata(state);
-    activeRef.current = state;
-    sessionsRef.current.set(state.session.id, state);
+    const state = openSession();
+    if (
+      previous &&
+      viewerWorkKey(previous.session) !== viewerWorkKey(state.session)
+    ) {
+      setViewerCount(0);
+    }
   }, [
     getActiveSession,
     flushSession,
     currentSourceRef,
     currentIdRef,
     videoTitleRef,
-    currentEpisodeIndexRef,
-    refreshMetadata,
+    openSession,
   ]);
 
   const handlePlaybackStatsEvent = useCallback(
@@ -414,24 +515,33 @@ export function usePlaybackStatsReporter({
       // 恢复可见性后从新采样点计时，避免跨页面冻结周期补算。
       if (activeRef.current) activeRef.current.sample = null;
     };
-    const timer = window.setInterval(flush, REPORT_INTERVAL_MS);
-    window.addEventListener('beforeunload', flush);
-    window.addEventListener('pagehide', flush);
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener('beforeunload', flush);
-      window.removeEventListener('pagehide', flush);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      flush();
+    // 先停止计时再上报，服务端据此立即移除在看记录
+    const flushOnLeave = () => {
       if (activeRef.current) {
         activeRef.current.playing = false;
         activeRef.current.sample = null;
       }
+      flush();
+    };
+    const timer = window.setInterval(() => {
+      if (performance.now() - viewerCountAtRef.current >= VIEWER_COUNT_TTL_MS)
+        setViewerCount(0);
+      flush();
+    }, REPORT_INTERVAL_MS);
+    window.addEventListener('beforeunload', flushOnLeave);
+    window.addEventListener('pagehide', flushOnLeave);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('beforeunload', flushOnLeave);
+      window.removeEventListener('pagehide', flushOnLeave);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      flushOnLeave();
     };
   }, [reportPlaybackStats]);
 
   return {
+    viewerCount,
     startPlaybackStatsSession,
     reportPlaybackStats,
     handlePlaybackStatsEvent,

@@ -34,7 +34,10 @@ export async function GET(request: NextRequest) {
       modes[s.key] = relayPaused && mode === 'auto' ? 'browser' : mode;
     }
     return NextResponse.json(modes, {
-      headers: { 'Cache-Control': 'no-store' },
+      headers: {
+        'Cache-Control': 'no-store',
+        'X-Relay-Paused': String(relayPaused),
+      },
     });
   } catch (error) {
     console.warn('获取代理模式失败:', error);

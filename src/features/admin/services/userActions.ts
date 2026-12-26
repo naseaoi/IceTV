@@ -34,6 +34,7 @@ import { isLinuxDoConfigured } from '@/lib/linuxdo-config.server';
 import { validateAccountPassword } from '@/lib/password-policy';
 import { type UserAccess, canManageUserAccess } from '@/lib/user-access';
 import { assertValidUsername, normalizeUsername } from '@/lib/username';
+import type { RegisterChannels } from '@/types/admin';
 
 const ACTIONS = [
   'add',
@@ -58,6 +59,7 @@ const ACTIONS = [
   'previewInactiveUsers',
   'deleteInactiveUsers',
   'setRequireInviteCode',
+  'setInviteCodeChannels',
   'setDefaultUserGroup',
   'createInviteCode',
   'deleteInviteCode',
@@ -77,11 +79,24 @@ const TARGETLESS_ACTIONS = [
   'previewInactiveUsers',
   'deleteInactiveUsers',
   'setRequireInviteCode',
+  'setInviteCodeChannels',
   'setDefaultUserGroup',
   'createInviteCode',
   'deleteInviteCode',
   'purgeInactiveInviteCodes',
 ];
+
+function parseRegisterChannels(body: unknown): RegisterChannels | null {
+  const { channels } = body as {
+    channels?: { Password?: unknown; LinuxDo?: unknown };
+  };
+  if (
+    typeof channels?.Password !== 'boolean' ||
+    typeof channels.LinuxDo !== 'boolean'
+  )
+    return null;
+  return { Password: channels.Password, LinuxDo: channels.LinuxDo };
+}
 
 type AdminUserActionResponse = {
   body: unknown;
@@ -808,21 +823,12 @@ async function runAdminUserAction(
         break;
       }
       case 'setRegisterChannels': {
-        const { channels } = body as {
-          channels?: { Password?: unknown; LinuxDo?: unknown };
-        };
-        if (
-          !channels ||
-          typeof channels.Password !== 'boolean' ||
-          typeof channels.LinuxDo !== 'boolean'
-        )
+        const channels = parseRegisterChannels(body);
+        if (!channels)
           return actionResponse({ error: '注册通道参数错误' }, 400);
         if (!channels.Password && !channels.LinuxDo)
           return actionResponse({ error: '至少保留一个注册通道' }, 400);
-        adminConfig.UserConfig.RegisterChannels = {
-          Password: channels.Password,
-          LinuxDo: channels.LinuxDo,
-        };
+        adminConfig.UserConfig.RegisterChannels = channels;
         break;
       }
       case 'setOpenRegister': {
@@ -845,6 +851,15 @@ async function runAdminUserAction(
           );
         }
         adminConfig.UserConfig.RequireInviteCode = requireInviteCode;
+        break;
+      }
+      case 'setInviteCodeChannels': {
+        const channels = parseRegisterChannels(body);
+        if (!channels)
+          return actionResponse({ error: '邀请码适用通道参数错误' }, 400);
+        if (!channels.Password && !channels.LinuxDo)
+          return actionResponse({ error: '至少保留一个适用通道' }, 400);
+        adminConfig.UserConfig.InviteCodeChannels = channels;
         break;
       }
       case 'setDefaultUserGroup': {
@@ -1026,6 +1041,7 @@ async function runAdminUserAction(
         'setRegisterChannels',
         'setOpenRegister',
         'setRequireInviteCode',
+        'setInviteCodeChannels',
       ];
       if (attempt < 2 && action && retryable.includes(action)) {
         return runAdminUserAction(

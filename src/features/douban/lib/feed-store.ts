@@ -67,17 +67,20 @@ export function rememberFeedQuery(query: FeedQuery) {
 export function getInitialFeedQuery(
   type: string,
   customCategories: CustomCategory[],
+  browseSources: readonly string[] = [],
 ): FeedQuery {
   const remembered = readLastFeedQuery(type);
   return remembered &&
     (type !== 'custom' ||
-      isCustomSelectionAvailable(
-        customCategories,
-        remembered.primary,
-        remembered.secondary,
-      ))
+      (remembered.source
+        ? browseSources.includes(remembered.source)
+        : isCustomSelectionAvailable(
+            customCategories,
+            remembered.primary,
+            remembered.secondary,
+          )))
     ? remembered
-    : getDefaultFeedQuery(type, customCategories);
+    : getDefaultFeedQuery(type, customCategories, undefined, browseSources);
 }
 
 // 首页推荐作为分类默认视图的预览；分类自己加载过的数据更新、可能已翻页，不覆盖，也不改用户最近的筛选

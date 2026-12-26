@@ -21,7 +21,10 @@ import {
   type LinuxDoSettingsDraft,
   LinuxDoSettingsDialog,
 } from '@/features/admin/components/tabs/registration/LinuxDoSettingsDialog';
-import { RegisterChannelChips } from '@/features/admin/components/tabs/registration/RegisterChannelChips';
+import {
+  InviteChannelChips,
+  RegisterChannelChips,
+} from '@/features/admin/components/tabs/registration/RegisterChannelChips';
 import { useAdminInviteCodes } from '@/features/admin/hooks/useAdminInviteCodes';
 import {
   type InviteCodeDraft,
@@ -76,6 +79,7 @@ export default function RegistrationTab({
     deleteInviteCode,
     purgeInactiveInviteCodes,
     setRequireInviteCode,
+    setInviteCodeChannels,
     setLinuxDo,
     setLinuxDoCredentials,
     setRegisterChannels,
@@ -96,8 +100,11 @@ export default function RegistrationTab({
   const openRegister = !!userConfig.OpenRegister;
   const requireInviteCode = !!userConfig.RequireInviteCode;
   const channels = userConfig.RegisterChannels ?? DEFAULT_REGISTER_CHANNELS;
+  const inviteChannels =
+    userConfig.InviteCodeChannels ?? DEFAULT_REGISTER_CHANNELS;
   const linuxDo = userConfig.LinuxDo ?? DEFAULT_LINUXDO_SETTINGS;
   const linuxDoConfigured = !!userConfig.LinuxDoConfigured;
+  const linuxDoActive = linuxDo.Enabled && linuxDoConfigured;
   const userGroupNames = (userConfig.Tags ?? []).map((group) => group.name);
   const activeInviteCodeCount = userConfig.activeInviteCodeCount ?? 0;
 
@@ -194,7 +201,7 @@ export default function RegistrationTab({
           <AdminSettingRow label='注册通道' layout='inline'>
             <RegisterChannelChips
               channels={channels}
-              linuxDoActive={linuxDo.Enabled && linuxDoConfigured}
+              linuxDoActive={linuxDoActive}
               busy={isLoading('setRegisterChannels')}
               onChange={(next) =>
                 void run('setRegisterChannels', () => setRegisterChannels(next))
@@ -273,6 +280,23 @@ export default function RegistrationTab({
             }
           />
         </AdminSettingRow>
+        {requireInviteCode && (
+          <AdminSettingRow label='适用通道' layout='inline'>
+            <InviteChannelChips
+              channels={inviteChannels}
+              openChannels={{
+                Password: openRegister && channels.Password,
+                LinuxDo: openRegister && channels.LinuxDo && linuxDoActive,
+              }}
+              busy={isLoading('setInviteCodeChannels')}
+              onChange={(next) =>
+                void run('setInviteCodeChannels', () =>
+                  setInviteCodeChannels(next),
+                )
+              }
+            />
+          </AdminSettingRow>
+        )}
         <AdminSettingRow label='有效邀请码' layout='inline'>
           <span className='text-sm tabular-nums text-gray-900 dark:text-gray-100'>
             {activeInviteCodeCount}

@@ -212,3 +212,38 @@ it('requires login for public snapshots and returns 404 for unknown/unpublished 
   mockGuard.mockResolvedValue({ response });
   expect(await publicGet(request('GET'), context)).toBe(response);
 });
+
+it('公开报告跟随主页的游客可见状态，对游客不给出片单统计', async () => {
+  const context = {
+    params: Promise.resolve({ profileId: 'AbCdEf012345', year: '2025' }),
+  };
+  mockGuard.mockResolvedValue({ response: new Response('', { status: 401 }) });
+  const lists = {
+    createdCount: 1,
+    itemCount: 2,
+    featured: { id: 'list-1', name: '站内片单' },
+  };
+  mockRecap.mockResolvedValue({ report: { year: 2025, lists } });
+  expect((await publicGet(request('GET'), context)).status).toBe(401);
+  expect(mockRecap).not.toHaveBeenCalled();
+
+  const owner = {
+    username: 'private-login',
+    profile_id: 'AbCdEf012345',
+    nickname: '昵称',
+    guest_visible: true,
+  };
+  mockProfile.mockResolvedValue(owner);
+  expect(await (await publicGet(request('GET'), context)).json()).toMatchObject(
+    {
+      isSelf: false,
+      report: {
+        year: 2025,
+        lists: { createdCount: 0, itemCount: 0, featured: null },
+      },
+    },
+  );
+  mockGuard.mockResolvedValue({ username: 'member', role: 'user' });
+  const member = await (await publicGet(request('GET'), context)).json();
+  expect(member.report.lists).toEqual(lists);
+});

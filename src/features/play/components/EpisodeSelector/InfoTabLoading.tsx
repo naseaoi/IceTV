@@ -9,6 +9,8 @@ import {
   INFO_META_LINE_CLASS,
   INFO_RATING_LINE_CLASS,
   INFO_RATING_TEXT_CLASS,
+  INFO_TITLE_BLOCK_CLASS,
+  INFO_TITLE_BLOCK_LARGE_CLASS,
 } from '@/features/play/components/EpisodeSelector/layout';
 
 const infoSkeletonLineWidths = [
@@ -40,7 +42,13 @@ export function InfoTabLoading({
     <div className={`flex-shrink-0 ${INFO_HEADER_ROW_CLASS}`}>
       <div className={`skeleton flex-shrink-0 rounded-lg ${coverClass}`} />
       <div className={INFO_HEADER_TEXT_CLASS}>
-        <div className='space-y-1.5'>
+        <div
+          className={
+            desktop && !withEpisodes
+              ? INFO_TITLE_BLOCK_LARGE_CLASS
+              : INFO_TITLE_BLOCK_CLASS
+          }
+        >
           <SkeletonText
             className='text-lg leading-snug'
             barClassName='h-4 w-2/3 rounded-md'
@@ -62,7 +70,7 @@ export function InfoTabLoading({
           </div>
         </div>
         <div className='flex h-7 items-center gap-5'>
-          {desktop && <div className='skeleton h-3.5 w-12 rounded' />}
+          <div className='skeleton h-3.5 w-12 rounded' />
           <div className='skeleton h-3.5 w-14 rounded' />
         </div>
       </div>

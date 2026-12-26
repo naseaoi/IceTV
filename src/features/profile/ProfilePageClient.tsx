@@ -3,14 +3,9 @@
 import { MessageSquare } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import {
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from 'react';
+import { type ReactNode, useCallback, useEffect, useState } from 'react';
 
+import { useAuthSession } from '@/components/AuthProvider';
 import CoverImage from '@/components/CoverImage';
 import {
   ListEmptySkeleton,
@@ -40,6 +35,7 @@ import {
   PageFooter,
   profileButtonClass as buttonClass,
 } from '@/features/profile/FollowList';
+import { useFollowToggle } from '@/features/profile/hooks/useFollowToggle';
 import { useProfilePage } from '@/features/profile/hooks/useProfilePage';
 import {
   ProfileHero,
@@ -53,8 +49,8 @@ import {
   getUserReviews,
   PROFILE_UPDATED_EVENT,
   rememberPublicReviewCount,
-  setFollowing,
 } from '@/lib/profile.client';
+import { showToast } from '@/lib/toast';
 import type {
   FavoriteWatchStatus,
   LibraryVisibility,
@@ -98,10 +94,12 @@ function playUrl(review: { title: string; year: string }) {
 function ProfileReviews({
   profileId,
   isSelf,
+  guest,
   reviewCount,
 }: {
   profileId: string;
   isSelf: boolean;
+  guest: boolean;
   reviewCount: number;
 }) {
   const load = useCallback(
@@ -142,7 +140,12 @@ function ProfileReviews({
                 </span>
               )}
             </h2>
-            <PublicReviewContent review={review} isMine={isSelf} hideAuthor />
+            <PublicReviewContent
+              review={review}
+              isMine={isSelf}
+              hideAuthor
+              readOnly={guest}
+            />
           </div>
         </article>
       ))}
@@ -166,8 +169,10 @@ function ProfileFavorites({
   profileId,
   initialVisibility,
   favoriteCount,
+  guest,
 }: {
   profileId: string;
+  guest: boolean;
   initialVisibility: LibraryVisibility;
   favoriteCount: number;
 }) {
@@ -237,6 +242,7 @@ function ProfileFavorites({
         >
           <FavoriteGrid
             readOnly
+            guest={guest}
             gridClassName={SIDEBAR_POSTER_GRID_CLASS}
             emptyText={filter === 'all' ? '暂无收藏内容' : '没有符合条件的作品'}
             items={page.items.flatMap((item) => {
@@ -342,8 +348,10 @@ function ProfilePageFrame({
   title: string;
   children: ReactNode;
 }) {
+  // 游客多经分享链接直接进入，返回会落到受保护的「我的」，因此不提供返回
+  const showBack = useAuthSession().session.status === 'authenticated';
   return (
-    <PageLayout activePath='/me' mobileHeader={{ title, showBack: true }}>
+    <PageLayout activePath='/me' mobileHeader={{ title, showBack }}>
       <div className={`${PAGE_CONTAINER_CLASS} pb-8 pt-4 sm:pt-10`}>
         <div className='mx-auto max-w-4xl lg:max-w-6xl'>{children}</div>
       </div>
@@ -416,10 +424,34 @@ function ProfileTabs({
 export default function ProfilePageClient({
   profileId,
   initialProfile = null,
+  initialViewerId = null,
 }: {
   profileId: string;
   initialProfile?: UserProfileView | null;
+  // 预取资料时的访客，null 为游客
+  initialViewerId?: string | null;
 }) {
+  const { session } = useAuthSession();
+  const viewerId =
+    session.status === 'authenticated' ? session.profileId : null;
+  // 资料因访客而异：登录态变化后重建内容并弃用旧身份的预取，避免游客仍看到本人视角
+  return (
+    <ProfilePageContent
+      key={viewerId ?? 'guest'}
+      profileId={profileId}
+      initialProfile={viewerId === initialViewerId ? initialProfile : null}
+    />
+  );
+}
+
+function ProfilePageContent({
+  profileId,
+  initialProfile,
+}: {
+  profileId: string;
+  initialProfile: UserProfileView | null;
+}) {
+  const guest = useAuthSession().session.status !== 'authenticated';
   const [profile, setProfile] = useState<UserProfileView | null>(
     initialProfile,
   );
@@ -436,8 +468,7 @@ export default function ProfilePageClient({
   };
   const [list, setList] = useState<'followers' | 'following' | null>(null);
   const [editing, setEditing] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const following = useRef(false);
+  const { busy, toggleFollow } = useFollowToggle(profile, setProfile, setError);
   useEffect(() => {
     // 服务端已预取同一用户时首轮不再请求，version 变化后照常重新拉取
     if (version === 0 && initialProfile?.profileId === profileId) {
@@ -466,38 +497,13 @@ export default function ProfilePageClient({
     window.addEventListener(PROFILE_UPDATED_EVENT, refresh);
     return () => window.removeEventListener(PROFILE_UPDATED_EVENT, refresh);
   }, [isSelf]);
-  async function follow() {
-    if (!profile || following.current) return;
-    following.current = true;
-    setBusy(true);
-    setError('');
-    const previous = profile;
-    setProfile({
-      ...profile,
-      isFollowing: !profile.isFollowing,
-      followerCount: Math.max(
-        0,
-        profile.followerCount + (profile.isFollowing ? -1 : 1),
-      ),
-    });
-    try {
-      const result = await setFollowing(profileId, !previous.isFollowing);
-      setProfile(
-        (current) =>
-          current && {
-            ...current,
-            isFollowing: result.following,
-            followerCount: result.followerCount,
-          },
-      );
-    } catch (error) {
-      setProfile(previous);
-      if (!isAbortError(error))
-        setError(getErrorMessage(error, '操作失败，请稍后重试'));
-    } finally {
-      following.current = false;
-      setBusy(false);
+  function follow() {
+    if (guest) {
+      showToast('登录后可关注', 'info');
+      return;
     }
+    setError('');
+    void toggleFollow();
   }
   return (
     <ProfilePageFrame title={profile?.nickname ?? '个人主页'}>
@@ -524,13 +530,15 @@ export default function ProfilePageClient({
             profile={profile}
             profileId={profileId}
             busy={busy}
-            onFollow={() => void follow()}
-            onEdit={() => setEditing(true)}
-            onShowReviews={() => setTab('reviews')}
-            onOpenList={setList}
-            onShowcaseChange={(showcase) =>
-              setProfile((current) => current && { ...current, showcase })
-            }
+            onFollow={follow}
+            page={{
+              guest,
+              onEdit: () => setEditing(true),
+              onShowReviews: () => setTab('reviews'),
+              onOpenList: setList,
+              onShowcaseChange: (showcase) =>
+                setProfile((current) => current && { ...current, showcase }),
+            }}
           />
           <div className={PROFILE_MAIN_CLASS}>
             <ProfileTabs tab={tab} onChange={setTab} />
@@ -545,6 +553,7 @@ export default function ProfilePageClient({
               <ProfileReviews
                 profileId={profileId}
                 isSelf={profile.isSelf}
+                guest={guest}
                 reviewCount={profile.publicReviewCount}
               />
             ) : (
@@ -557,6 +566,7 @@ export default function ProfilePageClient({
                     : profile.libraryVisibility
                 }
                 favoriteCount={profile.favoriteCount}
+                guest={guest}
               />
             )}
           </div>

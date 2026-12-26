@@ -29,7 +29,9 @@ type Action =
   | 'batch_set_proxy_mode'
   | 'set_proxy_mode'
   | 'batch_set_admin_only'
+  | 'batch_set_browse_disabled'
   | 'set_admin_only'
+  | 'set_browse_disabled'
   | 'set_nsfw';
 
 interface BaseBody {
@@ -84,7 +86,9 @@ export async function POST(request: NextRequest) {
       'batch_set_proxy_mode',
       'set_proxy_mode',
       'batch_set_admin_only',
+      'batch_set_browse_disabled',
       'set_admin_only',
+      'set_browse_disabled',
       'set_nsfw',
     ];
     if (!action || !ACTIONS.includes(action)) {
@@ -330,10 +334,13 @@ export async function POST(request: NextRequest) {
         });
         break;
       }
-      case 'batch_set_admin_only': {
-        const { keys, adminOnly } = body as {
+      case 'batch_set_admin_only':
+      case 'batch_set_browse_disabled': {
+        const field =
+          action === 'batch_set_admin_only' ? 'adminOnly' : 'browseDisabled';
+        const value = body[field];
+        const { keys } = body as {
           keys?: string[];
-          adminOnly?: unknown;
         };
         if (!Array.isArray(keys) || keys.length === 0) {
           return NextResponse.json(
@@ -341,9 +348,9 @@ export async function POST(request: NextRequest) {
             { status: 400 },
           );
         }
-        if (typeof adminOnly !== 'boolean') {
+        if (typeof value !== 'boolean') {
           return NextResponse.json(
-            { error: 'adminOnly 必须为布尔值' },
+            { error: `${field} 必须为布尔值` },
             { status: 400 },
           );
         }
@@ -354,7 +361,7 @@ export async function POST(request: NextRequest) {
             .filter(Boolean),
         );
         adminConfig.SourceConfig.forEach((entry) => {
-          if (keySet.has(entry.key)) setSourceAdminOnly(entry, adminOnly);
+          if (keySet.has(entry.key)) setSourceFlag(entry, field, value);
         });
         break;
       }
@@ -424,23 +431,26 @@ export async function POST(request: NextRequest) {
         entry.nsfw = nsfw;
         break;
       }
-      case 'set_admin_only': {
-        const { key, adminOnly } = body as {
+      case 'set_admin_only':
+      case 'set_browse_disabled': {
+        const field =
+          action === 'set_admin_only' ? 'adminOnly' : 'browseDisabled';
+        const value = body[field];
+        const { key } = body as {
           key?: string;
-          adminOnly?: unknown;
         };
         if (!key)
           return NextResponse.json({ error: '缺少 key 参数' }, { status: 400 });
-        if (typeof adminOnly !== 'boolean') {
+        if (typeof value !== 'boolean') {
           return NextResponse.json(
-            { error: 'adminOnly 必须为布尔值' },
+            { error: `${field} 必须为布尔值` },
             { status: 400 },
           );
         }
         const entry = adminConfig.SourceConfig.find((s) => s.key === key);
         if (!entry)
           return NextResponse.json({ error: '源不存在' }, { status: 404 });
-        setSourceAdminOnly(entry, adminOnly);
+        setSourceFlag(entry, field, value);
         break;
       }
       default:
@@ -482,10 +492,11 @@ export async function POST(request: NextRequest) {
   }
 }
 
-function setSourceAdminOnly(
+function setSourceFlag(
   entry: AdminConfig['SourceConfig'][number],
-  adminOnly: boolean,
+  field: 'adminOnly' | 'browseDisabled',
+  value: boolean,
 ): void {
-  if (adminOnly) entry.adminOnly = true;
-  else delete entry.adminOnly;
+  if (value) entry[field] = true;
+  else delete entry[field];
 }

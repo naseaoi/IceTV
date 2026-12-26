@@ -40,11 +40,14 @@ export const FLUID_SEARCH_STORAGE_KEY = 'fluidSearch';
 export const AUTO_SWITCH_SOURCE_STORAGE_KEY = 'autoSwitchSource';
 export const BLOCK_AD_STORAGE_KEY = 'enable_blockad';
 export const AUTO_PLAY_NEXT_STORAGE_KEY = 'enable_autoplay_next';
+export const PARTY_INVITE_STORAGE_KEY = 'acceptPartyInvite';
+export const PARTY_BUBBLE_STORAGE_KEY = 'partyChatBubble';
 export const PLAYBACK_RATE_STORAGE_KEY = 'playbackRate';
 export const SOURCE_PREFERRED_QUALITY_STORAGE_PREFIX = 'preferredQuality:';
 export const SEEN_ANNOUNCEMENT_STORAGE_KEY = 'hasSeenAnnouncement';
 export const NOTIFIED_RELEASE_VERSION_STORAGE_KEY = 'notifiedReleaseVersion';
 export const SEEN_RELEASE_VERSION_STORAGE_KEY = 'seenReleaseVersion';
+export const ROTATE_FULLSCREEN_HINT_STORAGE_KEY = 'rotateFullscreenHintShows';
 export const DANMAKU_OPACITY_STORAGE_KEY = 'danmakuOpacity';
 export const DANMAKU_FONT_SIZE_STORAGE_KEY = 'danmakuFontSizeBase';
 // 旧键在任何弹幕设置变更时都会顺带写入当时的默认字号 24，无法区分是否为用户选择
@@ -192,6 +195,22 @@ export function writeAutoPlayNextEnabled(value: boolean) {
   return writeStoredBoolean(AUTO_PLAY_NEXT_STORAGE_KEY, value);
 }
 
+export function readPartyInviteEnabled(): boolean {
+  return readStoredBoolean(PARTY_INVITE_STORAGE_KEY) ?? true;
+}
+
+export function writePartyInviteEnabled(value: boolean) {
+  return writeStoredBoolean(PARTY_INVITE_STORAGE_KEY, value);
+}
+
+export function readPartyBubbleEnabled(): boolean {
+  return readStoredBoolean(PARTY_BUBBLE_STORAGE_KEY) ?? true;
+}
+
+export function writePartyBubbleEnabled(value: boolean) {
+  return writeStoredBoolean(PARTY_BUBBLE_STORAGE_KEY, value);
+}
+
 const MIN_PLAYBACK_RATE = 0.25;
 const MAX_PLAYBACK_RATE = 4;
 
@@ -237,6 +256,32 @@ export function readSeenReleaseVersion(): string | undefined {
 
 export function writeSeenReleaseVersion(version: string) {
   return writeStoredString(SEEN_RELEASE_VERSION_STORAGE_KEY, version);
+}
+
+const ROTATE_FULLSCREEN_HINT_MAX_SHOWS = 3;
+
+function readRotateFullscreenHintShows(): number {
+  const count = Number(readStorage(ROTATE_FULLSCREEN_HINT_STORAGE_KEY));
+  return Number.isInteger(count) && count > 0 ? count : 0;
+}
+
+/** 还能提示时计一次并返回 true。 */
+export function consumeRotateFullscreenHint(): boolean {
+  const count = readRotateFullscreenHintShows();
+  if (count >= ROTATE_FULLSCREEN_HINT_MAX_SHOWS) return false;
+  writeStorage(ROTATE_FULLSCREEN_HINT_STORAGE_KEY, String(count + 1));
+  return true;
+}
+
+/** 已成功横持全屏，后续不再提示。 */
+export function finishRotateFullscreenHint(): void {
+  if (readRotateFullscreenHintShows() >= ROTATE_FULLSCREEN_HINT_MAX_SHOWS) {
+    return;
+  }
+  writeStorage(
+    ROTATE_FULLSCREEN_HINT_STORAGE_KEY,
+    String(ROTATE_FULLSCREEN_HINT_MAX_SHOWS),
+  );
 }
 
 // 列表计数只存在不区分账号的 cookie 中，登录时由服务端覆盖、退出时清除，不再落 localStorage

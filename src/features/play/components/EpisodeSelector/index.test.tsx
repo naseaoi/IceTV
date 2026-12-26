@@ -1,16 +1,31 @@
 import {
   act,
   fireEvent,
-  render,
+  render as renderView,
   screen,
   waitFor,
 } from '@testing-library/react';
+import type { ReactNode } from 'react';
 
+import { RuntimeConfigProvider } from '@/components/RuntimeConfigProvider';
 import EpisodeSelector, {
   buildMobileEpisodeStrip,
   MOBILE_EPISODE_STRIP_SIZE,
 } from '@/features/play/components/EpisodeSelector';
+import { PartyContext } from '@/features/watch-party/hooks/party-context';
+import { PartyProgressGuard } from '@/features/watch-party/lib/party-progress';
+import type {
+  PartySession,
+  PartyState,
+} from '@/features/watch-party/lib/party-session';
 import { MOBILE_QUERY } from '@/hooks/useIsMobileViewport';
+import { copyTextToClipboard } from '@/lib/clipboard';
+import {
+  type RuntimeConfig,
+  DEFAULT_RUNTIME_CONFIG,
+} from '@/lib/runtime-config';
+import { showToast } from '@/lib/toast';
+import type { SearchResult } from '@/lib/types';
 
 function restoreProperty(
   target: object,
@@ -171,8 +186,132 @@ jest.mock('next/navigation', () => ({
 }));
 
 jest.mock('@/features/play/components/EpisodeSelector/InfoTab', () => ({
-  InfoTab: () => <div data-dynamic-component />,
+  InfoTab: ({
+    onCreateWatchParty,
+    watchPartyCreating,
+  }: {
+    onCreateWatchParty?: () => void;
+    watchPartyCreating?: boolean;
+  }) => (
+    <div data-dynamic-component>
+      {onCreateWatchParty && (
+        <button
+          type='button'
+          disabled={watchPartyCreating}
+          onClick={onCreateWatchParty}
+        >
+          一起看桌面入口
+        </button>
+      )}
+    </div>
+  ),
 }));
+
+jest.mock('@/lib/clipboard', () => ({
+  copyTextToClipboard: jest.fn().mockResolvedValue(true),
+}));
+
+jest.mock('@/lib/toast', () => ({
+  showToast: jest.fn(),
+}));
+
+const IDLE_PARTY_STATE: PartyState = {
+  status: 'idle',
+  connected: false,
+  roomId: '',
+  code: '',
+  listed: false,
+  hasPassword: false,
+  password: null,
+  selfId: '',
+  hostId: '',
+  members: [],
+  messages: [],
+  playback: null,
+};
+
+function createTestPartySession(initial: Partial<PartyState> = {}) {
+  let state: PartyState = { ...IDLE_PARTY_STATE, ...initial };
+  const listeners = new Set<() => void>();
+  const update = (patch: Partial<PartyState>) => {
+    state = { ...state, ...patch };
+    listeners.forEach((listener) => listener());
+  };
+  const create = jest.fn(async () => {
+    update({
+      status: 'joined',
+      connected: true,
+      roomId: 'r1',
+      code: 'K7M2P9QX',
+      selfId: 'self',
+      hostId: 'self',
+      members: [
+        {
+          id: 'self',
+          nickname: '我',
+          avatar: null,
+          isHost: true,
+          online: true,
+        },
+      ],
+      messages: [],
+      playback: {
+        source: 'giri',
+        videoId: '25524',
+        title: '测试剧',
+        year: '2026',
+        episode: { index: 0 },
+        position: 0,
+        playing: true,
+        rate: 1,
+        blockAd: false,
+        serverAt: Date.now(),
+        revision: 1,
+      },
+    });
+  });
+  const session = {
+    getState: () => state,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    isHost: () => state.status === 'joined' && state.selfId === state.hostId,
+    create,
+    send: jest.fn().mockResolvedValue({ serverNow: Date.now() }),
+    leave: jest.fn(() => update(IDLE_PARTY_STATE)),
+  } as unknown as PartySession;
+  return { session, create, update };
+}
+
+function render(
+  ui: ReactNode,
+  options?: {
+    session?: PartySession;
+    runtimeConfig?: Partial<RuntimeConfig>;
+  },
+) {
+  const session = options?.session ?? createTestPartySession().session;
+  const config: RuntimeConfig = {
+    ...DEFAULT_RUNTIME_CONFIG,
+    ...options?.runtimeConfig,
+  };
+  const Wrapper = ({ children }: { children: ReactNode }) => (
+    <RuntimeConfigProvider initialConfig={config}>
+      <PartyContext.Provider
+        value={{
+          session,
+          progressGuard: new PartyProgressGuard(),
+          pageTargetRef: { current: null },
+          remount: jest.fn(),
+        }}
+      >
+        {children}
+      </PartyContext.Provider>
+    </RuntimeConfigProvider>
+  );
+  return renderView(ui, { wrapper: Wrapper });
+}
 
 describe('EpisodeSelector', () => {
   afterEach(() => {
@@ -597,5 +736,290 @@ describe('EpisodeSelector', () => {
     expect(button).toHaveAttribute('title', '竖屏播放');
     fireEvent.click(button);
     expect(onEnterVertical).toHaveBeenCalledTimes(1);
+  });
+
+  describe('私密观影室集成', () => {
+    const sampleDetail: SearchResult = {
+      id: '25524',
+      title: '测试影片',
+      poster: '',
+      episodes: ['https://example.com/1.m3u8'],
+      episodes_titles: ['第1集'],
+      source: 'giri',
+      source_name: '测试源',
+      year: '2026',
+    };
+
+    const samplePlaybackValue = {
+      source: 'giri',
+      videoId: '25524',
+      title: '测试影片',
+      year: '2026',
+      episode: { index: 0 },
+      position: 10,
+      playing: true,
+      rate: 1,
+      blockAd: false,
+      sampledAt: Date.now(),
+    };
+
+    beforeEach(() => {
+      jest.clearAllMocks();
+      jest.mocked(copyTextToClipboard).mockResolvedValue(true);
+    });
+
+    it('开关关闭时不显示「一起看」入口，开启且详情就绪时显示', async () => {
+      const { unmount } = render(
+        <EpisodeSelector
+          totalEpisodes={1}
+          episodes_titles={['第1集']}
+          detail={sampleDetail}
+        />,
+        { runtimeConfig: { ENABLE_WATCH_PARTY: false } },
+      );
+
+      expect(screen.queryByRole('button', { name: '一起看' })).toBeNull();
+      expect(
+        screen.queryByRole('button', { name: '一起看桌面入口' }),
+      ).toBeNull();
+      unmount();
+
+      render(
+        <EpisodeSelector
+          totalEpisodes={1}
+          episodes_titles={['第1集']}
+          detail={sampleDetail}
+        />,
+        { runtimeConfig: { ENABLE_WATCH_PARTY: true } },
+      );
+
+      expect(
+        screen.getByRole('button', { name: '一起看' }),
+      ).toBeInTheDocument();
+      await waitFor(() =>
+        expect(
+          screen.getByRole('button', { name: '一起看桌面入口' }),
+        ).toBeInTheDocument(),
+      );
+    });
+
+    it('点击「一起看」在影片未就绪时提示，建房成功后自动切到聊天并复制邀请链接', async () => {
+      const party = createTestPartySession();
+      const samplePlayback = jest
+        .fn()
+        .mockReturnValueOnce(null)
+        .mockReturnValueOnce(samplePlaybackValue);
+
+      render(
+        <EpisodeSelector
+          totalEpisodes={1}
+          episodes_titles={['第1集']}
+          detail={sampleDetail}
+          samplePlayback={samplePlayback}
+        />,
+        {
+          session: party.session,
+          runtimeConfig: { ENABLE_WATCH_PARTY: true },
+        },
+      );
+
+      const mobileBtn = screen.getByRole('button', { name: '一起看' });
+      fireEvent.click(mobileBtn);
+      expect(showToast).toHaveBeenCalledWith('影片尚未就绪', 'info');
+      expect(party.create).not.toHaveBeenCalled();
+
+      fireEvent.click(mobileBtn);
+      await waitFor(() => expect(party.create).toHaveBeenCalledTimes(1));
+      await waitFor(() =>
+        expect(showToast).toHaveBeenCalledWith('邀请链接已复制', 'success'),
+      );
+
+      // 进房后「一起看」消失，桌面和手机都选中「聊天」标签
+      expect(screen.queryByRole('button', { name: '一起看' })).toBeNull();
+      const chatButtons = screen.getAllByRole('button', { name: '聊天' });
+      expect(chatButtons.length).toBeGreaterThanOrEqual(2);
+      chatButtons.forEach((btn) =>
+        expect(btn).toHaveAttribute('aria-current', 'page'),
+      );
+    });
+
+    it('进房自动选中聊天标签，退房后标签消失并回到详情', () => {
+      const party = createTestPartySession();
+      render(
+        <EpisodeSelector
+          totalEpisodes={1}
+          episodes_titles={['第1集']}
+          detail={sampleDetail}
+        />,
+        { session: party.session },
+      );
+
+      expect(screen.queryByRole('button', { name: '聊天' })).toBeNull();
+      expect(screen.getByRole('button', { name: '详情' })).toHaveAttribute(
+        'aria-current',
+        'page',
+      );
+
+      act(() => {
+        party.update({
+          status: 'joined',
+          connected: true,
+          roomId: 'r1',
+          code: 'K7M2P9QX',
+          selfId: 'self',
+          hostId: 'self',
+        });
+      });
+
+      const chatTabs = screen.getAllByRole('button', { name: '聊天' });
+      expect(chatTabs[0]).toHaveAttribute('aria-current', 'page');
+
+      act(() => {
+        party.update(IDLE_PARTY_STATE);
+      });
+
+      expect(screen.queryByRole('button', { name: '聊天' })).toBeNull();
+      expect(screen.getByRole('button', { name: '详情' })).toHaveAttribute(
+        'aria-current',
+        'page',
+      );
+    });
+
+    it('挂载时已在房内默认选中聊天，带 tab=reviews 时仍优先评价', () => {
+      const joinedState: Partial<PartyState> = {
+        status: 'joined',
+        connected: true,
+        roomId: 'r1',
+        code: 'K7M2P9QX',
+        selfId: 'self',
+        hostId: 'host',
+      };
+
+      const { unmount } = render(
+        <EpisodeSelector
+          totalEpisodes={1}
+          episodes_titles={['第1集']}
+          detail={sampleDetail}
+        />,
+        { session: createTestPartySession(joinedState).session },
+      );
+      expect(
+        screen.getAllByRole('button', { name: '聊天' })[0],
+      ).toHaveAttribute('aria-current', 'page');
+      unmount();
+
+      const originalMatchMedia = Object.getOwnPropertyDescriptor(
+        window,
+        'matchMedia',
+      );
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        value: jest.fn().mockReturnValue({
+          matches: false,
+          addEventListener: jest.fn(),
+          removeEventListener: jest.fn(),
+        }),
+      });
+      try {
+        window.history.replaceState(null, '', '/play/giri/25524?tab=reviews');
+        mockSearchParams = new URLSearchParams('tab=reviews');
+        render(
+          <EpisodeSelector
+            totalEpisodes={1}
+            episodes_titles={['第1集']}
+            detail={sampleDetail}
+          />,
+          { session: createTestPartySession(joinedState).session },
+        );
+        const desktopNav = screen.getByRole('navigation', { name: '面板标签' });
+        const reviewBtn = Array.from(
+          desktopNav.querySelectorAll('button'),
+        ).find((btn) => btn.textContent?.includes('评价'));
+        expect(reviewBtn).toHaveAttribute('aria-current', 'page');
+      } finally {
+        restoreProperty(window, 'matchMedia', originalMatchMedia);
+      }
+    });
+
+    it('不在聊天标签时收到他人 chat 消息显示未读圆点，system 和自己消息不算未读，切过去清除', () => {
+      const party = createTestPartySession({
+        status: 'joined',
+        connected: true,
+        roomId: 'r1',
+        code: 'K7M2P9QX',
+        selfId: 'self',
+        hostId: 'host',
+        messages: [],
+      });
+
+      render(
+        <EpisodeSelector
+          totalEpisodes={1}
+          episodes_titles={['第1集']}
+          detail={sampleDetail}
+        />,
+        { session: party.session },
+      );
+
+      const desktopNav = screen.getByRole('navigation', { name: '面板标签' });
+      const desktopButtons = Array.from(desktopNav.querySelectorAll('button'));
+      const desktopChatBtn = desktopButtons.find((btn) =>
+        btn.textContent?.includes('聊天'),
+      )!;
+      const desktopDetailBtn = desktopButtons.find((btn) =>
+        btn.textContent?.includes('详情'),
+      )!;
+
+      // 离开聊天标签
+      fireEvent.click(desktopDetailBtn);
+      expect(desktopChatBtn.querySelector('[data-tab-dot]')).toBeNull();
+
+      // 收到 system 消息和自己消息：不亮圆点
+      act(() => {
+        party.update({
+          messages: [
+            {
+              id: 1,
+              at: Date.now(),
+              authorId: 'other',
+              nickname: '小明',
+              kind: 'system',
+              text: '小明 加入了观影室',
+            },
+            {
+              id: 2,
+              at: Date.now(),
+              authorId: 'self',
+              nickname: '我',
+              kind: 'chat',
+              text: '我发的消息',
+            },
+          ],
+        });
+      });
+      expect(desktopChatBtn.querySelector('[data-tab-dot]')).toBeNull();
+
+      // 收到他人 chat 消息：亮圆点
+      act(() => {
+        party.update({
+          messages: [
+            ...party.session.getState().messages,
+            {
+              id: 3,
+              at: Date.now(),
+              authorId: 'other',
+              nickname: '小明',
+              kind: 'chat',
+              text: '你好',
+            },
+          ],
+        });
+      });
+      expect(desktopChatBtn.querySelector('[data-tab-dot]')).not.toBeNull();
+
+      // 切回聊天标签：圆点立即清除
+      fireEvent.click(desktopChatBtn);
+      expect(desktopChatBtn.querySelector('[data-tab-dot]')).toBeNull();
+    });
   });
 });

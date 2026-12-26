@@ -1,19 +1,21 @@
 import type { Config } from 'tailwindcss';
 import defaultTheme from 'tailwindcss/defaultTheme';
 
-// 全站唯一强调色（冰蓝），只用于选中态、进度和主操作
+const cssColor = (name: string) => `rgb(var(--${name}) / <alpha-value>)`;
+
+// 全站唯一强调色，只用于选中态、进度和主操作；色值在 globals.css 的 :root，节日皮肤在 html 上覆盖
 const brand = {
-  50: '#f0f7fc',
-  100: '#dcedf8',
-  200: '#bddcf1',
-  300: '#8fc4e6',
-  400: '#5fa8d8',
-  500: '#3d8dc6',
-  600: '#2d73a9',
-  700: '#265d89',
-  800: '#234f72',
-  900: '#21435f',
-  950: '#152b3f',
+  50: cssColor('brand-50'),
+  100: cssColor('brand-100'),
+  200: cssColor('brand-200'),
+  300: cssColor('brand-300'),
+  400: cssColor('brand-400'),
+  500: cssColor('brand-500'),
+  600: cssColor('brand-600'),
+  700: cssColor('brand-700'),
+  800: cssColor('brand-800'),
+  900: cssColor('brand-900'),
+  950: cssColor('brand-950'),
 };
 
 // 冷调中性灰，覆盖默认 gray，深色模式各层表面由它派生
@@ -70,6 +72,8 @@ const config: Config = {
       },
       colors: {
         brand,
+        // 前台输入框的聚焦描边，默认同 brand-500
+        'input-focus': cssColor('input-focus'),
         gray,
         dark: '#222222',
       },

@@ -79,6 +79,12 @@ it.each([
   [{ TmdbApiKey: 'a'.repeat(513) }, 'TMDB 密钥格式错误'],
   [{ TmdbApiKey: 'a b' }, 'TMDB 密钥格式错误'],
   [{ TmdbApiKey: 'a\u0000b' }, 'TMDB 密钥格式错误'],
+  [{ SeasonSkinMode: 'spring' }, '节日皮肤设置无效'],
+  [{ SeasonSkinMode: null }, '节日皮肤设置无效'],
+  [{ EnableSourceBrowse: 'false' }, '参数格式错误'],
+  [{ EnableWatchParty: 1 }, '参数格式错误'],
+  [{ EnableDownload: 1 }, '参数格式错误'],
+  [{ EnableProxyDownload: 'true' }, '参数格式错误'],
   [{ TmdbApiKey: 123 }, '参数格式错误'],
   [{ ClearTmdbApiKey: 'true' }, '参数格式错误'],
 ])('拒绝非法参数且不写入 %j', async (fields, error) => {
@@ -94,4 +100,18 @@ it('上游确认无效时保持原值', async () => {
   expect(response.status).toBe(400);
   expect(await response.json()).toEqual({ error: 'TMDB 密钥无效' });
   expect(saveConfig).not.toHaveBeenCalled();
+});
+
+it('保存节日皮肤、源站浏览与下载开关，旧版表单未提交时保留原值', async () => {
+  const settings = {
+    SeasonSkinMode: 'always',
+    EnableSourceBrowse: false,
+    EnableWatchParty: true,
+    EnableDownload: true,
+    EnableProxyDownload: true,
+  };
+  expect((await post(settings)).status).toBe(200);
+  expect(config.SiteConfig).toMatchObject(settings);
+  expect((await post({})).status).toBe(200);
+  expect(config.SiteConfig).toMatchObject(settings);
 });

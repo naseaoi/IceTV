@@ -21,6 +21,7 @@ import type {
   VideoLoadingStage,
 } from '@/features/play/hooks/usePlayPageState';
 import { useVerticalImmersive } from '@/features/play/hooks/useVerticalImmersive';
+import type { VodDownloadControl } from '@/features/play/hooks/useVodDownload';
 import type { DanmakuReloadHandler } from '@/features/play/lib/danmaku/types';
 import type { EpisodeProgressView } from '@/features/play/lib/episodeProgress';
 import { getNextPlaybackEpisode } from '@/features/play/lib/playbackStartPolicy';
@@ -38,6 +39,7 @@ import {
   resolveVodStartupTimeouts,
   VOD_STARTUP_PROGRESS_POLL_MS,
 } from '@/features/play/lib/vodSourcePlaybackPolicy';
+import type { PartyPlaybackInput } from '@/features/watch-party/types';
 import { useBackNavigation } from '@/hooks/useBackNavigation';
 import { useIsMobileViewport } from '@/hooks/useIsMobileViewport';
 import { SearchResult } from '@/lib/types';
@@ -56,6 +58,7 @@ interface PlayMainContentProps {
   artPlayerRef?: RefObject<Artplayer | null>;
   artPlayer?: Artplayer | null;
   fullscreenIntent?: boolean;
+  rotationFullscreen?: boolean;
   onClearFullscreenIntent?: () => void;
   danmakuEnabled?: boolean;
   onToggleDanmaku?: () => void;
@@ -88,9 +91,11 @@ interface PlayMainContentProps {
   sourceRecommendation?: SourceRecommendation | null;
   onDismissSourceRecommendation?: () => void;
   videoYear: string;
+  viewerCount: number;
   favorited: boolean;
   favoriteStatus?: 'loading' | 'error';
   onToggleFavorite: () => void;
+  download?: VodDownloadControl | null;
   videoCover: string;
   videoDoubanId: number;
   onSourceDetailFetched?: (updated: SearchResult) => void;
@@ -101,6 +106,8 @@ interface PlayMainContentProps {
   onLoadingTimeout?: () => boolean | void;
   playbackError?: string | null;
   playbackIntentRef?: RefObject<VodPlaybackIntent>;
+  samplePlayback?: () => Omit<PartyPlaybackInput, 'seq'> | null;
+  onTogglePartyChat?: () => void;
 }
 
 const SOURCE_RECOMMENDATION_AUTO_DISMISS_MS = 5000;
@@ -268,6 +275,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
     artPlayerRef,
     artPlayer,
     fullscreenIntent,
+    rotationFullscreen,
     onClearFullscreenIntent,
     danmakuEnabled = false,
     onToggleDanmaku,
@@ -296,9 +304,11 @@ export function PlayMainContent(props: PlayMainContentProps) {
     sourceRecommendation,
     onDismissSourceRecommendation,
     videoYear,
+    viewerCount,
     favorited,
     favoriteStatus,
     onToggleFavorite,
+    download,
     videoCover,
     videoDoubanId,
     onSourceDetailFetched,
@@ -309,6 +319,8 @@ export function PlayMainContent(props: PlayMainContentProps) {
     realtimeLoadSpeed,
     playbackError,
     playbackIntentRef,
+    samplePlayback,
+    onTogglePartyChat,
   } = props;
 
   const loadingAttemptKey = JSON.stringify([
@@ -502,6 +514,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
       detail,
       portraitHint,
       fullscreenIntent,
+      rotationFullscreen,
       onClearFullscreenIntent,
     });
   const goBack = useBackNavigation('/');
@@ -580,6 +593,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
           onOpenEpisodes={handleOpenEpisodes}
           onOpenSources={onOpenSources}
           onOpenReviews={handleOpenReviews}
+          onTogglePartyChat={onTogglePartyChat}
           onOpenDanmakuSettings={handleOpenDanmakuSettings}
           onBack={goBack}
           onSwitchToNormal={switchToNormal}
@@ -687,9 +701,11 @@ export function PlayMainContent(props: PlayMainContentProps) {
             detail={detail}
             detailLoading={detailLoading}
             videoYear={videoYear}
+            viewerCount={viewerCount}
             favorited={favorited}
             favoriteStatus={favoriteStatus}
             onToggleFavorite={onToggleFavorite}
+            download={download}
             videoCover={videoCover}
             videoDoubanId={videoDoubanId}
             onSourceDetailFetched={onSourceDetailFetched}
@@ -703,6 +719,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
             openDanmakuRequest={openDanmakuRequest}
             immersive={immersive}
             onEnterVertical={canReenter ? reenter : undefined}
+            samplePlayback={samplePlayback}
           />
         </fieldset>
       }

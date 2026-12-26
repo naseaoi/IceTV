@@ -1,6 +1,12 @@
 'use client';
 
-import { Link2, PenLine, UserCheck, UserPlus } from 'lucide-react';
+import {
+  ExternalLink,
+  Link2,
+  PenLine,
+  UserCheck,
+  UserPlus,
+} from 'lucide-react';
 import { useState } from 'react';
 
 import AnimatedCount from '@/components/AnimatedCount';
@@ -24,13 +30,14 @@ import {
   TasteMatchChip,
 } from '@/features/profile/TasteMatch';
 import { copyTextToClipboard } from '@/lib/clipboard';
+import { notifyOwnLinkCopied } from '@/lib/share-link-notice';
 import { showToast } from '@/lib/toast';
 import type { ProfileShowcaseItem, UserProfileView } from '@/lib/types';
 import { SHOWCASE_MAX_ITEMS } from '@/lib/user-profile';
 
 // 桌面端侧栏做成电影票根：资料为正券，本命为副券，分界处两侧挖半圆缺口
-const HERO_CLASS =
-  'ticket-outline relative mb-6 lg:mb-0 lg:[--stub-notch:12px]';
+const HERO_CLASS = 'ticket-outline relative lg:[--stub-notch:12px]';
+const HERO_PAGE_CLASS = 'mb-6 lg:mb-0';
 const SURFACE_CLASS = 'overflow-hidden bg-white dark:bg-gray-900';
 const MAIN_CLASS = 'rounded-t-3xl lg:ticket-stub lg:[--stub-notch-y:100%]';
 const STUB_CLASS =
@@ -114,12 +121,19 @@ function ProfileBanner({
   );
 }
 
-function CopyProfileLinkButton({ profileId }: { profileId: string }) {
+function CopyProfileLinkButton({
+  profileId,
+  guestVisible,
+}: {
+  profileId: string;
+  // 仅本人主页带有该状态
+  guestVisible?: boolean;
+}) {
   async function copy() {
     const ok = await copyTextToClipboard(
       `${window.location.origin}/u/${profileId}`,
     );
-    if (ok) showToast('已复制主页链接', 'success');
+    if (ok) notifyOwnLinkCopied('主页', guestVisible ?? true);
     else showToast('复制失败，请手动复制地址栏中的链接', 'error');
   }
 
@@ -182,28 +196,31 @@ export function ProfileHero({
   profileId,
   busy,
   onFollow,
-  onEdit,
-  onShowReviews,
-  onOpenList,
-  onShowcaseChange,
+  page,
 }: {
   profile: UserProfileView;
   profileId: string;
   busy: boolean;
   onFollow: () => void;
-  onEdit: () => void;
-  onShowReviews: () => void;
-  onOpenList: (type: 'followers' | 'following') => void;
-  onShowcaseChange: (items: ProfileShowcaseItem[]) => void;
+  // 个人主页内的编辑与切换操作；作悬浮资料卡时不传，只保留查看与关注
+  page?: {
+    guest: boolean;
+    onEdit: () => void;
+    onShowReviews: () => void;
+    onOpenList: (type: 'followers' | 'following') => void;
+    onShowcaseChange: (items: ProfileShowcaseItem[]) => void;
+  };
 }) {
   const [levelOpen, setLevelOpen] = useState(false);
   const nickname = profile.nickname ?? '未设置昵称';
+  // 仅本人主页可编辑
+  const editor = profile.isSelf ? page : undefined;
   const tasteMatch = hasTasteMatchContent(profile.tasteMatch)
     ? profile.tasteMatch
     : null;
 
   return (
-    <header className={HERO_CLASS}>
+    <header className={`${HERO_CLASS} ${page ? HERO_PAGE_CLASS : ''}`}>
       <div className={`${SURFACE_CLASS} ${MAIN_CLASS}`}>
         <ProfileBanner profile={profile} />
         <div className={BODY_CLASS}>
@@ -218,7 +235,7 @@ export function ProfileHero({
                 {nickname}
               </h1>
               <span className={BADGES_CLASS}>
-                {profile.isSelf && profile.level ? (
+                {editor && profile.level ? (
                   <button
                     type='button'
                     aria-label='查看观影等级'
@@ -234,17 +251,33 @@ export function ProfileHero({
               </span>
             </div>
             <div className={ACTIONS_CLASS}>
-              <CopyProfileLinkButton profileId={profileId} />
-              {profile.isSelf ? (
+              {page ? (
+                <CopyProfileLinkButton
+                  profileId={profileId}
+                  guestVisible={profile.guestVisible}
+                />
+              ) : (
+                <a
+                  href={`/u/${encodeURIComponent(profileId)}`}
+                  target='_blank'
+                  rel='noopener'
+                  aria-label='打开个人主页'
+                  title='打开个人主页'
+                  className={ICON_BUTTON_CLASS}
+                >
+                  <ExternalLink aria-hidden='true' className='h-4 w-4' />
+                </a>
+              )}
+              {editor ? (
                 <button
                   type='button'
-                  onClick={onEdit}
+                  onClick={editor.onEdit}
                   className={SECONDARY_PILL_CLASS}
                 >
                   <PenLine aria-hidden='true' className='h-3.5 w-3.5' />
                   编辑资料
                 </button>
-              ) : (
+              ) : profile.isSelf ? null : (
                 <button
                   type='button'
                   disabled={busy}
@@ -273,10 +306,10 @@ export function ProfileHero({
             >
               {profile.bio}
             </p>
-          ) : profile.isSelf ? (
+          ) : editor ? (
             <button
               type='button'
-              onClick={onEdit}
+              onClick={editor.onEdit}
               className={`${BIO_CLASS} text-gray-400 transition hover:text-brand-600 dark:text-gray-500 dark:hover:text-brand-400`}
             >
               添加简介
@@ -292,25 +325,33 @@ export function ProfileHero({
               value={profile.watchHours}
               label='观影小时'
               animateKey={profileId}
-              onClick={profile.isSelf ? () => setLevelOpen(true) : undefined}
+              onClick={editor && (() => setLevelOpen(true))}
             />
             <Stat
               value={profile.publicReviewCount}
               label='评价'
               animateKey={profileId}
-              onClick={onShowReviews}
+              onClick={page?.onShowReviews}
             />
             <Stat
               value={profile.followingCount}
               label='关注'
               animateKey={profileId}
-              onClick={() => onOpenList('following')}
+              onClick={
+                page && !page.guest
+                  ? () => page.onOpenList('following')
+                  : undefined
+              }
             />
             <Stat
               value={profile.followerCount}
               label='粉丝'
               animateKey={profileId}
-              onClick={() => onOpenList('followers')}
+              onClick={
+                page && !page.guest
+                  ? () => page.onOpenList('followers')
+                  : undefined
+              }
             />
           </div>
 
@@ -333,9 +374,8 @@ export function ProfileHero({
         <span aria-hidden='true' className={PERFORATION_CLASS} />
         <ProfileShowcase
           items={profile.showcase}
-          isSelf={profile.isSelf}
           favoriteCount={profile.favoriteCount}
-          onChange={onShowcaseChange}
+          onChange={editor?.onShowcaseChange}
         />
       </div>
       {levelOpen && <WatchLevelPanel onClose={() => setLevelOpen(false)} />}
@@ -344,9 +384,12 @@ export function ProfileHero({
 }
 
 // 年度回顾与相合度随资料返回，骨架阶段无从得知，不预留附加信息行
-export function ProfileHeroSkeleton() {
+export function ProfileHeroSkeleton({ preview = false }) {
   return (
-    <div aria-hidden='true' className={HERO_CLASS}>
+    <div
+      aria-hidden='true'
+      className={`${HERO_CLASS} ${preview ? '' : HERO_PAGE_CLASS}`}
+    >
       <div className={`${SURFACE_CLASS} ${MAIN_CLASS}`}>
         <div className={`${BANNER_CLASS} bg-gray-100 dark:bg-white/[0.04]`} />
         <div className={BODY_CLASS}>

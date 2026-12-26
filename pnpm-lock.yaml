@@ -28,7 +28,7 @@ overrides:
 
 patchedDependencies:
   artplayer-plugin-danmuku@5.3.0:
-    hash: b770523218a9873cabe7dc951dbcd45b9e62833f244c2b4d3960313f4bded008
+    hash: 0b280516d9b64b1718060129bcb4465ce491fa09643c0abb9177fc3f4570e28f
     path: patches/artplayer-plugin-danmuku@5.3.0.patch
 
 importers:
@@ -55,7 +55,7 @@ importers:
         version: 5.4.0
       artplayer-plugin-danmuku:
         specifier: ^5.3.0
-        version: 5.3.0(patch_hash=b770523218a9873cabe7dc951dbcd45b9e62833f244c2b4d3960313f4bded008)
+        version: 5.3.0(patch_hash=0b280516d9b64b1718060129bcb4465ce491fa09643c0abb9177fc3f4570e28f)
       bcrypt:
         specifier: ^6.0.0
         version: 6.0.0
@@ -5591,7 +5591,7 @@ snapshots:
 
   arrify@1.0.1: {}
 
-  artplayer-plugin-danmuku@5.3.0(patch_hash=b770523218a9873cabe7dc951dbcd45b9e62833f244c2b4d3960313f4bded008): {}
+  artplayer-plugin-danmuku@5.3.0(patch_hash=0b280516d9b64b1718060129bcb4465ce491fa09643c0abb9177fc3f4570e28f): {}
 
   artplayer@5.4.0:
     dependencies:

@@ -6,15 +6,19 @@ import {
   COVER_IMAGE_WIDTHS,
   DEFAULT_COVER_IMAGE_QUALITY,
 } from '@/lib/cover-image-variants';
-import { ResponseSizeLimitError } from '@/lib/proxy-response-limits';
+import { readArrayBufferLimited } from '@/lib/proxy-response-limits';
 import { ResourceLimitError } from '@/lib/server-resource-errors';
 
 const MAX_COVER_IMAGE_PIXELS = 25_000_000;
 export const MAX_COVER_IMAGE_BYTES = 10 * 1024 * 1024;
 const SOURCE_BYTE_BUDGET = 64 * 1024 * 1024;
-// 下载前按单图上限预留，完成后缩减为实际字节；覆盖下载、排队和转码。
+// 随正文到达累加，任务结束才释放；覆盖下载、排队和转码。
 let reservedSourceBytes = 0;
-let activeImageTasks = 0;
+// 须低于元数据回源的单主机并发（默认 12）：整页封面常来自同一图床，超过会被回源额度直接拒绝
+const DOWNLOAD_CONCURRENCY = 10;
+const DOWNLOAD_MAX_WAITING = 40;
+const DOWNLOAD_WAIT_TIMEOUT_MS = 8_000;
+const downloadGate = createAsyncSemaphore(DOWNLOAD_CONCURRENCY);
 const RESIZE_CONCURRENCY = 4;
 const RESIZE_MAX_WAITING = 16;
 const RESIZE_WAIT_TIMEOUT_MS = 10_000;
@@ -63,29 +67,30 @@ export function parseCoverImageResizeOptions(
 }
 
 export async function downloadAndResizeCoverImage(
-  download: () => Promise<ArrayBuffer>,
+  download: () => Promise<Response>,
   options: CoverImageResizeOptions,
 ): Promise<ArrayBuffer> {
-  if (
-    activeImageTasks >= RESIZE_CONCURRENCY + RESIZE_MAX_WAITING ||
-    reservedSourceBytes + MAX_COVER_IMAGE_BYTES > SOURCE_BYTE_BUDGET
-  ) {
-    throw new ResourceLimitError(503, 2);
-  }
-  activeImageTasks += 1;
-  let reservation = MAX_COVER_IMAGE_BYTES;
-  reservedSourceBytes += reservation;
+  const release = await downloadGate.acquire({
+    maxWaiting: DOWNLOAD_MAX_WAITING,
+    waitTimeoutMs: DOWNLOAD_WAIT_TIMEOUT_MS,
+  });
+  let reserved = 0;
   try {
-    const source = await download();
-    if (source.byteLength > MAX_COVER_IMAGE_BYTES) {
-      throw new ResponseSizeLimitError(MAX_COVER_IMAGE_BYTES);
-    }
-    reservedSourceBytes -= reservation - source.byteLength;
-    reservation = source.byteLength;
+    const source = await readArrayBufferLimited(
+      await download(),
+      MAX_COVER_IMAGE_BYTES,
+      (bytes) => {
+        if (reservedSourceBytes + bytes > SOURCE_BYTE_BUDGET) {
+          throw new ResourceLimitError(503, 2);
+        }
+        reservedSourceBytes += bytes;
+        reserved += bytes;
+      },
+    );
     return await resizeCoverImage(source, options);
   } finally {
-    reservedSourceBytes -= reservation;
-    activeImageTasks -= 1;
+    reservedSourceBytes -= reserved;
+    release();
   }
 }
 

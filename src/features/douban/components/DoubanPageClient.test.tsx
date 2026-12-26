@@ -153,6 +153,9 @@ describe('源站分类卡片点击预判', () => {
         { type: 'source', query: 'alpha:5', name: '电影', channel: true },
         { type: 'source', query: 'beta:6', name, channel: true },
       ],
+      browseSources: [],
+      browseSource: '',
+      handleSourceChange: jest.fn(),
       sourceCategoryLocked: false,
       handlePrimaryChange: jest.fn(),
       handleSecondaryChange: jest.fn(),
@@ -212,6 +215,9 @@ describe('源站分类页登录态筛选区展示', () => {
         sourceName: '乙资源',
       },
     ],
+    browseSources: [],
+    browseSource: '',
+    handleSourceChange: jest.fn(),
     sourceCategoryLocked: false,
     handlePrimaryChange: jest.fn(),
     handleSecondaryChange: jest.fn(),
@@ -235,6 +241,9 @@ describe('源站分类页登录态筛选区展示', () => {
       customCategories: [
         { type: 'source', query: '短剧', name: '短剧', channel: true },
       ],
+      browseSources: [],
+      browseSource: '',
+      handleSourceChange: jest.fn(),
       sourceCategoryLocked: true,
     });
 

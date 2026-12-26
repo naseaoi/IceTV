@@ -21,6 +21,7 @@ import {
   SECTION_TITLE_TEXT_CLASS,
 } from '@/components/section-header';
 import { CONTINUE_WATCHING_LIMIT } from '@/features/continue-watching/lib/layout';
+import { SeasonSectionMark } from '@/features/season-skin/components/SeasonDecor';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth.client';
 import type { PlayRecord } from '@/lib/db.client';
 import { getPlayRecordPage, subscribeToDataUpdates } from '@/lib/db.client';
@@ -353,6 +354,7 @@ export default function ContinueWatching({
         <h2
           className={`${SECTION_TITLE_TEXT_CLASS} font-semibold tracking-tight text-gray-900 dark:text-gray-100`}
         >
+          <SeasonSectionMark />
           继续观看
         </h2>
         {(loading || playRecords.length > 0 || showError) && (

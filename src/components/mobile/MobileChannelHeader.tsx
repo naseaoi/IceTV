@@ -9,6 +9,7 @@ import { getChannelItems, isNavItemActive } from '@/components/channel-nav';
 import MessageBell from '@/components/messages/MessageBell';
 import { useRuntimeConfig } from '@/components/RuntimeConfigProvider';
 import { SiteIcon } from '@/components/SiteIcon';
+import { SeasonCharm } from '@/features/season-skin/components/SeasonDecor';
 import { useChannelNavigation } from '@/hooks/useChannelNavigation';
 import { useJustChanged } from '@/hooks/useJustChanged';
 import { useHideOnScrollDown, usePageScrolled } from '@/hooks/usePageScroll';
@@ -89,9 +90,10 @@ export default function MobileChannelHeader({
           prefetch={false}
           onTouchStart={() => prefetchRoute('/')}
           aria-label='首页'
-          className='h-7 w-7 shrink-0'
+          className='relative h-7 w-7 shrink-0'
         >
           <SiteIcon />
+          <SeasonCharm className='-right-1.5 top-[15px] w-[13px]' />
         </Link>
         <Link
           href='/search'

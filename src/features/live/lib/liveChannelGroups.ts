@@ -1,4 +1,7 @@
-import { normalizeLiveChannelName } from '@/features/live/lib/liveChannelName';
+import {
+  normalizeLiveChannelName,
+  stripLiveChannelName,
+} from '@/features/live/lib/liveChannelName';
 import type { LiveChannel } from '@/features/live/types';
 import {
   type LiveLineResult,
@@ -13,6 +16,17 @@ export interface LiveChannelGroup extends LiveChannel {
 
 export function liveChannelGroupKey(name: string): string {
   return normalizeLiveChannelName(name) || name;
+}
+/** 当前组键在前，其后是合并规则调整前各线路可能保存过的组键。 */
+export function liveGroupStoredKeys(group: LiveChannelGroup): string[] {
+  return [
+    ...new Set([
+      group.groupKey,
+      ...group.lines.map(
+        (line) => stripLiveChannelName(line.name) || line.name,
+      ),
+    ]),
+  ];
 }
 export function liveGroupFavoriteId(groupKey: string): string {
   return `live_group_${encodeURIComponent(groupKey)}`;
@@ -73,7 +87,10 @@ export function matchesLiveChannel(
     (line) =>
       line.name.toLowerCase().includes(value) ||
       Boolean(
-        normalized && liveChannelGroupKey(line.name).includes(normalized),
+        normalized &&
+        // 归一后的组键不含副名，补查原名才能在输入到一半（如 cctv6电）时命中
+        (liveChannelGroupKey(line.name).includes(normalized) ||
+          stripLiveChannelName(line.name).includes(normalized)),
       ),
   );
 }

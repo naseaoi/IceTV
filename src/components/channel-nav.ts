@@ -2,10 +2,12 @@ import {
   getCustomCategoryHref,
   getCustomCategoryName,
 } from '@/features/douban/lib/custom-categories';
-import { getCustomCategoryLabel, RuntimeConfig } from '@/lib/runtime-config';
+import type { RuntimeConfig } from '@/lib/runtime-config';
 
 export const LIVE_ROUTE = '/live';
-export const LIST_PLAZA_ROUTE = '/lists';
+// 广场首页即片单，观影室是它的子页
+export const LIST_PLAZA_ROUTE = '/plaza';
+export const PARTY_PLAZA_ROUTE = '/plaza/parties';
 
 export type ChannelItem = { label: string; href: string };
 
@@ -34,13 +36,14 @@ export function getChannelItems(runtimeConfig?: RuntimeConfig): ChannelItem[] {
       });
     }
   }
-  if (categories.some((category) => !category.channel)) {
-    items.push({
-      label: getCustomCategoryLabel(runtimeConfig),
-      href: '/douban?type=custom',
-    });
+  // 合并入口：未独立显示的精选分类与源站浏览
+  if (
+    categories.some((category) => !category.channel) ||
+    runtimeConfig?.SOURCE_BROWSE_AVAILABLE
+  ) {
+    items.push({ label: '分类', href: '/douban?type=custom' });
   }
-  items.push({ label: '片单', href: LIST_PLAZA_ROUTE });
+  items.push({ label: '广场', href: LIST_PLAZA_ROUTE });
   if (runtimeConfig?.ENABLE_LIVE_ENTRY) {
     items.push({ label: '直播', href: LIVE_ROUTE });
   }
@@ -48,7 +51,7 @@ export function getChannelItems(runtimeConfig?: RuntimeConfig): ChannelItem[] {
   return items;
 }
 
-// 带频道条的页面：首页、豆瓣分类页与片单广场
+// 带频道条的页面：首页、豆瓣分类页与广场
 export function isChannelPath(path: string): boolean {
   return (
     path === '/' || path.startsWith('/douban') || path === LIST_PLAZA_ROUTE
@@ -72,8 +75,6 @@ export function isNavItemActive(
       target.get('c') === active.get('c')
     );
   }
-  // 片单详情归属创建者，不高亮广场
-  if (href === LIST_PLAZA_ROUTE) return pathname === LIST_PLAZA_ROUTE;
   return pathname.startsWith(href);
 }
 

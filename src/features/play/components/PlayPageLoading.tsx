@@ -32,6 +32,7 @@ import {
   INITIAL_LOAD_SPEED_TEXT,
   VIDEO_LOADING_STAGE_CONFIG,
 } from '@/features/play/lib/videoLoadingStage';
+import { SeasonPanelDecor } from '@/features/season-skin/components/SeasonDecor';
 
 // 只依赖轻量模块：点击入口后立即提交导航并显示，播放器与选集面板的代码在后台继续加载
 function PlayPanelLoading() {
@@ -79,6 +80,7 @@ function PlayPanelLoading() {
       </div>
 
       <div className={DESKTOP_PANEL_CLASS}>
+        <SeasonPanelDecor />
         <PlayerPanelTabBar tabs={desktopTabs} active='main' onChange={noop} />
         <PlayerPanelContent>
           <div className={DESKTOP_DETAIL_SCROLL_CLASS}>

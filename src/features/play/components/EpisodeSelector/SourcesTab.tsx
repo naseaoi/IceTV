@@ -52,6 +52,7 @@ import {
   EMPTY_SOURCE_SELECTION_CONTEXT,
 } from '@/features/play/lib/sourceRoutePreference';
 import { peekSourceSelectionContext } from '@/features/play/lib/sourceSelectionContext';
+import { useSeasonSkin } from '@/features/season-skin/components/SeasonSkinProvider';
 import { getDisplayEpisodeCount } from '@/lib/episode-groups';
 import { collapseSourcesForDisplay } from '@/lib/source-bundle';
 import { normalizeWorkTitle } from '@/lib/source-match';
@@ -66,6 +67,20 @@ import {
 } from '@/lib/source-work-failures';
 import { SearchResult } from '@/lib/types';
 import { getErrorMessage, isAbortError } from '@/lib/user-facing-error';
+
+// 红色皮肤下当前线路本身是红色，失败改用灰字加图标区分
+const FAILURE_STYLE = {
+  default: {
+    chip: 'bg-red-500/10 text-red-700 dark:bg-red-400/15 dark:text-red-300',
+    name: 'text-gray-900 dark:text-gray-100',
+    label: 'text-red-600 dark:text-red-400',
+  },
+  season: {
+    chip: 'bg-gray-900/[0.06] text-gray-600 dark:bg-white/[0.08] dark:text-gray-300',
+    name: 'text-gray-500 dark:text-gray-400',
+    label: 'flex items-center gap-1 text-gray-500 dark:text-gray-400',
+  },
+};
 
 const PLAYBACK_STATUS_LABEL: Record<SourcePlaybackDisplay['status'], string> = {
   loading: '加载中',
@@ -238,6 +253,8 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
   onSourceDetailFetched,
   onAddSources,
 }) => {
+  const seasonal = useSeasonSkin().skin !== null;
+  const failureStyle = FAILURE_STYLE[seasonal ? 'season' : 'default'];
   const probeSnapshot = useSyncExternalStore(
     subscribe,
     getSnapshot,
@@ -753,10 +770,12 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
             const recentFailure = workFailures.has(
               sourceWorkFailureKey(source.source, source.id),
             );
-            const healthChip = getSourceHealthChip(
-              healthSummary[source.source],
-              recentFailure,
-            );
+            const health = healthSummary[source.source];
+            const healthChip = getSourceHealthChip(health, recentFailure);
+            const healthChipClass =
+              health?.tier === 'offline' && !recentFailure
+                ? failureStyle.chip
+                : healthChip?.className;
 
             return (
               <button
@@ -780,14 +799,16 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
                     className={`min-w-0 truncate text-sm font-medium ${
                       isCurrentSource
                         ? 'text-brand-600 dark:text-brand-300'
-                        : 'text-gray-900 dark:text-gray-100'
+                        : hasError
+                          ? failureStyle.name
+                          : 'text-gray-900 dark:text-gray-100'
                     }`}
                   >
                     {source.source_name}
                   </span>
                   {playbackStatus && (
                     <span
-                      className={`shrink-0 rounded px-1 text-[10px] font-medium leading-4 ${playbackFailed ? 'bg-red-500/10 text-red-700 dark:bg-red-400/15 dark:text-red-300' : 'bg-brand-500/15 text-brand-600 dark:bg-brand-400/15 dark:text-brand-300'}`}
+                      className={`shrink-0 rounded px-1 text-[10px] font-medium leading-4 ${playbackFailed ? failureStyle.chip : 'bg-brand-500/15 text-brand-600 dark:bg-brand-400/15 dark:text-brand-300'}`}
                     >
                       {PLAYBACK_STATUS_LABEL[playbackStatus]}
                     </span>
@@ -801,7 +822,7 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
                           ? '这部作品在本机 24 小时内播放失败过'
                           : '全站近期参考，点击查看源站近况'
                       }
-                      className={`shrink-0 rounded px-1 text-[10px] font-medium leading-4 transition-opacity hover:opacity-80 ${healthChip.className}`}
+                      className={`shrink-0 rounded px-1 text-[10px] font-medium leading-4 transition-opacity hover:opacity-80 ${healthChipClass}`}
                       onClick={(e) => {
                         e.stopPropagation();
                         setHealthModalSource(source.source);
@@ -847,7 +868,10 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
                         无此集
                       </span>
                     ) : hasError ? (
-                      <span className='text-red-600 dark:text-red-400'>
+                      <span className={failureStyle.label}>
+                        {seasonal && (
+                          <AlertCircle aria-hidden='true' className='h-3 w-3' />
+                        )}
                         {getSourceProbeFailureLabel(videoInfo?.failureKind)}
                       </span>
                     ) : speed ? (

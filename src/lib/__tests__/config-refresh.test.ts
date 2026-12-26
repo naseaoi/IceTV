@@ -100,6 +100,7 @@ describe('subscribed config refresh', () => {
       disabled: true,
       proxyMode: 'server',
       adminOnly: true,
+      browseDisabled: true,
     };
     (getConfig as jest.Mock).mockResolvedValue(current);
     (decodeConfigSubscriptionContent as jest.Mock).mockResolvedValueOnce(
@@ -111,6 +112,7 @@ describe('subscribed config refresh', () => {
             disabled: true,
             proxy_mode: 'relay',
             admin_only: true,
+            browse_disabled: true,
           },
           one: {
             name: 'One',
@@ -118,6 +120,7 @@ describe('subscribed config refresh', () => {
             disabled: false,
             proxy_mode: 'browser',
             admin_only: false,
+            browse_disabled: false,
           },
         },
       }),
@@ -131,11 +134,13 @@ describe('subscribed config refresh', () => {
       disabled: true,
       proxyMode: 'server',
       adminOnly: true,
+      browseDisabled: true,
     });
     expect(current.SourceConfig[1]).toMatchObject({
       disabled: true,
       proxyMode: 'relay',
       adminOnly: true,
+      browseDisabled: true,
     });
     expect((saveConfig as jest.Mock).mock.calls[0][0]).toBe(current);
   });

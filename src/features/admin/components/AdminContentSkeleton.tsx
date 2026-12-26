@@ -405,6 +405,9 @@ export default function AdminContentSkeleton({
             {data?.SiteConfig.EnableDanmaku && (
               <Field label='用户发送弹幕' inline />
             )}
+            <Field label='源站分类浏览' inline />
+            <Field label='视频下载' inline />
+            <Field label='代理下载' inline />
           </AdminSettingsGroup>
           <AdminSettingsGroup title='本地设置默认值'>
             {localPreferenceToggleDefinitions.map((definition) => (

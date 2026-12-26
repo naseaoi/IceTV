@@ -178,6 +178,7 @@ interface UseSourceSwitchOptions {
   cleanupPlayer: () => void;
   // 自动换源的三个触发点都会调用，调用方负责只在本次加载尚未起播时计入失败
   onPlaybackStartFailed?: () => void;
+  followerRef?: MutableRefObject<boolean>;
 }
 
 export function useSourceSwitch(options: UseSourceSwitchOptions) {
@@ -222,6 +223,7 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
     cleanupPlayer,
     registerSkipConfigMigration,
     onPlaybackStartFailed,
+    followerRef,
   } = options;
 
   const autoSwitchFailedKeysRef = useRef<Set<string>>(new Set());
@@ -859,7 +861,8 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
       )
         return false;
       if (sourceSwitchInFlightRef.current) return true;
-      if (!readAutoSwitchSource()) return false;
+      // 跟随观影室时只能播放房主的源，换源会让时间轴对不上
+      if (followerRef?.current || !readAutoSwitchSource()) return false;
       const curSource = currentSourceRef.current;
       const curId = currentIdRef.current;
       if (!curSource || !curId) return false;
@@ -951,6 +954,7 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
       setError,
       setVideoLoadingStage,
       setIsVideoLoading,
+      followerRef,
     ],
   );
 

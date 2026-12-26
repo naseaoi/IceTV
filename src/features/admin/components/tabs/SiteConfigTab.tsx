@@ -29,6 +29,10 @@ import {
 } from '@/features/admin/lib/buttonStyles';
 import { SiteConfig } from '@/features/admin/types/internal';
 import {
+  DEFAULT_SEASON_SKIN_MODE,
+  normalizeSeasonSkinMode,
+} from '@/features/season-skin/lib/season-skin';
+import {
   getThanksInfo,
   normalizeSiteDoubanImageProxyType,
   normalizeSiteDoubanProxyType,
@@ -67,12 +71,17 @@ const DEFAULT_SITE_SETTINGS: SiteConfig = {
   UpstreamProxyPoolSegments: false,
   EnableDanmaku: false,
   EnableUserDanmaku: false,
+  EnableSourceBrowse: true,
+  EnableWatchParty: false,
+  EnableDownload: false,
+  EnableProxyDownload: false,
   ...DEFAULT_RUNTIME_PARAMS,
   DoubanProxyType: DEFAULT_DOUBAN_PROXY_TYPE,
   DoubanImageProxyType: DEFAULT_DOUBAN_IMAGE_PROXY_TYPE,
   SourceCoverProxyMode: DEFAULT_SOURCE_COVER_PROXY_MODE,
   DisableYellowFilter: false,
   FluidSearch: true,
+  SeasonSkinMode: DEFAULT_SEASON_SKIN_MODE,
 };
 
 type EditableSiteSettings = Pick<
@@ -89,12 +98,23 @@ type EditableSiteSettings = Pick<
   | 'UpstreamProxyPoolSegments'
   | 'EnableDanmaku'
   | 'EnableUserDanmaku'
+  | 'EnableSourceBrowse'
+  | 'EnableWatchParty'
+  | 'EnableDownload'
+  | 'EnableProxyDownload'
   | 'DoubanProxyType'
   | 'DoubanImageProxyType'
   | 'SourceCoverProxyMode'
   | 'DisableYellowFilter'
   | 'FluidSearch'
+  | 'SeasonSkinMode'
 >;
+
+const SEASON_SKIN_OPTIONS = [
+  { value: 'off', label: '关闭' },
+  { value: 'auto', label: '按日期自动' },
+  { value: 'always', label: '始终开启' },
+];
 
 const LIVE_ACCESS_OPTIONS = [
   { value: 'all', label: '所有用户' },
@@ -126,8 +146,13 @@ function buildSiteSettings(config: AdminConfig): SiteConfig {
       config.SiteConfig.UpstreamProxyPoolSegments ?? false,
     EnableDanmaku: config.SiteConfig.EnableDanmaku ?? false,
     EnableUserDanmaku: config.SiteConfig.EnableUserDanmaku ?? false,
+    EnableSourceBrowse: config.SiteConfig.EnableSourceBrowse !== false,
+    EnableWatchParty: config.SiteConfig.EnableWatchParty ?? false,
+    EnableDownload: config.SiteConfig.EnableDownload ?? false,
+    EnableProxyDownload: config.SiteConfig.EnableProxyDownload ?? false,
     DisableYellowFilter: config.SiteConfig.DisableYellowFilter ?? false,
     FluidSearch: config.SiteConfig.FluidSearch ?? true,
+    SeasonSkinMode: normalizeSeasonSkinMode(config.SiteConfig.SeasonSkinMode),
   };
 }
 
@@ -147,6 +172,10 @@ function normalizeEditableSiteSettings(
     UpstreamProxyPoolSegments: value.UpstreamProxyPoolSegments ?? false,
     EnableDanmaku: value.EnableDanmaku ?? false,
     EnableUserDanmaku: value.EnableUserDanmaku ?? false,
+    EnableSourceBrowse: value.EnableSourceBrowse !== false,
+    EnableWatchParty: value.EnableWatchParty ?? false,
+    EnableDownload: value.EnableDownload ?? false,
+    EnableProxyDownload: value.EnableProxyDownload ?? false,
     DoubanProxyType: normalizeSiteDoubanProxyType(value.DoubanProxyType),
     DoubanImageProxyType: normalizeSiteDoubanImageProxyType(
       value.DoubanImageProxyType,
@@ -156,6 +185,7 @@ function normalizeEditableSiteSettings(
     ),
     DisableYellowFilter: value.DisableYellowFilter ?? false,
     FluidSearch: value.FluidSearch ?? true,
+    SeasonSkinMode: normalizeSeasonSkinMode(value.SeasonSkinMode),
   };
 }
 
@@ -683,6 +713,21 @@ const SiteConfigComponent = ({
       </AdminSettingsGroup>
 
       <AdminSettingsGroup title='功能'>
+        <AdminSettingRow label='节日皮肤' htmlFor='site-season-skin'>
+          <AdminSelect
+            id='site-season-skin'
+            size={ADMIN_SELECT_SIZE}
+            value={siteSettings.SeasonSkinMode}
+            onChange={(value) =>
+              setSiteSettings((prev) => ({
+                ...prev,
+                SeasonSkinMode: normalizeSeasonSkinMode(value),
+              }))
+            }
+            options={SEASON_SKIN_OPTIONS}
+            className='w-full sm:w-80'
+          />
+        </AdminSettingRow>
         <AdminSettingRow label='显示直播入口' layout='inline'>
           <AdminStatusSwitch
             enabled={siteSettings.EnableLiveEntry}
@@ -790,6 +835,61 @@ const SiteConfigComponent = ({
             />
           </AdminSettingRow>
         )}
+        <AdminSettingRow label='源站分类浏览' layout='inline'>
+          <AdminStatusSwitch
+            enabled={siteSettings.EnableSourceBrowse}
+            ariaLabel='切换源站分类浏览'
+            onToggle={() =>
+              setSiteSettings((prev) => ({
+                ...prev,
+                EnableSourceBrowse: !prev.EnableSourceBrowse,
+              }))
+            }
+          />
+        </AdminSettingRow>
+        <AdminSettingRow
+          label='观影室'
+          description='仅支持单实例常驻部署，服务重启会关闭所有房间。'
+          layout='inline'
+        >
+          <AdminStatusSwitch
+            enabled={siteSettings.EnableWatchParty}
+            ariaLabel='切换观影室'
+            onToggle={() =>
+              setSiteSettings((prev) => ({
+                ...prev,
+                EnableWatchParty: !prev.EnableWatchParty,
+              }))
+            }
+          />
+        </AdminSettingRow>
+        <AdminSettingRow label='视频下载' layout='inline'>
+          <AdminStatusSwitch
+            enabled={siteSettings.EnableDownload}
+            ariaLabel='切换视频下载'
+            onToggle={() =>
+              setSiteSettings((prev) => ({
+                ...prev,
+                EnableDownload: !prev.EnableDownload,
+              }))
+            }
+          />
+        </AdminSettingRow>
+        <AdminSettingRow label='代理下载' layout='inline'>
+          <AdminStatusSwitch
+            enabled={
+              siteSettings.EnableDownload && siteSettings.EnableProxyDownload
+            }
+            disabled={!siteSettings.EnableDownload}
+            ariaLabel='切换代理下载'
+            onToggle={() =>
+              setSiteSettings((prev) => ({
+                ...prev,
+                EnableProxyDownload: !prev.EnableProxyDownload,
+              }))
+            }
+          />
+        </AdminSettingRow>
       </AdminSettingsGroup>
 
       <AdminSettingsGroup title='本地设置默认值'>

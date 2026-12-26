@@ -1,5 +1,11 @@
 import { Radio } from 'lucide-react';
-import { type TouchEvent, useEffect, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  type TouchEvent,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import type { CardAction } from '@/components/card-actions/actions';
 import CardActionList from '@/components/card-actions/CardActionList';
@@ -13,6 +19,7 @@ interface CardActionSheetProps {
   title: string;
   subtitle?: string;
   poster?: string;
+  leading?: ReactNode;
   live?: boolean;
   actions: CardAction[];
   onAction: (action: CardAction) => void;
@@ -24,6 +31,7 @@ export default function CardActionSheet({
   title,
   subtitle,
   poster,
+  leading,
   live,
   actions,
   onAction,
@@ -92,14 +100,16 @@ export default function CardActionSheet({
         <div className='touch-none' {...swipeHandlers}>
           <div className='mx-auto mt-2 h-1 w-10 rounded-full bg-gray-300 dark:bg-gray-600' />
           <div className='flex items-center gap-3 px-4 pb-3 pt-3'>
-            <div className='relative h-[60px] w-11 shrink-0 overflow-hidden rounded-md bg-gray-100 ring-1 ring-gray-900/[0.06] dark:bg-gray-800 dark:ring-white/[0.06]'>
-              <CoverImage
-                src={poster || ''}
-                alt={title}
-                fit={live ? 'contain' : 'cover'}
-                sizes='44px'
-              />
-            </div>
+            {leading ?? (
+              <div className='relative h-[60px] w-11 shrink-0 overflow-hidden rounded-md bg-gray-100 ring-1 ring-gray-900/[0.06] dark:bg-gray-800 dark:ring-white/[0.06]'>
+                <CoverImage
+                  src={poster || ''}
+                  alt={title}
+                  fit={live ? 'contain' : 'cover'}
+                  sizes='44px'
+                />
+              </div>
+            )}
             <div className='min-w-0 flex-1'>
               <h3 className='truncate text-base font-semibold text-gray-900 dark:text-gray-100'>
                 {title}

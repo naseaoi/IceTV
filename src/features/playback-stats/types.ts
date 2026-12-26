@@ -1,3 +1,4 @@
+import type { PartyInviteOffer } from '@/features/watch-party/types';
 import type {
   PlaybackSession,
   PlaybackWatchBucket,
@@ -24,6 +25,13 @@ export type PlaybackSessionReport = {
   session: Omit<PlaybackSession, 'watch_seconds' | 'updated_at'>;
   buckets: PlaybackWatchBucket[];
   history?: WatchHistoryWrite;
+  // 上报时是否正在播放；旧客户端不带，不参与在看人数
+  watching?: boolean;
+  partyRoomId?: string;
+  // 愿意接收同作品观影室邀请；旧客户端不带，不下发也不占用领取次数
+  acceptPartyInvite?: boolean;
+  // 本人暂时静默的房主，不下发其邀请
+  mutedPartyHosts?: string[];
 };
 
 // historyId 为 null：未请求写历史，或携带的历史 id 已被用户删除，客户端本页内不再为该作品写历史
@@ -31,6 +39,9 @@ export type PlaybackSessionReportResponse = {
   success: true;
   historyId: string | null;
   levelUp: WatchLevelUp;
+  // 含本人的同作品在看人数，仅正在播放且来源可计数时返回
+  viewerCount?: number;
+  partyInvite?: PartyInviteOffer;
 };
 
 export type PlaybackPeriodType = 'week' | 'month' | 'year';

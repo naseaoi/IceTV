@@ -42,12 +42,7 @@ const favorite = (title: string, saveTime = 1): Favorite => ({
 
 async function openPicker() {
   const view = render(
-    <ProfileShowcase
-      items={[]}
-      isSelf
-      favoriteCount={0}
-      onChange={jest.fn()}
-    />,
+    <ProfileShowcase items={[]} favoriteCount={0} onChange={jest.fn()} />,
   );
   fireEvent.click(screen.getAllByRole('button', { name: '挑选本命作品' })[0]);
   await act(async () => undefined);
@@ -74,6 +69,7 @@ beforeEach(() => {
     bio: null,
     showcase: [],
     watchTimePublic: false,
+    guestVisible: false,
   });
 });
 

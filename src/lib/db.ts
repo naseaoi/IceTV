@@ -1217,6 +1217,18 @@ class DbManager {
     return (await this.getStorage()).getWatchLevel(userName);
   }
 
+  async getWatchPartySummary(
+    ...args: Parameters<IStorage['getWatchPartySummary']>
+  ) {
+    return (await this.getStorage()).getWatchPartySummary(...args);
+  }
+
+  async recordPartyMessage(
+    ...args: Parameters<IStorage['recordPartyMessage']>
+  ) {
+    return (await this.getStorage()).recordPartyMessage(...args);
+  }
+
   async saveWatchSessionReport(
     ...args: Parameters<IStorage['saveWatchSessionReport']>
   ): ReturnType<IStorage['saveWatchSessionReport']> {

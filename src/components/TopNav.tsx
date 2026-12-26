@@ -6,6 +6,7 @@ import { usePathname, useSearchParams } from 'next/navigation';
 import { Suspense, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { normalizeSearchQueryInput } from '@/features/search/lib/searchQuery';
+import { SeasonCharm } from '@/features/season-skin/components/SeasonDecor';
 import { useChannelNavigation } from '@/hooks/useChannelNavigation';
 import { useJustChanged } from '@/hooks/useJustChanged';
 import { usePageScrolled } from '@/hooks/usePageScroll';
@@ -154,8 +155,9 @@ export default function TopNav({
           onFocus={() => prefetchRoute('/')}
           className='flex shrink-0 items-center gap-2.5 transition-opacity hover:opacity-80'
         >
-          <span className='h-8 w-8'>
+          <span className='relative h-8 w-8'>
             <SiteIcon />
+            <SeasonCharm className='-right-[7px] top-[17px] w-[15px]' />
           </span>
           <span className='text-lg font-semibold tracking-tight text-gray-900 dark:text-white'>
             {siteName}

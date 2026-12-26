@@ -3,6 +3,7 @@ import 'server-only';
 import { createHash } from 'crypto';
 
 import { buildFavoriteUpdateMessage } from '@/features/favorites/lib/favorite-tracking';
+import { getSeasonSkinMessage } from '@/features/season-skin/lib/season-skin-message.server';
 import { capsuleMessage } from '@/features/time-capsule/storage';
 import {
   buildAnnouncementMessageId,
@@ -290,6 +291,7 @@ export async function getUserMessagePage(
   limit: number,
   cursor?: string | null,
   timeZone = 'UTC',
+  seasonSkinEnabled = true,
 ): Promise<UserMessagePage> {
   const before = decodeCursor(cursor);
   const { announcements, state } = await getAnnouncementContext(userName);
@@ -299,12 +301,17 @@ export async function getUserMessagePage(
     limit + 1,
     before,
   );
-  const annualReport = await getAnnualReportMessage(userName, state, timeZone);
+  const [annualReport, seasonSkin] = await Promise.all([
+    getAnnualReportMessage(userName, state, timeZone),
+    getSeasonSkinMessage(state, seasonSkinEnabled),
+  ]);
   const pinned = before
     ? []
-    : [...announcements, ...(annualReport ? [annualReport] : [])].sort(
-        (a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id),
-      );
+    : [
+        ...announcements,
+        ...(annualReport ? [annualReport] : []),
+        ...(seasonSkin ? [seasonSkin] : []),
+      ].sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
   const pageLimit = Math.max(0, limit - pinned.length);
   const merged: UserMessage[] = [
     ...buildTrackingMessages(sources.tracking.items),
@@ -343,7 +350,8 @@ export async function getUserMessagePage(
       sources.noticeCount +
       sources.capsules.total +
       announcements.length +
-      (annualReport ? 1 : 0),
+      (annualReport ? 1 : 0) +
+      (seasonSkin ? 1 : 0),
     nextCursor: hasMore
       ? page.length
         ? encodeCursor(page[page.length - 1])
@@ -440,10 +448,12 @@ async function getSummarySources(userName: string, state: UserMessageState) {
 export async function getUserMessageSummary(
   userName: string,
   timeZone = 'UTC',
+  seasonSkinEnabled = true,
 ): Promise<UserMessageSummary> {
   const { announcements, state } = await getAnnouncementContext(userName);
-  const [sources, annualReport] = await Promise.all([
+  const [sources, seasonSkin, annualReport] = await Promise.all([
     getSummarySources(userName, state),
+    getSeasonSkinMessage(state, seasonSkinEnabled),
     getAnnualReportMessage(userName, state, timeZone),
   ]);
   const latestTracking =
@@ -465,7 +475,8 @@ export async function getUserMessageSummary(
     sources.noticeCount +
     sources.capsules.total +
     announcements.length +
-    (annualReport ? 1 : 0);
+    (annualReport ? 1 : 0) +
+    (seasonSkin ? 1 : 0);
   const latest = [
     ...sources.followed,
     ...sources.replies,
@@ -478,6 +489,7 @@ export async function getUserMessageSummary(
     ...latest,
     ...announcements,
     ...(annualReport ? [annualReport] : []),
+    ...(seasonSkin ? [seasonSkin] : []),
     ...(latestTracking ? [latestTracking] : []),
   ].sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id))[0];
   return {
@@ -503,6 +515,7 @@ export async function getUserMessageSummary(
         sources.capsules.total,
         ...announcements.map((message) => message.id),
         annualReport?.id ?? '',
+        seasonSkin?.id ?? '',
         latestTracking?.id ?? '',
         ...latest.map(
           (message) =>
@@ -520,6 +533,7 @@ export async function readUserMessage(
   userName: string,
   messageId: string,
   timeZone = 'UTC',
+  seasonSkinEnabled = true,
 ): Promise<ReadUserMessageResult | null> {
   if (messageId.startsWith('time-capsule:')) {
     const capsule = await db.openCapsule(
@@ -527,6 +541,14 @@ export async function readUserMessage(
       messageId.slice('time-capsule:'.length),
     );
     return capsule ? { message: capsuleMessage(capsule) } : null;
+  }
+  if (messageId.startsWith('season-skin:')) {
+    const message = await getSeasonSkinMessage({}, seasonSkinEnabled);
+    if (!message || message.id !== messageId) return null;
+    await db.updateUserMessageState(userName, {
+      seasonSkinReadAt: message.createdAt,
+    });
+    return { message };
   }
   if (messageId.startsWith('annual-report:')) {
     // 重复已读仍可成功；资格重新按当前用户与开放期检查。
@@ -698,11 +720,16 @@ export async function readUserMessage(
 export async function readAllUserMessages(
   userName: string,
   timeZone = 'UTC',
+  seasonSkinEnabled = true,
 ): Promise<ReadAllUserMessagesResult> {
   const readAt = Date.now();
   const state = await db.getUserMessageState(userName);
-  const annualReport = await getAnnualReportMessage(userName, state, timeZone);
+  const [annualReport, seasonSkin] = await Promise.all([
+    getAnnualReportMessage(userName, state, timeZone, readAt),
+    getSeasonSkinMessage(state, seasonSkinEnabled, readAt),
+  ]);
   await db.updateUserMessageState(userName, {
+    ...(seasonSkin ? { seasonSkinReadAt: seasonSkin.createdAt } : {}),
     ...(annualReport ? { annualReportReadYear: annualReport.year } : {}),
     userNoticeReadAt: Date.now(),
     announcementReadAt: Date.now(),

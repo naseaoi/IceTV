@@ -74,7 +74,7 @@ export interface ListStore {
   ): Promise<PlazaPage>;
   getLists(
     username: string,
-    viewer: string,
+    viewer: string | null,
     work?: { title: string; year: string },
   ): Promise<ListSummary[]>;
   getSavedLists(username: string): Promise<SavedListSummary[]>;
@@ -479,9 +479,10 @@ export class ListPlans {
       id,
     );
   }
+  // viewer 为 null 表示游客，只返回对所有人可见的片单
   *getLists(
     username: string,
-    viewer: string,
+    viewer: string | null,
     work?: { title: string; year: string },
   ): ListPlan<ListSummary[]> {
     if (work) {
@@ -489,7 +490,7 @@ export class ListPlans {
       text(work.year, 16, '年份', true);
     }
     const rows = yield statement(
-      `SELECT * FROM user_lists WHERE username = ?${normalizeUsername(viewer) === normalizeUsername(username) ? '' : ` AND is_public >= ${VISIBILITY_LEVEL.members}`} ORDER BY updated_at DESC, id ASC`,
+      `SELECT * FROM user_lists WHERE username = ?${viewer !== null && normalizeUsername(viewer) === normalizeUsername(username) ? '' : ` AND is_public >= ${viewer === null ? VISIBILITY_LEVEL.everyone : VISIBILITY_LEVEL.members}`} ORDER BY updated_at DESC, id ASC`,
       normalizeUsername(username),
     );
     if (!rows.length) return [];

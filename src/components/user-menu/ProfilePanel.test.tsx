@@ -27,6 +27,7 @@ const savedProfile = {
   bio: null,
   showcase: [],
   watchTimePublic: false,
+  guestVisible: false,
 };
 function mockSession(nickname: string | null) {
   jest.mocked(useAuthSession).mockReturnValue({
@@ -319,4 +320,16 @@ it('个人主页入口保存资料后不重复提示成功', async () => {
   expect(onSaved).toHaveBeenCalledTimes(1);
   expect(refresh).toHaveBeenCalledTimes(1);
   expect(showToast).not.toHaveBeenCalled();
+});
+
+it('游客可见默认关闭，开启后只提交该项', async () => {
+  await renderLoadedForm();
+  jest.mocked(updateProfile).mockResolvedValue(savedProfile);
+  const toggle = screen.getByRole('switch', { name: '游客可见' });
+  expect(toggle).toHaveAttribute('aria-checked', 'false');
+  fireEvent.click(toggle);
+  await act(async () => {
+    fireEvent.click(saveButton());
+  });
+  expect(updateProfile).toHaveBeenCalledWith({ guestVisible: true });
 });

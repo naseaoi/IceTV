@@ -122,3 +122,22 @@ it('冷读失败后再次点击只重读状态，下一次才切换收藏', asyn
   await act(async () => result.current.toggleGroupFavorite(groups[0]));
   expect(saveFavorite).toHaveBeenCalledTimes(1);
 });
+
+it('识别并可取消合并规则调整前按副名保存的组收藏', async () => {
+  const [merged] = groupLiveChannels([
+    { id: 'src-0', lineId: 'a', name: 'CCTV6', logo: '' } as LiveChannel,
+    { id: 'src-1', lineId: 'b', name: 'CCTV6电影', logo: '' } as LiveChannel,
+  ]);
+  const oldId = liveGroupFavoriteId('cctv6电影');
+  jest
+    .mocked(getAllFavorites)
+    .mockResolvedValue({ [`live_src+${oldId}`]: {} } as never);
+  const { result } = renderHook(() =>
+    useLiveFavorite({ currentSource: source, groups: [merged] }),
+  );
+  await waitFor(() => expect(result.current.ready).toBe(true));
+  expect(result.current.isGroupFavorited(merged)).toBe(true);
+  await act(async () => result.current.toggleGroupFavorite(merged));
+  expect(deleteFavorite).toHaveBeenCalledWith('live_src', oldId);
+  expect(result.current.isGroupFavorited(merged)).toBe(false);
+});

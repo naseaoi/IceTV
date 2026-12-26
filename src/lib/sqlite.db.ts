@@ -66,6 +66,12 @@ import {
   viewingHappinessSchema,
 } from '@/features/time-capsule/storage';
 import {
+  deletePartyStats,
+  partyStatsSchema,
+  partyStatsWrite,
+  partySummary,
+} from '@/features/watch-party/lib/party-stats-storage';
+import {
   type AnnouncementRow,
   ANNOUNCEMENT_INSERT_SQL,
   ANNOUNCEMENT_LIST_SQL,
@@ -195,6 +201,7 @@ import {
   Favorite,
   IStorage,
   MetadataRecordPage,
+  PartyStatsContext,
   PlaybackAnnualData,
   PlaybackPeriodSession,
   PlaybackSession,
@@ -608,6 +615,22 @@ export class LocalSqliteStorage implements IStorage {
       this.db.exec(statement);
     for (const statement of listSchema('sqlite')) this.db.exec(statement);
     for (const statement of socialSchema('sqlite')) this.db.exec(statement);
+    runWithBusyRetry('维护 SQLite 用户资料结构', () => {
+      this.db
+        .transaction(() => {
+          const profileColumns = this.db.pragma(
+            'table_info(user_profiles)',
+          ) as { name: string }[];
+          if (
+            !profileColumns.some((column) => column.name === 'guest_visible')
+          ) {
+            this.db.exec(
+              'ALTER TABLE user_profiles ADD COLUMN guest_visible INTEGER NOT NULL DEFAULT 0',
+            );
+          }
+        })
+        .immediate();
+    });
     runWithBusyRetry('维护 SQLite 用户会话结构', () => {
       this.db
         .transaction(() => {
@@ -835,6 +858,7 @@ export class LocalSqliteStorage implements IStorage {
           source TEXT NOT NULL, video_id TEXT NOT NULL, title TEXT NOT NULL, year TEXT NOT NULL,
           episode_index INTEGER NOT NULL, PRIMARY KEY (username, level)
         );
+        ${partyStatsSchema('sqlite').join(';')};
         CREATE TABLE IF NOT EXISTS playback_watch_buckets (
           username TEXT NOT NULL, session_id TEXT NOT NULL, bucket_start INTEGER NOT NULL,
           watch_ms INTEGER NOT NULL, PRIMARY KEY (username, session_id, bucket_start)
@@ -2963,6 +2987,7 @@ export class LocalSqliteStorage implements IStorage {
       this.db
         .prepare('DELETE FROM user_profile_showcase WHERE username = ?')
         .run(targetUser);
+      this.runListPlan(deletePartyStats(targetUser));
       this.db
         .prepare('DELETE FROM user_profiles WHERE username = ?')
         .run(targetUser);
@@ -3626,11 +3651,24 @@ export class LocalSqliteStorage implements IStorage {
       .immediate();
   }
 
+  async getWatchPartySummary(
+    ...args: Parameters<IStorage['getWatchPartySummary']>
+  ) {
+    return this.runListPlan(partySummary(...args));
+  }
+
+  async recordPartyMessage(userName: string, stats: PartyStatsContext) {
+    return this.runListPlan(
+      partyStatsWrite('sqlite', userName, stats, 'message'),
+    );
+  }
+
   async saveWatchSessionReport(
     userName: string,
     session: PlaybackSession,
     buckets: PlaybackWatchBucket[],
     history?: WatchHistoryWrite,
+    party?: PartyStatsContext,
   ): Promise<WatchSessionSaveResult> {
     const username = normalizeUsername(userName);
     return this.db
@@ -3693,6 +3731,8 @@ export class LocalSqliteStorage implements IStorage {
           .prepare(`INSERT INTO playback_watch_buckets (username, session_id, bucket_start, watch_ms)
         VALUES (?, ?, ?, ?) ON CONFLICT(username, session_id, bucket_start) DO UPDATE SET watch_ms = MAX(watch_ms, excluded.watch_ms)`);
         let delta = 0;
+        // 事务内同一账号串行写桶，前后差仅来自本会话，不套用观影等级封顶。
+        let addedMs = 0;
         const bucketTotal = this.db.prepare(
           'SELECT COALESCE(SUM(watch_ms), 0) AS total FROM playback_watch_buckets WHERE username = ? AND bucket_start = ?',
         );
@@ -3706,10 +3746,13 @@ export class LocalSqliteStorage implements IStorage {
             (bucketTotal.get(username, bucket.start) as { total: number })
               .total,
           );
+          addedMs += after - before;
           delta +=
             Math.min(after, WATCH_LEVEL_BUCKET_CAP_MS) -
             Math.min(before, WATCH_LEVEL_BUCKET_CAP_MS);
         }
+        if (party && addedMs > 0)
+          this.runListPlan(partyStatsWrite('sqlite', username, party, addedMs));
         const levelUp = this.addWatchLevel(
           username,
           delta,

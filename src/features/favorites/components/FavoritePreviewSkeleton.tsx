@@ -1,5 +1,6 @@
 import { Heart } from 'lucide-react';
 
+import { LIST_PLAZA_ROUTE } from '@/components/channel-nav';
 import HomePosterCardSkeleton from '@/components/HomePosterCardSkeleton';
 import { PosterShelfEmpty } from '@/components/PosterShelfEmpty';
 import ScrollableRow from '@/components/ScrollableRow';
@@ -17,7 +18,7 @@ export function FavoriteShelfEmpty({
     <PosterShelfEmpty
       icon={<Heart />}
       label='还没有收藏'
-      action={{ href: '/lists', label: '逛逛片单' }}
+      action={{ href: LIST_PLAZA_ROUTE, label: '逛逛片单' }}
       placeholder={placeholder}
     />
   );

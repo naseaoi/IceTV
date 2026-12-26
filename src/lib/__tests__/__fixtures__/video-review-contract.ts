@@ -986,7 +986,11 @@ export async function assertProfileDetails(storage: IStorage) {
   const username = 'profile-details';
   await storage.registerUser(username, 'test-password');
   const initial = await storage.ensureUserProfile(username);
-  expect(initial).toMatchObject({ bio: null, watch_time_public: false });
+  expect(initial).toMatchObject({
+    bio: null,
+    watch_time_public: false,
+    guest_visible: false,
+  });
   expect(
     (await storage.getUserProfileView(username, username))?.watchHours,
   ).toBe(0);
@@ -1091,6 +1095,20 @@ export async function assertProfileDetails(storage: IStorage) {
     bio: null,
     watchHours: 1,
   });
+  await storage.updateUserProfile(username, { guestVisible: true });
+  expect((await storage.getUserProfile(username))?.guest_visible).toBe(true);
+  expect(await storage.getUserProfileView(username, username)).toHaveProperty(
+    'guestVisible',
+    true,
+  );
+  const guestView = await storage.getUserProfileView(username, null);
+  expect(guestView).toMatchObject({
+    isSelf: false,
+    isFollowing: false,
+    tasteMatch: null,
+    watchHours: 1,
+  });
+  expect(guestView).not.toHaveProperty('guestVisible');
   await storage.updateUserProfile(username, { showcaseKeys: [] });
   expect(await storage.getProfileShowcase(username)).toEqual([]);
   await storage.updateUserProfile(username, { showcaseKeys: ['vod+1'] });

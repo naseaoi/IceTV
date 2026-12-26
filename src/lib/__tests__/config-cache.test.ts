@@ -22,6 +22,11 @@ const baseConfig: AdminConfig = {
     UpstreamProxyPoolSegments: false,
     EnableDanmaku: false,
     EnableUserDanmaku: false,
+    EnableSourceBrowse: true,
+    SeasonSkinMode: 'auto',
+    EnableWatchParty: false,
+    EnableDownload: false,
+    EnableProxyDownload: false,
     ...DEFAULT_RUNTIME_PARAMS,
     SourceCoverProxyMode: 'auto',
     SearchDownstreamMaxPage: 5,
@@ -103,6 +108,21 @@ function createDeferred<T>() {
 
 describe('config cache persistence', () => {
   const originalConfigCacheTtl = process.env.CONFIG_CACHE_TTL_MS;
+
+  it('非法模式回退自动，复用同一配置快照时按请求时间切换皮肤', async () => {
+    const { configSelfCheck, getPublicConfig } = await loadConfigModule(
+      jest.fn(),
+    );
+    const config = cloneBaseConfig();
+    Object.assign(config.SiteConfig, { SeasonSkinMode: 'invalid' });
+    const checked = configSelfCheck(config);
+    expect(checked.SiteConfig.SeasonSkinMode).toBe('auto');
+    const start = Date.parse('2027-01-29T16:00:00Z');
+    const now = jest.spyOn(Date, 'now').mockReturnValue(start - 1);
+    expect((await getPublicConfig(checked)).SeasonSkin).toBeNull();
+    now.mockReturnValue(start);
+    expect((await getPublicConfig(checked)).SeasonSkin).toBe('spring');
+  });
 
   afterEach(() => {
     if (originalConfigCacheTtl === undefined) {
@@ -187,6 +207,21 @@ describe('config cache persistence', () => {
       expect(JSON.stringify(publicConfig)).not.toContain('secret');
     },
   );
+
+  it('公共配置的邀请码要求只看账号通道，旧配置对两个通道都生效', async () => {
+    const config = cloneBaseConfig();
+    config.UserConfig.RequireInviteCode = true;
+    const { configSelfCheck, getPublicConfig } = await loadConfigModule(
+      jest.fn(),
+    );
+    expect(configSelfCheck(config).UserConfig.InviteCodeChannels).toEqual({
+      Password: true,
+      LinuxDo: true,
+    });
+    expect((await getPublicConfig(config)).RequireInviteCode).toBe(true);
+    config.UserConfig.InviteCodeChannels = { Password: false, LinuxDo: true };
+    expect((await getPublicConfig(config)).RequireInviteCode).toBe(false);
+  });
 
   it('discards retired runtime keys when reading and saving legacy config', async () => {
     const legacy = cloneBaseConfig();
@@ -588,6 +623,7 @@ describe('config cache persistence', () => {
           ? {
               disabled: true,
               adminOnly: true,
+              browseDisabled: true,
               proxyMode: 'server' as const,
               nsfw: true,
             }
@@ -620,6 +656,7 @@ describe('config cache persistence', () => {
                 : {
                     disabled: key !== 'a',
                     admin_only: key !== 'a',
+                    browse_disabled: key !== 'a',
                     proxy_mode: 'browser',
                     nsfw: false,
                   }),
@@ -659,6 +696,7 @@ describe('config cache persistence', () => {
         nsfw: true,
         disabled: mode !== 'file-first',
         adminOnly: mode !== 'file-first',
+        browseDisabled: mode !== 'file-first',
         proxyMode: mode === 'file-first' ? 'browser' : 'server',
       });
       expect(source('b').disabled).toBe(
@@ -673,11 +711,13 @@ describe('config cache persistence', () => {
       expect(source('new1')).toMatchObject({
         disabled: true,
         adminOnly: true,
+        browseDisabled: true,
         proxyMode: 'browser',
       });
       expect(source('new2')).toMatchObject({
         disabled: false,
         adminOnly: false,
+        browseDisabled: false,
         proxyMode: 'auto',
       });
       for (const entries of [
@@ -1464,4 +1504,36 @@ describe('TMDB 配置存储边界', () => {
     expect(publicConfig).not.toHaveProperty('TmdbKeySource');
     expect(JSON.stringify(publicConfig)).not.toContain('stored-tmdb-key');
   });
+});
+
+it('旧配置或错误类型的下载开关默认关闭，源站默认允许分类浏览', async () => {
+  const { configSelfCheck } = await loadConfigModule(jest.fn());
+  const config = cloneBaseConfig();
+  Object.assign(config.SiteConfig, {
+    EnableWatchParty: 'true',
+    EnableDownload: 'true',
+    EnableProxyDownload: undefined,
+    EnableSourceBrowse: undefined,
+    SeasonSkinMode: undefined,
+  });
+  config.SourceConfig.push({
+    key: 'cms',
+    name: 'CMS',
+    api: 'https://example.com',
+    from: 'custom',
+    browseDisabled: 'true' as never,
+  });
+  const checked = configSelfCheck(config);
+  expect(checked.SiteConfig).toMatchObject({
+    EnableSourceBrowse: true,
+    SeasonSkinMode: 'auto',
+    EnableWatchParty: false,
+    EnableDownload: false,
+    EnableProxyDownload: false,
+  });
+  expect(checked.SourceConfig[0].browseDisabled).toBeUndefined();
+
+  const disabled = cloneBaseConfig();
+  disabled.SiteConfig.EnableSourceBrowse = false;
+  expect(configSelfCheck(disabled).SiteConfig.EnableSourceBrowse).toBe(false);
 });

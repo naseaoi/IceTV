@@ -38,6 +38,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Check docs
+        run: pnpm run check:docs
+
       - name: Run strict lint
         run: pnpm run lint:strict
 

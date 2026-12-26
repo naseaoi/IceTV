@@ -15,6 +15,7 @@ import { SourceCategoryError } from '@/lib/source-category';
 import {
   checkSourceCategory,
   getAdminSourceClasses,
+  getSourceBrowse,
   getSourceCategory,
   loadSourceClasses,
   parseSourceClasses,
@@ -642,4 +643,72 @@ it('manual checks propagate resource limits and caller cancellation without samp
     checkSourceCategory(`${site.key}:5`, controller.signal),
   ).rejects.toThrow();
   expect(db.recordCategoryHealth).not.toHaveBeenCalled();
+});
+
+describe('源站浏览', () => {
+  function browse(query = '') {
+    return getSourceBrowse(
+      new URLSearchParams(`source=${site.key}${query}`),
+      user,
+    );
+  }
+  beforeEach(() => {
+    Object.assign(config, {
+      SiteConfig: { DisableYellowFilter: false },
+      CustomCategories: [],
+    });
+  });
+  it('站点关闭源站浏览时拒绝请求', async () => {
+    Object.assign(config, {
+      SiteConfig: { DisableYellowFilter: false, EnableSourceBrowse: false },
+    });
+    await expect(browse()).rejects.toMatchObject({
+      status: 403,
+      message: '站点未开放源站浏览',
+    });
+    expect(requestSourceJson).not.toHaveBeenCalled();
+  });
+  it('先检查用户可见性、浏览开关与特殊源能力', async () => {
+    jest.mocked(getAvailableApiSites).mockResolvedValueOnce([]);
+    await expect(browse()).rejects.toMatchObject({ status: 403 });
+    Object.assign(site, { browseDisabled: true });
+    await expect(browse()).rejects.toMatchObject({ status: 403 });
+    Object.assign(site, { browseDisabled: false });
+    jest.mocked(getSpecialSourceAdapter).mockReturnValueOnce({} as never);
+    await expect(browse()).rejects.toMatchObject({ status: 400 });
+    expect(requestSourceJson).not.toHaveBeenCalled();
+  });
+  it('过滤命中分类及后代，切换策略后复用未裁剪分类缓存', async () => {
+    jest.mocked(requestSourceJson).mockResolvedValueOnce({
+      ...classPayload,
+      class: [
+        ...classPayload.class.slice(1),
+        { type_id: 5, type_pid: 0, type_name: '伦理专区' },
+      ],
+    });
+    await expect(browse()).resolves.toEqual({
+      classes: [{ id: 1, pid: 0, name: '电影' }],
+    });
+    for (const id of [5, 501, 999, '1.5', ''])
+      await expect(browse(`&t=${id}`)).rejects.toMatchObject({ status: 400 });
+    Object.assign(config, { SiteConfig: { DisableYellowFilter: true } });
+    await expect(browse()).resolves.toMatchObject({
+      classes: expect.arrayContaining([{ id: 501, pid: 5, name: '都市' }]),
+    });
+    expect(requestSourceJson).toHaveBeenCalledTimes(1);
+  });
+  it('允许未绑定分类，返回直属子分类与分页且不写健康样本', async () => {
+    await expect(browse('&t=5&page=1')).resolves.toMatchObject({
+      classes: [
+        { id: 501, name: '都市' },
+        { id: 502, name: '古装' },
+      ],
+      page: 1,
+      pageCount: 3,
+    });
+    await expect(browse('&t=5&page=10001')).rejects.toMatchObject({
+      status: 400,
+    });
+    expect(db.recordCategoryHealth).not.toHaveBeenCalled();
+  });
 });

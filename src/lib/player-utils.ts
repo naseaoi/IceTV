@@ -328,8 +328,7 @@ export function createArtPlayerConfig(overrides?: ArtPlayerConfigOverrides) {
     backdrop: false,
     playsInline: true,
     airplay: true,
-    // brand-400：深色画面上比 brand-500 更易辨认
-    theme: '#5fa8d8',
+    theme: 'rgb(var(--player-accent))',
     ...createArtPlayerLanguageConfig(),
     hotkey: false,
     // 网页全屏的 CSS 旋转不随实际转屏重算，且会错置项目手势坐标。

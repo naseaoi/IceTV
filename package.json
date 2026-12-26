@@ -1,6 +1,6 @@
 {
   "name": "icetv",
-  "version": "0.7.11",
+  "version": "0.7.12",
   "private": true,
   "engines": {
     "node": ">=22.14.0 <25",
@@ -16,6 +16,7 @@
     "lint:fix": "eslint src --fix && pnpm format",
     "lint:strict": "eslint --max-warnings=0 src updater",
     "check:encoding": "node scripts/check-encoding.js",
+    "check:docs": "node scripts/check-docs.js",
     "typecheck": "tsc --noEmit --incremental false",
     "perf:baseline": "node scripts/run-performance-baseline.js",
     "test:watch": "jest --watch",
@@ -94,8 +95,12 @@
       "eslint --quiet --no-warn-ignored --ignore-pattern public/sw.js --ignore-pattern public/workbox-*.js",
       "prettier -w --ignore-unknown --no-error-on-unmatched-pattern"
     ],
-    "**/*.{json,css,scss,md,webmanifest}": [
+    "**/*.{json,css,scss,webmanifest}": [
       "prettier -w --ignore-unknown --no-error-on-unmatched-pattern"
+    ],
+    "**/*.md": [
+      "prettier -w --ignore-unknown --no-error-on-unmatched-pattern",
+      "node scripts/check-docs.js"
     ],
     "CHANGELOG.md": [
       "node scripts/convert-changelog.js --check"

@@ -114,3 +114,41 @@ describe('ad-segment-detector rycj 源站样本回归', () => {
     expect(result).not.toContain('#EXT-X-DISCONTINUITY');
   });
 });
+
+describe('ad-segment-detector czzy 源站样本回归', () => {
+  const origin = 'https://play.czzy.example/play/689/e2/index.m3u8';
+
+  test('保留片头、片尾等全部短区间并重建为连续清单', () => {
+    const m3u8 = fs.readFileSync(fixturePath('czzy-episode-2.m3u8'), 'utf8');
+    const result = filterM3U8AdsForSource(m3u8, origin, 'czzy');
+
+    expect(m3u8.match(/#EXT-X-DISCONTINUITY/g)).toHaveLength(57);
+    expect(result).not.toContain('#EXT-X-DISCONTINUITY');
+    expect(result.match(/^content_\d+_\d+\.ts$/gm)).toEqual(
+      m3u8.match(/^content_\d+_\d+\.ts$/gm),
+    );
+    expect(sumExtinfDurations(result)).toBeCloseTo(sumExtinfDurations(m3u8), 6);
+    expect(result).toContain('#EXT-X-ENDLIST');
+  });
+
+  test('区间稀少的清单原样返回，不删短区间也不移除 DISCONTINUITY', () => {
+    const block = (name: string, count: number) =>
+      [
+        '#EXT-X-DISCONTINUITY',
+        ...Array.from(
+          { length: count },
+          (_, index) => `#EXTINF:4.004000,\n${name}_${index}.ts`,
+        ),
+      ].join('\n');
+    const m3u8 = [
+      '#EXTM3U',
+      '#EXT-X-TARGETDURATION:7',
+      block('head', 74),
+      block('body', 300),
+      block('tail', 11),
+      '#EXT-X-ENDLIST',
+    ].join('\n');
+
+    expect(filterM3U8AdsForSource(m3u8, origin, 'czzy')).toBe(m3u8);
+  });
+});

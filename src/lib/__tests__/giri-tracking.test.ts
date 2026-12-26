@@ -28,7 +28,7 @@ jest.mock('@/lib/config', () => ({
       { key: 'giri', name: 'Giri资源', api: 'https://anime.girigirilove.icu' },
     ]),
   getConfigForRead: jest.fn().mockResolvedValue({
-    SiteConfig: { Announcement: '' },
+    SiteConfig: { Announcement: '', SeasonSkinMode: 'off' },
   }),
 }));
 

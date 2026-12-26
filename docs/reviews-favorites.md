@@ -1,82 +1,124 @@
 # 评价、收藏与社交约束
 
-改评价、收藏库、观看状态、个人主页、关注或卡片菜单前先读本文。存储通用要求见 [数据与存储](data-storage.md)。
+本文说明评价、收藏库、观看状态、个人主页、关注、片单与卡片菜单的跨模块约束；存储通则见[数据与存储](data-storage.md)。
 
 ## 作品身份
 
-- 评价按作品身份存储：`normalizeWorkTitle()` + `normalizeWorkYear()`（`src/lib/source-match.ts`）。标题归一化与换源候选、搜索聚合共用，**改标题归一化会让已存评价静默匹配不到**，换源后也不再继承。年份比较各处另有实现（换源候选用同文件内的 `isYearMatched()`，搜索聚合自行处理），改年份规则须逐处核对。
-- `title_norm` 与 `year` 由服务端计算，不信任客户端；MySQL 列保持 `utf8mb4_bin`。
-- 年份为空视为通配：查询用 `year IN (?, '')`，PUT 命中空年份记录时沿用其年份，避免同一作品出现两份评价。收藏库在 SQL 中按精确年份优先、空年份兜底关联评价；精确记录存在且评分为空时保留空值。
+- `normalizeWorkTitle()` + `normalizeWorkYear()` 定义评价身份（`src/lib/work-identity.ts`，由 `src/lib/source-match.ts` 重导出）。
+- 标题归一化与换源、搜索聚合共用，改动会让存量评价静默失配、换源后无法继承。
+- 换源候选另用 `playback-source-match.ts` 的 `isYearMatched()`，搜索聚合自行比较年份，改年份规则须分别核对。
+- `title_norm` 与 `year` 由服务端计算，MySQL 保持 `utf8mb4_bin`。评价查询空年份通配，指定年份查 `year IN (?, '')`，PUT 命中空年份沿用原年份，避免重复。
+- 收藏库关联评价先选精确年份，再退空年份。精确记录评分为空就保留空值；对外展示时精确记录私密也阻断回退，禁止先过滤私密再匹配。
 
 ## 评价
 
-- 评分为 1.0–10.0 的一位小数：服务端先校验范围再 `Math.round(r * 10) / 10`，前端换算与展示统一走 `src/lib/rating.ts`，不要各处手写 `toFixed` 或步进精度。
-- 正文上限是前后端共用的 `REVIEW_CONTENT_MAX_LENGTH`（`src/lib/video-reviews.ts`），不要另写数字。
-- 私密评价只对作者可见；作品汇总、后台列表与后台删除都带 `is_public = 1`，新增读取路径须同样过滤。
-- 本人评价数与轻量评分索引走 `/api/reviews/mine?view=count|ratings`，收藏库页走 `/api/favorites?format=library`，不要为此翻取完整列表。
-- 我的评价将可见性 `filter=all|public|private` 与内容 `content=all|rating|text|both` 取交集；仅评分要求有评分且正文经 `trim()` 为空，仅文字要求无评分且正文非空，评分和文字要求两者都有。正常写入裁剪正文并拒绝双空记录；导入或遗留的双空记录仅进入全部内容。两后端 SQL 的空白集合与客户端 `trim()` 一致。可见性 chip 计数保留搜索与内容条件，响应 `total` 始终是本人评价总数，用于首屏计数；游标绑定搜索、可见性、内容与排序，旧游标或条件不一致返回 400。编辑与删除按同一交集修正本地条目及计数。
-- 评价与收藏相互独立：取消收藏不删评价。播放页评价与标记评分面板保存时由前端补收藏，「我的评价」编辑只改评价。
-- 保存评价、点赞、举报和关注的服务端写入口必须校验昵称，缺失返回 403 `NICKNAME_REQUIRED`；注册昵称与账号同事务保存，失败释放邀请码名额。
+- 评分服务端先验 1.0–10.0 再 `Math.round(r * 10) / 10`，客户端精度与换算用 `src/lib/rating.ts`。正文上限共用 `src/lib/video-reviews.ts` 的 `REVIEW_CONTENT_MAX_LENGTH`。
+- 私密评价仅作者可见，作品汇总、后台列表和后台删除均须 `is_public = 1`。首次公开时间与再公开通知见[关注动态](messages.md#关注动态)。
+- 本人计数与评分索引用 `/api/reviews/mine?view=count|ratings`，禁止翻完列表取数。
+- 本人评价按 `filter=all|public|private` 与 `content=all|rating|text|both` 取交集。仅评分、仅文字和两者都有互斥；两端 SQL 按 JS `trim()` 的空白集合判正文，写入拒绝双空，遗留双空只进全部内容。
+- 可见性计数保留搜索和内容条件，`total` 始终是未筛选本人总数。编辑、删除按相同交集修正本地条目与计数。游标绑定搜索、可见性、内容、排序，旧版或条件不符返回 400。
+- 取消收藏保留评价。播放页评价和标记评分面板保存时由前端补收藏，「我的评价」编辑只改评价。
+- 评价、点赞、举报与关注写入口须服务端校验昵称，缺失返回 403 `NICKNAME_REQUIRED`。注册昵称与账号同事务，失败释放邀请码名额。
 
 ## 用户资料与关注
 
-- 本人资料接口的 `suggestedNickname` 仅用于表单草稿：已绑定 LinuxDo 且昵称为空时，按绑定的 `providerUsername` 生成；打开资料面板与首次设置昵称共用此建议，保存前保持原资料。建议先做 NFKC、移除昵称字符集以外的字符并按 Unicode 字符截到 16 字，仍违反长度或保留名规则时返回空值；占用检查复用双后端的 `isNicknameAvailable()`，按 `nicknameNorm` 判重。候选与 LinuxDo 登录名共用原名、`_ld`、`_ld2`…`_ld99` 的顺序，附加后缀前截短主体以满足长度上限，全部占用时返回空值。建议属于读取时快照，保存仍校验唯一性；并发抢占返回 409，表单保留草稿供修改。
+### 账号与昵称
 
-- 公开评价、个人主页、关注列表与关注动态使用 `profileId`、昵称和头像标识，登录名仅用于服务端身份和后台接口。公开评价与回复的 `author.role` 仅向站长、管理员返回 `owner` / `admin`（归一化环境变量站长优先，其余取 `user_access.role`），普通用户省略该字段。
-- 每个 `users` 行必须有 `user_profiles` 行；建号同事务写入，初始化时补齐。站长无 `users` 行，在会话恢复时按需 `ensureUserProfile()`。用户名比较先归一化。
-- `user_profiles`、`user_follows`、`video_review_likes`、`video_review_reports`、`video_review_replies`、`video_review_reply_reports` 的用户删除必须覆盖所有用户名列；删除评价同事务清理点赞、举报、回复和回复举报。
-- 作品评价列表按「关注作者优先、更新时间倒序」分页，游标绑定观看者摘要、作品身份与关注分组；旧版游标返回 400，由客户端重新加载第一页。关注关系在翻页期间保持稳定时，跨分组分页不重不漏。
-- 关注看法按人汇总，状态仅展示收藏公开等级为 2 或 3 的非直播收藏；公开评分独立于收藏公开等级，精确年份私密评价阻断空年份回退。口味相合度仅将本人的评分（含私密）与对方公开评分配对，评分差聚合结果只返回给本人；推荐排除本人已有评价及有效在看、看过状态，保留想看。相合度随他人主页资料（`tasteMatch`）一起返回，没有独立接口：主页首屏即可确定附加信息行是否出现，本人主页为 `null`。
+- 每条 `users` 必有 `user_profiles`，建号同事务写入，初始化补齐。站长无 `users` 行，会话恢复按需 `ensureUserProfile()`。用户名先归一化再比较。
+- 公开身份用 `profileId`、昵称与头像标识，登录名限服务端和后台。评价与回复的 `author.role` 只标作者为 `owner` / `admin`，归一化环境变量站长优先，其余取 `user_access.role`，普通作者省略。
+- 删除用户须覆盖 `user_profiles`、`user_follows`、`video_review_likes`、`video_review_reports`、`video_review_replies`、`video_review_reply_reports` 的全部用户名列。
+- 删除评价同事务清点赞、举报、回复和回复举报。
+- 本人资料 `suggestedNickname` 仅作资料面板与首次设置草稿。已绑 LinuxDo 且昵称为空时，`providerUsername` 经 NFKC、过滤非法字符、按 Unicode 字符截到 16 字，仍违反长度或保留名规则则留空。
+- 候选共用 LinuxDo 登录名顺序：原名、`_ld`、`_ld2`…`_ld99`，加后缀前截短主体。`isNicknameAvailable()` 按 `nicknameNorm` 判重，全占用留空。
+- 建议只是读取快照，保存仍校验唯一性，并发抢占返回 409，表单保留草稿。
 
-- 简介向所有能访问主页的登录用户公开；本命作品是用户主动公开的选择，不受收藏公开等级限制。读取本命按保存顺序联查当前的本人非直播有效收藏，只投影作品展示信息；取消收藏后该条目立即退出展示，评分与观看状态保持各自隐私边界。
-- 观影时长默认不公开；主页仅在本人查看或对方启用 `watchTimePublic` 时返回终身累计的向下取整小时数，其他访客得到 `null`。该值来自 `user_watch_totals`，保持统计保留期之外的累计口径，升级足迹仍仅本人可读。
+### 主页与关注关系
+
+- 作品评价关注作者优先、再按更新时间倒序。游标绑定观看者摘要、作品身份和关注分组；旧版返回 400 后客户端重载首页。跨组不重不漏以翻页期间关注关系稳定为前提。
+- 关注看法按人汇总，状态仅来自公开等级 2 或 3 的非直播收藏；公开评价的评分独立于收藏公开等级，遵守[精确年份优先](#作品身份)。
+- `tasteMatch` 随他人主页首屏返回，本人和游客为 `null`。仅将本人评分（含私密）与对方公开评分配对，差值聚合只给本人。推荐排除本人已评价、在看或看过的作品，保留想看。
+- 简介与主动选择的本命面向所有可访问主页的访客。本命独立于收藏公开等级，按保存顺序联查当前有效非直播收藏，只投影作品信息，取消收藏即退出，评分与状态另守隐私边界。
+- 时长默认私密，仅本人或启用 `watchTimePublic` 才返回 `user_watch_totals` 终身累计的向下取整小时数，其他访客为 `null`。累计独立于统计保留期，升级足迹仅本人可读。
+
+### 游客可见的主页
+
+- `user_profiles.guest_visible`（`guestVisible`）默认关闭，仅本人资料返回。它控制能否访问，收藏公开等级和 `watchTimePublic` 独立决定展示内容。
+- 登录 Guard 失败后统一经 `getGuestVisibleProfile()` 放行资料、公开评价与收藏、`GET /api/lists?profileId=` 和公开年度报告，存储层 `viewer = null`。未开放与不存在返回同一 Guard 响应，防账号探测；封禁按游客处理。
+- 关注和粉丝名单始终须登录，游客仅见数量，隐藏评价回复。片单列表和计数只含等级 2。年度快照按登录可见范围汇总，无法拆分，游客响应清空片单统计。
+- `/u/[profileId]` layout 将可见状态交 `ProfileAccessGate`，未开放展示统一登录提示。首屏预取带 `viewerId`，身份变化时丢弃不匹配数据并重查。
+- 本人复制主页或报告链接统一用 `notifyOwnLinkCopied()`，未开放时提示需登录并允许当场开放。
 
 ## 评价回复
 
-- 回复按评价作者、归一化标题与精确年份关联，单层平铺；被回复者从同一评价内的回复 ID 推导并保存用户名，展示时解析当前公开资料。正文上限共用 `REVIEW_REPLY_MAX_LENGTH`。不解析正文里的 `@昵称`，“提及”只指回复某条回复。
-- 评价的 `first_published_at` 在首次变为公开时写入，之后编辑、改分、转私密再公开都不改变；关注动态以它为准，编辑旧评价不会再次通知关注者。
-- 私密评价的回复与回复举报保留，但列表、消息和后台举报查询均经父评价的公开状态过滤；恢复公开后重新可见。回复作者始终可以删除本人回复，管理员删除使用独立后台 Guard。
-- 删除用户时清除其评价下的回复、本人发送的回复及相关举报；仅被提及时置空 `reply_to`，保留其他人的正文。
+- 回复按评价作者、归一化标题与精确年份单层关联。提及只认同一评价的回复 ID，写入 `reply_to` 用户名、展示时解析当前资料，禁止解析正文 `@昵称`。长度共用 `REVIEW_REPLY_MAX_LENGTH`。
+- 父评价转私密保留回复与举报，列表、[消息](messages.md#回复消息)与后台举报按父评价公开性过滤，再公开恢复。回复作者始终可删本人回复，管理员删除走独立后台 Guard。
+- 删除用户清其评价下的回复、本人发送的回复及相关举报。仅被提及时置空 `reply_to`，保留他人正文。
+- 后台举报游标 `reports-v3` 将评价与回复按举报时间、类型、评价身份和回复 ID 联合排序，旧版返回 400 提示刷新。
 
 ## 收藏库与观看状态
 
-- 播放页的收藏状态只看当前 `source+id` 收藏键是否存在（`isFavorited()` 单键读取），不要改用收藏库观看状态推导。
-- 收藏仍按 `source+id` 存储。收藏查询投影与 JSON 同次写入，正常写入经 `favoriteProjection()` 重建；当前基础表包含完整投影列与索引，升级基线见[数据与存储](data-storage.md#初始化与升级基线)。投影规则改变须升级版本并为支持的升级范围提供回填。
-- 有效观看状态（想看 / 在看 / 看过）与看过时间只在 `src/features/favorites/lib/library-storage.ts` 的 SQL 中推导：手动 `watch_status` 优先，其次评分或末集进度 ≥ 90% 判看过（播放记录 `series_status = 'ongoing'` 时末集进度不算看过），有播放记录判在看。收藏库、按作品查询、批量匹配与公开收藏共用这段 SQL，**不要在前端或其他查询里另写推导**，否则计数与列表对不上。
-- 收藏列表与收藏数经收藏库查询获取（`libraryStatements()`，接口 `/api/favorites?format=library`，客户端 `src/features/favorites/lib/library-client.ts`）：「我的」页收藏栏按 `limit` 取前几条，登录写入的收藏计数取 `libraryTotal`。收藏范围统一为 `library_valid = 1`，公开范围再加 `profileFavoriteOriginSql()`；个人主页收藏数这类单独的 `COUNT` 必须沿用同样条件，否则与列表对不上。
-- 收藏库将观看状态 `filter=all|planned|watching|completed` 与评价 `review=all|reviewed|unreviewed` 取交集；已评价按匹配评价记录是否存在判定，包含仅文字及私密评价。状态 chip 计数保留搜索与评价条件，`total` 为两维交集数，`libraryTotal` 为未筛选收藏总数；分页游标绑定两维条件。状态修改与批量移出走 `POST /api/favorites/batch`；全选提交 `match: { q, filter, review }` 加排除项，筛选语义与列表共用 SQL，不要先拉全量键再提交。
-- 收藏与我的评价的筛选仅存于组件状态，分页首页快照仅在当前实例内按完整条件保存；计数 cookie 只存未筛选总数。新进入页面使用全部条件，切换筛选沿用不可交互的旧结果；首次加载时当前条件计数未知则走 `ListState` 加载反馈，已知为零则用空状态骨架。
-- `user_profiles.favorites_public` 存公开范围 0–4，接口字段为 `libraryVisibility`：0 不公开、1 仅收藏、2 收藏与观看状态、3 收藏与观看状态及评分、4 收藏与评分。观看状态与评分相互独立，均以公开收藏为前提；范围判断与反向换算统一走 `src/lib/user-profile.ts` 的 `libraryVisibilityScope()` / `toLibraryVisibility()`，本人视角用 `FULL_LIBRARY_VISIBILITY`（3）开放全部范围。公开评分只取 `is_public = 1` 的评价；精确年份的私密评价存在时不回落到空年份评价，避免泄露私密评分。
+### 存储与推导
+
+- 收藏按 `source+id` 存储。播放页 `isFavorited()` 单键读取当前源，禁止用收藏库观看状态推导收藏。
+- 查询投影与 JSON 同写，正常写入经 `favoriteProjection()` 重建。改投影须升级版本并为支持范围回填，见[初始化与升级基线](data-storage.md#初始化与升级基线)。
+- 有效状态与看过时间只在 `src/features/favorites/lib/library-storage.ts` 的 SQL 推导。收藏库、按作品查询、批量匹配与公开收藏共用，禁止前端或其他查询重复推导。
+- 手动 `watch_status` 优先；有评分或末集进度 ≥ 90% 判看过，`series_status = 'ongoing'` 时末集只算追平。其余有播放记录为在看，否则想看。
+- 列表与计数用 `libraryStatements()`（`/api/favorites?format=library`、`src/features/favorites/lib/library-client.ts`），预览用 `limit`。
+- 统一要求 `library_valid = 1`，主页再加 `profileFavoriteOriginSql()` 排除直播，独立 COUNT 同口径。
+
+### 筛选与可见范围
+
+- `filter=all|planned|watching|completed` 与 `review=all|reviewed|unreviewed` 取交集，匹配到评价即已评价，含仅文字与私密。
+- 状态计数保留搜索和评价条件，`total` 为交集数，`libraryTotal` 为登录计数所用未筛选总数。
+- 游标绑定两维条件。状态修改与批量移出走 `POST /api/favorites/batch`，全选提交 `match: { q, filter, review }` 加排除项，复用列表 SQL，禁止先拉全量键。
+- 收藏与本人评价筛选只存当前组件，首页快照按完整条件分开，新进入默认全部。计数 cookie 只存未筛选总数，切换与未知计数见[加载反馈与骨架](loading-skeletons.md)。
+- `user_profiles.favorites_public` 对应 `libraryVisibility`：0 私密，1 仅收藏，2 加状态，3 加状态和评分，4 只加评分。状态与评分独立，均依附公开收藏，评分只取公开评价。
+- 双向换算用 `src/lib/user-profile.ts` 的 `libraryVisibilityScope()` / `toLibraryVisibility()`，本人用 `FULL_LIBRARY_VISIBILITY`（3），禁止按数值大小推断权限。
 
 ## 目录收藏
 
-- 豆瓣 / Bangumi 目录收藏的键是 `douban+<id>` / `bangumi+<id>`，判定统一用 `isCatalogFavoriteSource()`（`src/lib/catalog-favorites.ts`）。它们没有播放源：点击按标题起播，元数据刷新等假设可播放源的路径须跳过；`douban` / `bangumi` 作为源 key 保留，后台、配置文件与订阅导入均拒绝。
-- 写入收藏时服务端按作品身份（`title_norm` + 年份）合并目录收藏与真实源收藏，最终键可能与提交的键不同。调用方以 `saveFavorite()` 返回的键为准，不要沿用本地拼出的键。
-- 保存目录收藏后客户端后台调用 `POST /api/favorites/catalog-bind`（`{ key }`）；收藏页在每个标签页会话内按账号调用一次 `{}`，最多绑定两条到期目录收藏。绑定复用 quick 选源服务、用户源权限与回源预算，要求标题身份一致、目录和详情年份精确匹配、完整详情有剧集；缺年份或详情已完结（含单集电影）永久跳过。
-- `catalog_bind` 在收藏 JSON 中保存跳过或失败状态；失败从 30 分钟指数退避至最多 24 小时。绑定状态由服务端维护，重存保留，客户端不能覆盖。绑定成功以真实源键吸收目录项，保留 `catalog_origin`、保存时间、手动观看状态与评价身份；事务内复核目录快照，期间删除或修改不会被旧绑定结果覆盖。后台失败静默，成功触发现有收藏刷新事件。
+- `douban+<id>` / `bangumi+<id>` 用 `src/lib/catalog-favorites.ts` 的 `isCatalogFavoriteSource()` 判定。后台、配置文件和订阅导入均拒绝 `douban` / `bangumi` 保留键。
+- 目录按标题起播，依赖可播放源的刷新须跳过。
+- 服务端按 `title_norm` 与年份合并目录和真实源收藏。最终键可能变化，调用方以 `saveFavorite()` 返回键为准。
+- 保存后仍为目录键时后台调 `POST /api/favorites/catalog-bind`，传 `{ key }`。收藏页每标签页会话按账号传一次 `{}`，至多绑定两条到期项。
+- 绑定复用 quick 选源、用户权限和回源预算，要求完整详情有剧集、标题身份一致、年份精确匹配。目录缺有效年份或详情判完结（含识别出的单集电影）永久跳过。
+- 服务端维护 `catalog_bind`，重存保留，禁止客户端覆盖。失败静默保留目录，按 30 分钟至 24 小时指数退避；成功触发收藏刷新。
+- 事务内复核目录快照，防旧结果覆盖并发修改或删除。真实源键吸收目录项，保留 `catalog_origin`、保存时间、手动状态与评价身份；基线见[收藏更新](tracking.md#收藏更新)。
 
 ## 片单
 
-- 片单详情、列表封面及对应条目计数在服务端响应边界排除被 NSFW 策略过滤的源，持久化快照保持原值。摘要本身只有封面 URL；存在被过滤源时额外读取有界片单快照（每单最多 200 项）重建封面与计数，详情骨架沿用相同过滤范围。
-- 片单条目是独立的作品快照，取消收藏、目录收藏合并和来源移除均不改动条目；目录或无来源的条目不保存可播放源编号。作品去重使用服务端归一化标题与精确年份，空年份与具体年份各自独立。
-- 单个用户至多 50 个片单、每单至多 200 部作品。数量检查与写入在同一事务；SQLite 用即时事务，MySQL 先锁用户资料再锁片单，覆盖没有 `users` 行的站长。
-- 元数据、条目和排序修改同事务维护计数、版本与更新时间；重复作品添加返回已有条目且不推进版本。排序提交全部条目 ID 与当前版本，版本过期返回 409 `LIST_VERSION_CONFLICT`，版本有效但条目集合不一致返回 400。客户端刷新冲突后的片单再重新排序。
-- 可见性分三档，存于 `user_lists.is_public`：0 私密、1 登录用户可见、2 含游客；接口字段为 `visibility`（`private` / `members` / `everyone`）。个人主页片单列表与登录用户读取都按 `is_public >= 1` 过滤，新增读取路径沿用同一比较，不要写成 `= 1`。
-- 片单详情（`GET /api/lists/[id]`）与片单广场（`GET /api/lists/plaza`）对游客开放，存储层以 `viewer = null` 只返回等级 2 的片单；个人片单列表、个人主页与全部写操作仍要求登录。`/lists/[id]` 不挂 `AuthenticatedRoute`，游客读到 404 时由页面展示统一登录提示（片单可能只对登录用户公开），游客视角的作品卡片只保留直达播放。
-- `user_lists.view_count` 累计非作者的成功详情访问；自增只修改该列，保留排序乐观锁 `version` 与「最新」排序键 `updated_at`，计数失败只记服务端日志并正常返回详情。登录访客按归一化用户名、游客按 `getClientIp()` 区分，未知 IP 不计数；同一访客对同一片单 24 小时内只计一次，进程内最多保留 10,000 条记录并淘汰最旧项。去重每实例独立，多实例、重启或容量淘汰会多计；游客 IP 信任边界沿用 [项目约束](../AGENTS.md#外部请求与客户端-ip)，默认取值可由客户端伪造而刷量。
-- 广场只收录非空且有作者资料行的片单，登录用户读取等级 1 和 2，游客只读取等级 2。`hot` 按热度分 `view_count + like_count * 10` 倒序、`new` 按更新时间倒序，同值按片单 ID 正序；每页 24 条，SQL 以排序值与 ID 做游标分页。游标绑定排序方式，非法排序或游标返回 400；响应只含公开作者资料，封面取条目顺序的前四项。
-- 片单收藏沿用 `list_likes`、`user_lists.like_count` 和 `liked` 字段，存量记录直接视为收藏，热度公式保持不变。收藏按片单与归一化用户名去重，计数在同一事务按实际收藏行重算；收藏、取消与重复请求均保持 `version`、`updated_at` 不变。写入口要求登录和昵称，收藏只允许可读的他人片单；详情的 `liked` 对游客恒为 false。
-- 作者删除片单、删除账号或改为私密后，其他用户的收藏记录保留；收藏者删除账号才清除其本人收藏。`list_likes.list_name` 保存片单最后一次对登录用户可见（`is_public >= 1`）时的名称：收藏时写入，元数据更新后的可见等级至少为 1 时同事务更新全部收藏快照，改为私密及其后私密改名保持快照。启动保留现有快照，包括空快照；历史公开名称以已保存的快照为准。
-- `DELETE /api/lists/[id]/like` 允许收藏者取消已删除或已私密片单的本人收藏；片单仍存在时同事务重算计数，失效片单响应的 `likeCount` 固定为 0。不可读且没有本人收藏记录时返回 404。
-- `GET /api/lists?scope=saved` 要求登录，仅返回本人最近 500 条收藏，包含失效记录，按收藏时间倒序、同时间片单 ID 正序。响应 `lists` 使用 `SavedListSummary` 判别联合：`available` 返回经 NSFW 过滤的完整片单摘要、`savedAt` 与 `owner` 公开作者资料（资料 ID、昵称、头像种子、等级，沿用广场的 JOIN 与映射）；`deleted` / `private` 仅返回状态、ID、名称快照和 `savedAt`，私密片单当前名称、作者、封面、描述及条目数均不暴露。该范围与 `profileId`、作品匹配参数互斥。
-- 收藏列表骨架计数使用 `saved_list_count`，登录、收藏读取和收藏写操作按接口的 500 条上限更新，包含失效项；读写复用 `list-count-cookies.ts`。
-- 广场与不带作品匹配的个人片单摘要通过窗口查询只读取每单前四项封面；带作品匹配的查询读取完整条目以保持 `contains` 与 `containsItemId` 的语义。
-- 广场计数、详情条目数与主页 `listCount` 的可见范围与对应列表查询一致，改其一须同步其余；详情计数只读取片单行且不计浏览量，主页本人计入全部片单，他人只计等级 1 和 2（含空片单）。
-- 登录访客的片单详情按作品身份批量匹配本人观看状态，进度按片单条目计数；下一部优先片单顺序中的在看条目，其次首个未看过条目。游客响应省略状态与进度字段，状态匹配复用收藏库 SQL，空年份按作品规则通配。
-- 除本人收藏列表的失效占位与取消失效收藏外，他人私密片单、无权写入的片单与不存在的片单统一返回 404。公开响应只含 `profileId`、昵称与头像种子，登录名只在存储层传递。
+### 快照与写入
+
+- 条目独立于收藏、目录合并和源移除，目录或无来源时不存播放源编号。按服务端归一化标题与精确年份去重，空年份与具体年份独立；重复添加返回已有条目，版本不变。
+- 每用户至多 50 单、每单 200 部，数量检查和写入同事务。SQLite 用即时事务，MySQL 先锁用户资料再锁片单，覆盖无 `users` 行的站长。
+- 元数据、条目与排序修改同事务维护计数、版本和更新时间。排序提交全部条目 ID 与当前版本；过期返回 409 `LIST_VERSION_CONFLICT`，先刷新再重排。版本有效但集合不符返回 400。
+- 广场和无作品匹配的个人摘要用窗口查询只读每单前四项封面；带匹配时读完整条目，保证 `contains` 与 `containsItemId` 正确。
+- NSFW 过滤只在服务端响应边界生效，保留持久化快照。摘要仅有封面 URL，存在被过滤源时另读有界详情，重建封面和条目数，详情骨架同范围。
+
+### 可见性与计数
+
+- `user_lists.is_public` 对应 `visibility`：0 `private`、1 `members`、2 `everyone`。本人可读全部，登录访客须 `is_public >= 1`，禁止写 `= 1`；游客 `viewer = null` 只读 2。
+- `GET /api/lists/[id]` 与 `GET /api/lists/plaza` 向游客开放，他人主页片单列表另受[主页门禁](#游客可见的主页)限制。本人列表与全部写入须登录。
+- 除失效收藏占位与取消外，他人私密、无权写入和不存在统一 404。`/lists/[id]` 不挂 `AuthenticatedRoute`，游客遇 404 显示登录提示，卡片只保留播放。
+- 公开作者只给 `profileId`、昵称、头像种子与等级，登录名留在服务端。登录详情复用收藏库 SQL 批量匹配本人状态，空年份通配，按条目计进度；下一部优先顺序首个在看，再取首个未看过。游客省略状态与进度。
+- 主页 `listCount` 与对应列表同权限，含空片单。广场计数和查询仅含非空且有作者资料的片单。详情预览无被过滤源时只查片单行，预览不计浏览量。
+- `user_lists.view_count` 只记非作者详情访问，独立自增，保留 `version` 与 `updated_at`，计数失败只记日志。登录按归一化用户名，游客按 `getClientIp()`，未知 IP 跳过。
+- 同访客同片单 24 小时内计一次，进程内有界淘汰最旧项，多实例、重启或淘汰可多计。游客 IP 可伪造，见[信任边界](../AGENTS.md#外部请求与客户端-ip)。
+- 广场 `hot` 按 `view_count + like_count * 10`、`new` 按更新时间降序，同值片单 ID 升序。SQL 游标含排序值和 ID 并绑定排序方式，非法排序或游标返回 400。
+
+### 收藏与失效片单
+
+- 片单收藏使用 `list_likes`、`user_lists.like_count` 和 `liked`。写入须登录与昵称，只能收藏可读的他人片单，游客详情 `liked` 恒为 false。
+- 按片单与归一化用户名去重，同事务按实际收藏行重算数量，收藏、取消与重复请求均保留版本和更新时间。
+- 作者删单、注销或转私密仍保留他人收藏记录；收藏者注销才清本人收藏。`list_likes.list_name` 仅存最后对登录用户可见的名称，收藏时写入，元数据更新后等级 ≥ 1 才同事务同步。
+- 转私密及其后私密改名保持快照，初始化保留已有值，含空快照。`DELETE /api/lists/[id]/like` 允许撤回本人失效收藏，片单存在则仍重算，失效响应 `likeCount` 为 0；不可读且未收藏返回 404。
+- `GET /api/lists?scope=saved` 仅本人最近 500 条，含失效项，按收藏时间倒序、同时间片单 ID 正序。与 `profileId` 及作品匹配参数互斥。
+- `SavedListSummary` 的 `available` 返回过滤后摘要、`savedAt` 与广场同口径 `owner`。`deleted` / `private` 只给状态、ID、名称快照及 `savedAt`，禁止泄露私密现名、作者、封面、简介和条目数。
+- `saved_list_count` 经 `list-count-cookies.ts` 在登录、读取与写入时同步，按接口上限截断，含失效项。
 
 ## 入口复用
 
-- 标记评分面板由根布局的 `WatchRecordProvider` 挂载，卡片菜单经 `useOpenWatchRecord()` 打开（`src/components/watch-record-context.ts`）；「加入片单」弹窗同样由根布局的 `ListPickerProvider` 挂载，经 `useOpenListPicker()`（`src/components/list-picker-context.ts`）打开。两者未登录时返回 null 隐藏入口。新入口复用它，评价编辑复用 `src/features/reviews/`。
-- 卡片右键 / 长按菜单统一经 `buildCardActions()`（`src/components/card-actions/actions.tsx`）组装，顺序固定为播放 → 收藏 → 加入片单 → 标记评分 → 标为已读 / 追更 → 外部详情 → 删除记录；卡片只决定提供哪些项，不要在卡片里手排数组。
-- 跳转播放页的封面链接（他人主页收藏、我的评价、追更日历、片单条目等）经 `useMediaCardMenu()`（`src/components/card-actions/useMediaCardMenu.ts`）挂同一套菜单，返回值整体展开到 `<Link>` 上。新增作品封面入口同样接入；目录作品不给收藏项，收藏交给标记评分面板。
+- 根布局 `WatchRecordProvider` 与 `ListPickerProvider` 分别挂载标记评分和加入片单。入口用 `useOpenWatchRecord()` / `useOpenListPicker()`，返回 null 时隐藏。
+- 评价编辑复用 `src/features/reviews/`。
+- 右键与长按菜单由 `src/components/card-actions/actions.tsx` 的 `buildCardActions()` 统一排序，卡片只决定提供哪些项。
+- 跳播放的作品封面统一用 `src/components/card-actions/useMediaCardMenu.ts` 的 `useMediaCardMenu()`，返回值整体展开到 `<Link>`，保留触屏短按跳转。目录作品可能换绑，收藏交标记评分面板。

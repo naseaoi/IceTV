@@ -14,7 +14,7 @@ import {
 } from '@/lib/episode-groups';
 import { fetchVideoDetail } from '@/lib/fetchVideoDetail';
 import {
-  hasPlayRecordGroupChanged,
+  arePlayRecordTotalsComparable,
   isGroupedPlayRecordScale,
 } from '@/lib/play-records';
 import type {
@@ -527,33 +527,31 @@ export function buildRefreshedPlayRecord(
         group_label: undefined,
       };
 
-  const groupChanged =
-    keepsGrouping && hasPlayRecordGroupChanged(record, nextGroupFields);
-  const previousTotal = isGroupedPlayRecordScale(record)
+  const recordGrouped = isGroupedPlayRecordScale(record);
+  const previousTotal = recordGrouped
     ? (record.group_total as number)
     : record.total_episodes;
   const nextTotal = keepsGrouping
     ? (aligned.groupTotal as number)
     : episodeCount;
-  const hasNewEpisodes = !groupChanged && nextTotal > previousTotal;
-  const introducesSingleGroup =
-    keepsGrouping &&
-    !isGroupedPlayRecordScale(record) &&
-    detail.episode_groups?.length === 1;
-  const removesSingleGroup =
-    !keepsGrouping &&
-    isGroupedPlayRecordScale(record) &&
-    record.group_total === record.total_episodes;
-
-  const sameScale =
-    keepsGrouping === isGroupedPlayRecordScale(record) ||
-    introducesSingleGroup ||
-    removesSingleGroup;
-  const previousMessageRead = isGroupedPlayRecordScale(record)
+  const comparable = arePlayRecordTotalsComparable(record, {
+    ...record,
+    total_episodes: episodeCount,
+    index: aligned.episodeIndex + 1,
+    ...nextGroupFields,
+  });
+  const hasNewEpisodes = comparable && nextTotal > previousTotal;
+  const previousBaseline = recordGrouped
+    ? baseRecord.update_baseline_group_total
+    : baseRecord.update_baseline_episodes;
+  const baseline = comparable
+    ? Math.min(previousBaseline ?? nextTotal, nextTotal)
+    : nextTotal;
+  const previousMessageRead = recordGrouped
     ? record.update_message_read_group_total
     : record.update_message_read_episodes;
   const messageRead =
-    !groupChanged && sameScale && previousMessageRead !== undefined
+    comparable && previousMessageRead !== undefined
       ? Math.min(previousMessageRead, previousTotal, nextTotal)
       : undefined;
 
@@ -565,22 +563,10 @@ export function buildRefreshedPlayRecord(
     total_episodes: episodeCount,
     index: aligned.episodeIndex + 1,
     ...nextGroupFields,
-    update_baseline_episodes: Math.min(
-      (removesSingleGroup
-        ? baseRecord.update_baseline_group_total
-        : baseRecord.update_baseline_episodes)!,
-      episodeCount,
-    ),
-    update_baseline_group_total: keepsGrouping
-      ? groupChanged
-        ? nextTotal
-        : Math.min(
-            nextTotal,
-            introducesSingleGroup
-              ? baseRecord.update_baseline_episodes!
-              : (baseRecord.update_baseline_group_total ?? nextTotal),
-          )
-      : undefined,
+    update_baseline_episodes: keepsGrouping
+      ? Math.min(baseRecord.update_baseline_episodes!, episodeCount)
+      : baseline,
+    update_baseline_group_total: keepsGrouping ? baseline : undefined,
     update_message_read_episodes: keepsGrouping ? undefined : messageRead,
     update_message_read_group_total: keepsGrouping ? messageRead : undefined,
     ...(hasNewEpisodes ? { update_detected_at: checkedAt } : {}),

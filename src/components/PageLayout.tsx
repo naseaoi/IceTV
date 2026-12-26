@@ -3,7 +3,7 @@
 import { ReactNode } from 'react';
 
 import { BackButton } from './BackButton';
-import { isChannelPath } from './channel-nav';
+import { isChannelPath, LIST_PLAZA_ROUTE } from './channel-nav';
 import MobileHeader from './MobileHeader';
 import { PAGE_CONTAINER_CLASS } from './page-container';
 import { ScrollToTopButton } from './ScrollToTopButton';
@@ -46,7 +46,7 @@ const PageLayout = ({
     !isPlayerPage &&
     (activePath === '/' ||
       activePath.startsWith('/douban') ||
-      activePath === '/lists' ||
+      activePath === LIST_PLAZA_ROUTE ||
       activePath === '/search');
 
   const content = (

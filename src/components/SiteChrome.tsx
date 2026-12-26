@@ -11,6 +11,8 @@ import {
   useState,
 } from 'react';
 
+import { SeasonCorners } from '@/features/season-skin/components/SeasonDecor';
+
 import { isChannelPath } from './channel-nav';
 import MobileChannelHeader from './mobile/MobileChannelHeader';
 import MobileBottomNav from './MobileBottomNav';
@@ -79,6 +81,7 @@ export function SiteFrame({
 }: SiteChromeState & { channelHeader: boolean; children: ReactNode }) {
   return (
     <div className='min-h-screen w-full'>
+      <SeasonCorners />
       {channelHeader && (
         <MobileChannelHeader
           activePath={activePath}

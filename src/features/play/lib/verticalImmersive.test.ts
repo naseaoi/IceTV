@@ -171,6 +171,16 @@ describe('verticalImmersive', () => {
       ).toBe(false);
     });
 
+    it('applies rotation fullscreen only while the viewport is not portrait', () => {
+      const input = { fullscreenIntent: false, rotationFullscreen: true };
+      expect(shouldUseWebFullscreen({ ...input, viewportMatches: false })).toBe(
+        true,
+      );
+      expect(shouldUseWebFullscreen({ ...input, viewportMatches: true })).toBe(
+        false,
+      );
+    });
+
     it('clears only fullscreenIntent for intent-driven immersive and keeps manual dismissal for auto-immersive', () => {
       expect(
         resolveImmersiveExitAction({

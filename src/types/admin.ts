@@ -1,3 +1,4 @@
+import type { SeasonSkinMode } from '@/features/season-skin/lib/season-skin';
 import type { TrafficSettings } from '@/lib/host-traffic';
 import type { SourceProxyMode } from '@/lib/proxy-modes';
 
@@ -40,6 +41,11 @@ export interface AdminConfig {
     FluidSearch: boolean;
     EnableDanmaku: boolean;
     EnableUserDanmaku: boolean;
+    EnableSourceBrowse: boolean;
+    SeasonSkinMode?: SeasonSkinMode;
+    EnableWatchParty: boolean;
+    EnableDownload: boolean;
+    EnableProxyDownload: boolean;
     DanmakuEpisodeLimit: number;
     DanmakuRequestTimeoutSeconds: number;
     UpstreamProxyPoolSegments?: boolean;
@@ -60,6 +66,8 @@ export interface AdminConfig {
     OpenRegister?: boolean;
     RegisterChannels?: RegisterChannels;
     RequireInviteCode?: boolean;
+    // 仅在 RequireInviteCode 开启时生效，用 isInviteCodeRequired() 判断
+    InviteCodeChannels?: RegisterChannels;
     LinuxDo?: LinuxDoLoginSettings;
     LinuxDoConfigured?: boolean;
     DefaultUserGroup?: string;
@@ -89,6 +97,7 @@ export interface AdminConfig {
     proxyMode?: SourceProxyMode;
     // 仅站长与管理员可见，普通用户的搜索、详情与播放都不提供该源
     adminOnly?: boolean;
+    browseDisabled?: boolean;
     nsfw?: boolean;
   }[];
   CustomCategories: {

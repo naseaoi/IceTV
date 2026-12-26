@@ -59,6 +59,7 @@ export default function PublicReviewContent({
   review,
   isMine,
   hideAuthor = false,
+  readOnly = false,
   defaultRepliesExpanded = false,
   highlightReplyId,
 }: {
@@ -66,6 +67,8 @@ export default function PublicReviewContent({
   isMine: boolean;
   // 个人主页内每条评价作者相同，省略头像与昵称
   hideAuthor?: boolean;
+  // 游客视角：点赞只显示数量，不提供回复、举报与他人回复
+  readOnly?: boolean;
   defaultRepliesExpanded?: boolean;
   highlightReplyId?: string;
 }) {
@@ -150,7 +153,7 @@ export default function PublicReviewContent({
   );
   const actions = (
     <div className='-mr-1.5 flex shrink-0 items-center text-xs text-gray-500 dark:text-gray-400'>
-      {isMine ? (
+      {isMine || readOnly ? (
         like.likeCount > 0 && (
           <span
             aria-label={`${like.likeCount} 人点赞`}
@@ -177,11 +180,13 @@ export default function PublicReviewContent({
           <AnimatedCount value={like.likeCount} className='tabular-nums' />
         </button>
       )}
-      <MoreMenu
-        label='更多评价操作'
-        triggerClassName={REVIEW_MENU_TRIGGER_CLASS}
-        items={menuItems}
-      />
+      {!readOnly && (
+        <MoreMenu
+          label='更多评价操作'
+          triggerClassName={REVIEW_MENU_TRIGGER_CLASS}
+          items={menuItems}
+        />
+      )}
     </div>
   );
   return (
@@ -233,7 +238,9 @@ export default function PublicReviewContent({
         <div className={PUBLIC_REVIEW_BODY_SPACING_CLASS}>
           <SpoilerContent content={review.content} spoiler={review.spoiler} />
         </div>
-        <ReviewReplies controller={replies} highlightId={highlightReplyId} />
+        {!readOnly && (
+          <ReviewReplies controller={replies} highlightId={highlightReplyId} />
+        )}
         {error && !reporting && (
           <p role='alert' className='text-xs text-red-500'>
             {error}

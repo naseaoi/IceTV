@@ -1,5 +1,10 @@
 import 'server-only';
 
+import {
+  DEFAULT_SEASON_SKIN_MODE,
+  normalizeSeasonSkinMode,
+  resolveSeasonSkin,
+} from '@/features/season-skin/lib/season-skin';
 import { isCatalogFavoriteSource } from '@/lib/catalog-favorites';
 import { type ConfigStateUpdate, stripConfigState } from '@/lib/config-state';
 import { db } from '@/lib/db';
@@ -16,6 +21,7 @@ import {
 import { getOwnerUsername } from '@/lib/env.server';
 import { normalizeTrafficSettings } from '@/lib/host-traffic';
 import { isLinuxDoLoginEnabled } from '@/lib/linuxdo-config.server';
+import { isInviteCodeRequired } from '@/lib/register-channels';
 import {
   DEFAULT_RUNTIME_PARAMS,
   normalizeRuntimeParams,
@@ -62,6 +68,7 @@ interface ConfigFileStruct {
       disabled?: boolean;
       proxy_mode?: SourceProxyMode;
       admin_only?: boolean;
+      browse_disabled?: boolean;
     };
   };
   custom_category?: {
@@ -148,7 +155,12 @@ function validateConfigFileStates(file: ConfigFileStruct): void {
   };
   for (const [key, site] of Object.entries(file.api_site || {})) {
     const path = `api_site.${key}`;
-    validateBooleans(site, path, ['disabled', 'admin_only', 'nsfw']);
+    validateBooleans(site, path, [
+      'disabled',
+      'admin_only',
+      'browse_disabled',
+      'nsfw',
+    ]);
     if (
       site.proxy_mode !== undefined &&
       site.proxy_mode !== 'browser' &&
@@ -233,6 +245,8 @@ export function refineConfig(
           existingSource.proxyMode = site.proxy_mode;
         if (site.admin_only !== undefined)
           existingSource.adminOnly = site.admin_only;
+        if (site.browse_disabled !== undefined)
+          existingSource.browseDisabled = site.browse_disabled;
       }
       existingSource.name = site.name;
       existingSource.api = site.api;
@@ -250,6 +264,7 @@ export function refineConfig(
         disabled: site.disabled ?? false,
         proxyMode: site.proxy_mode ?? DEFAULT_SOURCE_PROXY_MODE,
         adminOnly: site.admin_only ?? false,
+        browseDisabled: site.browse_disabled ?? false,
       });
     }
   });
@@ -415,6 +430,11 @@ async function getInitConfig(
       AutoSwitchSource: true,
       EnableDanmaku: false,
       EnableUserDanmaku: false,
+      EnableSourceBrowse: true,
+      SeasonSkinMode: DEFAULT_SEASON_SKIN_MODE,
+      EnableWatchParty: false,
+      EnableDownload: false,
+      EnableProxyDownload: false,
       ...normalizeRuntimeParams({
         ...DEFAULT_RUNTIME_PARAMS,
         SiteInterfaceCacheTime: cfgFile.cache_time || 7200,
@@ -459,6 +479,7 @@ async function getInitConfig(
       disabled: site.disabled ?? false,
       proxyMode: site.proxy_mode ?? DEFAULT_SOURCE_PROXY_MODE,
       adminOnly: site.admin_only ?? false,
+      browseDisabled: site.browse_disabled ?? false,
     });
   });
 
@@ -621,12 +642,14 @@ export function configSelfCheck(adminConfig: AdminConfig): AdminConfig {
   ) {
     delete adminConfig.UserConfig.DefaultUserGroup;
   }
-  const channels = adminConfig.UserConfig.RegisterChannels;
-  adminConfig.UserConfig.RegisterChannels = {
-    Password:
-      typeof channels?.Password === 'boolean' ? channels.Password : true,
-    LinuxDo: typeof channels?.LinuxDo === 'boolean' ? channels.LinuxDo : true,
-  };
+  for (const key of ['RegisterChannels', 'InviteCodeChannels'] as const) {
+    const channels = adminConfig.UserConfig[key];
+    adminConfig.UserConfig[key] = {
+      Password:
+        typeof channels?.Password === 'boolean' ? channels.Password : true,
+      LinuxDo: typeof channels?.LinuxDo === 'boolean' ? channels.LinuxDo : true,
+    };
+  }
   const linuxDo = adminConfig.UserConfig.LinuxDo;
   adminConfig.UserConfig.LinuxDo = {
     ClientId:
@@ -680,6 +703,11 @@ export function configSelfCheck(adminConfig: AdminConfig): AdminConfig {
       AutoSwitchSource: true,
       EnableDanmaku: false,
       EnableUserDanmaku: false,
+      EnableSourceBrowse: true,
+      SeasonSkinMode: DEFAULT_SEASON_SKIN_MODE,
+      EnableWatchParty: false,
+      EnableDownload: false,
+      EnableProxyDownload: false,
       ...normalizeRuntimeParams({
         ...DEFAULT_RUNTIME_PARAMS,
         SiteInterfaceCacheTime: 7200,
@@ -747,6 +775,11 @@ export function configSelfCheck(adminConfig: AdminConfig): AdminConfig {
     UpstreamProxyPoolSegments: site.UpstreamProxyPoolSegments,
     EnableDanmaku: site.EnableDanmaku,
     EnableUserDanmaku: site.EnableUserDanmaku,
+    SeasonSkinMode: normalizeSeasonSkinMode(site.SeasonSkinMode),
+    EnableSourceBrowse: site.EnableSourceBrowse !== false,
+    EnableWatchParty: site.EnableWatchParty === true,
+    EnableDownload: site.EnableDownload === true,
+    EnableProxyDownload: site.EnableProxyDownload === true,
     ...normalizeRuntimeParams(site),
     DoubanProxyType: normalizeSiteDoubanProxyType(site.DoubanProxyType),
     DoubanImageProxyType: normalizeSiteDoubanImageProxyType(
@@ -765,6 +798,8 @@ export function configSelfCheck(adminConfig: AdminConfig): AdminConfig {
     if (seenSourceKeys.has(source.key)) {
       return false;
     }
+    if (typeof source.browseDisabled !== 'boolean')
+      delete source.browseDisabled;
     seenSourceKeys.add(source.key);
     return true;
   });
@@ -984,7 +1019,8 @@ export async function getPublicConfig(snapshot?: Readonly<AdminConfig>) {
       !!config.UserConfig.OpenRegister &&
       config.UserConfig.RegisterChannels?.Password !== false,
     LinuxDoLogin: isLinuxDoLoginEnabled(config),
-    RequireInviteCode: !!config.UserConfig.RequireInviteCode,
+    // 供账号注册表单使用；LinuxDo 是否需要邀请码由回调在服务端决定
+    RequireInviteCode: isInviteCodeRequired(config.UserConfig, 'Password'),
     EnableLiveEntry: config.SiteConfig.EnableLiveEntry,
     DefaultAggregateSearch: config.SiteConfig.DefaultAggregateSearch,
     EnableOptimization: config.SiteConfig.EnableOptimization,
@@ -998,6 +1034,7 @@ export async function getPublicConfig(snapshot?: Readonly<AdminConfig>) {
     DoubanImageProxyType: getPublicDoubanImageProxyType(
       config.SiteConfig.DoubanImageProxyType,
     ),
+    SeasonSkin: resolveSeasonSkin(config.SiteConfig.SeasonSkinMode, Date.now()),
     SourceCoverProxyMode: normalizeSourceCoverProxyMode(
       config.SiteConfig.SourceCoverProxyMode,
     ),

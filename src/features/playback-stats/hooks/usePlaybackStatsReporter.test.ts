@@ -68,6 +68,10 @@ function setup(episode = 0) {
     },
     currentEpisodeIndexRef: { current: episode },
     stableCurrentTimeRef: { current: 0 },
+    partyRoomId: '',
+    acceptsPartyInvite: jest.fn(() => false),
+    readMutedPartyHosts: jest.fn((): string[] => []),
+    onPartyInvite: jest.fn(),
   };
   const hook = renderHook(() => usePlaybackStatsReporter(params));
   const event = (value: PlaybackStatsEvent) =>
@@ -408,5 +412,166 @@ describe('usePlaybackStatsReporter', () => {
     await h.flush();
     expect(reports()[1].session.id).toBe(reports()[0].session.id);
     expect(reports()[1].buckets[0].watch_ms).toBe(2000);
+  });
+
+  it('上报携带播放状态，暂停与离开后不再算在看', async () => {
+    const h = setup();
+    h.event('playing');
+    h.tick();
+    await h.flush();
+    h.tick();
+    await act(async () => h.event('pause'));
+    h.event('playing');
+    h.tick();
+    await act(async () => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    expect(reports().map((report) => report.watching)).toEqual([
+      true,
+      false,
+      false,
+    ]);
+  });
+
+  it('在看人数随上报更新，换集沿用，换作品清零并忽略旧作品响应', async () => {
+    const counted = (viewerCount: number) => ({
+      ok: true,
+      json: async () => ({
+        success: true,
+        historyId: 'history-1',
+        viewerCount,
+      }),
+    });
+    fetchMock.mockResolvedValue(counted(3));
+    const h = setup();
+    h.event('playing');
+    h.tick();
+    await h.flush();
+    expect(h.result.current.viewerCount).toBe(3);
+
+    h.params.currentEpisodeIndexRef.current = 1;
+    h.event('playing');
+    expect(h.result.current.viewerCount).toBe(3);
+
+    let resolve!: (value: ReturnType<typeof counted>) => void;
+    fetchMock.mockReturnValue(new Promise((done) => (resolve = done)));
+    h.tick();
+    await h.flush();
+    h.params.currentIdRef.current = 'video-b';
+    h.params.videoTitleRef.current = '另一部剧';
+    h.event('playing');
+    expect(h.result.current.viewerCount).toBe(0);
+    await act(async () => resolve(counted(4)));
+    expect(h.result.current.viewerCount).toBe(0);
+  });
+
+  it('仅在播放中且愿意接收时声明接收邀请，收到后转交', async () => {
+    const h = setup();
+    h.event('playing');
+    h.tick();
+    await h.flush();
+    h.params.acceptsPartyInvite.mockReturnValue(true);
+    h.params.readMutedPartyHosts.mockReturnValue(['pushy']);
+    const partyInvite = { code: 'K7M2P9QX' };
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        success: true,
+        historyId: 'history-1',
+        partyInvite,
+      }),
+    });
+    h.tick();
+    await h.flush();
+    expect(h.params.onPartyInvite).toHaveBeenCalledWith(partyInvite);
+
+    fetchMock.mockResolvedValue(response());
+    h.tick();
+    await act(async () => h.event('pause'));
+    expect(reports().map((report) => report.acceptPartyInvite)).toEqual([
+      undefined,
+      true,
+      undefined,
+    ]);
+    expect(reports().map((report) => report.mutedPartyHosts)).toEqual([
+      undefined,
+      ['pushy'],
+      undefined,
+    ]);
+    expect(h.params.onPartyInvite).toHaveBeenCalledTimes(1);
+  });
+
+  it('换到不计数的来源后隐藏旧人数', async () => {
+    const reply = (extra: object) => ({
+      ok: true,
+      json: async () => ({ success: true, historyId: 'history-1', ...extra }),
+    });
+    fetchMock.mockResolvedValue(reply({ viewerCount: 3 }));
+    const h = setup();
+    h.event('playing');
+    h.tick();
+    await h.flush();
+    fetchMock.mockResolvedValue(reply({}));
+    h.params.currentSourceRef.current = 'source-adult';
+    h.event('playing');
+    h.tick();
+    await h.flush();
+    expect(h.result.current.viewerCount).toBe(0);
+  });
+
+  it('长时间收不到新人数时隐藏旧人数', async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        success: true,
+        historyId: 'history-1',
+        viewerCount: 2,
+      }),
+    });
+    const h = setup();
+    h.event('playing');
+    h.tick();
+    await h.flush();
+    h.event('stop');
+    h.advance(120_000, 0);
+    act(() => jest.advanceTimersByTime(60_000));
+    expect(h.result.current.viewerCount).toBe(2);
+    h.advance(60_000, 0);
+    act(() => jest.advanceTimersByTime(60_000));
+    expect(h.result.current.viewerCount).toBe(0);
+  });
+
+  it('进出观影室时换新会话，在途与失败重发仍按原归属', async () => {
+    const h = setup();
+    const moveTo = async (roomId: string) => {
+      h.params.partyRoomId = roomId;
+      await act(async () => h.rerender());
+    };
+    const first = deferred();
+    h.event('playing');
+    h.tick(1000);
+    fetchMock.mockReturnValueOnce(first.promise);
+    await h.flush();
+    h.tick(1000);
+    await moveTo('room-1');
+    await act(async () => first.resolve(response()));
+    h.tick(3000);
+    fetchMock.mockRejectedValueOnce(new Error('offline'));
+    await moveTo('');
+    h.tick(1000);
+    await h.flush();
+    expect(
+      reports().map(({ partyRoomId, buckets }) => [
+        partyRoomId,
+        buckets[0].watch_ms,
+      ]),
+    ).toEqual([
+      [undefined, 1000],
+      [undefined, 2000],
+      ['room-1', 3000],
+      ['room-1', 3000],
+      [undefined, 1000],
+    ]);
+    expect(reports().every((report) => report.watching)).toBe(true);
   });
 });

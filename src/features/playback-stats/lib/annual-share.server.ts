@@ -11,6 +11,7 @@ import {
   buildPlaybackPeriod,
   PlaybackPeriodValidationError,
 } from '@/features/playback-stats/lib/period';
+import type { PublicAnnualReport } from '@/features/playback-stats/types';
 import {
   annualReportNotReleasedMessage,
   isAnnualReportReleased,
@@ -19,6 +20,8 @@ import { isGuardFailure, requireActiveUser } from '@/lib/api-auth';
 import { readPlaybackStatsRetentionDays } from '@/lib/cron/playback-retention';
 import { db } from '@/lib/db';
 import { NO_STORE_HEADERS } from '@/lib/http-cache';
+import type { UserProfile } from '@/lib/types';
+import { getGuestVisibleProfile } from '@/lib/user-profile.server';
 import { normalizeUsername } from '@/lib/username';
 
 const json = (value: unknown, status = 200) =>
@@ -110,16 +113,31 @@ export async function handleAnnualShare(request: NextRequest) {
   }
 }
 
+// 快照的片单统计按登录用户可见范围汇总，无法还原出游客可见的部分，整项留空
+function guestReport(report: PublicAnnualReport): PublicAnnualReport {
+  return {
+    ...report,
+    lists: { createdCount: 0, itemCount: 0, featured: null },
+  };
+}
+
 export async function handlePublicAnnualRecap(
   request: NextRequest,
   context: { params: Promise<{ profileId: string; year: string }> },
 ) {
   try {
     const guard = await requireActiveUser(request);
-    if (isGuardFailure(guard)) return guard.response;
     const params = await context.params;
+    let profile: UserProfile | null;
+    let viewer: string | null = null;
+    if (isGuardFailure(guard)) {
+      profile = await getGuestVisibleProfile(params.profileId);
+      if (!profile) return guard.response;
+    } else {
+      viewer = guard.username;
+      profile = await db.getUserProfileById(params.profileId);
+    }
     const year = parseYear(params.year);
-    const profile = await db.getUserProfileById(params.profileId);
     const recap = profile
       ? await db.getAnnualRecap(profile.username, year)
       : null;
@@ -132,8 +150,8 @@ export async function handlePublicAnnualRecap(
         avatarSeed: profile.avatar_seed,
         level: profile.level ?? 1,
       },
-      isSelf: profile.username === normalizeUsername(guard.username),
-      report: recap.report,
+      isSelf: viewer !== null && profile.username === normalizeUsername(viewer),
+      report: viewer === null ? guestReport(recap.report) : recap.report,
       years: await db.getAnnualRecapYears(profile.username),
     });
   } catch (error) {

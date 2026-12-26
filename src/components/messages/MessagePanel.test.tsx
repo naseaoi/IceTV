@@ -168,6 +168,28 @@ describe('MessagePanel', () => {
     expect(props.onRead).not.toHaveBeenCalled();
   });
 
+  it('节日皮肤消息的去关闭入口跳设置，同时已读并关闭面板', () => {
+    const message: UserMessage = {
+      id: 'season-skin:2027-01-30',
+      type: 'season-skin',
+      createdAt: Date.now(),
+    };
+    const props = renderPanel({
+      page: { items: [message], total: 1, nextCursor: null },
+    });
+
+    expect(
+      screen.getByText('节日皮肤已开启，可在设置中关闭。'),
+    ).toBeInTheDocument();
+    const link = screen.getByRole('link', { name: '去关闭' });
+    expect(link).toHaveAttribute('href', '/settings');
+    link.addEventListener('click', (event) => event.preventDefault());
+    fireEvent.click(link);
+
+    expect(props.onRead).toHaveBeenCalledWith(message);
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+  });
+
   it('追更消息可在面板内取消追更', () => {
     const props = renderPanel();
 

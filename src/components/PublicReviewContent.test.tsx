@@ -250,3 +250,18 @@ it('站长与管理员在昵称旁显示身份标识，普通用户不显示', (
   expect(screen.queryByText('站长')).not.toBeInTheDocument();
   expect(screen.queryByText('管理员')).not.toBeInTheDocument();
 });
+
+it('游客视角只显示点赞数，不提供互动入口与他人回复', () => {
+  render(
+    <PublicReviewContent
+      review={{ ...review, spoiler: false, replyCount: 3 }}
+      isMine={false}
+      hideAuthor
+      readOnly
+    />,
+  );
+  expect(screen.getByText('结局内容')).toBeInTheDocument();
+  expect(screen.getByLabelText('2 人点赞')).toBeInTheDocument();
+  expect(screen.queryByRole('button')).toBeNull();
+  expect(fetchReviewReplies).not.toHaveBeenCalled();
+});

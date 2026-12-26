@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
+import { LIST_PLAZA_ROUTE } from '@/components/channel-nav';
 import {
   LIBRARY_PILL_BUTTON_CLASS,
   LibraryPageFrame,
@@ -344,8 +345,11 @@ export function MyListsPageClient({
             />
             {tab === 'saved' && (
               <div className='mt-5 flex h-9 justify-center'>
-                <Link href='/lists' className={LIBRARY_PILL_BUTTON_CLASS}>
-                  去片单广场
+                <Link
+                  href={LIST_PLAZA_ROUTE}
+                  className={LIBRARY_PILL_BUTTON_CLASS}
+                >
+                  去广场逛逛
                 </Link>
               </div>
             )}

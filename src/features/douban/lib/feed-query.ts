@@ -10,6 +10,11 @@ import {
   getCustomPrimaryOptions,
 } from '@/features/douban/lib/custom-categories';
 import { DOUBAN_PAGE_SIZE } from '@/features/douban/lib/grid-layout';
+import {
+  fetchSourceBrowseFeed,
+  getBrowseDefaultSecondary,
+  getKnownBrowseClasses,
+} from '@/features/douban/lib/source-browse-feed';
 import { fetchSourceCategoryPage } from '@/features/douban/lib/source-category-feed';
 import {
   getDoubanCategories,
@@ -27,6 +32,8 @@ export interface FeedQuery {
   secondary: string;
   filters: Record<string, string>;
   weekday: string;
+  // 分类页浏览的源站 key；缺省为精选（后台配置的分类）。浏览时 primary / secondary 为源站分类 id
+  source?: string;
 }
 
 export interface FeedPage {
@@ -64,6 +71,7 @@ function usesFilters(query: FeedQuery) {
 export function getFeedQueryKey(query: FeedQuery): string {
   return JSON.stringify([
     query.type,
+    query.source ?? '',
     query.primary,
     usesFilters(query) ? '' : query.secondary,
     isCalendarQuery(query) ? query.weekday : '',
@@ -75,7 +83,14 @@ export function getFeedQueryKey(query: FeedQuery): string {
   ]);
 }
 
-function getCustomDefaults(customCategories: CustomCategory[]) {
+function getCustomDefaults(
+  customCategories: CustomCategory[],
+  browseSources: readonly string[],
+) {
+  // 没有精选分类时直接浏览第一个源站，分类在首屏加载时补齐
+  if (customCategories.length === 0 && browseSources[0]) {
+    return { source: browseSources[0], primary: '', secondary: '' };
+  }
   const primary = getCustomPrimaryOptions(customCategories)[0]?.value ?? 'tv';
   return {
     primary,
@@ -87,11 +102,12 @@ export function getDefaultFeedQuery(
   type: string,
   customCategories: CustomCategory[],
   weekday = getCurrentWeekday(),
+  browseSources: readonly string[] = [],
 ): FeedQuery {
   const base = { type, filters: { ...DEFAULT_FEED_FILTERS }, weekday };
   switch (type) {
     case 'custom':
-      return { ...base, ...getCustomDefaults(customCategories) };
+      return { ...base, ...getCustomDefaults(customCategories, browseSources) };
     case 'tv':
       return { ...base, primary: '最近热门', secondary: 'tv' };
     case 'show':
@@ -109,6 +125,16 @@ export function withPrimary(
   customCategories: CustomCategory[],
 ): FeedQuery {
   const next = { ...query, primary, filters: { ...DEFAULT_FEED_FILTERS } };
+  if (query.source) {
+    return {
+      ...next,
+      secondary: getBrowseDefaultSecondary(
+        query.source,
+        getKnownBrowseClasses(query.source),
+        primary,
+      ),
+    };
+  }
   if (query.type === 'custom') {
     return {
       ...next,
@@ -203,6 +229,18 @@ export async function fetchFeedPage(
     return page === 0
       ? fetchCalendarPage(query.weekday)
       : { items: [], hasMore: false };
+  }
+
+  if (query.source) {
+    const { primary, secondary, ...result } = await fetchSourceBrowseFeed(
+      query.source,
+      query.primary,
+      query.secondary,
+      page,
+    );
+    return primary === query.primary && secondary === query.secondary
+      ? result
+      : { ...result, query: { ...query, primary, secondary } };
   }
 
   if (query.type === 'custom') {

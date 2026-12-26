@@ -1,7 +1,15 @@
-import { ExternalLink, PencilLine, Quote, Star } from 'lucide-react';
+import {
+  ExternalLink,
+  PencilLine,
+  Quote,
+  Star,
+  UserPlus,
+  UsersRound,
+} from 'lucide-react';
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -11,22 +19,33 @@ import CoverImage from '@/components/CoverImage';
 import ExpandableText from '@/components/ExpandableText';
 import { FavoriteHeartButton } from '@/components/FavoriteHeartButton';
 import { PLAYER_PANEL_INSET_CLASS } from '@/components/PlayerPanelTabBar';
+import { POSTER_BADGE_NEUTRAL_CLASS } from '@/components/poster-card-layout';
 import RatingStars from '@/components/RatingStars';
 import SkeletonText from '@/components/SkeletonText';
+import Spinner from '@/components/Spinner';
+import { DownloadActionButton } from '@/features/play/components/DownloadActionButton';
 import { FollowedOpinionsButton } from '@/features/play/components/EpisodeSelector/FollowedOpinions';
+import { GenreRow } from '@/features/play/components/EpisodeSelector/GenreRow';
 import {
   DESKTOP_INFO_BODY_CLASS,
   DESKTOP_INFO_COVER_LARGE_CLASS,
   INFO_ACTION_BUTTON_CLASS,
+  INFO_ACTION_ICON_BUTTON_CLASS,
+  INFO_ACTION_ICON_ROW_CLASS,
   INFO_ACTION_ROW_CLASS,
   INFO_COVER_CLASS,
   INFO_CREDITS_CLASS,
+  INFO_DOUBAN_LINK_CLASS,
   INFO_HEADER_ROW_CLASS,
   INFO_HEADER_TEXT_CLASS,
   INFO_META_LINE_CLASS,
   INFO_RATING_LINE_CLASS,
   INFO_RATING_TEXT_CLASS,
+  INFO_TITLE_BLOCK_CLASS,
+  INFO_TITLE_BLOCK_LARGE_CLASS,
 } from '@/features/play/components/EpisodeSelector/layout';
+import type { VodDownloadControl } from '@/features/play/hooks/useVodDownload';
+import { SeasonBranch } from '@/features/season-skin/components/SeasonDecor';
 import type { DoubanSubject } from '@/lib/douban-subject';
 import { formatRating } from '@/lib/rating';
 import { getVerticalScrollMaskStyle } from '@/lib/scroll-edge-fade';
@@ -42,9 +61,17 @@ interface InfoTabProps {
   videoTitle: string;
   detail: SearchResult | null;
   videoYear: string;
+  // 含本人的同作品在看人数
+  viewerCount?: number;
   favorited: boolean;
   favoriteStatus?: 'loading' | 'error';
   onToggleFavorite: () => void;
+  // 站点开启下载时提供
+  download?: VodDownloadControl | null;
+  // 桌面端「一起看」建房入口；移动端放操作行，不在此处重复
+  onInviteViewers?: () => void;
+  onCreateWatchParty?: () => void;
+  watchPartyCreating?: boolean;
   videoCover: string;
   videoDoubanId: number;
   // mobile：自带滚动的整块面板；desktop：由父级滚动容器承载，选集接在其后
@@ -74,6 +101,28 @@ function cleanShortComment(content: string): string {
     .trim();
 }
 
+// 标题折成两行时头部要省出一行，封面高度才放得下
+function useTitleWrapped(title: string) {
+  const ref = useRef<HTMLHeadingElement>(null);
+  const [wrapped, setWrapped] = useState(false);
+
+  useLayoutEffect(() => {
+    const heading = ref.current;
+    if (!heading) return;
+    const measure = () => {
+      const lineHeight = parseFloat(getComputedStyle(heading).lineHeight);
+      setWrapped(heading.clientHeight > lineHeight * 1.5);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(heading);
+    return () => observer.disconnect();
+  }, [title]);
+
+  return [ref, wrapped] as const;
+}
+
 function InfoCreditsSkeleton() {
   return (
     <div className={INFO_CREDITS_CLASS}>
@@ -97,9 +146,14 @@ export const InfoTab: React.FC<InfoTabProps> = ({
   videoTitle,
   detail,
   videoYear,
+  viewerCount = 0,
   favorited,
   favoriteStatus,
   onToggleFavorite,
+  download,
+  onInviteViewers,
+  onCreateWatchParty,
+  watchPartyCreating = false,
   videoCover,
   videoDoubanId,
   layout = 'mobile',
@@ -123,6 +177,7 @@ export const InfoTab: React.FC<InfoTabProps> = ({
   }, [detail?.desc]);
 
   const desktop = layout === 'desktop';
+  const [titleRef, titleWrapped] = useTitleWrapped(videoTitle);
   const panelRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const [hasTopFade, setHasTopFade] = useState(false);
@@ -186,79 +241,149 @@ export const InfoTab: React.FC<InfoTabProps> = ({
         }
       : null;
 
+  const doubanUrl = doubanId
+    ? `https://movie.douban.com/subject/${doubanId}`
+    : null;
+  const ratingValue = rating && rating.kind !== 'none' && (
+    <>
+      <span
+        className={`${INFO_RATING_TEXT_CLASS} text-amber-600 dark:text-amber-400`}
+      >
+        {formatRating(rating.average)}
+      </span>
+      <RatingStars value={rating.average} size='sm' />
+    </>
+  );
+  // 单行标题时豆瓣入口与片长同占一行；标题折行后并入评分行：
+  // 豆瓣评分整体即入口，展示站内评分或暂无评分时入口跟在后面
+  const ratingLinkUrl = titleWrapped ? doubanUrl : null;
   const ratingLine = (
     <div className={INFO_RATING_LINE_CLASS}>
-      {rating &&
-        (rating.kind === 'none' ? (
-          <span className='text-xs leading-none text-gray-400 dark:text-gray-500'>
-            暂无评分
-          </span>
-        ) : (
+      {rating?.kind === 'douban' && ratingLinkUrl ? (
+        <a
+          href={ratingLinkUrl}
+          target='_blank'
+          rel='noopener noreferrer'
+          className={`${INFO_RATING_LINE_CLASS} ${INFO_DOUBAN_LINK_CLASS}`}
+        >
+          {ratingValue}
+          <span className='truncate text-xs leading-none'>豆瓣评分</span>
+          <ExternalLink
+            aria-hidden='true'
+            className='hidden h-3 w-3 shrink-0 sm:block'
+          />
+        </a>
+      ) : (
+        rating && (
           <>
-            <span
-              className={`${INFO_RATING_TEXT_CLASS} text-amber-600 dark:text-amber-400`}
-            >
-              {formatRating(rating.average)}
-            </span>
-            <RatingStars value={rating.average} size='sm' />
+            {ratingValue}
             <span className='truncate text-xs leading-none text-gray-500 dark:text-gray-400'>
-              {rating.kind === 'site' ? `${rating.count} 人评分` : '豆瓣评分'}
+              {rating.kind === 'site'
+                ? `${rating.count} 人${ratingLinkUrl ? '' : '评分'}`
+                : rating.kind === 'douban'
+                  ? '豆瓣评分'
+                  : '暂无评分'}
             </span>
+            {ratingLinkUrl && (
+              <a
+                href={ratingLinkUrl}
+                target='_blank'
+                rel='noopener noreferrer'
+                className={`shrink-0 text-xs leading-none underline underline-offset-2 ${INFO_DOUBAN_LINK_CLASS}`}
+              >
+                豆瓣
+              </a>
+            )}
           </>
-        ))}
+        )
+      )}
     </div>
   );
 
+  const place = placeItems.join(' · ');
   const titleBlock = (
-    <div className='min-w-0 space-y-1.5'>
-      <h3 className='line-clamp-2 text-lg font-bold leading-snug text-gray-900 dark:text-gray-50'>
+    <div
+      className={
+        desktop && !withEpisodes
+          ? INFO_TITLE_BLOCK_LARGE_CLASS
+          : INFO_TITLE_BLOCK_CLASS
+      }
+    >
+      <h3
+        ref={titleRef}
+        className='line-clamp-2 text-lg font-bold leading-snug text-gray-900 dark:text-gray-50'
+      >
         {videoTitle || '影片标题'}
       </h3>
-      {/* 年份地区一行、片长与豆瓣入口一行，窄栏里不挤成一长串 */}
-      {placeItems.length > 0 && (
-        <p className={INFO_META_LINE_CLASS}>{placeItems.join(' · ')}</p>
-      )}
-      {(duration || doubanId > 0) && (
-        <p className={INFO_META_LINE_CLASS}>
-          {duration}
-          {duration && doubanId > 0 && ' · '}
-          {doubanId > 0 && (
-            <a
-              href={`https://movie.douban.com/subject/${doubanId}`}
-              target='_blank'
-              rel='noopener noreferrer'
-              className='inline-flex items-center gap-0.5 align-bottom transition-colors hover:text-gray-900 dark:hover:text-white'
-            >
-              豆瓣
-              <ExternalLink aria-hidden='true' className='h-3 w-3' />
-            </a>
+      {titleWrapped ? (
+        (place || duration) && (
+          <p className={`flex ${INFO_META_LINE_CLASS}`}>
+            {/* 地区过长时只截断地区，片长始终完整 */}
+            {place && <span className='truncate'>{place}</span>}
+            {duration && (
+              <span className='shrink-0 whitespace-pre'>
+                {place && ' · '}
+                {duration}
+              </span>
+            )}
+          </p>
+        )
+      ) : (
+        <>
+          {place && <p className={INFO_META_LINE_CLASS}>{place}</p>}
+          {(duration || doubanUrl) && (
+            <p className={INFO_META_LINE_CLASS}>
+              {duration}
+              {duration && doubanUrl && ' · '}
+              {doubanUrl && (
+                <a
+                  href={doubanUrl}
+                  target='_blank'
+                  rel='noopener noreferrer'
+                  className='inline-flex items-center gap-0.5 align-bottom transition-colors hover:text-gray-900 dark:hover:text-white'
+                >
+                  豆瓣
+                  <ExternalLink aria-hidden='true' className='h-3 w-3' />
+                </a>
+              )}
+            </p>
           )}
-        </p>
+        </>
       )}
-      {genres.length > 0 && (
-        <ul
-          aria-label='类型'
-          className='flex max-h-[3.25rem] flex-wrap gap-1 overflow-hidden'
-        >
-          {genres.map((genre) => (
-            <li
-              key={genre}
-              className='rounded bg-gray-900/[0.05] px-1.5 py-0.5 text-[11px] leading-4 text-gray-500 dark:bg-white/[0.06] dark:text-gray-400'
-            >
-              {genre}
-            </li>
-          ))}
-        </ul>
-      )}
+      {genres.length > 0 && <GenreRow genres={genres} />}
       {ratingLine}
     </div>
+  );
+
+  const showWatchParty = desktop && Boolean(onCreateWatchParty);
+  const actionCount =
+    1 + (onOpenReview ? 1 : 0) + (download ? 1 : 0) + (showWatchParty ? 1 : 0);
+  const iconOnlyActions = actionCount >= 3;
+  const actionButtonClass = iconOnlyActions
+    ? INFO_ACTION_ICON_BUTTON_CLASS
+    : INFO_ACTION_BUTTON_CLASS;
+  const actionRowClass = iconOnlyActions
+    ? INFO_ACTION_ICON_ROW_CLASS
+    : INFO_ACTION_ROW_CLASS;
+
+  const favoriteButton = (
+    <FavoriteHeartButton
+      favorited={favorited}
+      status={favoriteStatus}
+      onClick={onToggleFavorite}
+      className={actionButtonClass}
+      iconSize={14}
+      unfavoritedIconClassName='text-gray-500 dark:text-gray-400'
+      label={iconOnlyActions ? undefined : favorited ? '已收藏' : '收藏'}
+    />
   );
 
   const reviewButton = onOpenReview && (
     <button
       type='button'
       aria-label={myReview ? '编辑我的评价' : '写评价'}
-      className={INFO_ACTION_BUTTON_CLASS}
+      title={myReview ? '编辑我的评价' : '写评价'}
+      className={actionButtonClass}
       onClick={onOpenReview}
     >
       {/* 与相邻收藏按钮同样图标与文字居中；琥珀色只用于分数展示，未评分时用中性色操作图标 */}
@@ -275,16 +400,46 @@ export const InfoTab: React.FC<InfoTabProps> = ({
       )}
       {myReview?.rating ? (
         <span>
-          我的{' '}
+          {!iconOnlyActions && '我的 '}
           <span className='font-semibold tabular-nums text-amber-600 dark:text-amber-400'>
             {formatRating(myReview.rating)}
           </span>
         </span>
-      ) : myReview ? (
+      ) : iconOnlyActions ? null : myReview ? (
         '已评价'
       ) : (
         '写评价'
       )}
+    </button>
+  );
+
+  const downloadButton = download && (
+    <DownloadActionButton
+      download={download}
+      className={actionButtonClass}
+      iconOnly={iconOnlyActions}
+    />
+  );
+
+  const watchPartyButton = showWatchParty && (
+    <button
+      type='button'
+      aria-label='一起看'
+      title='一起看'
+      disabled={watchPartyCreating}
+      aria-busy={watchPartyCreating}
+      className={actionButtonClass}
+      onClick={onCreateWatchParty}
+    >
+      {watchPartyCreating ? (
+        <Spinner className='h-3.5 w-3.5' />
+      ) : (
+        <UsersRound
+          aria-hidden='true'
+          className='h-3.5 w-3.5 text-gray-500 dark:text-gray-400'
+        />
+      )}
+      {!iconOnlyActions && '一起看'}
     </button>
   );
 
@@ -351,6 +506,27 @@ export const InfoTab: React.FC<InfoTabProps> = ({
     </figure>
   ) : null;
 
+  // 叠在封面底部：头部高度须与封面对齐，出现和消失都不能推动排版
+  const viewerCountLabel =
+    viewerCount >= 2 &&
+    (onInviteViewers ? (
+      <button
+        type='button'
+        title='邀请在看的人一起看'
+        onClick={onInviteViewers}
+        className={`absolute bottom-1.5 left-1.5 gap-1 transition-colors hover:bg-black/90 ${POSTER_BADGE_NEUTRAL_CLASS}`}
+      >
+        {viewerCount}人在看
+        <UserPlus aria-hidden='true' className='h-3 w-3' />
+      </button>
+    ) : (
+      <span
+        className={`absolute bottom-1.5 left-1.5 ${POSTER_BADGE_NEUTRAL_CLASS}`}
+      >
+        {viewerCount}人在看
+      </span>
+    ));
+
   if (desktop) {
     return (
       <div className={DESKTOP_INFO_BODY_CLASS}>
@@ -368,20 +544,15 @@ export const InfoTab: React.FC<InfoTabProps> = ({
               quality={60}
               priority
             />
+            {viewerCountLabel}
           </div>
           <div className={INFO_HEADER_TEXT_CLASS}>
             {titleBlock}
-            <div className={INFO_ACTION_ROW_CLASS}>
-              <FavoriteHeartButton
-                favorited={favorited}
-                status={favoriteStatus}
-                onClick={onToggleFavorite}
-                className={INFO_ACTION_BUTTON_CLASS}
-                iconSize={14}
-                unfavoritedIconClassName='text-gray-500 dark:text-gray-400'
-                label={favorited ? '已收藏' : '收藏'}
-              />
+            <div className={actionRowClass}>
+              {favoriteButton}
               {reviewButton}
+              {downloadButton}
+              {watchPartyButton}
             </div>
           </div>
         </div>
@@ -416,27 +587,23 @@ export const InfoTab: React.FC<InfoTabProps> = ({
               quality={60}
               priority
             />
-            <FavoriteHeartButton
-              favorited={favorited}
-              status={favoriteStatus}
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                onToggleFavorite();
-              }}
-              className='absolute bottom-2.5 right-2.5 z-20'
-            />
+            {viewerCountLabel}
           </div>
 
           <div className={INFO_HEADER_TEXT_CLASS}>
             {titleBlock}
-            <div className={INFO_ACTION_ROW_CLASS}>{reviewButton}</div>
+            <div className={actionRowClass}>
+              {favoriteButton}
+              {reviewButton}
+              {downloadButton}
+            </div>
           </div>
         </div>
         {followedOpinions}
         {credits}
         {desc}
         {shortCommentCard}
+        <SeasonBranch className='-mb-4 -mr-6 ml-auto w-[190px]' />
       </div>
     </div>
   );

@@ -10,6 +10,7 @@ import {
   Inbox,
   Mail,
   Megaphone,
+  PartyPopper,
   Play,
   RefreshCw,
   Rss,
@@ -95,6 +96,7 @@ function isSystemMessage(message: UserMessage) {
   return (
     message.type === 'announcement' ||
     message.type === 'annual-report' ||
+    message.type === 'season-skin' ||
     message.type === 'time-capsule'
   );
 }
@@ -299,7 +301,11 @@ function MessageBody({ message }: { message: UserMessage }) {
       </>
     );
 
-  if (message.type === 'announcement' || message.type === 'annual-report')
+  if (
+    message.type === 'announcement' ||
+    message.type === 'annual-report' ||
+    message.type === 'season-skin'
+  )
     return (
       <>
         <div
@@ -307,6 +313,8 @@ function MessageBody({ message }: { message: UserMessage }) {
         >
           {message.type === 'annual-report' ? (
             <Film className='h-[18px] w-[18px]' />
+          ) : message.type === 'season-skin' ? (
+            <PartyPopper className='h-[18px] w-[18px]' />
           ) : (
             <Megaphone className='h-[18px] w-[18px]' />
           )}
@@ -315,7 +323,9 @@ function MessageBody({ message }: { message: UserMessage }) {
           <p className='whitespace-pre-line break-words text-sm leading-5 text-gray-800 dark:text-gray-100'>
             {message.type === 'annual-report'
               ? `你的 ${message.year} 年度观影报告已生成`
-              : message.content}
+              : message.type === 'season-skin'
+                ? '节日皮肤已开启，可在设置中关闭。'
+                : message.content}
           </p>
           <p className={MESSAGE_META_CLASS}>
             {formatRelativeTime(message.createdAt)}
@@ -511,6 +521,18 @@ function MessageRow({
           disabled={untracking}
           onClick={() => void onRead(message)}
         />
+        {message.type === 'season-skin' && (
+          <Link
+            href='/settings'
+            onClick={() => {
+              void onRead(message);
+              onNavigate();
+            }}
+            className='inline-flex h-7 items-center rounded-full bg-brand-100 px-3 text-xs font-medium text-brand-700 transition-colors hover:bg-brand-200 dark:bg-brand-900/60 dark:text-brand-200 dark:hover:bg-brand-900'
+          >
+            去关闭
+          </Link>
+        )}
         {message.type === 'tracking-update' && (
           <TrackingActions
             message={message}

@@ -100,8 +100,13 @@ export function canReenterVerticalImmersive(
 export function shouldUseWebFullscreen(input: {
   viewportMatches: boolean;
   fullscreenIntent: boolean;
+  /** 转屏带入的全屏，只在横持时生效 */
+  rotationFullscreen?: boolean;
 }): boolean {
-  return input.fullscreenIntent && !input.viewportMatches;
+  return (
+    !input.viewportMatches &&
+    (input.fullscreenIntent || Boolean(input.rotationFullscreen))
+  );
 }
 
 export interface ImmersiveExitAction {

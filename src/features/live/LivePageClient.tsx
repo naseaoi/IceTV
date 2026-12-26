@@ -29,6 +29,7 @@ import { PlayerPageLayout } from '@/components/PlayerPageLayout';
 import PlayerStateOverlay, {
   PLAYER_OVERLAY_PRIMARY_BUTTON_CLASS,
 } from '@/components/PlayerStateOverlay';
+import { RotateFullscreenHint } from '@/components/RotateFullscreenHint';
 import {
   LiveChannelActions,
   LiveChannelActionsSkeleton,
@@ -497,6 +498,10 @@ function AuthenticatedLivePageClient() {
               onContinueWatching={player.continueWatching}
             />
           )}
+          <RotateFullscreenHint
+            fullscreen={player.webFullscreen}
+            artPlayerRef={player.artPlayerRef}
+          />
           {landscape && (
             <button
               type='button'

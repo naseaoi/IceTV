@@ -43,6 +43,8 @@ interface UsePlayerKeyboardParams {
   channelHandlers?: { previous: () => void; next: () => void };
   mode?: PlayerShortcutMode;
   onToggleFallbackFullscreen?: () => void;
+  // 仅在观影室内传入
+  onOpenPartyChat?: () => void;
 }
 
 const FRAME_STEP_LOADING_GUARD_MS = 600;
@@ -115,7 +117,10 @@ export function usePlayerKeyboard({
   channelHandlers,
   mode = 'vod',
   onToggleFallbackFullscreen,
+  onOpenPartyChat,
 }: UsePlayerKeyboardParams) {
+  const onOpenPartyChatRef = useRef(onOpenPartyChat);
+  onOpenPartyChatRef.current = onOpenPartyChat;
   const episodeHandlersRef = useRef(episodeHandlers);
   episodeHandlersRef.current = episodeHandlers;
   const channelHandlersRef = useRef(channelHandlers);
@@ -356,6 +361,7 @@ export function usePlayerKeyboard({
       nextEpisode: () => switchEpisode(1),
       prevChannel: () => channelHandlersRef.current?.previous(),
       nextChannel: () => channelHandlersRef.current?.next(),
+      partyChat: () => onOpenPartyChatRef.current?.(),
     };
 
     const isEpisodeAction = (action: PlayerShortcutAction) =>
@@ -490,6 +496,8 @@ export function usePlayerKeyboard({
       if (isEpisodeAction(action) && !episodeHandlersRef.current) {
         return;
       }
+
+      if (action === 'partyChat' && !onOpenPartyChatRef.current) return;
 
       if (action === 'prevChannel' || action === 'nextChannel') {
         if (!channelHandlersRef.current) return;

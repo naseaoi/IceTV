@@ -64,6 +64,7 @@ function createPublicConfig() {
 
 function createConfig() {
   return {
+    SourceConfig: [],
     SiteConfig: {
       EnableLiveEntry: false,
       LiveAccess: 'all',
@@ -84,6 +85,19 @@ describe('server config route', () => {
     (getConfigForRead as jest.Mock).mockResolvedValue(createConfig());
     (getConfigFresh as jest.Mock).mockResolvedValue(createConfig());
   });
+
+  it.each(['spring', null])(
+    '透传公开配置解析的节日皮肤 %s',
+    async (SeasonSkin) => {
+      (getPublicConfig as jest.Mock).mockResolvedValue({
+        ...createPublicConfig(),
+        SeasonSkin,
+      });
+      const { GET } = require('./route');
+      const response = await GET(createRequest());
+      expect(await response.json()).toHaveProperty('SeasonSkin', SeasonSkin);
+    },
+  );
 
   it.each([
     ['admin', '?fresh=1', true],
@@ -235,6 +249,60 @@ describe('server config route', () => {
         expect.any(Object),
         undefined,
       );
+    },
+  );
+
+  it.each([false, true])(
+    '按登录状态下发源站浏览和下载权限：%s',
+    async (authenticated) => {
+      jest
+        .mocked(getOptionalActiveUser)
+        .mockResolvedValue(
+          authenticated ? ({ username: 'user-1' } as never) : null,
+        );
+      const sites = ['b', 'hidden', 'a', 'private'].map((key) => ({
+        key,
+        name: `源${key}`,
+        api: 'https://example.com',
+        browseDisabled: key === 'hidden',
+      }));
+      jest.mocked(getAvailableApiSites).mockResolvedValue(sites.slice(0, 3));
+      const config = {
+        ...createConfig(),
+        SourceConfig: sites,
+        SiteConfig: {
+          ...createConfig().SiteConfig,
+          EnableWatchParty: true,
+          EnableDownload: true,
+          EnableProxyDownload: true,
+        },
+      };
+      jest.mocked(getConfigForRead).mockResolvedValue(config as never);
+      const { GET } = require('./route');
+      expect(await (await GET(createRequest())).json()).toMatchObject({
+        SourceBrowse: authenticated
+          ? [
+              { key: 'b', name: '源b' },
+              { key: 'a', name: '源a' },
+            ]
+          : [],
+        SourceBrowseAvailable: true,
+        EnableWatchParty: authenticated,
+        EnableDownload: authenticated,
+        EnableProxyDownload: authenticated,
+      });
+      config.SiteConfig.EnableWatchParty = false;
+      config.SiteConfig.EnableDownload = false;
+      expect(await (await GET(createRequest())).json()).toMatchObject({
+        EnableWatchParty: false,
+        EnableDownload: false,
+        EnableProxyDownload: false,
+      });
+      Object.assign(config.SiteConfig, { EnableSourceBrowse: false });
+      expect(await (await GET(createRequest())).json()).toMatchObject({
+        SourceBrowse: [],
+        SourceBrowseAvailable: false,
+      });
     },
   );
 

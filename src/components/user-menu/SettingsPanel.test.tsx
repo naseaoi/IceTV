@@ -1,9 +1,11 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+import { RuntimeConfigProvider } from '@/components/RuntimeConfigProvider';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth.client';
 import { removeStorage, writeStorage } from '@/lib/browser-storage';
 import { testCustomProxy } from '@/lib/custom-proxy-test';
 import { localPreferenceToggleDefinitions } from '@/lib/local-preference-toggles';
+import { DEFAULT_RUNTIME_CONFIG } from '@/lib/runtime-config';
 import { showToast } from '@/lib/toast';
 
 import { SettingsPanel } from './SettingsPanel';
@@ -77,6 +79,25 @@ it('确认恢复后将功能开关恢复为站点默认值并清除本地覆盖'
     ).toHaveProperty('checked', definition.readDefaultValue());
     expect(removeStorage).toHaveBeenCalledWith(definition.id);
   }
+});
+
+it('观影室邀请开关仅在功能开启时显示并保存', () => {
+  const { unmount } = render(<SettingsPanel onClose={jest.fn()} />);
+  expect(screen.queryByRole('checkbox', { name: /接收观影室邀请/ })).toBeNull();
+  unmount();
+
+  render(
+    <RuntimeConfigProvider
+      initialConfig={{ ...DEFAULT_RUNTIME_CONFIG, ENABLE_WATCH_PARTY: true }}
+    >
+      <SettingsPanel onClose={jest.fn()} />
+    </RuntimeConfigProvider>,
+  );
+  const toggle = screen.getByRole('checkbox', { name: /接收观影室邀请/ });
+  expect(toggle).toBeChecked();
+  fireEvent.click(toggle);
+  expect(toggle).not.toBeChecked();
+  expect(writeStorage).toHaveBeenCalledWith('acceptPartyInvite', 'false');
 });
 
 it('更换代理使用轻提示并保留设置面板', () => {

@@ -19,9 +19,13 @@ installWebPolyfills();
 const { GET, PATCH } = require('./route');
 const messages = require('@/lib/messages.server');
 
-function request(body?: unknown, query = ''): NextRequest {
+function request(body?: unknown, query = '', skin?: string): NextRequest {
   return {
     url: `http://localhost/api/messages${query}`,
+    cookies: {
+      get: (name: string) =>
+        name === 'season_skin' && skin ? { value: skin } : undefined,
+    },
     json: async () => body,
   } as NextRequest;
 }
@@ -52,6 +56,7 @@ it('returns a social-aware summary and merged page without caching', async () =>
     20,
     'cursor',
     'UTC',
+    true,
   );
 });
 
@@ -79,6 +84,7 @@ it('accepts followed-review identifiers and routes read-all', async () => {
     'reader',
     messageId,
     'UTC',
+    true,
   );
   messages.readAllUserMessages.mockResolvedValue({ updatedRecords: {} });
   expect(await (await PATCH(request({ action: 'read-all' }))).json()).toEqual({
@@ -91,6 +97,7 @@ it('passes validated timezone through summary, page and mutations', async () => 
   expect(messages.getUserMessageSummary).toHaveBeenLastCalledWith(
     'reader',
     'Asia/Shanghai',
+    true,
   );
   await GET(request(undefined, '?tz=Asia%2FShanghai'));
   expect(messages.getUserMessagePage).toHaveBeenLastCalledWith(
@@ -98,6 +105,7 @@ it('passes validated timezone through summary, page and mutations', async () => 
     expect.any(Number),
     null,
     'Asia/Shanghai',
+    true,
   );
   await PATCH(
     request(
@@ -109,11 +117,13 @@ it('passes validated timezone through summary, page and mutations', async () => 
     'reader',
     'annual-report:2026',
     'Asia/Shanghai',
+    true,
   );
   await PATCH(request({ action: 'read-all' }, '?tz=Asia%2FShanghai'));
   expect(messages.readAllUserMessages).toHaveBeenLastCalledWith(
     'reader',
     'Asia/Shanghai',
+    true,
   );
 });
 
@@ -126,4 +136,39 @@ it('rejects invalid timezones with no-store responses', async () => {
     expect(response.headers.get('cache-control')).toContain('no-store');
     expect(await response.json()).toEqual({ error: '时区无效' });
   }
+});
+
+it('设备关闭皮肤时过滤列表、摘要和全部已读，仍允许确认单条已读', async () => {
+  await GET(request(undefined, '?view=summary', 'off'));
+  expect(messages.getUserMessageSummary).toHaveBeenLastCalledWith(
+    'reader',
+    'UTC',
+    false,
+  );
+  await GET(request(undefined, '', 'off'));
+  expect(messages.getUserMessagePage).toHaveBeenLastCalledWith(
+    'reader',
+    expect.any(Number),
+    null,
+    'UTC',
+    false,
+  );
+  messages.readAllUserMessages.mockResolvedValue({ updatedRecords: {} });
+  await PATCH(request({ action: 'read-all' }, '', 'off'));
+  expect(messages.readAllUserMessages).toHaveBeenLastCalledWith(
+    'reader',
+    'UTC',
+    false,
+  );
+  const messageId = 'season-skin:2027-01-30';
+  messages.readUserMessage.mockResolvedValue({ message: { id: messageId } });
+  expect(
+    (await PATCH(request({ action: 'read', messageId }, '', 'off'))).status,
+  ).toBe(200);
+  expect(messages.readUserMessage).toHaveBeenLastCalledWith(
+    'reader',
+    messageId,
+    'UTC',
+    true,
+  );
 });

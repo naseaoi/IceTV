@@ -14,6 +14,7 @@ import {
   reserveInviteCode,
 } from '@/lib/invite-code-consumption.server';
 import { validateAccountPassword } from '@/lib/password-policy';
+import { isInviteCodeRequired } from '@/lib/register-channels';
 import { NicknameTakenError } from '@/lib/review-social-storage';
 import { ProfileValidationError, validateNickname } from '@/lib/user-profile';
 import {
@@ -97,10 +98,11 @@ export async function handleRegister(request: NextRequest) {
       return NextResponse.json({ error: '当前未开放注册' }, { status: 403 });
     }
 
-    if (
-      config.UserConfig.RequireInviteCode &&
-      !normalizeInviteCode(body.inviteCode)
-    ) {
+    const inviteCodeRequired = isInviteCodeRequired(
+      config.UserConfig,
+      'Password',
+    );
+    if (inviteCodeRequired && !normalizeInviteCode(body.inviteCode)) {
       return NextResponse.json(
         { error: INVITE_CODE_UNUSABLE_MESSAGE },
         { status: 403 },
@@ -113,7 +115,7 @@ export async function handleRegister(request: NextRequest) {
     }
 
     let reserved = false;
-    if (config.UserConfig.RequireInviteCode) {
+    if (inviteCodeRequired) {
       reserved = await reserveInviteCode(body.inviteCode);
       if (!reserved) {
         return NextResponse.json(

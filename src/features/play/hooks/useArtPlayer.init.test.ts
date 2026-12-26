@@ -1119,6 +1119,34 @@ describe('initializeArtPlayer 拉流控制', () => {
     });
   });
 
+  it('跟随观影室时不跳片头、不连播、不记倍速', async () => {
+    const params = createParams();
+    params.followerRef = { current: true };
+    params.autoPlayNextEnabledRef.current = true;
+    params.skipConfigRef.current = {
+      enable: true,
+      intro_time: 90,
+      outro_time: 0,
+    };
+    const { player, video } = await setupPlayer(params);
+    emitPlaying(player);
+    player.duration = 1400;
+    player.currentTime = 10;
+    player.emit('video:timeupdate');
+    expect(player.currentTime).toBe(10);
+
+    video.playbackRate = 1.05;
+    player.playbackRate = 1.05;
+    player.emit('video:ratechange');
+    expect(params.lastPlaybackRateRef.current).toBe(1);
+
+    player.currentTime = 1399;
+    player.emit('video:timeupdate');
+    player.emit('video:ended');
+    jest.advanceTimersByTime(10_000);
+    expect(params.handleNextEpisode).not.toHaveBeenCalled();
+  });
+
   it('自动跳过片头后，拖回片头重看不再被跳走', async () => {
     const params = createParams();
     params.skipConfigRef.current = {

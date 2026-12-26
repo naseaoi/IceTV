@@ -15,6 +15,14 @@ describe('ad-filter-strategy-registry', () => {
     );
   });
 
+  it('厂长资源不使用按时长判定的广告信号', () => {
+    expect(getSourceAdFilterStrategy('czzy')).toMatchObject({
+      timeline: 'continuous-periodic',
+      signals: ['host-anomaly'],
+      adTemplates: [],
+    });
+  });
+
   it('未注册源使用通用规则', () => {
     for (const source of ['ffzy', '', null, undefined]) {
       expect(getSourceAdFilterStrategy(source)).toBeNull();

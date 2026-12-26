@@ -233,9 +233,9 @@ it('收藏为空时显示广场入口，零条占位与空状态共用留白', a
   expect(
     screen.getByText('还没有收藏的片单').parentElement?.parentElement,
   ).toHaveClass(...frame.className.split(' '));
-  expect(screen.getByRole('link', { name: '去片单广场' })).toHaveAttribute(
+  expect(screen.getByRole('link', { name: '去广场逛逛' })).toHaveAttribute(
     'href',
-    '/lists',
+    '/plaza',
   );
   expect(readListCountCookie('saved_list_count')).toBe(0);
 });

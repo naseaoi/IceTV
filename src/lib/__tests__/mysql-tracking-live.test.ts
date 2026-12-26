@@ -37,7 +37,10 @@ import {
 } from '@/lib/__tests__/__fixtures__/source-route-contract';
 import { assertStatsReuse } from '@/lib/__tests__/__fixtures__/stats-reuse-contract';
 import { userNoticeContract } from '@/lib/__tests__/__fixtures__/user-notice-contract';
-import { assertWatchHistoryContract } from '@/lib/__tests__/__fixtures__/watch-history-contract';
+import {
+  assertPartyStatsContract,
+  assertWatchHistoryContract,
+} from '@/lib/__tests__/__fixtures__/watch-history-contract';
 import {
   assertWatchLevelContract,
   watchLevelSession,
@@ -535,6 +538,20 @@ describeLive('MySQL 追更查询（真实实例）', () => {
 
   describe('announcements', () => {
     announcementContract(() => storage);
+  });
+
+  it('观影室按实际增量统计，消息与删号清理跨后端一致', async () => {
+    const pool = (storage as unknown as { pool: import('mysql2/promise').Pool })
+      .pool;
+    await assertPartyStatsContract(
+      storage,
+      async () =>
+        (
+          await pool.query<import('mysql2/promise').RowDataPacket[]>(
+            "SELECT * FROM watch_party_stats WHERE username = 'party-contract'",
+          )
+        )[0],
+    );
   });
 
   it('历史与桶统计双后端契约', async () => {
@@ -1750,6 +1767,21 @@ describeLive('MySQL 可撤销会话（真实实例）', () => {
   });
   it('新账号、轮换、改密与站长无行契约', async () => {
     await assertUserSessionAccess(storage);
+  });
+  it('旧资料表补游客可见列，存量用户默认仅登录可见，重复初始化保留选择', async () => {
+    await storage.registerUser('legacy', 'password');
+    const impl = storage as unknown as {
+      pool: import('mysql2/promise').Pool;
+      initializeSchema(): Promise<void>;
+    };
+    await impl.pool.execute(
+      'ALTER TABLE user_profiles DROP COLUMN guest_visible',
+    );
+    await impl.initializeSchema();
+    expect((await storage.getUserProfile('legacy'))?.guest_visible).toBe(false);
+    await storage.updateUserProfile('legacy', { guestVisible: true });
+    await impl.initializeSchema();
+    expect((await storage.getUserProfile('legacy'))?.guest_visible).toBe(true);
   });
   it('已有表幂等加列，存量及回填行使用空密钥', async () => {
     await storage.registerUser('legacy', 'password');

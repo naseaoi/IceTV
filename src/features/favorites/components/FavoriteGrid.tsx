@@ -31,6 +31,7 @@ export function FavoriteGrid({
   items,
   emptyText = '暂无收藏内容',
   readOnly = false,
+  guest = false,
   virtualized = false,
   selection,
   gridClassName = POSTER_GRID_CLASS,
@@ -38,6 +39,8 @@ export function FavoriteGrid({
   items: FavoriteItem[];
   emptyText?: string;
   readOnly?: boolean;
+  // 游客视角的只读卡片只保留直达播放，不挂需要登录的操作菜单与预热
+  guest?: boolean;
   virtualized?: boolean;
   selection?: FavoriteGridSelection;
   // 仅作用于非虚拟化网格，虚拟化网格的列宽由布局参数决定
@@ -74,6 +77,7 @@ export function FavoriteGrid({
     <PlainFavoriteGrid
       items={items}
       readOnly={readOnly}
+      guest={guest}
       selection={selection}
       gridClassName={gridClassName}
     />
@@ -87,11 +91,13 @@ function favoriteKey(item: FavoriteItem) {
 function PlainFavoriteGrid({
   items,
   readOnly,
+  guest,
   selection,
   gridClassName,
 }: {
   items: FavoriteItem[];
   readOnly: boolean;
+  guest: boolean;
   selection?: FavoriteGridSelection;
   gridClassName: string;
 }) {
@@ -104,7 +110,9 @@ function PlainFavoriteGrid({
         const key = favoriteKey(item);
         return (
           <div key={key} data-list-motion-key={key} className='w-full'>
-            {readOnly ? (
+            {readOnly && guest ? (
+              <GuestFavoriteCard item={item} />
+            ) : readOnly ? (
               <ReadOnlyFavoriteCard item={item} />
             ) : (
               <FavoriteVideoCard item={item} selection={selection} />
@@ -219,10 +227,15 @@ export function ReadOnlyFavoriteGridSkeleton({
   );
 }
 
-function ReadOnlyFavoriteCard({ item }: { item: FavoriteItem }) {
-  const status = WATCH_STATUS_OPTIONS.find(
-    (option) => option.value === item.watchStatus,
+function GuestFavoriteCard({ item }: { item: FavoriteItem }) {
+  return (
+    <Link href={readOnlyPlayUrl(item)} className='group block'>
+      <ReadOnlyFavoriteBody item={item} />
+    </Link>
   );
+}
+
+function ReadOnlyFavoriteCard({ item }: { item: FavoriteItem }) {
   const href = readOnlyPlayUrl(item);
   const { pending, ...menuProps } = useMediaCardMenu({
     target: {
@@ -239,6 +252,24 @@ function ReadOnlyFavoriteCard({ item }: { item: FavoriteItem }) {
   });
   return (
     <Link href={href} className='group block' {...menuProps}>
+      <ReadOnlyFavoriteBody item={item} pending={pending} />
+    </Link>
+  );
+}
+
+// pending 省略时由外层 Link 的导航状态驱动
+function ReadOnlyFavoriteBody({
+  item,
+  pending,
+}: {
+  item: FavoriteItem;
+  pending?: boolean;
+}) {
+  const status = WATCH_STATUS_OPTIONS.find(
+    (option) => option.value === item.watchStatus,
+  );
+  return (
+    <>
       <div
         className={`relative overflow-hidden bg-gray-100 dark:bg-gray-800 ${READ_ONLY_COVER_CLASS}`}
       >
@@ -270,6 +301,6 @@ function ReadOnlyFavoriteCard({ item }: { item: FavoriteItem }) {
           .filter(Boolean)
           .join(' · ')}
       </p>
-    </Link>
+    </>
   );
 }

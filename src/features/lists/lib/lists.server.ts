@@ -17,7 +17,10 @@ import { getClientIp } from '@/lib/client-ip';
 import { db } from '@/lib/db';
 import { NO_STORE_HEADERS } from '@/lib/http-cache';
 import { writeListCountCookieOnResponse } from '@/lib/list-count-cookies';
-import { requireNickname } from '@/lib/user-profile.server';
+import {
+  getGuestVisibleProfile,
+  requireNickname,
+} from '@/lib/user-profile.server';
 import { normalizeUsername } from '@/lib/username';
 
 import {
@@ -173,7 +176,21 @@ export async function handleLists(
       );
     }
     const guard = await requireActiveUser(request);
-    if (isGuardFailure(guard)) return guard.response;
+    if (isGuardFailure(guard)) {
+      // 主页对游客可见时，其片单标签只给出对所有人可见的片单
+      const profileId =
+        action === 'collection' && request.method === 'GET'
+          ? request.nextUrl.searchParams.get('profileId')
+          : null;
+      const profile = profileId && (await getGuestVisibleProfile(profileId));
+      if (!profile) return guard.response;
+      return json({
+        lists: await filterListSummaries(
+          await db.getLists(profile.username, null),
+          null,
+        ),
+      });
+    }
     const username = normalizeUsername(guard.username);
     if (action === 'like' && ['PUT', 'DELETE'].includes(request.method)) {
       const nicknameFailure = await requireNickname(username);

@@ -48,6 +48,7 @@ describe('SortableSourceRow', () => {
     onValidate = jest.fn(),
     onDelete = jest.fn(),
     onToggleAdminOnly = jest.fn(),
+    onToggleBrowse = jest.fn(),
     onToggleNsfw = jest.fn(),
     proxyMode = source.proxyMode as 'auto' | 'browser' | 'server',
     sourceRouteStats = null as SourceRouteStatsView | null,
@@ -77,6 +78,7 @@ describe('SortableSourceRow', () => {
           isProxyModeLoading={false}
           isToggleLoading={false}
           isAdminOnlyLoading={false}
+          isBrowseLoading={false}
           isNsfwLoading={false}
           onToggleNsfw={onToggleNsfw}
           isDeleteLoading={false}
@@ -85,6 +87,7 @@ describe('SortableSourceRow', () => {
           onChangeProxyMode={onChangeProxyMode}
           onToggleEnable={onToggleEnable}
           onToggleAdminOnly={onToggleAdminOnly}
+          onToggleBrowse={onToggleBrowse}
           onValidate={onValidate}
           onEdit={onEdit}
           onDelete={onDelete}
@@ -98,6 +101,7 @@ describe('SortableSourceRow', () => {
       onValidate,
       onDelete,
       onToggleAdminOnly,
+      onToggleBrowse,
       onToggleNsfw,
     };
   }
@@ -324,9 +328,16 @@ describe('SortableSourceRow', () => {
   });
 
   it('opens edit, validation and delete from the row menu', () => {
-    const { onEdit, onValidate, onDelete, onToggleAdminOnly } = renderRow();
+    const { onEdit, onValidate, onDelete, onToggleAdminOnly, onToggleBrowse } =
+      renderRow();
     const trigger = screen.getByRole('button', { name: '测试源 的操作' });
-    for (const label of ['编辑', '检测', '仅管理员可用', '删除']) {
+    for (const label of [
+      '编辑',
+      '检测',
+      '仅管理员可用',
+      '关闭分类浏览',
+      '删除',
+    ]) {
       fireEvent.click(trigger);
       fireEvent.click(screen.getByRole('menuitem', { name: label }));
       expect(trigger).toHaveAttribute('aria-expanded', 'false');
@@ -335,6 +346,7 @@ describe('SortableSourceRow', () => {
     expect(onValidate).toHaveBeenCalledWith(source.key);
     expect(onDelete).toHaveBeenCalledWith(source.key);
     expect(onToggleAdminOnly).toHaveBeenCalledWith(source.key);
+    expect(onToggleBrowse).toHaveBeenCalledWith(source.key);
     expect(screen.getByLabelText('直连 —')).toHaveTextContent('—');
     expect(screen.getByLabelText('代理 —')).toHaveTextContent('—');
     expect(screen.getByLabelText('挽回 —')).toHaveTextContent('—');

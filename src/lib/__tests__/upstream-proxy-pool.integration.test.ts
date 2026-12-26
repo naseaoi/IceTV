@@ -284,6 +284,47 @@ describe('real upstream HTTP proxy', () => {
     ]);
   });
 
+  it.each([true, false])(
+    'checks direct when the exit gets 403 (direct reachable=%s)',
+    async (reachable) => {
+      jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const refused = jest.fn();
+      const refusing = new URL(
+        await listen(
+          createServer((_req, res) => {
+            refused();
+            res.writeHead(403, { 'content-type': 'text/html' });
+            res.end('challenge');
+          }),
+        ),
+      );
+      const exit = createServer();
+      exit.on('connect', (_req, client) => {
+        const upstream = connect(Number(refusing.port), refusing.hostname);
+        track(upstream);
+        client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+        client.pipe(upstream).pipe(client);
+        client.on('error', () => upstream.destroy());
+      });
+      process.env.UPSTREAM_PROXY_POOL = await listen(exit);
+      const [closed] = await closedProxyUrls(1);
+      const target = reachable ? targetUrl : closed;
+      const load = () =>
+        fetchWithUrlGuard(target, {
+          skipInitialValidation: true,
+          timeoutMs: 3000,
+        });
+      const response = await load();
+      expect(response.status).toBe(reachable ? 200 : 403);
+      await expect(response.text()).resolves.toBe(
+        reachable ? 'target response' : '',
+      );
+      await (await load()).text();
+      expect(refused).toHaveBeenCalledTimes(reachable ? 1 : 2);
+      expect(targetRequests).toHaveBeenCalledTimes(reachable ? 2 : 0);
+    },
+  );
+
   it('limits direct TLS connection establishment in pool mode', async () => {
     process.env.UPSTREAM_PROXY_POOL = `direct,${proxyUrl}`;
     const stalled = await listen(createTcpServer());

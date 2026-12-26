@@ -19,6 +19,8 @@ import {
 } from '@/features/annual-report/lib/client';
 import type { AnnualRecapShareState } from '@/features/playback-stats/types';
 import { copyTextToClipboard } from '@/lib/clipboard';
+import { getMyProfile } from '@/lib/profile.client';
+import { notifyOwnLinkCopied } from '@/lib/share-link-notice';
 import { showToast } from '@/lib/toast';
 
 function errorText(error: unknown, fallback: string) {
@@ -78,8 +80,16 @@ function ShareSheet({ year, onClose }: { year: number; onClose: () => void }) {
     const ok = await copyTextToClipboard(
       `${window.location.origin}/u/${encodeURIComponent(profileId)}/recap/${year}`,
     );
-    if (ok) showToast('已复制报告链接', 'success');
-    else showToast('复制失败，请稍后重试', 'error');
+    if (!ok) {
+      showToast('复制失败，请稍后重试', 'error');
+      return;
+    }
+    // 报告跟随主页的游客可见状态；读取失败时只提示已复制
+    const guestVisible = await getMyProfile().then(
+      (profile) => profile.guestVisible,
+      () => true,
+    );
+    notifyOwnLinkCopied('报告', guestVisible);
   }
 
   return (

@@ -17,6 +17,12 @@ export const MESSAGE_NOTIFICATION_KINDS: readonly MessageNotificationKind[] = [
   'review-like',
 ];
 
+export interface SeasonSkinUserMessage {
+  id: string;
+  type: 'season-skin';
+  createdAt: number;
+}
+
 export interface AnnualReportUserMessage {
   id: string;
   type: 'annual-report';
@@ -102,6 +108,7 @@ export type UserMessage =
   | import('@/features/time-capsule/types').TimeCapsuleUserMessage
   | UserNoticeMessage
   | AnnualReportUserMessage
+  | SeasonSkinUserMessage
   | AnnouncementUserMessage
   | TrackingUpdateUserMessage
   | FollowRecapUserMessage

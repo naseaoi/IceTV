@@ -13,6 +13,8 @@ export function buildToastText(summary: UserMessageSummary): string {
       return message.noticeText ?? '有一条新的管理通知';
     case 'follow-recap':
       return `${nickname}公开了 ${message.year} 年度报告`;
+    case 'season-skin':
+      return '节日皮肤已开启，可在设置中关闭';
     case 'annual-report':
       return `你的 ${message.year} 年度观影报告已生成`;
     case 'announcement':

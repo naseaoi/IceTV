@@ -14,6 +14,7 @@ import {
   MODAL_TITLE_CLASS,
 } from '@/components/modals/modal-styles';
 import ModalShell, { useDeferredClose } from '@/components/modals/ModalShell';
+import { OptionSwitchRow } from '@/components/OptionSwitchRow';
 import ProfileAvatar from '@/components/ProfileAvatar';
 import { useRuntimeConfig } from '@/components/RuntimeConfigProvider';
 import UserRoleBadge from '@/components/UserRoleBadge';
@@ -97,6 +98,7 @@ type SavedProfile = {
   libraryVisibility: LibraryVisibility;
   bio: string;
   watchTimePublic: boolean;
+  guestVisible: boolean;
 };
 
 function normalizeBio(value: string) {
@@ -133,6 +135,7 @@ export function ProfileForm({
     libraryVisibility: 0,
     bio: '',
     watchTimePublic: false,
+    guestVisible: false,
   }));
   const [nickname, setNickname] = useState(saved.nickname);
   const [avatarSeed, setAvatarSeed] = useState(saved.avatarSeed);
@@ -141,6 +144,7 @@ export function ProfileForm({
     useState<LibraryVisibility>(0);
   const [bio, setBio] = useState('');
   const [watchTimePublic, setWatchTimePublic] = useState(false);
+  const [guestVisible, setGuestVisible] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -164,7 +168,8 @@ export function ProfileForm({
     avatarSeed !== saved.avatarSeed ||
     libraryVisibility !== saved.libraryVisibility ||
     bioChanged ||
-    watchTimePublic !== saved.watchTimePublic;
+    watchTimePublic !== saved.watchTimePublic ||
+    guestVisible !== saved.guestVisible;
   const canSave =
     loaded && !saving && nicknameReady && dirty && bioLength <= BIO_MAX_LENGTH;
   const nicknameLength = Array.from(trimmedNickname).length;
@@ -184,6 +189,7 @@ export function ProfileForm({
           libraryVisibility: profile.libraryVisibility,
           bio: profile.bio ?? '',
           watchTimePublic: profile.watchTimePublic,
+          guestVisible: profile.guestVisible,
         };
         setSaved(next);
         setNickname(next.nickname || profile.suggestedNickname || '');
@@ -191,6 +197,7 @@ export function ProfileForm({
         setLibraryVisibility(next.libraryVisibility);
         setBio(next.bio);
         setWatchTimePublic(next.watchTimePublic);
+        setGuestVisible(next.guestVisible);
         setLoaded(true);
       })
       .catch(() => {
@@ -220,6 +227,9 @@ export function ProfileForm({
         ...(!required && bioChanged ? { bio: trimmedBio } : {}),
         ...(!required && watchTimePublic !== saved.watchTimePublic
           ? { watchTimePublic }
+          : {}),
+        ...(!required && guestVisible !== saved.guestVisible
+          ? { guestVisible }
           : {}),
       });
       await refreshSession();
@@ -415,6 +425,15 @@ export function ProfileForm({
               onClick={() => setWatchTimePublic(!watchTimePublic)}
             />
           </div>
+          <OptionSwitchRow
+            label='游客可见'
+            description='未登录也能查看主页和已公开的年度报告'
+            checked={guestVisible}
+            pending={!loaded}
+            disabled={saving}
+            onChange={setGuestVisible}
+            className='mt-1.5 w-full'
+          />
         </div>
       )}
 

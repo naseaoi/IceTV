@@ -181,3 +181,159 @@ export async function assertWatchHistoryContract(
     [],
   );
 }
+
+export async function assertPartyStatsContract(
+  storage: IStorage,
+  read: () => Promise<unknown[]>,
+) {
+  const username = 'party-contract';
+  const session: PlaybackSession = {
+    id: 'party-session',
+    source: 'a',
+    video_id: '1',
+    title: '影片',
+    source_name: '来源',
+    cover: '',
+    year: '2026',
+    episode_index: 1,
+    started_at: 900000,
+    ended_at: 960000,
+    watch_seconds: 0,
+    last_position: 60,
+    total_time: 120,
+    created_at: 900000,
+    updated_at: 960000,
+  };
+  const first = 'party-first';
+  const second = 'party-second';
+  await storage.registerUser(first, 'test-password', '同伴甲');
+  await storage.registerUser(second, 'test-password', '同伴乙');
+  const a = await storage.ensureUserProfile(first);
+  const b = await storage.ensureUserProfile(second);
+  const stats = {
+    companionIds: [a.profile_id],
+    roomId: 'Abc',
+    title: session.title,
+    titleNorm: session.title,
+    year: session.year,
+    isHost: true,
+    maxMembers: 2,
+    joinedAt: 900000,
+    lastAt: 960000,
+  };
+  const bucket = { start: 900000, watch_ms: 900000 };
+  await storage.saveWatchSessionReport(
+    username,
+    { ...session, id: 'other-session' },
+    [bucket],
+  );
+  await storage.saveWatchSessionReport(username, session, [
+    { ...bucket, watch_ms: 1999 },
+  ]);
+  await Promise.all(
+    [3001, 3001, 2500].map((watch_ms) =>
+      storage.saveWatchSessionReport(
+        username.toUpperCase(),
+        session,
+        [{ ...bucket, watch_ms }],
+        undefined,
+        stats,
+      ),
+    ),
+  );
+  await storage.recordPartyMessage(username.toUpperCase(), {
+    ...stats,
+    isHost: false,
+    maxMembers: 4,
+    lastAt: 970000,
+  });
+  expect(await read()).toEqual([
+    expect.objectContaining({
+      watch_ms: 1002,
+      message_count: 1,
+      is_host: 1,
+      max_members: 4,
+      last_at: 970000,
+    }),
+  ]);
+  await storage.recordPartyMessage(username, { ...stats, roomId: 'abc' });
+  expect(await read()).toHaveLength(2);
+  const summary = (start = 900000, end = 900001) =>
+    storage.getWatchPartySummary(username.toUpperCase(), start, end);
+  const trio = {
+    ...stats,
+    companionIds: [a.profile_id, b.profile_id],
+    roomId: 'abc',
+    isHost: false,
+    maxMembers: 3,
+  };
+  const save = (watch_ms: number, context: typeof stats) =>
+    storage.saveWatchSessionReport(
+      username,
+      session,
+      [{ ...bucket, watch_ms }],
+      undefined,
+      context,
+    );
+  await save(4001, trio);
+  await save(4001, trio);
+  await save(4501, { ...trio, title: '新片', titleNorm: '新片' });
+  await save(4601, { ...trio, roomId: 'next', joinedAt: 900001 });
+  expect(await summary()).toEqual({
+    roomCount: 2,
+    hostedRoomCount: 2,
+    watchMs: 2502,
+    messageCount: 2,
+    maxMembers: 4,
+    topWorks: [
+      { title: '影片', year: '2026', watchMs: 2002 },
+      { title: '新片', year: '2026', watchMs: 500 },
+    ],
+    topCompanions: [
+      {
+        profileId: a.profile_id,
+        nickname: '同伴甲',
+        avatarSeed: a.avatar_seed,
+        watchMs: 2502,
+        roomCount: 2,
+      },
+      {
+        profileId: b.profile_id,
+        nickname: '同伴乙',
+        avatarSeed: b.avatar_seed,
+        watchMs: 1500,
+        roomCount: 1,
+      },
+    ],
+  });
+  expect(await summary(900001, 900002)).toMatchObject({
+    roomCount: 1,
+    hostedRoomCount: 0,
+    watchMs: 100,
+  });
+  expect(await summary(0, 900000)).toMatchObject({
+    roomCount: 0,
+    watchMs: 0,
+    maxMembers: 0,
+    topWorks: [],
+    topCompanions: [],
+  });
+  await storage.deleteUser(first);
+  expect((await summary()).topCompanions).toEqual([
+    expect.objectContaining({ profileId: b.profile_id }),
+  ]);
+  await storage.recordUserLogin(second, Date.now());
+  expect(
+    await storage.deleteUserIfInactive(second, Date.now() + 1000, 'operator'),
+  ).toBe(true);
+  expect((await summary()).topCompanions).toEqual([]);
+  await storage.deleteUser(username);
+  expect(await read()).toEqual([]);
+  await storage.registerUser(username, 'test-password');
+  await storage.recordUserLogin(username, Date.now());
+  await storage.recordPartyMessage(username, stats);
+  expect(
+    await storage.deleteUserIfInactive(username, Date.now() + 1000, 'operator'),
+  ).toBe(true);
+  expect(await read()).toEqual([]);
+}

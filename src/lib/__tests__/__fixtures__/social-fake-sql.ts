@@ -132,6 +132,7 @@ export function executeSocial(
       'favorites_public',
       'bio',
       'watch_time_public',
+      'guest_visible',
       'updated_at',
     ]) {
       if (sql.includes(`${column} = ?`)) {
@@ -160,6 +161,7 @@ export function executeSocial(
         favorites_public: 0,
         bio: null,
         watch_time_public: 0,
+        guest_visible: 0,
         updated_at: params[params.length - 1],
       };
       if (
@@ -484,7 +486,8 @@ export function querySocial(
         lists: state.lists.filter(
           (row) =>
             row.username === params[0] &&
-            (!sql.includes('AND is_public >= 1') || Number(row.is_public) >= 1),
+            Number(row.is_public) >=
+              Number(/AND is_public >= (\d)/.exec(sql)?.[1] ?? 0),
         ).length,
         followers: follows.filter((row) => row.followee === params[1]).length,
         following: follows.filter((row) => row.follower === params[2]).length,

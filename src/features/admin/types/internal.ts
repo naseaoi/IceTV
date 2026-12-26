@@ -1,3 +1,4 @@
+import type { SeasonSkinMode } from '@/features/season-skin/lib/season-skin';
 import type { SourceProxyMode } from '@/lib/proxy-modes';
 export interface SiteConfig {
   SiteName: string;
@@ -13,6 +14,11 @@ export interface SiteConfig {
   UpstreamProxyPoolConfigured?: boolean;
   EnableDanmaku: boolean;
   EnableUserDanmaku: boolean;
+  EnableSourceBrowse: boolean;
+  SeasonSkinMode: SeasonSkinMode;
+  EnableWatchParty: boolean;
+  EnableDownload: boolean;
+  EnableProxyDownload: boolean;
   DanmakuEpisodeLimit: number;
   DanmakuRequestTimeoutSeconds: number;
   SearchDownstreamMaxPage: number;
@@ -45,6 +51,7 @@ export interface DataSource {
   from: 'config' | 'custom';
   proxyMode?: SourceProxyMode;
   adminOnly?: boolean;
+  browseDisabled?: boolean;
   nsfw?: boolean;
 }
 

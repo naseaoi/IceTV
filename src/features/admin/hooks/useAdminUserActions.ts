@@ -163,6 +163,16 @@ export function useAdminUserActions(options: UseAdminUserActionsOptions) {
     [runUserMutation],
   );
 
+  const setInviteCodeChannels = useCallback(
+    async (channels: RegisterChannels) => {
+      await runUserMutation(
+        { action: 'setInviteCodeChannels', channels },
+        '设置邀请码适用通道失败',
+      );
+    },
+    [runUserMutation],
+  );
+
   const setLinuxDo = useCallback(
     async (
       linuxDo: Pick<LinuxDoLoginSettings, 'Enabled' | 'MinTrustLevel'>,
@@ -245,6 +255,7 @@ export function useAdminUserActions(options: UseAdminUserActionsOptions) {
     deleteInviteCode,
     purgeInactiveInviteCodes,
     setRequireInviteCode,
+    setInviteCodeChannels,
     setLinuxDo,
     setLinuxDoCredentials,
     setRegisterChannels,

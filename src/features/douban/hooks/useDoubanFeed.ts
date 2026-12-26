@@ -21,6 +21,7 @@ import {
   appendUniqueItems,
   fetchFeedPage,
   getBangumiWeekdayItems,
+  getDefaultFeedQuery,
   getFeedQueryKey,
   isCalendarQuery,
   uniqueItems,
@@ -45,6 +46,7 @@ interface FeedState extends FeedEntry {
   query: FeedQuery;
   key: string;
   customCategories: CustomCategory[];
+  browseSources: readonly string[];
   status: FeedStatus;
 }
 
@@ -73,9 +75,15 @@ function getRequestedPage(state: FeedState): number | null {
 function createFeedState(
   query: FeedQuery,
   customCategories: CustomCategory[],
+  browseSources: readonly string[],
   entry: FeedEntry | null,
 ): FeedState {
-  const base = { query, key: getFeedQueryKey(query), customCategories };
+  const base = {
+    query,
+    key: getFeedQueryKey(query),
+    customCategories,
+    browseSources,
+  };
   if (entry) {
     return { ...base, ...entry, status: 'idle' };
   }
@@ -94,9 +102,15 @@ function createFeedState(
 function createInitialFeedState(
   type: string,
   customCategories: CustomCategory[],
+  browseSources: readonly string[],
 ): FeedState {
-  const query = getInitialFeedQuery(type, customCategories);
-  return createFeedState(query, customCategories, readFeedEntry(query));
+  const query = getInitialFeedQuery(type, customCategories, browseSources);
+  return createFeedState(
+    query,
+    customCategories,
+    browseSources,
+    readFeedEntry(query),
+  );
 }
 
 function feedReducer(state: FeedState, action: FeedAction): FeedState {
@@ -162,7 +176,17 @@ export function useDoubanFeed(
   categoryId: string | null = null,
   canLoadSourceCategories = true,
 ) {
-  const allCategories = useRuntimeConfig().CUSTOM_CATEGORIES;
+  const runtimeConfig = useRuntimeConfig();
+  const allCategories = runtimeConfig.CUSTOM_CATEGORIES;
+  // 源站浏览只在合并入口提供；按内容稳定引用，理由同下
+  const browseKey =
+    type === 'custom' && !categoryId && canLoadSourceCategories
+      ? (runtimeConfig.SOURCE_BROWSE ?? []).map((item) => item.key).join('\n')
+      : '';
+  const browseSources = useMemo<string[]>(
+    () => (browseKey ? browseKey.split('\n') : []),
+    [browseKey],
+  );
   // 运行时配置刷新会换新数组；内容不变时沿用原引用，避免列表被重置重拉
   const scopedKey = JSON.stringify(
     scopeCustomCategories(allCategories, categoryId),
@@ -172,16 +196,18 @@ export function useDoubanFeed(
     [scopedKey],
   );
   const [state, dispatch] = useReducer(feedReducer, undefined, () =>
-    createInitialFeedState(type, customCategories),
+    createInitialFeedState(type, customCategories, browseSources),
   );
   // 分类来自 URL，自定义分类可能在挂载后才到；在同一次渲染内整体换成新查询，旧页码与列表不会带进新分类
   if (
     state.query.type !== type ||
-    (type === 'custom' && state.customCategories !== customCategories)
+    (type === 'custom' &&
+      (state.customCategories !== customCategories ||
+        state.browseSources !== browseSources))
   ) {
     dispatch({
       type: 'reset',
-      state: createInitialFeedState(type, customCategories),
+      state: createInitialFeedState(type, customCategories, browseSources),
     });
   }
 
@@ -207,6 +233,7 @@ export function useDoubanFeed(
     query.primary,
     categoryId,
     canLoadSourceCategories,
+    runtimeConfig.SOURCE_BROWSE_AVAILABLE,
   );
 
   useEffect(() => {
@@ -303,14 +330,27 @@ export function useDoubanFeed(
       }
       dispatch({
         type: 'reset',
-        state: createFeedState(next, customCategories, entry),
+        state: createFeedState(next, customCategories, browseSources, entry),
       });
       // 换的是一批不同的内容，停在原滚动位置只会看到列表中段或空白
       if (getPageScrollTop() > 0) {
         scrollPageTo(0);
       }
     },
-    [customCategories],
+    [browseSources, customCategories],
+  );
+
+  // 空串回到精选
+  const handleSourceChange = useCallback(
+    (source: string) => {
+      if (source === (query.source ?? '')) return;
+      applyQuery(
+        source
+          ? getDefaultFeedQuery('custom', [], query.weekday, [source])
+          : getDefaultFeedQuery('custom', customCategories, query.weekday),
+      );
+    },
+    [applyQuery, customCategories, query.source, query.weekday],
   );
 
   const handlePrimaryChange = useCallback(
@@ -365,7 +405,10 @@ export function useDoubanFeed(
     multiLevelValues: query.filters,
     selectedWeekday: query.weekday,
     customCategories,
+    browseSources,
+    browseSource: query.source ?? '',
     sourceCategoryLocked,
+    handleSourceChange,
     handlePrimaryChange,
     handleSecondaryChange,
     handleMultiLevelChange,

@@ -159,7 +159,7 @@ function CapsuleComposer({
             rows={6}
             aria-label='信的内容'
             placeholder='此刻的感受、记住的台词，或者想问以后的自己的话'
-            className='block w-full resize-none rounded-xl border-0 bg-gray-900/[0.04] px-3.5 py-3 text-sm leading-6 text-gray-900 ring-1 ring-inset ring-gray-900/[0.08] transition-colors placeholder:text-gray-400 focus:bg-white focus:ring-2 focus:ring-inset focus:ring-brand-500 disabled:opacity-60 dark:bg-white/[0.06] dark:text-gray-100 dark:ring-white/[0.08] dark:placeholder:text-gray-500 dark:focus:bg-gray-900'
+            className='block w-full resize-none rounded-xl border-0 bg-gray-900/[0.04] px-3.5 py-3 text-sm leading-6 text-gray-900 ring-1 ring-inset ring-gray-900/[0.08] transition-colors placeholder:text-gray-400 focus:bg-white focus:ring-2 focus:ring-inset focus:ring-input-focus disabled:opacity-60 dark:bg-white/[0.06] dark:text-gray-100 dark:ring-white/[0.08] dark:placeholder:text-gray-500 dark:focus:bg-gray-900'
           />
           <p className='mt-1 text-right text-[11px] tabular-nums text-gray-400 dark:text-gray-500'>
             {content.length}/{CAPSULE_CONTENT_MAX_LENGTH}

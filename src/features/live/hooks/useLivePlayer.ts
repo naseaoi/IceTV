@@ -239,6 +239,7 @@ export function useLivePlayer({
   const [retryVersion, setRetryVersion] = useState(0);
   const [playbackFailed, setPlaybackFailed] = useState(false);
   const [relayPaused, setRelayPaused] = useState(false);
+  const [webFullscreen, setWebFullscreen] = useState(false);
   const loadingIndicatorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
   );
@@ -704,6 +705,7 @@ export function useLivePlayer({
           on(event: string, callback: (...args: unknown[]) => void): void;
           video: HTMLVideoElement;
         };
+        ap.on('fullscreenWeb', (active) => setWebFullscreen(Boolean(active)));
         ap.on('ready', () => {
           livePlaybackRecoveryRef.current = false;
           requestInitialLiveAutoplay(ap.video);
@@ -815,6 +817,7 @@ export function useLivePlayer({
     cleanupPlayer: doCleanup,
     playbackFailed,
     relayPaused,
+    webFullscreen,
     retryPlayback,
     inactivityStopped,
     resumeAfterInactivity,

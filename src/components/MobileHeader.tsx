@@ -3,6 +3,7 @@
 import { usePathname } from 'next/navigation';
 import { ReactNode } from 'react';
 
+import { SeasonCharm } from '@/features/season-skin/components/SeasonDecor';
 import { useHideOnScrollDown } from '@/hooks/usePageScroll';
 
 import { BackButton } from './BackButton';
@@ -43,6 +44,7 @@ const MobileHeader = ({
 
   return (
     <header
+      data-solid='true'
       className={`${HEADER_SURFACE_CLASS} transition-transform duration-300 ease-out ${
         hidden ? '-translate-y-full' : 'translate-y-0'
       }`}
@@ -60,6 +62,12 @@ const MobileHeader = ({
         </div>
       )}
 
+      {pathname.startsWith('/play') && !actions && (
+        <>
+          <SeasonCharm className='right-12 top-0 w-4' delay={0.5} />
+          <SeasonCharm className='right-5 top-0 w-[22px]' />
+        </>
+      )}
       {variant === 'player' && (
         <div className='grid h-12 grid-cols-[2.5rem_1fr_2.5rem] items-center px-4'>
           <BackButton />

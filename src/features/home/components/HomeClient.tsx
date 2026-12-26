@@ -38,6 +38,10 @@ import {
   HOME_SECTION_CLASS,
   HOME_SECTIONS_CLASS,
 } from '@/features/home/lib/home-layout';
+import {
+  SeasonHomeLintel,
+  SeasonSectionMark,
+} from '@/features/season-skin/components/SeasonDecor';
 import { getDoubanCategories } from '@/lib/douban.client';
 import { DoubanItem, PlayRecord } from '@/lib/types';
 
@@ -101,6 +105,7 @@ function RecommendationSection({
         <h2
           className={`${SECTION_TITLE_TEXT_CLASS} font-semibold tracking-tight text-gray-900 dark:text-gray-100`}
         >
+          <SeasonSectionMark />
           {title}
         </h2>
         <Link
@@ -386,9 +391,14 @@ export default function HomeClient({
       {heroLoading ? (
         <HomeHeroSkeleton />
       ) : (
-        <HomeHero items={heroItems} likelyMobile={likelyMobile} />
+        <HomeHero
+          items={heroItems}
+          likelyMobile={likelyMobile}
+          routeFallback={routeFallback}
+        />
       )}
       <div className={HOME_BODY_CLASS}>
+        <SeasonHomeLintel />
         <div className={PAGE_CONTAINER_CLASS}>
           <div className={HOME_SECTIONS_CLASS}>
             <ContinueWatching

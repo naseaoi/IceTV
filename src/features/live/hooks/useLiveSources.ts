@@ -13,6 +13,7 @@ import {
   groupLiveChannels,
   liveChannelGroupKey,
   liveGroupFavoriteId,
+  liveGroupStoredKeys,
   sortLiveLines,
 } from '@/features/live/lib/liveChannelGroups';
 import { parseCustomTimeFormat } from '@/features/live/lib/time';
@@ -296,10 +297,14 @@ export function useLiveSources({
         ? groups.find(
             (group) =>
               group.lines.some((line) => line.id === needLoadChannel) ||
-              liveGroupFavoriteId(group.groupKey).slice(5) === needLoadChannel,
+              liveGroupStoredKeys(group).some(
+                (key) => liveGroupFavoriteId(key).slice(5) === needLoadChannel,
+              ),
           )
         : source.key === lastChannel?.sourceKey
-          ? groups.find((group) => group.groupKey === lastChannel.groupKey)
+          ? groups.find((group) =>
+              liveGroupStoredKeys(group).includes(lastChannel.groupKey),
+            )
           : undefined;
       const selectedChannel = sortLiveLines(
         (requestedGroup || groups[0]).lines,

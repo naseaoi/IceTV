@@ -21,11 +21,22 @@ describe('channel nav', () => {
       label: '短剧',
       href: '/douban?type=custom&c=source%3Acz%3A5',
     });
-    // 合并入口以未独立显示的分类命名
     expect(items).toContainEqual({
-      label: '高分',
+      label: '分类',
       href: '/douban?type=custom',
     });
+  });
+
+  it('shows the merged entry for source browsing without featured categories', () => {
+    const channelOnly = [config.CUSTOM_CATEGORIES[0]];
+    const hasEntry = (extra: Partial<typeof config>) =>
+      getChannelItems({
+        ...config,
+        CUSTOM_CATEGORIES: channelOnly,
+        ...extra,
+      }).some((item) => item.href === '/douban?type=custom');
+    expect(hasEntry({})).toBe(false);
+    expect(hasEntry({ SOURCE_BROWSE_AVAILABLE: true })).toBe(true);
   });
 
   it('merges only same-name source channels using the first visible href', () => {

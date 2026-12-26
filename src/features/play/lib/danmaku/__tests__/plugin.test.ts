@@ -315,4 +315,115 @@ describe('已安装插件的热力图补丁', () => {
       [],
     );
   });
+
+  function createRateSync(playbackRate: number, synchronousPlayback = true) {
+    const $player = document.createElement('div');
+    Object.defineProperty($player, 'clientWidth', { value: 1000 });
+    const instance = Object.create(Danmuku.prototype);
+    Object.assign(instance, {
+      art: { playbackRate, currentTime: 100 },
+      generation: 0,
+      update: jest.fn(),
+      option: { speed: 8, synchronousPlayback },
+      $player,
+      $danmuku: document.createElement('div'),
+      states: {
+        wait: new Set(),
+        ready: new Set(),
+        emit: new Set(),
+        stop: new Set(),
+      },
+    });
+    // 1 倍速下每秒 110px，还剩 4 秒、尾部距左边缘 440px
+    const place = (state: 'emit' | 'stop', mode = 0) => {
+      const $ref = document.createElement('div');
+      Object.defineProperty($ref, 'clientWidth', { value: 100 });
+      const danmu = {
+        mode,
+        $ref,
+        $state: state,
+        $rate: 1,
+        $speed: 110,
+        $restTime: 4,
+        $lastStartTime: performance.now(),
+        $sync: synchronousPlayback,
+        $anchor: 96,
+        $life: 8,
+        $width: 100,
+      };
+      instance.states[state].add(danmu);
+      return danmu;
+    };
+    return { instance, place };
+  }
+
+  describe('弹幕跟随视频倍速', () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    it('换倍速时在屏弹幕从原位按新倍速走完剩余路程，切回后还原', () => {
+      const { instance, place } = createRateSync(2);
+      const rolling = place('emit');
+      const fixed = place('emit', 1);
+      instance.syncRate();
+      expect(rolling).toMatchObject({ $restTime: 2, $speed: 220, $rate: 2 });
+      expect(rolling.$ref.style.transition).toContain('2s');
+      expect(fixed.$restTime).toBe(2);
+
+      instance.art.playbackRate = 1;
+      instance.syncRate();
+      expect(rolling).toMatchObject({ $restTime: 4, $speed: 110, $rate: 1 });
+      expect(fixed.$restTime).toBe(4);
+    });
+
+    it('暂停中换倍速停在原位，恢复后才按新倍速移动', () => {
+      const { instance, place } = createRateSync(2);
+      const rolling = place('stop');
+      instance.syncRate();
+      expect(rolling.$restTime).toBe(2);
+      expect(rolling.$ref.style.left).toBe('340px');
+      expect(rolling.$ref.style.transform).toBe('translateX(0px)');
+      expect(rolling.$ref.style.transition).toContain('0s');
+    });
+
+    it('未开启同步时在屏弹幕与新弹幕都不受倍速影响', () => {
+      const { instance, place } = createRateSync(2, false);
+      const rolling = place('emit');
+      instance.syncRate();
+      expect(rolling).toMatchObject({ $restTime: 4, $speed: 110 });
+      expect(instance.speed).toBe(8);
+    });
+
+    it('暂停时剩余时长与画面位置对齐，再换倍速不跳动', () => {
+      const { instance, place } = createRateSync(2);
+      const rolling = place('emit');
+      const fixed = place('emit', 1);
+      instance.art.currentTime = 101;
+      jest.advanceTimersByTime(1000);
+      instance.suspend();
+      jest.advanceTimersByTime(5000);
+      expect(rolling.$restTime).toBe(3);
+      expect(fixed.$restTime).toBe(3);
+      instance.syncRate();
+      expect(rolling).toMatchObject({ $restTime: 1.5, $speed: 220 });
+      expect(rolling.$ref.style.left).toBe('230px');
+      expect(rolling.$ref.style.transform).toBe('translateX(0px)');
+    });
+
+    it('连续播放跨过排队时限也要补扫，跳转由时间轴边界另行处理', () => {
+      const { instance } = createRateSync(3);
+      const danmu = { time: 99.4, $index: 0, $state: 'wait' };
+      Object.assign(instance, { timeline: [danmu], timelineSorted: true });
+      const scan = (from: number, to: number) => {
+        instance.lastScanTime = from;
+        instance.art.currentTime = to;
+        return instance.readys;
+      };
+      expect(scan(99.2, 100)).toEqual([danmu]);
+      expect(instance.lastScanTime).toBe(100);
+      expect(instance.readys).toEqual([]);
+      expect(scan(98, 100)).toEqual([danmu]);
+      expect(scan(120, 100)).toEqual([]);
+    });
+  });
 });

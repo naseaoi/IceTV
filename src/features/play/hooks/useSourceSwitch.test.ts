@@ -921,6 +921,26 @@ describe('useSourceSwitch 自动换源', () => {
     expect(options.onPlaybackStartFailed).toHaveBeenCalledTimes(3);
   });
 
+  it('跟随观影室时留在房主的源，不自动换源', () => {
+    localStorage.setItem(AUTO_SWITCH_SOURCE_STORAGE_KEY, 'true');
+    const { options } = setupSourceSwitchOptions({
+      availableSources: ['a', 'b'].map((key) =>
+        createSource(key, THREE_EPISODES),
+      ),
+    });
+    const { result } = renderHook(() =>
+      useSourceSwitch({ ...options, followerRef: { current: true } }),
+    );
+    act(() => {
+      expect(result.current.handleLoadingTimeout()).toBe(false);
+      expect(result.current.handlePlaybackRecoveryExhausted('fatal')).toBe(
+        false,
+      );
+    });
+    expect(options.setCurrentSource).not.toHaveBeenCalled();
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
   it('离线起播超时显示可重试状态而不消耗线路和源健康', () => {
     jest.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
     const { result, options } = setupHook({
