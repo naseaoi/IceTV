@@ -4,6 +4,7 @@ import { unstable_rethrow } from 'next/navigation';
 import { type NextRequest, NextResponse } from 'next/server';
 
 import {
+  type ActiveUserInfo,
   isGuardFailure,
   requireActiveUser,
   requireAdmin,
@@ -15,7 +16,31 @@ import { normalizeUsername } from '@/lib/username';
 
 import { invalid, PartyError, partyHub, partyObject } from './party-hub.server';
 
-function stream(request: NextRequest, id: string) {
+// 广场、在看人数与邀请都不涉及成人源
+async function listableSources(
+  user: ActiveUserInfo,
+  config: Awaited<ReturnType<typeof getConfigForRead>>,
+) {
+  const sites = await getAvailableApiSites(
+    user.username,
+    config,
+    user.userAccess,
+  );
+  const sources = new Set(sites.map((site) => site.key));
+  for (const site of config.SourceConfig)
+    if (site.nsfw) sources.delete(site.key);
+  return sources;
+}
+
+function stream(
+  request: NextRequest,
+  id: string,
+  username: string,
+  watching?: {
+    sources: ReadonlySet<string>;
+    nickname: string | null;
+  },
+) {
   const params = new URL(request.url).searchParams;
   const encoder = new TextEncoder();
   let cancel: () => void;
@@ -23,6 +48,7 @@ function stream(request: NextRequest, id: string) {
     {
       start(controller) {
         let stopped = false;
+        let disconnect: ((reason?: 'unauthorized') => void) | undefined;
         let timer: NodeJS.Timeout;
         let checking = false;
         let ticks = 0;
@@ -39,7 +65,7 @@ function stream(request: NextRequest, id: string) {
           stopped = true;
           clearInterval(timer);
           request.signal.removeEventListener('abort', abort);
-          disconnect();
+          disconnect?.();
         }
         function abort() {
           if (stopped) return;
@@ -47,11 +73,11 @@ function stream(request: NextRequest, id: string) {
           settle(() => controller.close());
         }
         function send(event: string, data: unknown) {
-          if (stopped) return;
+          if (stopped || request.signal.aborted) return false;
           if ((controller.desiredSize ?? 0) <= 0) {
             finish();
             settle(() => controller.error(new Error('观影室连接积压')));
-            return;
+            return false;
           }
           const frame = encoder.encode(
             `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`,
@@ -60,30 +86,46 @@ function stream(request: NextRequest, id: string) {
             controller.enqueue(frame);
           } catch {
             // 连接已断但 abort 尚未送达；抛出会中断对同房其他成员的广播
-            finish();
-            return;
+            abort();
+            return false;
           }
           if (event === 'closed') abort();
+          return true;
         }
-        const disconnect = partyHub.connect(
-          id,
-          params.get('room'),
-          params.get('session'),
-          send,
-        );
+        if (watching && !watching.nickname) params.delete('accept');
+        const channel = watching
+          ? partyHub.watch(id, username, params, watching.sources, send, abort)
+          : undefined;
+        disconnect =
+          channel?.disconnect ??
+          partyHub.connect(id, params.get('room'), params.get('session'), send);
         cancel = finish;
+        // 首包可能在连接登记返回清理函数前就写入失败。
+        if (stopped) return disconnect();
         timer = setInterval(async () => {
-          send('ping', { serverNow: Date.now() });
+          if (channel) channel.heartbeat();
+          else send('ping', { serverNow: Date.now() });
           if (stopped || ++ticks % 3 || checking) return;
           checking = true;
           try {
             const guard = await requireActiveUser(request);
-            if (isGuardFailure(guard)) disconnect('unauthorized');
-            else if (!(await getConfigForRead()).SiteConfig.EnableWatchParty)
-              disconnect('disabled');
+            if (stopped) return;
+            if (isGuardFailure(guard) || guard.username !== username) {
+              if (channel) abort();
+              else disconnect?.('unauthorized');
+              return;
+            }
+            const config = await getConfigForRead();
+            if (stopped) return;
+            if (!config.SiteConfig.EnableWatchParty) partyHub.disable();
+            else if (channel) {
+              const sources = await listableSources(guard, config);
+              if (!stopped) channel.refresh(sources);
+            }
           } catch (error) {
             unstable_rethrow(error);
-            disconnect('unauthorized');
+            if (channel) abort();
+            else disconnect?.('unauthorized');
           } finally {
             checking = false;
           }
@@ -110,7 +152,14 @@ function stream(request: NextRequest, id: string) {
 
 export async function handleParty(
   request: NextRequest,
-  operation: 'create' | 'join' | 'action' | 'events' | 'rooms' | 'close',
+  operation:
+    | 'create'
+    | 'join'
+    | 'action'
+    | 'events'
+    | 'watching'
+    | 'rooms'
+    | 'close',
 ) {
   try {
     const guard = await (operation === 'close'
@@ -129,17 +178,14 @@ export async function handleParty(
     const profile = await db.ensureUserProfile(
       normalizeUsername(guard.username),
     );
-    const availableSites = () =>
-      getAvailableApiSites(guard.username, config, guard.userAccess);
+    if (operation === 'watching') {
+      return stream(request, profile.profile_id, guard.username, {
+        sources: await listableSources(guard, config),
+        nickname: profile.nickname,
+      });
+    }
     if (operation === 'rooms') {
-      const adult = new Set(
-        config.SourceConfig.filter((site) => site.nsfw).map((site) => site.key),
-      );
-      const sources = new Set(
-        (await availableSites())
-          .map((site) => site.key)
-          .filter((key) => !adult.has(key)),
-      );
+      const sources = await listableSources(guard, config);
       return NextResponse.json(
         { rooms: partyHub.list(profile.profile_id, sources) },
         { headers: NO_STORE_HEADERS },
@@ -152,7 +198,7 @@ export async function handleParty(
       nickname: profile.nickname,
       avatar: profile.avatar_seed,
     };
-    if (operation === 'events') return stream(request, user.id);
+    if (operation === 'events') return stream(request, user.id, guard.username);
     const body = partyObject(await request.json().catch(invalid));
     if (operation === 'close') {
       const title = partyHub.closeByCode(body.code);
@@ -164,7 +210,12 @@ export async function handleParty(
     }
     const sources = new Set<string>();
     if (operation !== 'action' || body.action === 'playback') {
-      for (const site of await availableSites()) sources.add(site.key);
+      for (const site of await getAvailableApiSites(
+        guard.username,
+        config,
+        guard.userAccess,
+      ))
+        sources.add(site.key);
     }
     const result =
       operation === 'create'
@@ -191,7 +242,11 @@ export async function handleParty(
   } catch (error) {
     unstable_rethrow(error);
     // 全局 hub 抛出的错误可能来自另一条路由的 bundle。
-    const known = error instanceof Error && error.name === 'PartyError';
+    const known =
+      typeof error === 'object' &&
+      error !== null &&
+      'name' in error &&
+      error.name === 'PartyError';
     if (!known) console.error('观影室请求失败', { operation, error });
     const failure = known
       ? (error as PartyError)

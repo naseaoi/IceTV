@@ -8,6 +8,8 @@ import {
 import type { PartyOwnPosition } from '@/features/watch-party/hooks/usePartyPlayback';
 import type { PartyInviteOffer } from '@/features/watch-party/types';
 import {
+  PARTY_INVITE_CHANGE_EVENT,
+  PARTY_INVITE_STORAGE_KEY,
   readPartyInviteEnabled,
   writePartyInviteEnabled,
 } from '@/lib/local-preferences';
@@ -15,6 +17,7 @@ import { showToast } from '@/lib/toast';
 import { getErrorMessage } from '@/lib/user-facing-error';
 
 const INVITE_VISIBLE_MS = 60_000;
+const INVITE_MAX_AGE_MS = 3 * 60_000;
 // 误点一次忽略仍可再收到；连续忽略同一房主两次才静默一段时间
 const IGNORE_LIMIT = 2;
 const IGNORE_MUTE_MS = 30 * 60_000;
@@ -51,8 +54,37 @@ export function usePartyInvite({
     (PartyInviteOffer & { own: PartyOwnPosition | null }) | null
   >(null);
   const [joining, setJoining] = useState(false);
+  const [inviteEnabled, setInviteEnabled] = useState(readPartyInviteEnabled);
+  const [mutedHosts, setMutedHosts] = useState(readMutedHosts);
+  const offerReceivedAtRef = useRef(0);
   const saveProgressRef = useRef(saveProgress);
   saveProgressRef.current = saveProgress;
+
+  useEffect(() => {
+    const sync = () => setInviteEnabled(readPartyInviteEnabled());
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === PARTY_INVITE_STORAGE_KEY) sync();
+    };
+    window.addEventListener(PARTY_INVITE_CHANGE_EVENT, sync);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(PARTY_INVITE_CHANGE_EVENT, sync);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
+  // 静默到期后更新名单，订阅据此重连
+  useEffect(() => {
+    const expiries = mutedHosts.map(
+      (id) => (ignoredHosts.get(id)?.at ?? 0) + IGNORE_MUTE_MS,
+    );
+    if (!expiries.length) return;
+    const timer = setTimeout(
+      () => setMutedHosts(readMutedHosts()),
+      Math.max(0, Math.min(...expiries) - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [mutedHosts]);
 
   const acceptsInvite = useCallback(
     () =>
@@ -63,7 +95,9 @@ export function usePartyInvite({
   );
   const receive = useCallback(
     (next: PartyInviteOffer) => {
-      if (acceptsInvite()) setOffer({ ...next, own: sampleOwnPosition() });
+      if (!acceptsInvite()) return;
+      offerReceivedAtRef.current = Date.now();
+      setOffer({ ...next, own: sampleOwnPosition() });
     },
     [acceptsInvite, sampleOwnPosition],
   );
@@ -73,8 +107,47 @@ export function usePartyInvite({
 
   useEffect(() => {
     if (!offer || joining) return;
-    const timer = setTimeout(dismiss, INVITE_VISIBLE_MS);
-    return () => clearTimeout(timer);
+    const receivedAt = offerReceivedAtRef.current;
+    let remainingMs = INVITE_VISIBLE_MS;
+    let visibleSince: number | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const clearTimer = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+
+    const startTimer = () => {
+      clearTimer();
+      if (Date.now() - receivedAt >= INVITE_MAX_AGE_MS || remainingMs <= 0) {
+        dismiss();
+        return;
+      }
+      visibleSince = Date.now();
+      timer = setTimeout(dismiss, remainingMs);
+    };
+
+    const pauseTimer = () => {
+      if (visibleSince !== null) {
+        remainingMs = Math.max(0, remainingMs - (Date.now() - visibleSince));
+        visibleSince = null;
+      }
+      clearTimer();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') startTimer();
+      else pauseTimer();
+    };
+
+    if (document.visibilityState === 'visible') startTimer();
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      clearTimer();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
   }, [dismiss, joining, offer]);
   useEffect(
     () => () => {
@@ -88,6 +161,7 @@ export function usePartyInvite({
     if (!offer) return;
     const generation = generationRef.current;
     ignoredHosts.delete(offer.host.id);
+    setMutedHosts(readMutedHosts());
     setJoining(true);
     try {
       await saveProgressRef.current();
@@ -109,6 +183,7 @@ export function usePartyInvite({
       count: (ignoredHosts.get(id)?.count ?? 0) + 1,
       at: Date.now(),
     });
+    setMutedHosts(readMutedHosts());
     setOffer(null);
   }, [offer]);
 
@@ -126,6 +201,8 @@ export function usePartyInvite({
     // 加入过程中保留卡片以显示进度
     offer: idle || joining ? offer : null,
     joining,
+    inviteEnabled,
+    mutedHosts,
     acceptsInvite,
     readMutedHosts,
     receive,

@@ -92,7 +92,7 @@ it('管理员确认后关闭房间并移出列表', async () => {
   expect(await screen.findByText('还没有公开的观影室')).toBeInTheDocument();
 });
 
-it('房间码归一后进入，格式不对时提示', async () => {
+it('房间码或粘贴邀请链接归一后进入，格式不对时提示', async () => {
   render(<PartyPlazaPageClient />);
   await screen.findByRole('link');
   const input = screen.getByRole('textbox', { name: '房间码' });
@@ -100,19 +100,38 @@ it('房间码归一后进入，格式不对时提示', async () => {
   fireEvent.click(screen.getByRole('button', { name: '进入' }));
   expect(mockNavigate).not.toHaveBeenCalled();
   expect(showToast).toHaveBeenCalled();
+
   fireEvent.change(input, { target: { value: 'k7m2-p9qx' } });
   fireEvent.click(screen.getByRole('button', { name: '进入' }));
   expect(mockNavigate).toHaveBeenCalledWith('/party/K7M2P9QX');
+
+  fireEvent.change(input, {
+    target: { value: 'https://example.com/party/K7M2P9QX密码：1234' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: '进入' }));
+  expect(mockNavigate).toHaveBeenLastCalledWith('/party/K7M2P9QX');
+
+  fireEvent.change(input, {
+    target: { value: 'https://example.com/play/giri/1?party=k7m2p9qx' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: '进入' }));
+  expect(mockNavigate).toHaveBeenLastCalledWith('/party/K7M2P9QX');
 });
 
-it('首次加载失败可重试，之后刷新失败保留已有列表', async () => {
+it('首次加载失败可重试，之后刷新失败保留已有列表并显示可重试提示，成功后消失', async () => {
   mockFetch.mockRejectedValueOnce(new Error('x'));
   render(<PartyPlazaPageClient />);
   fireEvent.click(await screen.findByRole('button', { name: '重试' }));
   await screen.findByRole('link');
+
   mockFetch.mockRejectedValueOnce(new Error('x'));
   await act(async () => {
     window.dispatchEvent(new Event('focus'));
   });
+  expect(screen.getByRole('link')).toBeInTheDocument();
+  expect(screen.getByRole('alert')).toHaveTextContent('观影室加载失败');
+
+  fireEvent.click(screen.getByRole('button', { name: '重试' }));
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   expect(screen.getByRole('link')).toBeInTheDocument();
 });

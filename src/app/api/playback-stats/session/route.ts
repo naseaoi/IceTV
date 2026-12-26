@@ -25,6 +25,7 @@ const MAX_TEXT_LENGTH = 255;
 const MAX_LONG_TEXT_LENGTH = 2048;
 const MAX_SESSION_SECONDS = 24 * 60 * 60;
 const MAX_MUTED_HOSTS = 50;
+const SESSION_ID_PATTERN = /^[a-zA-Z0-9_-]{8,80}$/;
 
 function readString(value: unknown, maxLength: number): string {
   if (typeof value !== 'string') return '';
@@ -56,7 +57,7 @@ function normalizeSession(input: unknown): PlaybackSession | null {
   const endedAt = Math.max(readTimestamp(raw.ended_at, now), startedAt);
   const createdAt = readTimestamp(raw.created_at, startedAt);
 
-  if (!/^[a-zA-Z0-9_-]{8,80}$/.test(id)) return null;
+  if (!SESSION_ID_PATTERN.test(id)) return null;
   if (!source || !videoId || !title) return null;
 
   return {
@@ -152,6 +153,7 @@ function normalizeMutedHosts(input: unknown): ReadonlySet<string> {
 async function reportViewerPresence(
   user: ActiveUserInfo,
   session: PlaybackSession,
+  presenceId: unknown,
   watching: boolean,
   acceptInvite: boolean,
   mutedHosts: ReadonlySet<string>,
@@ -164,17 +166,19 @@ async function reportViewerPresence(
       config,
       user.userAccess,
     );
-    const countable =
-      sites.some((site) => site.key === session.source) &&
-      !config.SourceConfig.some(
-        (source) => source.key === session.source && source.nsfw,
-      );
+    // 成人源不计人数，其房间也不向普通源的观众发邀请
+    const sources = new Set(sites.map((site) => site.key));
+    for (const source of config.SourceConfig)
+      if (source.nsfw) sources.delete(source.key);
     const viewerCount = updateViewerPresence({
       username: user.username,
-      sessionId: session.id,
+      sessionId:
+        typeof presenceId === 'string' && SESSION_ID_PATTERN.test(presenceId)
+          ? presenceId
+          : session.id,
       title: session.title,
       year: session.year,
-      watching: watching && countable,
+      watching: watching && sources.has(session.source),
     });
     if (viewerCount === null) return {};
     try {
@@ -188,7 +192,7 @@ async function reportViewerPresence(
           const partyInvite = partyHub.claimInvite(
             profile.profile_id,
             session,
-            new Set(sites.map((site) => site.key)),
+            sources,
             mutedHosts,
           );
           if (partyInvite) return { viewerCount, partyInvite };
@@ -214,6 +218,7 @@ export async function POST(request: NextRequest) {
       session?: unknown;
       buckets?: unknown;
       history?: unknown;
+      presenceId?: unknown;
       watching?: unknown;
       acceptPartyInvite?: unknown;
       mutedPartyHosts?: unknown;
@@ -271,6 +276,7 @@ export async function POST(request: NextRequest) {
         ? await reportViewerPresence(
             guardResult,
             session,
+            body.presenceId,
             body.watching,
             body.acceptPartyInvite === true,
             normalizeMutedHosts(body.mutedPartyHosts),

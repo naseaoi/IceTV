@@ -85,6 +85,7 @@ import {
 import { usePartyState } from '@/features/watch-party/hooks/party-context';
 import { usePartyInvite } from '@/features/watch-party/hooks/usePartyInvite';
 import { usePartyPlayback } from '@/features/watch-party/hooks/usePartyPlayback';
+import { useWatchingChannel } from '@/features/watch-party/hooks/useWatchingChannel';
 import { useBackNavigation } from '@/hooks/useBackNavigation';
 import { usePlayerKeyboard } from '@/hooks/usePlayerKeyboard';
 import { deduplicatePlayRecords, generateStorageKey } from '@/lib/db.client';
@@ -478,6 +479,7 @@ function AuthenticatedPlayPageClient({
   });
   const {
     viewerCount,
+    updateViewerCount,
     startPlaybackStatsSession,
     reportPlaybackStats,
     handlePlaybackStatsEvent,
@@ -493,6 +495,16 @@ function AuthenticatedPlayPageClient({
     acceptsPartyInvite: partyInvite.acceptsInvite,
     readMutedPartyHosts: partyInvite.readMutedHosts,
     onPartyInvite: partyInvite.receive,
+  });
+  useWatchingChannel({
+    enabled: !loading && Boolean(detail),
+    title: videoTitle || detail?.title || '',
+    year: detail?.year || videoYear || '',
+    source: detail?.source || currentSource,
+    accept: partyInvite.inviteEnabled,
+    mutedHosts: partyInvite.mutedHosts,
+    onViewers: updateViewerCount,
+    onInvite: partyInvite.receive,
   });
 
   const { handleEpisodeChange, handlePreviousEpisode, handleNextEpisode } =

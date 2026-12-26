@@ -38,17 +38,25 @@ export function PartySettingsDialog({
 function PartySettingsForm({ onClose }: { onClose: () => void }) {
   const { session } = useParty();
   const currentListed = usePartyState((state) => state.listed);
+  const hasPassword = usePartyState((state) => state.hasPassword);
   const currentPassword = usePartyState((state) => state.password) ?? '';
   const [listed, setListed] = useState(currentListed);
-  const [locked, setLocked] = useState(currentPassword !== '');
-  const [password, setPassword] = useState(currentPassword);
+  // 刚接任房主时密码稍后才同步到，未编辑前一律跟随房间现状
+  const [lockedDraft, setLocked] = useState<boolean>();
+  const [passwordDraft, setPassword] = useState<string>();
+  const edited = lockedDraft !== undefined || passwordDraft !== undefined;
+  const locked = lockedDraft ?? hasPassword;
+  const password = passwordDraft ?? currentPassword;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const nextPassword = locked ? password.trim() : '';
+  const passwordChanged =
+    edited && (locked !== hasPassword || nextPassword !== currentPassword);
+  const incomplete = edited && locked && !nextPassword;
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (saving || (locked && !nextPassword)) return;
+    if (saving || incomplete) return;
     setSaving(true);
     setError('');
     try {
@@ -56,9 +64,7 @@ function PartySettingsForm({ onClose }: { onClose: () => void }) {
         action: 'settings',
         listed,
         // 未改动时不提交：改密码会让暂离的人需要重新输入
-        ...(nextPassword === currentPassword
-          ? {}
-          : { password: nextPassword || null }),
+        ...(passwordChanged ? { password: nextPassword || null } : {}),
       });
       showToast('观影室设置已保存', 'success');
       onClose();
@@ -128,7 +134,7 @@ function PartySettingsForm({ onClose }: { onClose: () => void }) {
         </button>
         <button
           type='submit'
-          disabled={saving || (locked && !nextPassword)}
+          disabled={saving || incomplete}
           className={MODAL_PRIMARY_BUTTON_CLASS}
         >
           保存

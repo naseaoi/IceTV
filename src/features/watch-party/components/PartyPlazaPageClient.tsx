@@ -1,6 +1,6 @@
 'use client';
 
-import { UsersRound } from 'lucide-react';
+import { AlertCircle, UsersRound } from 'lucide-react';
 import {
   type FormEvent,
   useCallback,
@@ -19,7 +19,7 @@ import Spinner from '@/components/Spinner';
 import { PlazaShell } from '@/features/plaza/components/PlazaShell';
 import {
   buildPartyPath,
-  parsePartyCode,
+  extractPartyCode,
 } from '@/features/watch-party/lib/party-link';
 import {
   closePartyAsAdmin,
@@ -42,9 +42,10 @@ function PartyCodeForm() {
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    const code = parsePartyCode(value);
+    const code = extractPartyCode(value);
     if (code) navigate(buildPartyPath(code));
-    else showToast('请输入 8 位房间码', 'info', { key: 'party-code' });
+    else
+      showToast('请输入 8 位房间码或邀请链接', 'info', { key: 'party-code' });
   };
 
   return (
@@ -120,6 +121,24 @@ export function PartyPlazaPageClient() {
 
   return (
     <PlazaShell active={PARTY_PLAZA_ROUTE} action={<PartyCodeForm />}>
+      {rooms !== null && error && (
+        <div
+          role='alert'
+          className='mb-3 flex items-center justify-between gap-3 rounded-xl border border-amber-200/80 bg-amber-50 px-3.5 py-2 text-xs text-amber-800 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-300'
+        >
+          <span className='flex min-w-0 items-center gap-1.5'>
+            <AlertCircle aria-hidden='true' className='h-3.5 w-3.5 shrink-0' />
+            <span className='truncate'>{error}</span>
+          </span>
+          <button
+            type='button'
+            onClick={() => void refresh()}
+            className='shrink-0 rounded-md px-2 py-0.5 font-medium text-brand-600 transition-colors hover:bg-brand-500/10 dark:text-brand-400'
+          >
+            重试
+          </button>
+        </div>
+      )}
       {rooms === null ? (
         error ? (
           <LoadErrorState message={error} onRetry={refresh} />

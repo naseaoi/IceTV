@@ -19,6 +19,7 @@ import { DisplayableError } from '@/lib/user-facing-error';
 const STREAM_SILENCE_MS = 45_000;
 const WATCHDOG_INTERVAL_MS = 30_000;
 const REJOIN_DELAYS_MS = [1_000, 2_000, 5_000, 10_000, 15_000];
+const LEAVE_DELAYS_MS = [1_000, 3_000, 10_000];
 const CLOCK_SAMPLE_COUNT = 3;
 
 export type PartyState = {
@@ -89,6 +90,29 @@ async function post<T>(
   return data as T;
 }
 
+// 重试只使用退出时的凭据，不读取随后加入的会话。
+async function leaveRoom(roomId: string, sessionId: string) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await post(
+        '/action',
+        { roomId, sessionId, action: 'leave' },
+        { keepalive: true },
+      );
+      return;
+    } catch (error) {
+      const delay = LEAVE_DELAYS_MS[attempt];
+      if (
+        delay === undefined ||
+        !(error instanceof PartyError) ||
+        (error.status !== 0 && error.status < 500)
+      )
+        return;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+}
+
 /** 一次观影室会话：接口、事件流、重连与服务端时钟。与播放器无关。 */
 export class PartySession {
   readonly clock = new ServerClock();
@@ -132,7 +156,7 @@ export class PartySession {
         { signal: this.entry.signal },
       );
       if (generation !== this.generation) return;
-      this.enter(result.inviteCode, result, sentAt);
+      this.enter(result, sentAt);
     } catch (error) {
       if (generation !== this.generation) return;
       this.dispose();
@@ -151,7 +175,7 @@ export class PartySession {
         { signal: this.entry.signal },
       );
       if (generation !== this.generation) return;
-      this.enter(code, result, sentAt);
+      this.enter(result, sentAt);
     } catch (error) {
       if (generation !== this.generation) return;
       this.dispose();
@@ -162,7 +186,7 @@ export class PartySession {
   async send(action: PartyAction): Promise<PartyActionResult> {
     const { roomId } = this.state;
     if (!roomId) throw new PartyError('你已不在观影室中', 'NOT_IN_PARTY', 0);
-    const generation = this.generation;
+    const { generation, sessionId } = this;
     const sentAt = Date.now();
     const result = await post<PartyActionResult>(
       '/action',
@@ -170,9 +194,14 @@ export class PartySession {
       // 离开常伴随页面关闭，其余请求不必在页面消失后继续
       { keepalive: action.action === 'leave' },
     );
-    if (generation === this.generation) {
+    if (generation === this.generation && sessionId === this.sessionId) {
       this.clock.sample(sentAt, Date.now(), result.serverNow);
-      this.applyHostSecrets(result);
+      if (this.isHost()) {
+        if (result.password !== undefined)
+          this.update({ password: result.password });
+        // 重置后随即复制链接，不能等事件流送达新码
+        if (result.inviteCode) this.update({ code: result.inviteCode });
+      }
       // sync 用于切回前台时立即对齐，比等下一条推送快
       if (result.playback) this.applyPlayback(result.playback);
     }
@@ -189,7 +218,7 @@ export class PartySession {
 
   leave(): void {
     if (this.state.status === 'joined') {
-      void this.send({ action: 'leave' }).catch(() => undefined);
+      void leaveRoom(this.state.roomId, this.sessionId);
     }
     this.dispose();
   }
@@ -200,6 +229,7 @@ export class PartySession {
     this.entry.abort();
     this.entry = new AbortController();
     this.stopRejoin();
+    this.joinPassword = undefined;
     if (this.watchdog) clearInterval(this.watchdog);
     this.watchdog = null;
     this.setState(IDLE_STATE);
@@ -221,7 +251,7 @@ export class PartySession {
     return this.generation;
   }
 
-  private enter(code: string, result: PartyJoinResult, sentAt: number): void {
+  private enter(result: PartyJoinResult, sentAt: number): void {
     this.stopRejoin();
     this.sessionId = result.sessionId;
     this.seq = 0;
@@ -229,9 +259,9 @@ export class PartySession {
     this.update({
       status: 'joined',
       roomId: result.snapshot.roomId,
-      code,
+      code: result.snapshot.inviteCode,
+      password: result.password ?? null,
     });
-    this.applyHostSecrets(result);
     this.applySnapshot(result.snapshot);
     this.openStream();
     this.sampleClock();
@@ -240,17 +270,6 @@ export class PartySession {
       if (Date.now() - this.lastEventAt > STREAM_SILENCE_MS) this.openStream();
       else if (this.state.connected) this.sampleClock(1);
     }, WATCHDOG_INTERVAL_MS);
-  }
-
-  // 邀请码与密码只下发给房主，其余响应不带这两个字段
-  private applyHostSecrets({
-    inviteCode,
-    password,
-  }: Pick<PartyActionResult, 'inviteCode' | 'password'>): void {
-    this.update({
-      ...(inviteCode ? { code: inviteCode } : {}),
-      ...(password !== undefined ? { password } : {}),
-    });
   }
 
   private sampleClock(count = CLOCK_SAMPLE_COUNT): void {
@@ -311,17 +330,21 @@ export class PartySession {
     };
     on('snapshot', (snapshot) => {
       this.rejoinAttempts = 0;
-      this.update({ connected: true });
+      const wasHost = this.isHost();
       this.applySnapshot(snapshot);
+      this.update({ connected: true });
+      if (!wasHost && this.isHost()) this.sampleClock(1);
     });
     on('members', ({ members, hostId }) => {
       const wasHost = this.isHost();
       this.update({ members, hostId });
-      // 接任房主后手里的邀请码可能已被前任重置，同步一次取得当前值
+      // 密码只通过房主的接口响应取得。
       if (!wasHost && this.isHost()) this.sampleClock(1);
     });
     on('playback', (playback) => this.applyPlayback(playback));
-    on('settings', (settings) => this.update(settings));
+    on('settings', ({ inviteCode, listed, hasPassword }) =>
+      this.update({ code: inviteCode, listed, hasPassword }),
+    );
     on('message', (message) => this.appendMessage(message));
     on('ping', () => undefined);
     on('closed', ({ reason }) => this.close(reason));
@@ -366,7 +389,7 @@ export class PartySession {
           { code, password: this.joinPassword },
           { signal: this.entry.signal },
         );
-        if (generation === this.generation) this.enter(code, result, sentAt);
+        if (generation === this.generation) this.enter(result, sentAt);
       } catch (error) {
         if (generation !== this.generation) return;
         const status = error instanceof PartyError ? error.status : 0;
@@ -387,7 +410,15 @@ export class PartySession {
 
   private applySnapshot(snapshot: PartySnapshot): void {
     const { selfId, hostId, members, messages, listed, hasPassword } = snapshot;
-    this.update({ selfId, hostId, members, messages, listed, hasPassword });
+    this.update({
+      selfId,
+      hostId,
+      members,
+      messages,
+      listed,
+      hasPassword,
+      code: snapshot.inviteCode,
+    });
     this.applyPlayback(snapshot.playback);
   }
 
@@ -406,7 +437,12 @@ export class PartySession {
   }
 
   private update(patch: Partial<PartyState>): void {
-    this.setState({ ...this.state, ...patch });
+    const next = { ...this.state, ...patch };
+    if (next.selfId !== next.hostId) {
+      if (this.isHost()) this.joinPassword = undefined;
+      next.password = null;
+    }
+    this.setState(next);
   }
 
   private setState(state: PartyState): void {

@@ -79,6 +79,8 @@ const mockUsePlayProgress = jest.fn<
   [Parameters<typeof usePlayProgress>[0]]
 >(() => mockPlayProgress);
 const mockPlaybackStatsReporter = {
+  viewerCount: 0,
+  updateViewerCount: jest.fn(),
   startPlaybackStatsSession: jest.fn(),
   reportPlaybackStats: jest.fn(),
   handlePlaybackStatsEvent: jest.fn(),

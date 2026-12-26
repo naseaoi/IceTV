@@ -94,7 +94,8 @@ function setup(episode = 0) {
   return { ...hook, params, player, event, advance, tick, flush };
 }
 
-function reports(): PlaybackSessionReport[] {
+function reports(): (PlaybackSessionReport &
+  Required<Pick<PlaybackSessionReport, 'buckets'>>)[] {
   return fetchMock.mock.calls.map(([, init]) => JSON.parse(init.body));
 }
 
@@ -239,18 +240,64 @@ describe('usePlaybackStatsReporter', () => {
       expect(reports()[0].buckets[0].watch_ms).toBe(1000);
       await act(async () => {
         jest.advanceTimersByTime(180_000);
-        window.dispatchEvent(new Event('pagehide'));
       });
       expect(fetchMock).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        window.dispatchEvent(new Event('pagehide'));
+      });
+      // 暂停仍算在看，离开时补发一次撤下；其余已在触发时撤下
+      expect(reports().map((report) => report.watching)).toEqual(
+        trigger === 'pause' ? [true, false] : [false],
+      );
     },
   );
 
-  it('一分钟内持续播放按实际时长累计，报告频率与计时独立', async () => {
+  it('一分钟内持续播放按实际时长累计，首次满 5 秒立即上报一次，之后由周期上报', async () => {
     const h = setup();
     h.event('playing');
     for (let second = 0; second < 60; second++) h.tick();
     await h.flush();
-    expect(reports()[0].buckets).toEqual([{ start: START, watch_ms: 60_000 }]);
+    expect(reports().map((report) => report.buckets)).toEqual([
+      [{ start: START, watch_ms: 5_000 }],
+      [{ start: START, watch_ms: 60_000 }],
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('每部作品首次累计播放满 5 秒立即上报一次，切集仍算在看，播完续播与换作品重新登记', async () => {
+    const h = setup();
+    h.event('playing');
+    for (let i = 0; i < 4; i++) h.tick();
+    expect(fetchMock).not.toHaveBeenCalled();
+    await act(async () => h.tick());
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(reports()[0].buckets).toEqual([{ start: START, watch_ms: 5_000 }]);
+
+    // 切集沿用同一登记，不重复触发
+    h.params.currentEpisodeIndexRef.current = 1;
+    h.player.currentTime = 0;
+    await act(async () => h.event('playing'));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    fetchMock.mockClear();
+    for (let i = 0; i < 6; i++) h.tick();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // 播完已撤下登记，续播须尽快恢复
+    await act(async () => h.event('ended'));
+    h.event('playing');
+    for (let i = 0; i < 4; i++) h.tick();
+    await act(async () => h.tick());
+    expect(reports().map((report) => report.watching)).toEqual([false, true]);
+
+    // 换作品后满 5 秒重新触发一次
+    h.params.currentIdRef.current = 'video-b';
+    h.params.videoTitleRef.current = '另一部剧';
+    h.player.currentTime = 0;
+    await act(async () => h.event('playing'));
+    fetchMock.mockClear();
+    for (let i = 0; i < 4; i++) h.tick();
+    expect(fetchMock).not.toHaveBeenCalled();
+    h.tick();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -410,11 +457,12 @@ describe('usePlaybackStatsReporter', () => {
     h.event('playing');
     h.tick();
     await h.flush();
-    expect(reports()[1].session.id).toBe(reports()[0].session.id);
-    expect(reports()[1].buckets[0].watch_ms).toBe(2000);
+    const last = reports()[reports().length - 1];
+    expect(last.session.id).toBe(reports()[0].session.id);
+    expect(last.buckets[0].watch_ms).toBe(2000);
   });
 
-  it('上报携带播放状态，暂停与离开后不再算在看', async () => {
+  it('暂停时仍带 watching: true，播完、出错、停止与离开立即移除', async () => {
     const h = setup();
     h.event('playing');
     h.tick();
@@ -423,11 +471,23 @@ describe('usePlaybackStatsReporter', () => {
     await act(async () => h.event('pause'));
     h.event('playing');
     h.tick();
+    await act(async () => h.event('ended'));
+    h.event('playing');
+    h.tick();
+    await act(async () => h.event('error'));
+    h.event('playing');
+    h.tick();
+    await act(async () => h.event('stop'));
+    h.event('playing');
+    h.tick();
     await act(async () => {
       window.dispatchEvent(new Event('pagehide'));
     });
     expect(reports().map((report) => report.watching)).toEqual([
       true,
+      true,
+      false,
+      false,
       false,
       false,
     ]);
@@ -465,7 +525,48 @@ describe('usePlaybackStatsReporter', () => {
     expect(h.result.current.viewerCount).toBe(0);
   });
 
-  it('仅在播放中且愿意接收时声明接收邀请，收到后转交', async () => {
+  it('等待响应期间收到实时人数时不被旧响应覆盖', async () => {
+    const h = setup();
+    const pending = deferred();
+    h.event('playing');
+    h.tick();
+    fetchMock.mockReturnValueOnce(pending.promise);
+    await h.flush();
+    h.advance(500, 0);
+    act(() => h.result.current.updateViewerCount(3));
+    await act(async () =>
+      pending.resolve({
+        ok: true,
+        json: async () => ({
+          success: true,
+          historyId: 'history-1',
+          viewerCount: 5,
+        }),
+      } as never),
+    );
+    expect(h.result.current.viewerCount).toBe(3);
+  });
+
+  it('暂停时已报完时长，离开只补发一次撤下，不带时长与历史', async () => {
+    const h = setup();
+    h.event('playing');
+    h.tick();
+    await act(async () => h.event('pause'));
+    await act(async () => {
+      window.dispatchEvent(new Event('beforeunload'));
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    const [paused, left, ...rest] = reports();
+    expect(rest).toEqual([]);
+    expect(paused.watching).toBe(true);
+    expect(left).toEqual({
+      session: expect.objectContaining({ id: paused.session.id }),
+      presenceId: paused.presenceId,
+      watching: false,
+    });
+  });
+
+  it('可见且在看（含暂停）时声明接收邀请，隐藏或结束时不再声明', async () => {
     const h = setup();
     h.event('playing');
     h.tick();
@@ -488,17 +589,49 @@ describe('usePlaybackStatsReporter', () => {
     fetchMock.mockResolvedValue(response());
     h.tick();
     await act(async () => h.event('pause'));
+
+    // 页面隐藏时上报不声明接收邀请
+    h.event('playing');
+    h.tick();
+    const visibilitySpy = jest
+      .spyOn(document, 'visibilityState', 'get')
+      .mockReturnValue('hidden');
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    visibilitySpy.mockRestore();
+
+    h.event('playing');
+    h.tick();
+    await act(async () => h.event('ended'));
+
     expect(reports().map((report) => report.acceptPartyInvite)).toEqual([
       undefined,
       true,
+      true,
+      undefined,
       undefined,
     ]);
     expect(reports().map((report) => report.mutedPartyHosts)).toEqual([
       undefined,
       ['pushy'],
+      ['pushy'],
+      undefined,
       undefined,
     ]);
     expect(h.params.onPartyInvite).toHaveBeenCalledTimes(1);
+  });
+
+  it('updateViewerCount 更新在看人数并沿用 150 秒过期隐藏', () => {
+    const h = setup();
+    act(() => h.result.current.updateViewerCount(5));
+    expect(h.result.current.viewerCount).toBe(5);
+    h.advance(120_000, 0);
+    act(() => jest.advanceTimersByTime(60_000));
+    expect(h.result.current.viewerCount).toBe(5);
+    h.advance(60_000, 0);
+    act(() => jest.advanceTimersByTime(60_000));
+    expect(h.result.current.viewerCount).toBe(0);
   });
 
   it('换到不计数的来源后隐藏旧人数', async () => {
@@ -573,5 +706,7 @@ describe('usePlaybackStatsReporter', () => {
       [undefined, 1000],
     ]);
     expect(reports().every((report) => report.watching)).toBe(true);
+    // 换会话不换登记，离开时一次撤下
+    expect(new Set(reports().map((report) => report.presenceId)).size).toBe(1);
   });
 });

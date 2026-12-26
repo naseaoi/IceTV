@@ -234,7 +234,12 @@ it('非法房间标识忽略，末次上报按公开资料 ID 核实后只传服
     },
     sources,
   );
-  partyHub.join({ ...user, id: 'member' }, room.inviteCode, undefined, sources);
+  partyHub.join(
+    { ...user, id: 'member' },
+    room.snapshot.inviteCode,
+    undefined,
+    sources,
+  );
   partyHub.disable();
   mockProfile.mockResolvedValue({ profile_id: user.id });
   expect((await report(room.roomId)).status).toBe(200);
@@ -261,11 +266,11 @@ describe('在看邀请', () => {
         }),
       )
     ).json();
-  function invite() {
+  function invite(source = 'other') {
     const room = partyHub.create(
       { id: 'host', nickname: '房主', avatar: null },
       {
-        source: 'other',
+        source,
         videoId: 'v',
         title: 'T-itle',
         year: 'unknown',
@@ -277,10 +282,10 @@ describe('在看邀请', () => {
         sampledAt: Date.now(),
         seq: 0,
       },
-      sources,
+      new Set([source]),
     );
     partyHub.action('host', { ...room, action: 'invite' }, sources);
-    return room.inviteCode;
+    return room.snapshot.inviteCode;
   }
   beforeEach(() => {
     mockProfile.mockResolvedValue({ profile_id: 'viewer', nickname: '观众' });
@@ -307,6 +312,25 @@ describe('在看邀请', () => {
     mockEnabled = false;
     expect((await report()).partyInvite).toBeUndefined();
     expect(mockProfile).not.toHaveBeenCalled();
+  });
+  it('成人源房间不向普通源观众发邀请', async () => {
+    invite('adult');
+    expect((await report()).partyInvite).toBeUndefined();
+  });
+  it('只撤下在看登记时不写统计与历史，按页面标识撤下', async () => {
+    const { watch_seconds: _seconds, ...work } = { ...session, title: '独有' };
+    const presenceId = 'page_12345';
+    for (const id of ['session_a001', 'session_a002'])
+      await report({ session: { ...work, id }, presenceId });
+    mockV2.mockClear();
+    const response = await POST(
+      request({ session: work, presenceId, watching: false }),
+    );
+    expect(response.status).toBe(200);
+    expect(mockV1).not.toHaveBeenCalled();
+    expect(mockV2).not.toHaveBeenCalled();
+    mockGuard.mockResolvedValue({ username: 'another' });
+    expect((await report({ session: work })).viewerCount).toBe(1);
   });
   it('邀请异常仍返回人数和统计结果', async () => {
     invite();

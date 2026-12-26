@@ -3,6 +3,7 @@
 import {
   ArrowUp,
   ChevronDown,
+  Crown,
   Link2,
   LogOut,
   Power,
@@ -49,7 +50,10 @@ import {
   useParty,
   usePartyState,
 } from '@/features/watch-party/hooks/party-context';
-import { copyPartyInvite } from '@/features/watch-party/lib/copy-party-invite';
+import {
+  copyPartyCode,
+  copyPartyInvite,
+} from '@/features/watch-party/lib/copy-party-invite';
 import { writePartyParam } from '@/features/watch-party/lib/party-link';
 import { PARTY_MESSAGE_LENGTH } from '@/features/watch-party/types';
 import { useCloseOnBack } from '@/hooks/useCloseOnBack';
@@ -87,6 +91,7 @@ export function PartyChatPanel({
 }: PartyChatPanelProps) {
   const { session } = useParty();
   const connected = usePartyState((state) => state.connected);
+  const code = usePartyState((state) => state.code);
   const selfId = usePartyState((state) => state.selfId);
   const members = usePartyState((state) => state.members);
   const messages = usePartyState((state) => state.messages);
@@ -96,6 +101,7 @@ export function PartyChatPanel({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [confirmKind, setConfirmKind] = useState<ConfirmKind | null>(null);
   const [kickTarget, setKickTarget] = useState<PartyUser | null>(null);
+  const [transferTarget, setTransferTarget] = useState<PartyUser | null>(null);
   const [userMenu, setUserMenu] = useState<{
     user: PartyUser;
     origin: CardActionAnchor;
@@ -107,6 +113,7 @@ export function PartyChatPanel({
   const membersPresence = usePresence(membersOpen, MEMBERS_EXIT_MS);
   const retainedConfirmKind = useRetainedValue(confirmKind);
   const retainedKickTarget = useRetainedValue(kickTarget);
+  const retainedTransferTarget = useRetainedValue(transferTarget);
 
   const [showReconnect, setShowReconnect] = useState(false);
   useEffect(() => {
@@ -146,6 +153,15 @@ export function PartyChatPanel({
     },
     [session],
   );
+
+  const copyCurrentCode = useCallback(async () => {
+    const copied = await copyPartyCode(session);
+    if (copied) {
+      showToast('房间码已复制', 'success');
+    } else {
+      showToast('复制失败，请手动复制房间码', 'error');
+    }
+  }, [session]);
 
   const leaveRoom = useCallback(() => {
     session.leave();
@@ -245,11 +261,16 @@ export function PartyChatPanel({
       },
     ];
     // 聊天记录里的人可能已经离开
-    if (
-      isHost &&
-      user.id !== selfId &&
-      members.some((member) => member.id === user.id)
-    )
+    const targetMember = members.find((member) => member.id === user.id);
+    if (isHost && user.id !== selfId && targetMember) {
+      if (targetMember.online) {
+        actions.push({
+          id: 'transferHost',
+          label: '设为房主',
+          icon: <Crown />,
+          onClick: () => setTransferTarget(user),
+        });
+      }
       actions.push({
         id: 'kick',
         label: '移出房间',
@@ -257,6 +278,7 @@ export function PartyChatPanel({
         tone: 'danger',
         onClick: () => setKickTarget(user),
       });
+    }
     return actions;
   }, [isHost, members, selfId, userMenu, viewUser]);
 
@@ -269,6 +291,19 @@ export function PartyChatPanel({
       throw error;
     }
   }, [kickTarget, session]);
+
+  const handleConfirmTransfer = useCallback(async () => {
+    if (!transferTarget) return;
+    try {
+      await session.send({
+        action: 'transferHost',
+        memberId: transferTarget.id,
+      });
+    } catch (error) {
+      showToast(getErrorMessage(error, '移交房主失败'), 'error');
+      throw error;
+    }
+  }, [session, transferTarget]);
 
   // 输入区
   const panelRef = useRef<HTMLDivElement>(null);
@@ -408,16 +443,16 @@ export function PartyChatPanel({
       className='flex min-h-0 flex-1 flex-col overflow-hidden'
     >
       {/* 顶栏 */}
-      <div className='flex h-11 shrink-0 items-center justify-between gap-2 border-b border-gray-200/70 px-4 dark:border-white/[0.06]'>
+      <div className='flex h-11 shrink-0 items-center justify-between gap-2 border-b border-gray-200/70 px-4 [container-type:inline-size] dark:border-white/[0.06]'>
         <button
           type='button'
           aria-expanded={membersOpen}
           aria-label={`观影室成员（${members.length} 人）`}
           onClick={() => setMembersOpen((open) => !open)}
-          className='-ml-1.5 inline-flex min-w-0 items-center gap-2 rounded-full px-1.5 py-1 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-900/[0.05] hover:text-gray-900 dark:text-gray-200 dark:hover:bg-white/[0.07] dark:hover:text-white'
+          className='-ml-1.5 inline-flex min-w-0 items-center gap-1.5 rounded-full px-1.5 py-1 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-900/[0.05] hover:text-gray-900 dark:text-gray-200 dark:hover:bg-white/[0.07] dark:hover:text-white'
         >
           {members.length > 0 && (
-            <span className='flex shrink-0 -space-x-1.5'>
+            <span className='hidden shrink-0 -space-x-1.5 [@container_(min-width:310px)]:flex'>
               {members.slice(0, AVATAR_STACK_LIMIT).map((member) => (
                 <ProfileAvatar
                   key={member.id}
@@ -427,7 +462,9 @@ export function PartyChatPanel({
               ))}
             </span>
           )}
-          <span className='shrink-0 tabular-nums'>{members.length} 人</span>
+          <span className='shrink-0 whitespace-nowrap tabular-nums'>
+            {members.length} 人
+          </span>
           <ChevronDown
             aria-hidden='true'
             className={`h-3.5 w-3.5 shrink-0 text-gray-400 transition-transform dark:text-gray-500 ${
@@ -437,17 +474,25 @@ export function PartyChatPanel({
         </button>
 
         <div className='-mr-1 flex shrink-0 items-center gap-1'>
-          {/* 重置邀请码只通知房主，成员手里的可能已失效 */}
-          {isHost && (
+          {code && (
             <button
               type='button'
-              onClick={() => void copyCurrentInvite()}
-              className='inline-flex h-7 items-center gap-1 rounded-full bg-gray-900/[0.05] px-2.5 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-900/[0.09] hover:text-gray-900 dark:bg-white/[0.07] dark:text-gray-200 dark:hover:bg-white/[0.12] dark:hover:text-white'
+              aria-label={`复制房间码 ${code}`}
+              title='复制房间码'
+              onClick={() => void copyCurrentCode()}
+              className='inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-full px-2 font-mono text-xs font-medium tabular-nums tracking-wider text-gray-600 transition-colors hover:bg-gray-900/[0.05] hover:text-gray-900 dark:text-gray-300 dark:hover:bg-white/[0.07] dark:hover:text-white'
             >
-              <Link2 aria-hidden='true' className='h-3.5 w-3.5' />
-              邀请
+              {code}
             </button>
           )}
+          <button
+            type='button'
+            onClick={() => void copyCurrentInvite()}
+            className='inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-gray-900/[0.05] px-2.5 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-900/[0.09] hover:text-gray-900 dark:bg-white/[0.07] dark:text-gray-200 dark:hover:bg-white/[0.12] dark:hover:text-white'
+          >
+            <Link2 aria-hidden='true' className='h-3.5 w-3.5' />
+            邀请
+          </button>
           <MoreMenu
             label='观影室更多操作'
             items={menuItems}
@@ -623,6 +668,20 @@ export function PartyChatPanel({
         danger
         onClose={() => setKickTarget(null)}
         onConfirm={handleConfirmKick}
+      />
+
+      {/* 移交房主确认弹窗 */}
+      <ConfirmModal
+        isOpen={transferTarget !== null && isHost}
+        title='设为房主'
+        message={
+          retainedTransferTarget
+            ? `确定将房主移交给「${retainedTransferTarget.nickname}」吗？移交后你将作为成员留在房内。`
+            : ''
+        }
+        confirmText='移交'
+        onClose={() => setTransferTarget(null)}
+        onConfirm={handleConfirmTransfer}
       />
     </div>
   );

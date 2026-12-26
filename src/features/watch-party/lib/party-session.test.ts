@@ -46,6 +46,7 @@ const member = (id: string, isHost = false) => ({
 });
 const snapshot = (overrides: Partial<PartySnapshot> = {}): PartySnapshot => ({
   roomId: 'r',
+  inviteCode: code,
   listed: false,
   hasPassword: false,
   selfId: 'me',
@@ -205,12 +206,22 @@ it('事件流静默过久时重建连接', async () => {
   expect(FakeEventSource.all[0].readyState).toBe(2);
 });
 
-it('接任房主时立即取得当前邀请码', async () => {
-  await join();
+it('房间码随快照和设置更新，接任房主取得密码，移交后忽略迟到的密码', async () => {
+  await session.join('old');
+  await flush();
+  expect(session.getState().code).toBe(code);
+  FakeEventSource.latest.emit('snapshot', snapshot({ inviteCode: 'current' }));
+  expect(session.getState().code).toBe('current');
+  FakeEventSource.latest.emit('settings', {
+    inviteCode: 'new',
+    listed: false,
+    hasPassword: true,
+  });
+  expect(session.getState().code).toBe('new');
   reply = (_path, body) => ({
     body: {
       serverNow: Date.now(),
-      ...(body.action === 'sync' ? { inviteCode: 'new' } : {}),
+      ...(body.action === 'sync' ? { password: 'secret' } : {}),
     },
   });
   FakeEventSource.latest.emit('members', {
@@ -219,7 +230,39 @@ it('接任房主时立即取得当前邀请码', async () => {
   });
   await flush();
   expect(session.isHost()).toBe(true);
-  expect(session.getState()).toMatchObject({ roomId: 'r', code: 'new' });
+  expect(session.getState()).toMatchObject({
+    roomId: 'r',
+    code: 'new',
+    password: 'secret',
+  });
+  const pending = session.send({ action: 'sync' });
+  FakeEventSource.latest.emit('members', {
+    hostId: 'host',
+    members: [member('me'), member('host', true)],
+  });
+  expect(session.getState().password).toBeNull();
+  await pending;
+  expect(session.getState().password).toBeNull();
+});
+
+it('重置房间码以接口响应为准，不等事件流送达', async () => {
+  await join();
+  const setHost = (hostId: string) =>
+    FakeEventSource.latest.emit('members', {
+      hostId,
+      members: [member('host', hostId === 'host'), member('me')],
+    });
+  setHost('me');
+  reply = () => ({ body: { serverNow: Date.now(), inviteCode: 'fresh' } });
+  await session.send({ action: 'resetInvite' });
+  expect(session.getState().code).toBe('fresh');
+
+  // 移交后迟到的响应可能已被新房主的重置取代
+  reply = () => ({ body: { serverNow: Date.now(), inviteCode: 'stale' } });
+  const pending = session.send({ action: 'resetInvite' });
+  setHost('host');
+  await pending;
+  expect(session.getState().code).toBe('fresh');
 });
 
 it('被移出后停止一切请求并通知原因', async () => {
@@ -300,4 +343,47 @@ it.each([
   await flush();
   expect(onClosed).toHaveBeenCalledWith('replaced');
   expect(count('/join')).toBe(1);
+});
+
+it('退出遇到网络与服务端错误按 1、3、10 秒重试原会话，不影响新房间', async () => {
+  await join();
+  reply = (path, body) => {
+    if (body.action === 'leave') {
+      if (count('/action', 'leave') === 1) throw new Error('offline');
+      return { status: 503, body: {} };
+    }
+    if (path === '/join')
+      return {
+        body: { sessionId: 'new', snapshot: snapshot({ roomId: 'other' }) },
+      };
+    return { body: { serverNow: Date.now() } };
+  };
+  session.leave();
+  expect(session.getState().status).toBe('idle');
+  await join();
+  for (const [i, delay] of [1000, 3000, 10000].entries()) {
+    jest.advanceTimersByTime(delay - 1);
+    await flush();
+    expect(count('/action', 'leave')).toBe(i + 1);
+    jest.advanceTimersByTime(1);
+    await flush();
+    expect(count('/action', 'leave')).toBe(i + 2);
+  }
+  jest.advanceTimersByTime(15000);
+  await flush();
+  expect(
+    requests
+      .filter(({ body }) => body.action === 'leave')
+      .map(({ body }) => body),
+  ).toEqual(Array(4).fill({ roomId: 'r', sessionId: 's1', action: 'leave' }));
+  expect(session.getState().roomId).toBe('other');
+});
+it.each([403, 409, 429])('退出遇到 %i 不重试', async (status) => {
+  await join();
+  reply = () => ({ status, body: {} });
+  session.leave();
+  await flush();
+  jest.advanceTimersByTime(15000);
+  await flush();
+  expect(count('/action', 'leave')).toBe(1);
 });

@@ -5,7 +5,10 @@ import {
   type PersonalProgress,
   PartyProgressGuard,
 } from '@/features/watch-party/lib/party-progress';
-import type { PartyState } from '@/features/watch-party/lib/party-session';
+import {
+  type PartyState,
+  PartyError,
+} from '@/features/watch-party/lib/party-session';
 import { ServerClock } from '@/features/watch-party/lib/party-sync';
 import type { PartyPlayback } from '@/features/watch-party/types';
 import type { SearchResult } from '@/lib/types';
@@ -483,5 +486,71 @@ describe('房主上报', () => {
     expect(changeEpisode).not.toHaveBeenCalled();
     tick(5_000);
     expect($player.textContent).not.toContain('你原来看到');
+  });
+
+  it('房主上报遇网络、429 或 5xx 失败时约 2 秒后重试最新状态，4xx 不重试', async () => {
+    const { video, session, update, tick } = setup({ selfId: 'host' });
+    tick(200);
+    session.publish.mockClear();
+
+    // 暂停上报连续遇网络与 503 失败，第 3 次成功
+    session.publish
+      .mockRejectedValueOnce(new PartyError('network', 'NETWORK', 0))
+      .mockRejectedValueOnce(new PartyError('busy', 'RATE_LIMIT', 429))
+      .mockRejectedValueOnce(new PartyError('server', '', 503))
+      .mockResolvedValueOnce(undefined);
+
+    act(() => video.pause());
+    tick(200);
+    await act(async () => Promise.resolve());
+    expect(session.publish).toHaveBeenCalledTimes(1);
+
+    // 2 秒前不重发
+    tick(1_999);
+    expect(session.publish).toHaveBeenCalledTimes(1);
+
+    // 重试期间最新状态变化，重试发送最新位置
+    video.advanceTo(250);
+    tick(1);
+    await act(async () => Promise.resolve());
+    expect(session.publish).toHaveBeenCalledTimes(2);
+    expect(session.publish).toHaveBeenLastCalledWith(
+      expect.objectContaining({ playing: false, position: 250 }),
+    );
+
+    tick(2_000);
+    await act(async () => Promise.resolve());
+    expect(session.publish).toHaveBeenCalledTimes(3);
+
+    tick(2_000);
+    await act(async () => Promise.resolve());
+    expect(session.publish).toHaveBeenCalledTimes(4);
+
+    // 成功后不再重试
+    tick(10_000);
+    expect(session.publish).toHaveBeenCalledTimes(4);
+
+    // 400 等非可重试错误不重试
+    session.publish.mockClear();
+    session.publish.mockRejectedValueOnce(
+      new PartyError('bad', 'BAD_REQUEST', 400),
+    );
+    act(() => video.fire('ratechange'));
+    tick(200);
+    await act(async () => Promise.resolve());
+    expect(session.publish).toHaveBeenCalledTimes(1);
+    tick(10_000);
+    expect(session.publish).toHaveBeenCalledTimes(1);
+
+    // 失去房主身份后停止重试
+    session.publish.mockClear();
+    session.publish.mockRejectedValue(new PartyError('server', '', 500));
+    act(() => video.fire('ratechange'));
+    tick(200);
+    await act(async () => Promise.resolve());
+    expect(session.publish).toHaveBeenCalledTimes(1);
+    update({ hostId: 'other' });
+    tick(10_000);
+    expect(session.publish).toHaveBeenCalledTimes(1);
   });
 });

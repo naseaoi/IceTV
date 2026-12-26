@@ -147,6 +147,8 @@ jest.mock('@/features/play/lib/vodProbe', () => ({
 
 jest.mock('@/features/playback-stats/hooks/usePlaybackStatsReporter', () => ({
   usePlaybackStatsReporter: () => ({
+    viewerCount: 0,
+    updateViewerCount: jest.fn(),
     startPlaybackStatsSession: jest.fn(),
     reportPlaybackStats: jest.fn(),
     handlePlaybackStatsEvent: jest.fn(),

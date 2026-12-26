@@ -360,11 +360,74 @@ describe('PartyChatPanel', () => {
     renderWithSession(<PartyChatPanel />, guest.session);
     fireEvent.click(screen.getByRole('button', { name: '观影室更多操作' }));
     expect(screen.queryByRole('menuitem', { name: '重置邀请链接' })).toBeNull();
-    expect(screen.queryByRole('button', { name: '邀请' })).toBeNull();
+    expect(screen.getByRole('button', { name: '邀请' })).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: '关闭观影室' })).toBeNull();
     expect(
       screen.getByRole('menuitem', { name: '退出观影室' }),
     ).toBeInTheDocument();
+  });
+
+  it('全体成员可见房间码与邀请按钮，点击房间码复制并提示，房间码随状态更新', async () => {
+    const guest = createMockSession(
+      createBaseState({ selfId: GUEST_MEMBER.id, password: null }),
+    );
+    renderWithSession(<PartyChatPanel />, guest.session);
+
+    const codeButton = screen.getByRole('button', {
+      name: '复制房间码 K7M2P9QX',
+    });
+    expect(codeButton).toHaveTextContent('K7M2P9QX');
+    fireEvent.click(codeButton);
+    await waitFor(() => expect(mockCopy).toHaveBeenCalledWith('K7M2P9QX'));
+    expect(mockToast).toHaveBeenCalledWith('房间码已复制', 'success');
+
+    fireEvent.click(screen.getByRole('button', { name: '邀请' }));
+    await waitFor(() =>
+      expect(mockCopy).toHaveBeenLastCalledWith(
+        'http://localhost/party/K7M2P9QX',
+      ),
+    );
+    expect(mockToast).toHaveBeenLastCalledWith('邀请链接已复制', 'success');
+
+    act(() => guest.update({ code: 'N3WC0DE8' }));
+    expect(
+      screen.getByRole('button', { name: '复制房间码 N3WC0DE8' }),
+    ).toHaveTextContent('N3WC0DE8');
+  });
+
+  it('房主成员菜单仅对在线的其他成员显示「设为房主」，确认后移交并留在房内', async () => {
+    const { session, send, leave } = createMockSession(createBaseState());
+    renderWithSession(<PartyChatPanel />, session);
+
+    fireEvent.click(screen.getByRole('button', { name: '观影室成员（3 人）' }));
+
+    // 暂离成员不显示「设为房主」
+    fireEvent.click(
+      screen.getByRole('button', { name: '暂离小李 的更多操作' }),
+    );
+    await screen.findByRole('menuitem', { name: '移出房间' });
+    expect(screen.queryByRole('menuitem', { name: '设为房主' })).toBeNull();
+
+    // 在线成员显示「设为房主」，确认后发送 transferHost 且不退出房间
+    fireEvent.click(
+      screen.getByRole('button', { name: '成员小红 的更多操作' }),
+    );
+    fireEvent.click(await screen.findByRole('menuitem', { name: '设为房主' }));
+    expect(
+      screen.getByText(/确定将房主移交给「成员小红」/),
+    ).toBeInTheDocument();
+    expect(send).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '移交' }));
+    });
+    await waitFor(() =>
+      expect(send).toHaveBeenCalledWith({
+        action: 'transferHost',
+        memberId: GUEST_MEMBER.id,
+      }),
+    );
+    expect(leave).not.toHaveBeenCalled();
   });
 
   it('仅房主菜单可邀请在看的人', () => {
@@ -686,6 +749,28 @@ describe('PartyChatPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
     await waitFor(() =>
       expect(host.send).toHaveBeenLastCalledWith({
+        action: 'settings',
+        listed: true,
+      }),
+    );
+  });
+
+  it('接任房主后密码尚未同步时，只改展示不会清除密码', async () => {
+    const host = createMockSession(
+      createBaseState({ hasPassword: true, password: null }),
+    );
+    renderWithSession(<PartyChatPanel />, host.session);
+    fireEvent.click(screen.getByRole('button', { name: '观影室更多操作' }));
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: '观影室设置' }),
+    );
+    await screen.findByRole('form', { name: '观影室设置' });
+    fireEvent.click(screen.getByRole('switch', { name: '在广场展示' }));
+    act(() => host.update({ password: '1234' }));
+    expect(screen.getByLabelText('密码')).toHaveValue('1234');
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    await waitFor(() =>
+      expect(host.send).toHaveBeenCalledWith({
         action: 'settings',
         listed: true,
       }),

@@ -22,6 +22,7 @@ import {
   useParty,
   usePartyState,
 } from '@/features/watch-party/hooks/party-context';
+import { PartyError } from '@/features/watch-party/lib/party-session';
 import {
   decideFollowAdjustment,
   projectPartyPosition,
@@ -41,12 +42,18 @@ import { normalizeWorkTitle, normalizeWorkYear } from '@/lib/work-identity';
 const HOST_REPORT_INTERVAL_MS = 5_000;
 // 合并同一操作连续触发的事件
 const HOST_REPORT_DEBOUNCE_MS = 100;
+const HOST_REPORT_RETRY_MS = 2_000;
 // 短暂缓冲不打断成员，持续卡住才让全房等待
 const HOST_STALL_MS = 1_500;
 const FOLLOW_INTERVAL_MS = 1_000;
 // 解码器跳帧、恢复跳洞等内部跳转幅度小；更大的跳转才视为成员自己拖动
 const USER_SEEK_MIN_SECONDS = 2.5;
 const END_WAIT_SECONDS = 5;
+
+function isRetryablePublishError(error: unknown): boolean {
+  const status = error instanceof PartyError ? error.status : 0;
+  return status === 0 || status === 429 || status >= 500;
+}
 
 type DetachReason = 'paused' | 'seeked';
 
@@ -238,8 +245,9 @@ export function usePartyPlayback({
       : null;
   }, [currentEpisodeIndexRef, detailRef, getSettledVideo]);
 
-  // 房主：操作即时上报，另定时校准
+  // 房主：操作即时上报，另定时校准；失败时短暂重试最新状态，避免暂停后成员一直播下去
   const reportTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestPublishRef = useRef<Promise<unknown> | null>(null);
   const scheduleReport = useCallback(
     (delay = HOST_REPORT_DEBOUNCE_MS) => {
       if (!session.isHost()) return;
@@ -247,8 +255,19 @@ export function usePartyPlayback({
       reportTimerRef.current = setTimeout(() => {
         reportTimerRef.current = null;
         const playback = session.isHost() ? samplePlayback() : null;
-        // 失败由下一次操作或定时校准补上
-        if (playback) void session.publish(playback).catch(() => undefined);
+        if (!playback) return;
+        const request = session.publish(playback);
+        latestPublishRef.current = request;
+        void request.catch((error: unknown) => {
+          if (
+            latestPublishRef.current !== request ||
+            reportTimerRef.current !== null ||
+            !session.isHost() ||
+            !isRetryablePublishError(error)
+          )
+            return;
+          scheduleReport(HOST_REPORT_RETRY_MS);
+        });
       }, delay);
     },
     [samplePlayback, session],
@@ -267,6 +286,7 @@ export function usePartyPlayback({
       clearInterval(timer);
       if (reportTimerRef.current) clearTimeout(reportTimerRef.current);
       reportTimerRef.current = null;
+      latestPublishRef.current = null;
     };
   }, [isHost, getSettledVideo, scheduleReport]);
 

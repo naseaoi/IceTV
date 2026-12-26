@@ -3,6 +3,10 @@ import 'server-only';
 import { randomBytes, timingSafeEqual } from 'crypto';
 
 import {
+  subscribeViewers,
+  viewerWorkKey,
+} from '@/features/playback-stats/lib/viewer-presence.server';
+import {
   type PartyActionResult,
   type PartyClosedReason,
   type PartyCreateResult,
@@ -15,6 +19,7 @@ import {
   type PartyPlayback,
   type PartyPlaybackInput,
   type PartySnapshot,
+  type PartyWatchingEvents,
   PARTY_MEMBER_LIMIT,
   PARTY_MESSAGE_LENGTH,
   PARTY_MESSAGE_LIMIT,
@@ -32,9 +37,9 @@ import {
 import { projectPartyPosition } from './party-sync';
 
 const INVITE_DURATION = 3 * 60_000;
-// 一轮邀请到期后才能再发，每轮每人至多领取一次
-const INVITE_COOLDOWN = INVITE_DURATION;
-const OFFER_INTERVAL = 5 * 60_000;
+const INVITE_COOLDOWN = 60_000;
+const OFFER_INTERVAL = 60_000;
+type Watcher = { workKey: string; offer: () => void; close: () => void };
 type Work = Pick<PartyPlayback, 'title' | 'year'>;
 
 type Identity = Pick<PartyMember, 'id' | 'nickname' | 'avatar'>;
@@ -202,12 +207,14 @@ function later(ms: number, fn: () => void) {
 }
 
 function settings(room: Room) {
-  return { listed: room.listed, hasPassword: room.password !== null };
+  return {
+    inviteCode: room.inviteCode,
+    listed: room.listed,
+    hasPassword: room.password !== null,
+  };
 }
 function secrets(room: Room, id: string) {
-  return room.hostId === id
-    ? { inviteCode: room.inviteCode, password: room.password }
-    : {};
+  return room.hostId === id ? { password: room.password } : {};
 }
 function newCode() {
   // 每个随机字节取低 5 位，恰好对应 32 个字符。
@@ -228,6 +235,7 @@ function readPassword(value: unknown) {
 }
 
 export class PartyHub {
+  private watchers = new Map<string, Set<Watcher>>();
   private openInvites = new Map<Room, number>();
   private recentOffers = new Map<string, { roomId: string; until: number }>();
   private byCode = new Map<string, Room>();
@@ -334,6 +342,7 @@ export class PartyHub {
     work: Work,
     sources: ReadonlySet<string>,
     mutedHosts: ReadonlySet<string> = new Set(),
+    deliver?: (invite: PartyInviteOffer) => boolean,
   ): PartyInviteOffer | undefined {
     const now = this.now();
     // 领取时间有序，每次仅清理已到期的前缀。
@@ -353,18 +362,21 @@ export class PartyHub {
         !candidate.offered.has(id),
     );
     if (!room) return;
+    const invite = {
+      code: room.inviteCode,
+      host: room.sessions.get(room.hostId)!.user,
+      episode: room.playback.episode,
+      position: projectPartyPosition(room.playback, now),
+    };
+    // 断开的标签页写入失败时，其他标签页仍可领取。
+    if (deliver && !deliver(invite)) return;
     room.offered.add(id);
     room.admitted.add(id);
     this.recentOffers.set(id, {
       roomId: room.id,
       until: now + OFFER_INTERVAL,
     });
-    return {
-      code: room.inviteCode,
-      host: room.sessions.get(room.hostId)!.user,
-      episode: room.playback.episode,
-      position: projectPartyPosition(room.playback, now),
-    };
+    return invite;
   }
 
   create(
@@ -406,7 +418,6 @@ export class PartyHub {
     return {
       ...this.admit(room, user, input.seq),
       roomId: room.id,
-      inviteCode: room.inviteCode,
     };
   }
 
@@ -556,7 +567,7 @@ export class PartyHub {
         }
         return { serverNow, playback: room.playback };
       }
-      case 'invite':
+      case 'invite': {
         if (
           room.lastInviteAt !== undefined &&
           serverNow - room.lastInviteAt < INVITE_COOLDOWN
@@ -564,15 +575,21 @@ export class PartyHub {
           throw new PartyError(
             429,
             'INVITE_COOLDOWN',
-            '刚邀请过，请 3 分钟后再试',
+            '刚邀请过，请 1 分钟后再试',
           );
         room.lastInviteAt = serverNow;
         room.offered.clear();
         this.openInvites.set(room, serverNow + INVITE_DURATION);
+        const key = viewerWorkKey(room.playback);
+        for (const connections of this.watchers.values())
+          for (const watcher of connections)
+            if (watcher.workKey === key) watcher.offer();
         return { serverNow };
+      }
       case 'resetInvite':
         this.issueCode(room);
-        return { serverNow, ...secrets(room, id) };
+        this.broadcast(room, 'settings', settings(room));
+        return { serverNow, inviteCode: room.inviteCode, ...secrets(room, id) };
       case 'settings': {
         if (body.listed !== undefined && typeof body.listed !== 'boolean')
           invalid();
@@ -593,6 +610,12 @@ export class PartyHub {
       case 'close':
         this.end(room);
         return { serverNow };
+      case 'transferHost': {
+        const target = room.sessions.get(text(body.memberId, 128));
+        if (!target?.send || target === session) invalid();
+        this.transferHost(room, target);
+        return { serverNow };
+      }
       case 'kick': {
         const target = room.sessions.get(text(body.memberId, 128));
         if (!target || target === session) invalid();
@@ -604,6 +627,67 @@ export class PartyHub {
       default:
         invalid();
     }
+  }
+
+  watch(
+    id: string,
+    username: string,
+    params: URLSearchParams,
+    // 本人可用的非成人源
+    sources: ReadonlySet<string>,
+    send: <K extends keyof PartyWatchingEvents>(
+      event: K,
+      data: PartyWatchingEvents[K],
+    ) => boolean,
+    close: () => void,
+  ) {
+    const connections = this.watchers.get(id) ?? new Set<Watcher>();
+    if (connections.size >= 8) limited();
+    const work = {
+      title: text(params.get('title'), 300),
+      year: text(params.get('year') ?? '', 32, true),
+    };
+    const source = text(params.get('source'), 191);
+    const workKey = viewerWorkKey(work);
+    const accept = params.get('accept') === '1';
+    const muted = new Set(params.getAll('muted').slice(0, 50));
+    const countable = () => !!workKey && sources.has(source);
+    const offer = () => {
+      if (!accept || !countable() || !this.openInvites.size) return;
+      this.claimInvite(id, work, sources, muted, (invite) =>
+        send('invite', invite),
+      );
+    };
+    const watcher = { workKey, offer, close };
+    connections.add(watcher);
+    this.watchers.set(id, connections);
+    let count = 0;
+    let last: number | undefined;
+    const viewers = (force = false) => {
+      const viewerCount = countable() ? count : 0;
+      if (!force && viewerCount === last) return true;
+      last = viewerCount;
+      return send('viewers', { viewerCount });
+    };
+    const unsubscribe = subscribeViewers(workKey, (users) => {
+      count = users.size + (users.has(username) ? 0 : 1);
+      if (last !== undefined) viewers();
+    });
+    if (viewers()) offer();
+    return {
+      heartbeat() {
+        if (viewers(true)) offer();
+      },
+      refresh(next: ReadonlySet<string>) {
+        sources = next;
+        if (viewers()) offer();
+      },
+      disconnect: () => {
+        unsubscribe();
+        connections.delete(watcher);
+        if (!connections.size) this.watchers.delete(id);
+      },
+    };
   }
 
   connect(id: string, roomId: unknown, sessionId: unknown, send: Send) {
@@ -672,6 +756,8 @@ export class PartyHub {
   }
 
   disable() {
+    for (const connections of this.watchers.values())
+      for (const watcher of connections) watcher.close();
     for (const room of this.rooms.values()) this.end(room, 'disabled');
   }
   private stop(session: Session, reason: PartyClosedReason) {
@@ -724,12 +810,15 @@ export class PartyHub {
     if (room.hostId === user.id) {
       const next = Array.from(room.sessions.values()).find((s) => s.send);
       if (!next) return this.end(room);
-      room.hostId = next.user.id;
-      // 未领取的邀请会以新房主的名义投递
-      this.openInvites.delete(room);
-      room.attendance.participants.get(next.user.id)!.isHost = true;
-      this.message(room, next.user, 'system', `${next.user.nickname} 成为房主`);
+      return this.transferHost(room, next);
     }
+    this.members(room);
+  }
+  private transferHost(room: Room, next: Session) {
+    room.hostId = next.user.id;
+    this.openInvites.delete(room);
+    room.attendance.participants.get(next.user.id)!.isHost = true;
+    this.message(room, next.user, 'system', `${next.user.nickname} 成为房主`);
     this.members(room);
   }
   private roster(room: Room) {
