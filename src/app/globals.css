@@ -2033,6 +2033,33 @@ div[data-media-provider] video {
   text-align: left;
 }
 
+.ice-party-notice {
+  position: absolute;
+  z-index: 72;
+  top: max(16px, env(safe-area-inset-top));
+  left: 50%;
+  display: none;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  padding: 7px 14px;
+  background: rgba(0, 0, 0, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 18px;
+  color: #fff;
+  font-size: 14px;
+  line-height: 20px;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.art-video-player.art-fullscreen .ice-party-notice,
+.art-video-player.art-fullscreen-web .ice-party-notice,
+[data-player-video][data-immersive='true'] .ice-party-notice {
+  display: flex;
+}
+
 /* 位于左下操作提示之上，控制栏显示时一同上移；软键盘弹出时整体抬到键盘上方 */
 .ice-party-chat {
   --ice-party-bottom: calc(64px + var(--ice-prompt-safe-bottom, 0px));
@@ -2421,6 +2448,7 @@ div[data-media-provider] video {
   width: calc(100% - 96px);
 }
 
+[data-player-video][data-immersive='true'] .art-video-player .ice-party-notice,
 [data-player-video][data-immersive='true'] .art-video-player .ice-party-invite {
   top: calc(max(0.75rem, env(safe-area-inset-top)) + 48px);
 }

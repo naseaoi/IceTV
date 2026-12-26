@@ -252,6 +252,7 @@ export class PartyHub {
   private rooms = new Map<string, Room>();
   private failedJoins = new FixedWindowRateLimiter(10, 60_000);
   private chats = new FixedWindowRateLimiter(5, 5000);
+  private stopping = false;
   constructor(
     private now = () => Date.now(),
     private token = () => randomBytes(24).toString('base64url'),
@@ -384,6 +385,7 @@ export class PartyHub {
     value: unknown,
     sources: ReadonlySet<string>,
   ): PartyCreateResult {
+    this.assertRunning();
     const input = parsePlayback(value);
     checkSource(sources, input.source);
     for (const room of this.rooms.values())
@@ -641,6 +643,7 @@ export class PartyHub {
     ) => boolean,
     close: () => void,
   ) {
+    this.assertRunning();
     const connections = this.watchers.get(id) ?? new Set<Watcher>();
     if (connections.size >= 8) limited();
     const work = {
@@ -755,10 +758,39 @@ export class PartyHub {
     };
   }
 
+  activity() {
+    let rooms = 0;
+    let members = 0;
+    for (const room of this.rooms.values()) {
+      let online = 0;
+      for (const session of room.sessions.values()) if (session.send) online++;
+      if (!online) continue;
+      rooms++;
+      members += online;
+    }
+    return { rooms, members };
+  }
+
   disable() {
+    this.closeAll('disabled');
+  }
+
+  /** 进程退出前通知房内成员并断开全部事件流，否则服务会等长连接直到被强制结束。 */
+  shutdown() {
+    this.stopping = true;
+    this.closeAll('restarting');
+  }
+
+  // 退出信号到达时仍在鉴权的请求，不能再建立新的长连接
+  private assertRunning() {
+    if (this.stopping)
+      throw new PartyError(503, 'RESTARTING', '服务正在更新，请稍后再试');
+  }
+
+  private closeAll(reason: PartyClosedReason) {
     for (const connections of this.watchers.values())
       for (const watcher of connections) watcher.close();
-    for (const room of this.rooms.values()) this.end(room, 'disabled');
+    for (const room of this.rooms.values()) this.end(room, reason);
   }
   private stop(session: Session, reason: PartyClosedReason) {
     clearTimeout(session.timeout);
@@ -879,3 +911,10 @@ export class PartyHub {
 // 各路由独立打包，同一进程内必须共享房间与限流桶。
 const shared = globalThis as typeof globalThis & { watchPartyHub?: PartyHub };
 export const partyHub = (shared.watchPartyHub ??= new PartyHub());
+
+const SHUTDOWN_SIGNALS = ['SIGTERM', 'SIGINT'] as const;
+/** 退出流程由 Next 负责，此处只收尾观影室。 */
+export function registerPartyShutdown() {
+  for (const signal of SHUTDOWN_SIGNALS)
+    process.once(signal, () => partyHub.shutdown());
+}

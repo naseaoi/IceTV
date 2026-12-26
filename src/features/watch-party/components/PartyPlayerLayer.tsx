@@ -12,6 +12,7 @@ import { createPortal } from 'react-dom';
 
 import { PartyBubbles } from '@/features/watch-party/components/PartyBubbles';
 import { PartyPlayerComposer } from '@/features/watch-party/components/PartyPlayerComposer';
+import { PartyPlayerNotice } from '@/features/watch-party/components/PartyPlayerNotice';
 import { usePartyState } from '@/features/watch-party/hooks/party-context';
 import { usePartyChatUnread } from '@/features/watch-party/hooks/usePartyChatUnread';
 import { toDisplayText } from '@/lib/display-text';
@@ -48,7 +49,7 @@ function useKeyboardInset(active: boolean): number {
 
 /**
  * 挂在播放器节点内的观影室浮层：全屏时播放器外的内容不可见。
- * 消息飘屏与聊天按钮仅全屏显示，由 globals.css 控制。
+ * 连接状态、消息飘屏与聊天按钮仅全屏显示，由 globals.css 控制。
  */
 export function PartyPlayerLayer({
   artPlayer,
@@ -124,6 +125,7 @@ export function PartyPlayerLayer({
   return createPortal(
     <>
       {children}
+      <PartyPlayerNotice artPlayer={artPlayer} />
       {joined && (
         <div
           className='ice-party-chat'

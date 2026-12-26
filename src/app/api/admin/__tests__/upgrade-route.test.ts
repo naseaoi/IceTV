@@ -8,6 +8,7 @@ import {
   requestUpdater,
   UpdaterConflictError,
 } from '@/features/upgrade/client.server';
+import { partyHub } from '@/features/watch-party/lib/party-hub.server';
 import { requireOwner } from '@/lib/api-auth';
 
 jest.mock('@/lib/api-auth', () => ({
@@ -155,5 +156,11 @@ it('MySQL 跳过备份时仍能重启', async () => {
   expect(await (await POST(request({ action: 'restart' }))).json()).toEqual({
     available: true,
     status,
+  });
+});
+it('有人在观影室时随状态返回房间数与人数', async () => {
+  jest.spyOn(partyHub, 'activity').mockReturnValue({ rooms: 2, members: 5 });
+  expect(await (await GET(request())).json()).toMatchObject({
+    party: { rooms: 2, members: 5 },
   });
 });

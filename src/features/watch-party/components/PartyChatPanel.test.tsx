@@ -73,6 +73,7 @@ function createBaseState(overrides: Partial<PartyState> = {}): PartyState {
     hostId: HOST_MEMBER.id,
     members: [HOST_MEMBER, GUEST_MEMBER, OFFLINE_MEMBER],
     messages: [],
+    closedReason: null,
     playback: {
       source: 'giri',
       videoId: '25524',

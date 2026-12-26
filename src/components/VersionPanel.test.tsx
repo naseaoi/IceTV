@@ -1,4 +1,10 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 
 import { useAuthSession } from '@/components/AuthProvider';
 import { VersionPanel } from '@/components/VersionPanel';
@@ -119,6 +125,31 @@ describe('VersionPanel 后台条目', () => {
     await waitFor(() =>
       expect(screen.getByRole('button', { name: '升级' })).toBeEnabled(),
     );
+  });
+
+  it('确认重启时按最新状态提示将被关闭的观影室', async () => {
+    asRole('owner');
+    let party: { rooms: number; members: number } | undefined;
+    global.fetch = jest.fn(async (url: string) => ({
+      ok: true,
+      status: 200,
+      headers: new Map([['content-type', 'application/json']]),
+      json: async () =>
+        url === '/api/admin/upgrade'
+          ? {
+              available: true,
+              status: { capable: true, job: { phase: 'pulled' } },
+              party,
+            }
+          : { latestVersion: '3.0.0', changelog: [] },
+    })) as never;
+    render(<VersionPanel isOpen onClose={jest.fn()} />);
+    const button = await screen.findByRole('button', { name: '重启' });
+    party = { rooms: 2, members: 5 };
+    fireEvent.click(button);
+    expect(
+      await screen.findByText(/当前有 2 个观影室、5 人在房内/),
+    ).toBeInTheDocument();
   });
 
   it.each(['owner', 'admin'] as const)(

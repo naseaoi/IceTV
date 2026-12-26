@@ -17,6 +17,7 @@ import {
   type PartyPageTarget,
   PartyContext,
 } from '@/features/watch-party/hooks/party-context';
+import { PARTY_CLOSED_MESSAGES } from '@/features/watch-party/lib/party-closed';
 import {
   parsePartyCode,
   PARTY_PARAM,
@@ -27,18 +28,8 @@ import {
   PartyError,
   PartySession,
 } from '@/features/watch-party/lib/party-session';
-import type { PartyClosedReason } from '@/features/watch-party/types';
 import { showToast } from '@/lib/toast';
 import { getErrorMessage } from '@/lib/user-facing-error';
-
-const CLOSED_MESSAGES: Record<PartyClosedReason, string> = {
-  ended: '观影室已关闭',
-  kicked: '你已被移出观影室',
-  replaced: '已在其他页面进入该观影室',
-  disabled: '观影室功能已关闭',
-  moderated: '观影室已被管理员关闭',
-  unauthorized: '登录状态已失效，已退出观影室',
-};
 
 export type PartyPageEntry = { pathname: string; blockAd: boolean } | null;
 
@@ -82,7 +73,11 @@ export function WatchPartyProvider({
     () =>
       new PartySession((reason) => {
         writePartyParam(null);
-        showToast(CLOSED_MESSAGES[reason], 'info', { key: 'watch-party' });
+        showToast(
+          PARTY_CLOSED_MESSAGES[reason],
+          reason === 'restarting' ? 'notice' : 'info',
+          { key: 'watch-party' },
+        );
       }),
   );
 

@@ -387,3 +387,17 @@ it.each([403, 409, 429])('退出遇到 %i 不重试', async (status) => {
   await flush();
   expect(count('/action', 'leave')).toBe(1);
 });
+
+it('被动离开房间时保留原因，再次进房后清空', async () => {
+  await session.join(code);
+  FakeEventSource.latest.emit('closed', { reason: 'restarting' });
+  expect(onClosed).toHaveBeenCalledWith('restarting');
+  expect(session.getState()).toMatchObject({
+    status: 'idle',
+    closedReason: 'restarting',
+  });
+  await session.join(code);
+  expect(session.getState().closedReason).toBeNull();
+  session.leave();
+  expect(session.getState().closedReason).toBeNull();
+});

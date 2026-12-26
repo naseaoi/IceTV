@@ -50,6 +50,7 @@ import {
   useParty,
   usePartyState,
 } from '@/features/watch-party/hooks/party-context';
+import { usePartyReconnecting } from '@/features/watch-party/hooks/usePartyReconnecting';
 import {
   copyPartyCode,
   copyPartyInvite,
@@ -63,7 +64,6 @@ import { showToast } from '@/lib/toast';
 import { getErrorMessage } from '@/lib/user-facing-error';
 
 const AVATAR_STACK_LIMIT = 4;
-const RECONNECT_DELAY_MS = 2000;
 // 24px 行高加上下内边距，最多约 4 行
 const MAX_TEXTAREA_HEIGHT_PX = 100;
 const MEMBERS_EXIT_MS = 260;
@@ -90,7 +90,6 @@ export function PartyChatPanel({
   onInviteViewers,
 }: PartyChatPanelProps) {
   const { session } = useParty();
-  const connected = usePartyState((state) => state.connected);
   const code = usePartyState((state) => state.code);
   const selfId = usePartyState((state) => state.selfId);
   const members = usePartyState((state) => state.members);
@@ -115,17 +114,7 @@ export function PartyChatPanel({
   const retainedKickTarget = useRetainedValue(kickTarget);
   const retainedTransferTarget = useRetainedValue(transferTarget);
 
-  const [showReconnect, setShowReconnect] = useState(false);
-  useEffect(() => {
-    if (connected) {
-      setShowReconnect(false);
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      setShowReconnect(true);
-    }, RECONNECT_DELAY_MS);
-    return () => window.clearTimeout(timer);
-  }, [connected]);
+  const showReconnect = usePartyReconnecting();
 
   useCloseOnBack(membersOpen, () => setMembersOpen(false));
   // 菜单与资料卡叠在列表之上，Esc 先关它们

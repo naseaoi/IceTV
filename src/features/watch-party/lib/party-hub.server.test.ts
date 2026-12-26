@@ -531,3 +531,29 @@ it('静默的房主不下发也不占用间隔', () => {
   hub.action('other', { ...other, action: 'invite' }, sources);
   expect(hub.claimInvite('guest', work, sources, muted)?.host.id).toBe('other');
 });
+it('服务退出时通知房内成员、断开在看订阅，之后不再接受新房间与订阅', () => {
+  const member = join('a');
+  const sendHost = jest.fn();
+  const sendMember = jest.fn();
+  connect('h', room.sessionId, sendHost);
+  expect(hub.activity()).toEqual({ rooms: 1, members: 1 });
+  connect('a', member.sessionId, sendMember);
+  expect(hub.activity()).toEqual({ rooms: 1, members: 2 });
+  const params = new URLSearchParams({ title: '影片', source: 'a' });
+  const watch = (close: () => void) =>
+    hub.watch('w', 'w', params, sources, () => true, close);
+  const close = jest.fn();
+  watch(close);
+
+  hub.shutdown();
+  for (const send of [sendHost, sendMember])
+    expect(send).toHaveBeenLastCalledWith('closed', { reason: 'restarting' });
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(hub.activity()).toEqual({ rooms: 0, members: 0 });
+  const restarting = expect.objectContaining({
+    status: 503,
+    code: 'RESTARTING',
+  });
+  expect(() => watch(close)).toThrow(restarting);
+  expect(() => hub.create(user('b'), playback, sources)).toThrow(restarting);
+});

@@ -29,6 +29,8 @@ const message = (
 function setup() {
   let state = {
     status: 'joined',
+    connected: true,
+    closedReason: null,
     roomId: 'room',
     selfId: 'me',
     messages: [message(1, '进房前的旧消息')],
@@ -94,7 +96,7 @@ function setup() {
     Array.from(player.querySelectorAll('.ice-party-bubble')).map(
       (item) => item.textContent,
     );
-  return { button, controls, player, receive, send, texts, update };
+  return { artPlayer, button, controls, player, receive, send, texts, update };
 }
 
 beforeEach(() => {
@@ -171,4 +173,27 @@ it('退出房间后移除聊天按钮与输入', () => {
   update({ status: 'idle', roomId: '', messages: [] });
   expect(controls.remove).toHaveBeenCalledWith('party-chat');
   expect(screen.queryByRole('textbox')).toBeNull();
+});
+
+it('连接断开超过两秒才在播放器内提示重连，恢复后撤下', () => {
+  const { player, update } = setup();
+  update({ connected: false });
+  act(() => jest.advanceTimersByTime(1_900));
+  expect(player).not.toHaveTextContent('重新连接');
+  act(() => jest.advanceTimersByTime(200));
+  expect(player).toHaveTextContent('观影室正在重新连接');
+  update({ connected: true });
+  expect(player).not.toHaveTextContent('重新连接');
+});
+
+it.each([
+  [true, 1],
+  [false, 0],
+])('系统全屏为 %s 时，播放器内关房原因出现 %i 次', (fullscreen, count) => {
+  const { artPlayer, update } = setup();
+  artPlayer.fullscreen = fullscreen;
+  update({ status: 'idle', connected: false, closedReason: 'restarting' });
+  expect(screen.queryAllByText(/服务正在更新/)).toHaveLength(count);
+  act(() => jest.advanceTimersByTime(6_000));
+  expect(screen.queryByText(/服务正在更新/)).toBeNull();
 });

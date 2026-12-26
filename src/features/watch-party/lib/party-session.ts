@@ -36,6 +36,8 @@ export type PartyState = {
   members: PartyMember[];
   messages: PartyMessage[];
   playback: PartyPlayback | null;
+  // 被动离开房间的原因，下次进房时清空
+  closedReason: PartyClosedReason | null;
 };
 
 const IDLE_STATE: PartyState = {
@@ -51,6 +53,7 @@ const IDLE_STATE: PartyState = {
   members: [],
   messages: [],
   playback: null,
+  closedReason: null,
 };
 
 export class PartyError extends DisplayableError {
@@ -223,7 +226,7 @@ export class PartySession {
     this.dispose();
   }
 
-  dispose(): void {
+  dispose(closedReason: PartyClosedReason | null = null): void {
     this.generation += 1;
     this.closeStream();
     this.entry.abort();
@@ -232,7 +235,7 @@ export class PartySession {
     this.joinPassword = undefined;
     if (this.watchdog) clearInterval(this.watchdog);
     this.watchdog = null;
-    this.setState(IDLE_STATE);
+    this.setState({ ...IDLE_STATE, closedReason });
   }
 
   // 切回前台时旧时钟样本可能跨过休眠，重采后立即对齐
@@ -357,7 +360,7 @@ export class PartySession {
   }
 
   private close(reason: PartyClosedReason): void {
-    this.dispose();
+    this.dispose(reason);
     this.onClosed(reason);
   }
 

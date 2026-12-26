@@ -99,6 +99,7 @@ function setup({
     hostId: 'host',
     members: [],
     messages: [],
+    closedReason: null,
     playback: { ...room, serverAt: Date.now() },
   };
   const listeners = new Set<() => void>();

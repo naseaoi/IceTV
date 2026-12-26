@@ -61,6 +61,7 @@ export type PartyClosedReason =
   | 'replaced'
   | 'disabled'
   | 'moderated'
+  | 'restarting'
   | 'unauthorized';
 export type PartyEvents = {
   snapshot: PartySnapshot;

@@ -7,6 +7,7 @@ import {
   UpdaterConflictError,
 } from '@/features/upgrade/client.server';
 import type { UpdaterStatus, UpgradeResponse } from '@/features/upgrade/types';
+import { partyHub } from '@/features/watch-party/lib/party-hub.server';
 import { isGuardFailure, requireOwner } from '@/lib/api-auth';
 
 export const runtime = 'nodejs';
@@ -16,9 +17,14 @@ let backupPath: string | undefined;
 let actionInProgress = false;
 
 function result(status: UpdaterStatus): UpgradeResponse {
-  return status.capable
-    ? { available: true, status, ...(backupPath ? { backupPath } : {}) }
-    : { available: false, reason: status.reason };
+  if (!status.capable) return { available: false, reason: status.reason };
+  const party = partyHub.activity();
+  return {
+    available: true,
+    status,
+    ...(backupPath ? { backupPath } : {}),
+    ...(party.rooms ? { party } : {}),
+  };
 }
 
 function json(body: UpgradeResponse | { error: string }, status = 200) {

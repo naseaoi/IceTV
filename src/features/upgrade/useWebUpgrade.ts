@@ -32,6 +32,8 @@ export interface WebUpgradeState {
   notice: string | null;
   error: string | null;
   submitting: boolean;
+  party: { rooms: number; members: number } | null;
+  refresh: () => Promise<void>;
   pull: () => Promise<void>;
   restart: () => Promise<void>;
 }
@@ -149,6 +151,7 @@ export function useWebUpgrade(enabled: boolean): WebUpgradeState {
     [loadStatus],
   );
 
+  const refresh = useCallback(() => loadStatus(), [loadStatus]);
   const pull = useCallback(() => submit('pull'), [submit]);
   const restart = useCallback(() => submit('restart'), [submit]);
 
@@ -201,6 +204,8 @@ export function useWebUpgrade(enabled: boolean): WebUpgradeState {
     notice,
     error: actionError ?? jobError,
     submitting,
+    party: (response?.available && response.party) || null,
+    refresh,
     pull,
     restart,
   };

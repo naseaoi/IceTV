@@ -31,4 +31,10 @@ export interface UpdaterStatus {
 
 export type UpgradeResponse =
   | { available: false; reason?: string }
-  | { available: true; status: UpdaterStatus; backupPath?: string };
+  | {
+      available: true;
+      status: UpdaterStatus;
+      backupPath?: string;
+      // 有人在房内时返回，重启会关闭这些观影室
+      party?: { rooms: number; members: number };
+    };

@@ -228,6 +228,7 @@ const IDLE_PARTY_STATE: PartyState = {
   members: [],
   messages: [],
   playback: null,
+  closedReason: null,
 };
 
 function createTestPartySession(initial: Partial<PartyState> = {}) {
