@@ -299,20 +299,25 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
   const isActiveRef = useRef(isActive);
   isActiveRef.current = isActive;
   const panelAbortControllerRef = useRef<AbortController | null>(null);
+  const activeProbingKeysRef = useRef<Set<string>>(new Set());
   const getPanelSignal = useCallback(() => {
     if (
       !panelAbortControllerRef.current ||
       panelAbortControllerRef.current.signal.aborted
     ) {
       panelAbortControllerRef.current = new AbortController();
+      activeProbingKeysRef.current.clear();
     }
     return panelAbortControllerRef.current.signal;
   }, []);
   useEffect(() => {
     const controller = new AbortController();
     panelAbortControllerRef.current = controller;
+    const probingKeys = activeProbingKeysRef.current;
+    probingKeys.clear();
     return () => {
       controller.abort();
+      probingKeys.clear();
       if (panelAbortControllerRef.current === controller) {
         panelAbortControllerRef.current = null;
       }
@@ -396,76 +401,93 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
   }, [precomputedVideoInfo]);
 
   const probeSources = useCallback(
-    (sources: SearchResult[]) => {
+    (sources: SearchResult[], onEpisodeChanged?: () => void) => {
       const signal = getPanelSignal();
+      const episodeIndex = currentEpisodeIndexRef.current;
       return Promise.all(
-        sources.map((source) =>
-          getOrProbe(source, {
-            signal,
-            shouldSkip: () =>
-              !isActiveRef.current ||
-              `${source.source}-${source.id}` === currentSourceKeyRef.current,
-            resolveEpisodeIndex: (resolved) =>
-              resolveSourceProbeEpisodeIndex({
-                activeDetail: activeDetailRef.current,
-                currentEpisodeIndex: currentEpisodeIndexRef.current,
-                targetSource: resolved,
-              }),
-            onDetailFetched: (updated) =>
-              onSourceDetailFetchedRef.current?.(updated),
-          }),
-        ),
+        sources.map((source) => {
+          const key = `${source.source}-${source.id}`;
+          activeProbingKeysRef.current.add(key);
+          return Promise.resolve(
+            getOrProbe(source, {
+              signal,
+              shouldSkip: () =>
+                !isActiveRef.current ||
+                `${source.source}-${source.id}` === currentSourceKeyRef.current,
+              resolveEpisodeIndex: (resolved) =>
+                resolveSourceProbeEpisodeIndex({
+                  activeDetail: activeDetailRef.current,
+                  currentEpisodeIndex: currentEpisodeIndexRef.current,
+                  targetSource: resolved,
+                }),
+              onDetailFetched: (updated) =>
+                onSourceDetailFetchedRef.current?.(updated),
+            }),
+          ).finally(() => {
+            if (!signal.aborted) {
+              activeProbingKeysRef.current.delete(key);
+              // 在途时的切集被去重，结束后按最新目标和缓存重新判断，懒地址仍只测一次。
+              if (episodeIndex !== currentEpisodeIndexRef.current)
+                onEpisodeChanged?.();
+            }
+          });
+        }),
       );
     },
     [getPanelSignal],
   );
 
-  const runAutoProbe = useCallback(() => {
-    if (!isActiveRef.current) return;
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-    if (isSaveDataEnabled()) return;
-    const sources = displaySourcesRef.current;
-    if (sources.length === 0) return;
-    const currentKey = currentSourceKeyRef.current;
-    const snapshot = getSnapshot();
-    const currentNow = Date.now();
-    const pending = sources.filter((source) => {
-      const key = `${source.source}-${source.id}`;
-      if (key === currentKey) return false;
-      const entry = snapshot.get(key);
-      if (!entry) return true;
-      if (entry.source === 'pending' || entry.source === 'queued') {
-        // 交由 getOrProbe 按消费者计数去重：StrictMode 或快速重挂载时接管未中止的在途任务，已中止则新建。
-        return true;
-      }
-      if (entry.source === 'deferred') {
-        return (entry.retryAt ?? 0) <= currentNow;
-      }
-      if (isProbeEntryExpired(entry, currentNow)) {
-        return true;
-      }
-      if (entry.source === 'player') {
-        return false;
-      }
-      if (entry.isLazySource && !entry.info.missingEpisode) {
-        return false;
-      }
-      if (source.episodes.length === 0) {
-        return false;
-      }
-      const targetEpisodeIndex = resolveSourceProbeEpisodeIndex({
-        activeDetail: activeDetailRef.current,
-        currentEpisodeIndex: currentEpisodeIndexRef.current,
-        targetSource: source,
+  const runAutoProbe = useCallback(
+    function runAutoProbe() {
+      if (!isActiveRef.current) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false)
+        return;
+      if (isSaveDataEnabled()) return;
+      const sources = displaySourcesRef.current;
+      if (sources.length === 0) return;
+      const currentKey = currentSourceKeyRef.current;
+      const snapshot = getSnapshot();
+      const currentNow = Date.now();
+      const pending = sources.filter((source) => {
+        const key = `${source.source}-${source.id}`;
+        if (key === currentKey) return false;
+        if (activeProbingKeysRef.current.has(key)) return false;
+        const entry = snapshot.get(key);
+        if (!entry) return true;
+        if (entry.source === 'pending' || entry.source === 'queued') {
+          // 交由 getOrProbe 按消费者计数去重：StrictMode 或快速重挂载时接管未中止的在途任务，已中止则新建。
+          return true;
+        }
+        if (entry.source === 'deferred') {
+          return (entry.retryAt ?? 0) <= currentNow;
+        }
+        if (isProbeEntryExpired(entry, currentNow)) {
+          return true;
+        }
+        if (entry.source === 'player') {
+          return false;
+        }
+        if (entry.isLazySource && !entry.info.missingEpisode) {
+          return false;
+        }
+        if (source.episodes.length === 0) {
+          return false;
+        }
+        const targetEpisodeIndex = resolveSourceProbeEpisodeIndex({
+          activeDetail: activeDetailRef.current,
+          currentEpisodeIndex: currentEpisodeIndexRef.current,
+          targetSource: source,
+        });
+        if (entry.episodeIndex !== undefined) {
+          return entry.episodeIndex !== targetEpisodeIndex;
+        }
+        return targetEpisodeIndex !== 0;
       });
-      if (entry.episodeIndex !== undefined) {
-        return entry.episodeIndex !== targetEpisodeIndex;
-      }
-      return targetEpisodeIndex !== 0;
-    });
-    if (pending.length === 0) return;
-    void probeSources(pending);
-  }, [probeSources]);
+      if (pending.length === 0) return;
+      void probeSources(pending, runAutoProbe);
+    },
+    [probeSources],
+  );
 
   const activeDetailKey = activeDetail
     ? `${activeDetail.source}-${activeDetail.id}-${activeDetail.episodes.length}`
@@ -552,7 +574,10 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
     scrollCurrentIntoView(true);
   }, [isActive, currentSource, currentId, scrollCurrentIntoView]);
 
+  const hasDisplaySources = displaySources.length > 0;
+
   useEffect(() => {
+    if (!hasDisplaySources) return;
     const listContainer = listContainerRef.current;
     if (!listContainer) return;
 
@@ -584,7 +609,7 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
     return () => {
       listContainer.removeEventListener('scroll', handleScroll);
     };
-  }, [sortedSources.length]);
+  }, [hasDisplaySources]);
 
   useEffect(() => {
     return () => {
@@ -595,20 +620,22 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
     };
   }, []);
 
-  if (sourceSearchLoading) {
-    return <SearchingState label='搜索中...' className={SOURCE_STATE_CLASS} />;
-  }
-
-  if (sourceSearchError) {
-    return (
-      <SourcesTabMessage
-        icon={<AlertCircle className='h-6 w-6 text-red-400' />}
-        text={sourceSearchError}
-      />
-    );
-  }
-
   if (displaySources.length === 0) {
+    if (sourceSearchLoading) {
+      return (
+        <SearchingState label='搜索中...' className={SOURCE_STATE_CLASS} />
+      );
+    }
+
+    if (sourceSearchError) {
+      return (
+        <SourcesTabMessage
+          icon={<AlertCircle className='h-6 w-6 text-red-400' />}
+          text={sourceSearchError}
+        />
+      );
+    }
+
     return (
       <ListEmptyState
         icon={<SearchX />}
@@ -694,9 +721,9 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
         </div>
       </div>
 
-      {searchMoreError && (
+      {(searchMoreError || sourceSearchError) && (
         <p role='alert' className='px-3 py-2 text-sm text-red-500'>
-          {searchMoreError}
+          {searchMoreError || sourceSearchError}
         </p>
       )}
 
@@ -971,6 +998,16 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
               </button>
             );
           })}
+          {sourceSearchLoading && (
+            <div
+              role='status'
+              aria-label='正在搜索更多源站'
+              className='flex shrink-0 items-center justify-center gap-1.5 py-2.5 text-xs text-gray-400 dark:text-gray-500'
+            >
+              <Spinner className='h-3.5 w-3.5' />
+              <span>正在搜索更多源站...</span>
+            </div>
+          )}
         </div>
 
         {!isCurrentInView && currentSource && currentId && (

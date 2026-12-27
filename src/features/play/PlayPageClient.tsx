@@ -62,6 +62,7 @@ import { getNextPlaybackEpisode } from '@/features/play/lib/playbackStartPolicy'
 import { getVodStartupNow } from '@/features/play/lib/playerLoading';
 import { clearMatchingPlaybackCheckpoint } from '@/features/play/lib/playProgressRestore';
 import { hasStartupSource } from '@/features/play/lib/playStartup';
+import { clearPreloadedPlaylist } from '@/features/play/lib/preloadedPlaylist';
 import {
   holdBackgroundSourceProbes,
   releaseBackgroundSourceProbes,
@@ -1301,6 +1302,7 @@ function AuthenticatedPlayPageClient({
     return () => {
       cancelNextEpisodePreload();
       fragmentMemoryCache.clear();
+      clearPreloadedPlaylist();
     };
   }, []);
 

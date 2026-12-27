@@ -132,10 +132,11 @@ function detectByHostAnomaly(
   const result = new Set<number>();
 
   const globalCounts = new Map<string, number>();
+  const segmentHosts = segments.map((s) => collectSegmentHosts(s, baseUrl));
   let totalTs = 0;
-  for (const s of segments) {
-    totalTs += s.tsPaths.length;
-    for (const h of collectSegmentHosts(s, baseUrl)) {
+  for (let i = 0; i < segments.length; i++) {
+    totalTs += segments[i].tsPaths.length;
+    for (const h of segmentHosts[i]) {
       globalCounts.set(h, (globalCounts.get(h) || 0) + 1);
     }
   }
@@ -152,9 +153,7 @@ function detectByHostAnomaly(
   if (!dominantHost || dominantCount / totalTs < 0.6) return result;
 
   for (let i = 0; i < segments.length; i++) {
-    const seg = segments[i];
-
-    const hosts = collectSegmentHosts(seg, baseUrl);
+    const hosts = segmentHosts[i];
     if (hosts.length < 2) continue;
     if (hosts.every((h) => h !== dominantHost)) {
       result.add(i);

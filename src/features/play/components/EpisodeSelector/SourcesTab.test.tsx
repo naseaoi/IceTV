@@ -115,6 +115,78 @@ describe('SourcesTab source sorting', () => {
     expect(screen.getByText('暂无可用的换源')).toBeInTheDocument();
   });
 
+  it('搜索进行中已有可展示源时显示列表并在末尾展示进行中状态，新源到达不打断滚动', () => {
+    const first = createSource({
+      id: '1',
+      source: 'source-a',
+      source_name: 'Source A',
+    });
+    const second = createSource({
+      id: '2',
+      source: 'source-b',
+      source_name: 'Source B',
+    });
+    const scrollTo = jest.fn();
+    const originalScrollTo = HTMLElement.prototype.scrollTo;
+    const originalRaf = window.requestAnimationFrame;
+    HTMLElement.prototype.scrollTo = scrollTo;
+    window.requestAnimationFrame = (cb) => {
+      cb(0);
+      return 0;
+    };
+    try {
+      const { rerender } = render(
+        <SourcesTab
+          availableSources={[first]}
+          currentSource={first.source}
+          currentId={first.id}
+          sourceSearchLoading
+          sourceSearchError={null}
+          isActive
+        />,
+      );
+
+      expect(screen.getByText('Source A')).toBeInTheDocument();
+      expect(screen.queryByRole('status', { name: '搜索中...' })).toBeNull();
+      expect(
+        screen.getByRole('status', { name: '正在搜索更多源站' }),
+      ).toBeInTheDocument();
+      const initialScrollCalls = scrollTo.mock.calls.length;
+
+      // 新批次源站到达：追加展示且不再调用 scrollTo 打断用户滚动
+      rerender(
+        <SourcesTab
+          availableSources={[first, second]}
+          currentSource={first.source}
+          currentId={first.id}
+          sourceSearchLoading
+          sourceSearchError={null}
+          isActive
+        />,
+      );
+      expect(screen.getByText('Source B')).toBeInTheDocument();
+      expect(scrollTo).toHaveBeenCalledTimes(initialScrollCalls);
+
+      // 搜索结束后末尾加载态消失
+      rerender(
+        <SourcesTab
+          availableSources={[first, second]}
+          currentSource={first.source}
+          currentId={first.id}
+          sourceSearchLoading={false}
+          sourceSearchError={null}
+          isActive
+        />,
+      );
+      expect(
+        screen.queryByRole('status', { name: '正在搜索更多源站' }),
+      ).toBeNull();
+    } finally {
+      HTMLElement.prototype.scrollTo = originalScrollTo;
+      window.requestAnimationFrame = originalRaf;
+    }
+  });
+
   it('多线路电影隐藏集数，剧集按最长线路显示集数', () => {
     const movie = createSource({
       episodes: ['a', 'b'],

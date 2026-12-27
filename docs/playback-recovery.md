@@ -6,9 +6,9 @@
 
 ### 先决定目标，再创建播放器
 
-- 标题入口的 quick 与完整搜索各自限时，截止时间覆盖正文读取。quick 超时转完整搜索；完整搜索超时、请求失败或全部源失败报「播放源搜索失败」，成功但无匹配才报「未找到匹配结果」。共享搜索超时只结束该消费者等待，底层任务归发起方。
+- 标题入口的 quick 与完整搜索各自限时（`STARTUP_SEARCH_TIMEOUT_MS`），截止时间覆盖正文读取。quick 超时转完整搜索；完整搜索经 `src/lib/search-stream.client.ts` 流式读取 `/api/search/ws`，首批结果立即合入、后续约 200ms 节流增量合入 `availableSources`（保留已有详情与剧集），`sourceSearchLoading` 直到搜索真正结束才为假。标题入口首个匹配候选到达后留 1500ms 收集更多候选，期满或搜索结束即进入选源决策；已确定可播详情后，迟到候选只补充 `availableSources`，不改已选源、集与进度，后续详情写入也须合并而非整体覆盖。开启自动换源且首批候选详情均不可用时，在原搜索截止时间内等新候选并补读对应历史，等待不占换源名额。未收到 `complete` 就断流或超时时，有匹配结果则保留并按搜索结束，无结果、请求失败或全部源失败报「播放源搜索失败」，仅搜索结束无匹配才报「未找到匹配结果」。共享流式任务取消或超时只结束当前订阅者，最后一个订阅者离开才断开连接。
 - 无 source/id 时，`GET /api/playrecords?title=&year=` 与可用的 quick 并发，限时等本人最近记录。命中则中止 quick，改固定源恢复集与时间。服务端按保存时间倒序扫描最近 500 条标题投影，用 `normalizeWorkTitle` 匹配，更早记录不参与。
-- 固定源详情失败且搜索也找不到原源时，按标题入口逻辑选备选，起播后提示一次并同步地址。原源有意图或记录只迁移集号，越界回首集；没有则留给候选自己的记录恢复，强写首集会覆盖已有进度。
+- 固定源详情失败且搜索也找不到原源时，按标题入口逻辑选备选，起播后提示一次并同步地址；带指定 `source + id` 入口须等到该源自身的搜索结果或失败事件，或搜索结束，才能判定原源找不到，不能因提前决策误换源。原源有意图或记录只迁移集号，越界回首集；没有则留给候选自己的记录恢复，强写首集会覆盖已有进度。
 - `setLoading(false)` 前经 `usePlayProgress.ts` 的 `waitForHistoryRestore()` 确定集与续播点。`loading` 期间不派生 `videoUrl`，否则会先按默认集建播放器，白发清单和逐集解析请求。
 - 常规历史读取受 `HISTORY_RESTORE_WAIT_TIMEOUT_MS` 限制；已进入起播决策时，等该决策对详情或下一集进度的有界等待结束。只读当前源或已确定候选的记录，见[进度保存](watch-history.md#进度保存)。
 - 超时放行后仍接受迟到历史。同集只改续播点；实际换集才开启新播放意图、中止候选详情请求并重新显示遮罩。
@@ -36,8 +36,8 @@
 - `playerLoading.ts` 统一判定续播已落地、seek 已结束、当前位置首帧可显示及连续前向缓冲达标，再随实际起播收起遮罩。合并音视频轨对齐留下的小缝，片尾不足阈值时缓冲至结尾即可，容忍时长误差。
 - 写入 `currentTime` 早于 seek 完成，`paused === false` 也可能早于解码完成，两者都不能替代首帧门禁。恢复目标保留到起播确认，避免请求播放与 `playing` 之间又按从头播处理。时长未知导致 seek 失败仍保留重试资格。
 - 每轮首次起播前关 `autoplay`，只在达标后由 `requestInitialPlayback()` 请求播放，否则浏览器可能在分片末尾凭首帧提前开播。自动播放被拒也须先过缓冲门禁，再按暂停就绪放行；确认后按停靠状态恢复自动播放语义。
-- 复用换集先暂停旧集，防止 `switchUrl` 按旧播放态自行播放。新集重走门禁，旧线路释放不得重开新会话的自动播放。
-- MSE 追加不保证派发原生 `progress`，HLS 分片写完须经运行时事件再评估；原生设 `preload: auto`，靠媒体就绪与 `progress` 评估。
+- 复用换集先暂停旧集，防止 `switchUrl` 按旧播放态自行播放。新集重走门禁，旧线路释放不得重开新会话的自动播放；复用换集的 `video:loadedmetadata` 续播纠正与 `video:canplay` 延时恢复均须校验当前播放身份，避免快速切集串进度或回写失效实例。
+- MSE 追加不保证派发原生 `progress`，HLS 分片写完须经运行时事件再评估；原生设 `preload: auto`，靠媒体就绪与 `progress` 评估。已起播且无恢复等待时，`FRAG_LOADED` 只保留采样与统计回写而不更新 `realtimeLoadSpeed`，`finishInitialLoading()` 不重复写状态或派发事件。
 
 ### 起播后的线路恢复
 
@@ -82,7 +82,8 @@
 - 离线 HLS 网络错误不计失败也不回落。若 fatal 已停止加载，`online` 后只对当前、未结束且 `loadingEnabled` 为假的会话补拉一次。须仍在等首次起播或已起播未暂停；首次等缓冲的暂停不是用户暂停。监听随清理移除。
 - 仅 `handleFragmentLoaded()` 确认同类型分片到达失败位置才算恢复并清零线路失败计数。恢复时早期分片常命中浏览器缓存，任意成功即清零会使坏流永远达不到上限。
 - `hls.startLoad()` 会中止在途分片并重下。起播与 play 仅在 `hls.loadingEnabled` 为假时补拉；卡顿恢复避开在途分片与增长中的缓冲。清单从未成功、没有 level 时须按原线路重新 `loadSource`。
-- `createHlsConfig()` 保持 `enableInterstitialPlayback` 关闭。插播控制器挂载时会把仍为零的 `currentTime` 误判为偏离续播点，重复 `startLoad` 中止首片，升级时须复核。
+- `createHlsConfig()` 保持 `enableInterstitialPlayback: false` 与 `testBandwidth: false`（多码率起播由初始带宽估计走 `firstAutoLevel`，不额外拉取丢弃式测速分片），省略无效的 `minBufferLength` 及自定义 loader 下不生效的 `progressive`。插播控制器挂载时会把仍为零的 `currentTime` 误判为偏离续播点，重复 `startLoad` 中止首片，升级时须复核。
+- 点播清单、子清单与密钥策略统一由 `vodSourcePlaybackPolicy.ts` 的 `buildVodHlsLoadPolicies()` 生成，并在新建、复用实例与线路回落时写入 `hls.config`（`manifestLoadPolicy` / `playlistLoadPolicy` / `keyLoadPolicy`），不依赖废弃的 `*LoadingTimeOut` 字段。策略上限为：存在可回落线路时错误重试 1 次（500ms）、超时重试 0；无备选线路时错误重试 2 次（起始 1000ms）、超时重试 1，超时沿用各源配置（西瓜 30 秒）。子清单由 hls.js 错误控制器而非 loader 执行重试，线路回落、换档与页面预算可提前接管。
 
 ### 懒解析与签名地址
 
@@ -95,7 +96,7 @@
 ### 换源决策与并发
 
 - 自动换源取用户本地开关，默认值由 `SiteConfig.AutoSwitchSource` 提供。页面超时、恢复耗尽和懒解析失败汇入 `useSourceSwitch.ts`，共用离线与意图守卫。网络加载失败先试当前源剩余线路。
-- 开启且有名额时，无候选但 `sourceSearchLoading` 仍为真，停失败源并等候选更新后重新排序，等待不占名额。搜索结束仍无目标才展示失败。该状态只归 `usePlayInit.ts` 完整搜索，详情返回不结束搜索；截止用 `STARTUP_SEARCH_TIMEOUT_MS`。
+- 开启且有名额时，搜索未结束但已有可用候选即按现有排序直接选用；候选用尽且 `sourceSearchLoading` 仍为真时，停失败源并等新候选到达后重新排序继续，等待不占名额。搜索结束仍无目标才展示失败。该状态只归 `usePlayInit.ts` 完整搜索，详情返回不结束搜索；截止用 `STARTUP_SEARCH_TIMEOUT_MS`。
 - 换集、重试等新意图先 `resetAutoSourceSwitch()`，取消等待、递增代次并中止候选详情。手动换源和离页同样使等待失效。解析正文后再次核对身份，防止忽略中止信号的旧请求覆盖新集。
 - 旧源超时、错误、起播和统计回调先用 `getVodRuntimeSourceUrl()` / `pauseIfVodRuntimeReleased()` 确认加载身份，换源中再查 `sourceSwitchInFlightRef`。懒解析换集先清空地址，此时回退旧运行时会把旧集进度带入新集。
 - 普通候选与详情共用 `vod_play_url` 解析。已按集身份确认 `preserveProgress` 且目标非懒地址时先提交起播，后台刷新 `/api/detail`。懒源搜索与详情可能结构不同，仍先等详情，最多 W。

@@ -412,7 +412,6 @@ export function useLivePlayer({
               maxBufferLength: 60,
               maxMaxBufferLength: 120,
               backBufferLength: 30,
-              minBufferLength: 12,
               maxBufferHole: 0.8,
               nudgeOffset: 0.2,
               nudgeMaxRetry: 10,

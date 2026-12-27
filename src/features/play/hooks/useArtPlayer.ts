@@ -32,6 +32,7 @@ export function useArtPlayer(params: UseArtPlayerParams) {
     pendingInitialResumeTarget: null,
     playbackStartNotified: false,
   });
+  const recoveryWaitingRef = useRef(false);
   const autoAdvanceArmedRef = useRef(false);
   const autoAdvancedRef = useRef(false);
   const playerMediaKindRef = useRef<'hls' | 'native' | null>(null);
@@ -45,6 +46,8 @@ export function useArtPlayer(params: UseArtPlayerParams) {
 
   useEffect(() => {
     const latest = paramsRef.current;
+    // 换源、切集与重试由页面直接打开加载层，同样要等恢复播放才能收起
+    if (latest.isVideoLoading) recoveryWaitingRef.current = true;
     const player = latest.artPlayerRef.current;
     const externalDanmakuEnabled = !usesSiteDanmakuOnly(latest.detail);
     const previousExternal = externalDanmakuRef.current;
@@ -138,6 +141,7 @@ export function useArtPlayer(params: UseArtPlayerParams) {
       },
       {
         loadingSessionRef,
+        recoveryWaitingRef,
         autoAdvanceArmedRef,
         autoAdvancedRef,
         playerMediaKindRef,

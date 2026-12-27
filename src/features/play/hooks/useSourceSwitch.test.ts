@@ -609,6 +609,47 @@ describe('useSourceSwitch 自动换源', () => {
     expect(options.playbackIntentRef.current.attempts).toBe(0);
   });
 
+  it('慢源未返回时自动换源直接使用已到达的快源，候选用尽后等新候选到达继续换源', async () => {
+    localStorage.setItem(AUTO_SWITCH_SOURCE_STORAGE_KEY, 'true');
+    const sourceA = createSource('a', THREE_EPISODES);
+    const fastB = createSource('fast-b', THREE_EPISODES);
+    const slowC = createSource('slow-c', THREE_EPISODES);
+
+    const { result, options, rerender } = setupHook({
+      availableSources: [sourceA, fastB],
+    });
+    options.sourceSearchLoading = true;
+    rerender();
+
+    // 慢源仍在搜，但 fast-b 已到，直接切换而不必等搜索结束
+    await act(async () => {
+      expect(result.current.handlePlaybackRecoveryExhausted('fatal')).toBe(
+        true,
+      );
+    });
+    await waitFor(() =>
+      expect(options.setCurrentSource).toHaveBeenCalledWith('fast-b'),
+    );
+    expect(options.playbackIntentRef.current.attempts).toBe(1);
+
+    // fast-b 也失败，当前候选用尽但搜索仍在进行：进入等待，不占名额也不报错
+    act(() => {
+      expect(result.current.handlePlaybackRecoveryExhausted('fatal')).toBe(
+        true,
+      );
+    });
+    expect(options.playbackIntentRef.current.attempts).toBe(1);
+    expect(options.setError).not.toHaveBeenCalledWith('当前源加载失败');
+
+    // 慢源 slow-c 到达（即使搜索仍未结束），自动继续换到 slow-c
+    options.availableSources = [sourceA, fastB, slowC];
+    rerender();
+    await waitFor(() =>
+      expect(options.setCurrentSource).toHaveBeenCalledWith('slow-c'),
+    );
+    expect(options.playbackIntentRef.current.attempts).toBe(2);
+  });
+
   it.each(['disabled', 'exhausted'])(
     '%s 时候选仍在搜索也立即交回失败，不登记等待',
     (state) => {

@@ -1,6 +1,6 @@
 import {
+  buildVodHlsLoadPolicies,
   getVodHlsBufferOverrides,
-  getVodHlsLoadingOverrides,
   resolveVodM3U8ProxyTimeoutMs,
   resolveVodMediaRequestPolicy,
   resolveVodPlayerLoadingTimeoutSeconds,
@@ -69,12 +69,85 @@ describe('VOD source playback policy', () => {
     expect(resolveVodSegmentProxyTimeoutMs('other', 15_000)).toBe(15_000);
   });
 
-  it('raises xigua manifest and player loading timeouts', () => {
-    expect(getVodHlsLoadingOverrides('xigua')).toEqual({
-      manifestLoadingTimeOut: 30_000,
-      levelLoadingTimeOut: 30_000,
+  it('builds manifest, playlist and key load policies by fallback route availability and source timeout', () => {
+    const withFallback = buildVodHlsLoadPolicies('other', true);
+    expect(withFallback).toEqual({
+      manifestLoadPolicy: {
+        default: {
+          maxTimeToFirstByteMs: 10_000,
+          maxLoadTimeMs: 10_000,
+          timeoutRetry: {
+            maxNumRetry: 0,
+            retryDelayMs: 0,
+            maxRetryDelayMs: 0,
+            backoff: 'exponential',
+          },
+          errorRetry: {
+            maxNumRetry: 1,
+            retryDelayMs: 500,
+            maxRetryDelayMs: 500,
+            backoff: 'exponential',
+          },
+        },
+      },
+      playlistLoadPolicy: {
+        default: {
+          maxTimeToFirstByteMs: 10_000,
+          maxLoadTimeMs: 10_000,
+          timeoutRetry: {
+            maxNumRetry: 0,
+            retryDelayMs: 0,
+            maxRetryDelayMs: 0,
+            backoff: 'exponential',
+          },
+          errorRetry: {
+            maxNumRetry: 1,
+            retryDelayMs: 500,
+            maxRetryDelayMs: 500,
+            backoff: 'exponential',
+          },
+        },
+      },
+      keyLoadPolicy: {
+        default: {
+          maxTimeToFirstByteMs: 8_000,
+          maxLoadTimeMs: 20_000,
+          timeoutRetry: {
+            maxNumRetry: 0,
+            retryDelayMs: 0,
+            maxRetryDelayMs: 0,
+            backoff: 'exponential',
+          },
+          errorRetry: {
+            maxNumRetry: 1,
+            retryDelayMs: 500,
+            maxRetryDelayMs: 500,
+            backoff: 'exponential',
+          },
+        },
+      },
     });
-    expect(getVodHlsLoadingOverrides('other')).toEqual({});
+
+    const withoutFallbackXigua = buildVodHlsLoadPolicies('xigua', false);
+    expect(withoutFallbackXigua.manifestLoadPolicy.default).toMatchObject({
+      maxTimeToFirstByteMs: 30_000,
+      maxLoadTimeMs: 30_000,
+      timeoutRetry: { maxNumRetry: 1, retryDelayMs: 1_000 },
+      errorRetry: { maxNumRetry: 2, retryDelayMs: 1_000 },
+    });
+    expect(withoutFallbackXigua.playlistLoadPolicy.default).toMatchObject({
+      maxTimeToFirstByteMs: 30_000,
+      maxLoadTimeMs: 30_000,
+      timeoutRetry: { maxNumRetry: 1, retryDelayMs: 1_000 },
+      errorRetry: { maxNumRetry: 2, retryDelayMs: 1_000 },
+    });
+    expect(withoutFallbackXigua.keyLoadPolicy.default).toMatchObject({
+      maxTimeToFirstByteMs: 30_000,
+      maxLoadTimeMs: 30_000,
+      timeoutRetry: { maxNumRetry: 1, retryDelayMs: 1_000 },
+      errorRetry: { maxNumRetry: 2, retryDelayMs: 1_000 },
+    });
+
     expect(resolveVodM3U8ProxyTimeoutMs('xigua', 15_000)).toBe(28_000);
     expect(resolveVodM3U8ProxyTimeoutMs('other', 15_000)).toBe(15_000);
     expect(resolveVodPlayerLoadingTimeoutSeconds('xigua', 15)).toBe(35);

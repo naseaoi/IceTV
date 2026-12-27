@@ -4,6 +4,7 @@ import {
   render as renderView,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 import {
   type ComponentType,
@@ -1532,6 +1533,57 @@ describe('EpisodeSelector', () => {
         'false',
       );
     });
+  });
+
+  it('搜索进行中换源标签页上的数量随流式到达实时更新', () => {
+    const sourceA: SearchResult = {
+      id: 'a-1',
+      source: 'source-a',
+      source_name: '源A',
+      title: '测试剧',
+      poster: '',
+      episodes: ['https://a.example/1.m3u8'],
+      episodes_titles: ['1'],
+      year: '2026',
+    };
+    const sourceB: SearchResult = {
+      ...sourceA,
+      id: 'b-1',
+      source: 'source-b',
+      source_name: '源B',
+    };
+
+    const { rerender } = render(
+      <EpisodeSelector
+        totalEpisodes={1}
+        episodes_titles={['1']}
+        availableSources={[]}
+        sourceSearchLoading
+      />,
+    );
+    const nav = screen.getByRole('navigation', { name: '面板标签' });
+    const sourcesTabButton = within(nav).getByRole('button', { name: /换源/ });
+    expect(sourcesTabButton).toHaveTextContent(/^换源$/);
+
+    rerender(
+      <EpisodeSelector
+        totalEpisodes={1}
+        episodes_titles={['1']}
+        availableSources={[sourceA]}
+        sourceSearchLoading
+      />,
+    );
+    expect(sourcesTabButton).toHaveTextContent('换源1');
+
+    rerender(
+      <EpisodeSelector
+        totalEpisodes={1}
+        episodes_titles={['1']}
+        availableSources={[sourceA, sourceB]}
+        sourceSearchLoading
+      />,
+    );
+    expect(sourcesTabButton).toHaveTextContent('换源2');
   });
 });
 

@@ -100,8 +100,19 @@ function installFetch(
       json: async () => body,
     });
     if (url.pathname === '/api/detail') return detailResponse.then(respond);
-    if (url.pathname === '/api/search') {
-      return Promise.resolve(respond({ results: [] }));
+    if (url.pathname === '/api/search/ws') {
+      const sse = [
+        { type: 'start', totalSources: 0, sources: [] },
+        { type: 'complete', totalResults: 0, completedSources: 0 },
+      ]
+        .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+        .join('');
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        body: null,
+        text: async () => sse,
+      });
     }
     if (url.pathname === '/api/playrecords') {
       return Promise.resolve(records).then(respond);

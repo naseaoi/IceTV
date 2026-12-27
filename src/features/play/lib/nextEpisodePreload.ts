@@ -9,6 +9,7 @@ import {
 } from '@/features/play/lib/fragmentMemoryCache';
 import { resolveLazyEpisodeUrl } from '@/features/play/lib/lazyEpisode';
 import { isPlayPagePath } from '@/features/play/lib/playPageUrl';
+import { storePreloadedPlaylist } from '@/features/play/lib/preloadedPlaylist';
 import {
   buildVodProxyUrl,
   isVodM3u8Url,
@@ -233,21 +234,35 @@ async function discardBody(response: PreloadResponse): Promise<void> {
 }
 
 async function loadPlaylist(
+  sourceKey: string,
   url: string,
   fetcher: PreloadFetcher,
   signal: AbortSignal,
+  manifestUrl = url,
 ): Promise<{ url: string; text: string } | null> {
   const timed = createTimedAbortController(signal, PLAYLIST_TIMEOUT_MS);
   try {
+    const startedAt = performance.now();
     const response = await fetcher(url, {
       cache: 'no-store',
       signal: timed.signal,
     });
+    const respondedAt = performance.now();
     if (!response.ok) {
       await discardBody(response);
       return null;
     }
-    return { url: response.url || url, text: await response.text() };
+    const text = await response.text();
+    if (timed.signal.aborted) return null;
+    const playlist = { url: response.url || url, text };
+    if (text.startsWith('#EXTM3U'))
+      storePreloadedPlaylist(sourceKey, manifestUrl, {
+        ...playlist,
+        requestUrl: url,
+        ttfbMs: respondedAt - startedAt,
+        transferMs: performance.now() - respondedAt,
+      });
+    return playlist;
   } catch {
     return null;
   } finally {
@@ -360,7 +375,7 @@ export async function preloadEpisodeFragments(
     }),
     window.location.href,
   ).toString();
-  let playlist = await loadPlaylist(manifestUrl, fetcher, signal);
+  let playlist = await loadPlaylist(sourceKey, manifestUrl, fetcher, signal);
   if (playlist && isMasterPlaylist(playlist.text)) {
     const variantUrl = selectPreloadVariantUrl(
       playlist.text,
@@ -368,7 +383,7 @@ export async function preloadEpisodeFragments(
       options.targetBitrate,
     );
     playlist = variantUrl
-      ? await loadPlaylist(variantUrl, fetcher, signal)
+      ? await loadPlaylist(sourceKey, variantUrl, fetcher, signal, manifestUrl)
       : null;
   }
   if (!playlist || signal.aborted) return 0;

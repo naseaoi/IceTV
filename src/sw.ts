@@ -4,15 +4,14 @@ import {
   CacheableResponsePlugin,
   CacheFirst,
   ExpirationPlugin,
-  NetworkOnly,
   Serwist,
 } from 'serwist';
 
 import { createCacheBudgetLedger } from './lib/cache-budget';
 import { normalizeSegmentCacheKey } from './lib/segment-cache-key';
 import {
+  clearLegacySwCaches,
   composeRuntimeCaching,
-  shouldBypassCrossOriginImageCache,
   shouldHandleBangumiCoverCache,
   shouldHandleImageProxyCache,
   shouldHandleTmdbImageCache,
@@ -152,15 +151,6 @@ const serwist = new Serwist({
   navigationPreload: true,
   runtimeCaching: composeRuntimeCaching(
     [
-      // 先于默认的跨域 NetworkFirst 规则拦下跨域图片，不写入 Cache Storage
-      {
-        matcher: ({ request, sameOrigin }) =>
-          shouldBypassCrossOriginImageCache({
-            sameOrigin,
-            destination: request.destination,
-          }),
-        handler: new NetworkOnly(),
-      },
       // VOD 分片缓存：跨会话复用点播片段
       // - 仅 GET；直播分片（icetv-live=1）与 Range 请求不缓存
       // - 缓存键剔除签名与切换标记，同一分片换清单后仍能命中
@@ -188,7 +178,8 @@ const serwist = new Serwist({
       },
       // 封面代理缓存
       {
-        matcher: ({ url }) =>
+        matcher: ({ url, sameOrigin }) =>
+          sameOrigin &&
           shouldHandleImageProxyCache({
             pathname: url.pathname,
             search: url.search,
@@ -223,7 +214,8 @@ const serwist = new Serwist({
       },
       // Bangumi 封面代理缓存
       {
-        matcher: ({ url }) =>
+        matcher: ({ url, sameOrigin }) =>
+          sameOrigin &&
           shouldHandleBangumiCoverCache({
             pathname: url.pathname,
           }),
@@ -245,3 +237,7 @@ const serwist = new Serwist({
 });
 
 serwist.addEventListeners();
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(clearLegacySwCaches());
+});

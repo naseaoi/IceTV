@@ -195,4 +195,20 @@ describe('filterAdsFromM3U8', () => {
     expect(output).toContain('m5-0.ts');
     expect(output.match(/\.ts$/gm)).toHaveLength(9 * 20);
   });
+
+  it('复用 URL 解析结果时仍能识别编码查询参数中的广告关键词和代理资产分叉', () => {
+    const mainProxy = (index: number) =>
+      `/api/proxy/segment?url=${encodeURIComponent(`https://cdn.example.com/20250101/main/hls/m${index}.ts`)}&sig=ok`;
+    const adProxy = `/api/proxy/segment?url=${encodeURIComponent('https://cdn.example.com/20250101/clip/preroll/a1.ts')}&sig=ok`;
+    const input = createPlaylist([
+      ['#EXTINF:120,', mainProxy(1)],
+      ['#EXT-X-DISCONTINUITY', '#EXTINF:120,', adProxy],
+      ['#EXT-X-DISCONTINUITY', '#EXTINF:120,', mainProxy(2), '#EXT-X-ENDLIST'],
+    ]);
+
+    const output = filterAdsFromM3U8(input);
+    expect(output).not.toContain(adProxy);
+    expect(output).toContain(mainProxy(1));
+    expect(output).toContain(mainProxy(2));
+  });
 });

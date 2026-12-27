@@ -2,7 +2,6 @@ import type { MutableRefObject } from 'react';
 
 import type { UseArtPlayerParams } from '@/features/play/hooks/artPlayerTypes';
 import { resolveNextStablePlaybackTime } from '@/features/play/hooks/usePlayProgress';
-import { filterM3U8AdsForSource } from '@/features/play/lib/ad-segment-detector';
 import {
   createArtPlayerContextmenus,
   createArtPlayerControls,
@@ -54,6 +53,7 @@ import {
   clearExplicitPlaybackSeek,
   recordExplicitPlaybackSeek,
 } from '@/features/play/lib/playProgressRestore';
+import { hasPreloadedPlaylist } from '@/features/play/lib/preloadedPlaylist';
 import {
   applyResumeTime,
   isProgrammaticResumeSeek,
@@ -93,7 +93,6 @@ import { writePlaybackRate } from '@/lib/local-preferences';
 import {
   bindPlayerHoverControls,
   bindPlayerMobileControls,
-  createHlsLoaderClass,
   getManagedVideo,
   getPlayerModules,
   isPlayerFastForwarding,
@@ -126,6 +125,7 @@ const RESUME_PROMPT_DURATION_MS = 6_000;
 
 interface UseArtPlayerInitState {
   loadingSessionRef: MutableRefObject<PlayerLoadingSessionState>;
+  recoveryWaitingRef?: MutableRefObject<boolean>;
   autoAdvanceArmedRef: MutableRefObject<boolean>;
   autoAdvancedRef: MutableRefObject<boolean>;
   playerMediaKindRef: MutableRefObject<'hls' | 'native' | null>;
@@ -203,6 +203,7 @@ export async function initializeArtPlayer(
     endPromptsRef,
     isCancelled,
   } = state;
+  const recoveryWaitingRef = state.recoveryWaitingRef ?? { current: false };
 
   try {
     const preSourceKey = detailRef.current?.source || '';
@@ -247,7 +248,10 @@ export async function initializeArtPlayer(
     const playbackUrl = resolvePlaybackUrl(videoUrl);
 
     if (mediaKind === 'hls') {
-      prefetchM3U8(buildProxyUrl(videoUrl), playbackRoute);
+      const manifestUrl = buildProxyUrl(videoUrl);
+      if (!hasPreloadedPlaylist(preSourceKey, manifestUrl)) {
+        prefetchM3U8(manifestUrl, playbackRoute);
+      }
     }
     preconnectForUrl(videoUrl);
 
@@ -339,6 +343,7 @@ export async function initializeArtPlayer(
         allowAutoResume: allowAutoResumeRef.current,
       });
       resetPlayerLoadingSessionState(loadingSessionRef.current);
+      recoveryWaitingRef.current = false;
       clearExplicitPlaybackSeek(stableCurrentTimeRef);
       // 复用播放器时 Artplayer 会在 loadedmetadata 把进度归零，这里保留未落地的
       // 恢复点，交给 timeupdate/progress 重试逻辑再次 seek。
@@ -368,7 +373,11 @@ export async function initializeArtPlayer(
       // 避免等重试逻辑生效时出现可见的回跳。
       if (carriedResumeTarget !== null) {
         reusedPlayer.once?.('video:loadedmetadata', () => {
-          if (artPlayerRef.current !== reusedPlayer) {
+          if (
+            isCancelled() ||
+            artPlayerRef.current !== reusedPlayer ||
+            reusedPlayer.option.url !== playbackUrl
+          ) {
             return;
           }
           applyResumeTime(reusedPlayer, carriedResumeTarget);
@@ -385,25 +394,22 @@ export async function initializeArtPlayer(
       cleanupPlayer();
     }
     resetPlayerLoadingSessionState(loadingSessionRef.current);
+    recoveryWaitingRef.current = false;
     clearExplicitPlaybackSeek(stableCurrentTimeRef);
 
-    const adBlockingHlsLoader = createHlsLoaderClass(
-      Hls.DefaultConfig.loader as unknown as new (config: unknown) => {
-        load: (...args: unknown[]) => void;
-      },
-      {
-        transformManifestText: (content, _context, manifestUrl) =>
-          filterM3U8AdsForSource(
-            content,
-            manifestUrl,
-            detailRef.current?.source,
-          ),
-      },
-    );
+    const setRuntimeVideoLoading: UseArtPlayerParams['setIsVideoLoading'] = (
+      value,
+    ) => {
+      if (value === true) {
+        recoveryWaitingRef.current = true;
+      } else if (value === false) {
+        recoveryWaitingRef.current = false;
+      }
+      setIsVideoLoading(value);
+    };
 
     const m3u8Loader = createVodM3u8Loader({
       Hls,
-      adBlockingHlsLoader,
       artPlayerRef,
       blockAdEnabledRef,
       detailRef,
@@ -416,7 +422,7 @@ export async function initializeArtPlayer(
       stableCurrentTimeRef,
       loadingSessionRef,
       setError,
-      setIsVideoLoading,
+      setIsVideoLoading: setRuntimeVideoLoading,
       setRealtimeLoadSpeed,
       onSourceProxyFallbackStarted,
       playbackIntentRef,
@@ -621,14 +627,19 @@ export async function initializeArtPlayer(
       };
     });
     const smoothnessVideo = player.video as HTMLVideoElement;
+    const onVodRouteChanging = () => {
+      // 暂停中后台换路不打开加载遮罩，但仍需标记恢复等待，让落点就绪时补报新线路成功。
+      recoveryWaitingRef.current = true;
+      smoothnessReporter.endSegment();
+    };
     smoothnessVideo.addEventListener(
       VOD_ROUTE_CHANGING_EVENT,
-      smoothnessReporter.endSegment,
+      onVodRouteChanging,
     );
     player.on('destroy', () => {
       smoothnessVideo.removeEventListener(
         VOD_ROUTE_CHANGING_EVENT,
-        smoothnessReporter.endSegment,
+        onVodRouteChanging,
       );
       smoothnessReporter.dispose();
     });
@@ -676,9 +687,10 @@ export async function initializeArtPlayer(
       nativeUseServerProxy = nextServer;
       nativeAttempt.routeSwitched = true;
       nativeAttempt.triedRoutes.add(nextServer ? 'server' : 'browser');
-      setRealtimeLoadSpeed('直连失败，切换代理...');
+      recoveryWaitingRef.current = true;
       if (!userPaused) {
         setIsVideoLoading(true);
+        setRealtimeLoadSpeed('直连失败，切换代理...');
         onSourceProxyFallbackStarted?.();
       }
 
@@ -1017,6 +1029,7 @@ export async function initializeArtPlayer(
         player.video?.ended
       ) {
         loadingSessionRef.current.pendingInitialResumeTarget = null;
+        recoveryWaitingRef.current = false;
         setIsVideoLoading(false);
         setRealtimeLoadSpeed('');
       }
@@ -1139,7 +1152,11 @@ export async function initializeArtPlayer(
       const firstStart = markPlayerLoadingSessionStarted(
         loadingSessionRef.current,
       );
-      if (!firstStart && !playing) return;
+      if (!firstStart && (!playing || !recoveryWaitingRef.current)) return;
+      // 资源等待期间的线路成功不会被记录，保留标记，等待结束后由下一次媒体就绪补报。
+      recoveryWaitingRef.current = isVodRuntimeWaitingForResource(
+        player.video as HTMLVideoElement,
+      );
       // 线路恢复仍需收起加载层并记录新线路成功，源起播通知每个加载会话只发一次。
       setIsVideoLoading(false);
       setRealtimeLoadSpeed('');
@@ -1331,7 +1348,7 @@ export async function initializeArtPlayer(
 
     // 已起播会话里线路恢复或资源等待期间用户暂停，不会再有 playing 收起加载层；落点已到且画面就绪即结束等待
     const finishRecoveryIfPausedReady = () => {
-      if (isStalePlayerSession()) return;
+      if (isStalePlayerSession() || !recoveryWaitingRef.current) return;
       const activeVideo = player.video as HTMLVideoElement | null;
       if (
         loadingSessionRef.current.playbackStartNotified &&
@@ -1468,6 +1485,7 @@ export async function initializeArtPlayer(
       ensureInitialPlaybackPosition();
 
       setTimeout(() => {
+        if (player.isDestroy || isStalePlayerSession()) return;
         if (Math.abs(player.volume - lastVolumeRef.current) > 0.01) {
           player.volume = lastVolumeRef.current;
         }
@@ -1658,6 +1676,7 @@ export async function initializeArtPlayer(
       if (onPlaybackRecoveryExhausted?.(reason, failureKind)) return;
       runManagedVideoCleanup(player.video as HTMLVideoElement);
       player.pause();
+      recoveryWaitingRef.current = false;
       setIsVideoLoading(false);
       setRealtimeLoadSpeed('');
       setError('当前源加载失败');

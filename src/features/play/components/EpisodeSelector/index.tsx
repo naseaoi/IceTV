@@ -605,11 +605,9 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
 
   const sourceCount = useMemo(
     () =>
-      sourceSearchLoading
-        ? 0
-        : collapseSourcesForDisplay(availableSources, currentSource, currentId)
-            .length,
-    [availableSources, currentId, currentSource, sourceSearchLoading],
+      collapseSourcesForDisplay(availableSources, currentSource, currentId)
+        .length,
+    [availableSources, currentId, currentSource],
   );
 
   const desktopTabs: {

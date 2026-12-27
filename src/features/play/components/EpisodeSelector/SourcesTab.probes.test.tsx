@@ -332,8 +332,12 @@ it('单源手动重试排队中的条目显示排队中', async () => {
   });
   expect(screen.getByText('排队中')).toBeInTheDocument();
   await act(async () => {
-    while (releases.length > 0) {
-      releases.splice(0).forEach((fn) => fn());
+    for (let round = 0; round < 5; round += 1) {
+      while (releases.length > 0) {
+        releases.splice(0).forEach((fn) => fn());
+      }
+      await Promise.resolve();
+      await Promise.resolve();
       await Promise.resolve();
     }
   });
@@ -541,4 +545,127 @@ it('切到第06集后仅含第06-28集的源自动重测成功，切到该源播
   });
   expect(screen.queryByText('无此集')).toBeNull();
   expect(getSnapshot().has('bdzy-1111')).toBe(false);
+});
+
+it('流式分批到达时不重复测速已在途或已测源，仅测新到达的源', async () => {
+  const first: SearchResult = {
+    ...source,
+    id: '1',
+    source: 'fast',
+    source_name: '快源',
+    episodes: ['https://example.test/fast.m3u8'],
+  };
+  const second: SearchResult = {
+    ...source,
+    id: '2',
+    source: 'slow',
+    source_name: '慢源',
+    episodes: ['https://example.test/slow.m3u8'],
+  };
+  let releaseFirst!: () => void;
+  jest.mocked(probeVodEpisodeUrl).mockImplementation((url) => {
+    if (url === first.episodes[0]) {
+      return new Promise((resolve) => {
+        releaseFirst = () => resolve(info);
+      });
+    }
+    return Promise.resolve(info);
+  });
+
+  let view!: ReturnType<typeof render>;
+  await act(async () => {
+    view = render(
+      <SourcesTab
+        availableSources={[first]}
+        currentSource='playing'
+        currentId='other'
+        videoTitle='test'
+        sourceSearchLoading
+        sourceSearchError={null}
+        isActive
+      />,
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(probeVodEpisodeUrl).toHaveBeenCalledTimes(1);
+  expect(probeVodEpisodeUrl).toHaveBeenCalledWith(
+    first.episodes[0],
+    expect.anything(),
+    'fast',
+    expect.any(AbortSignal),
+  );
+
+  // 第二批到达时，已在途的 fast 不重复测速，仅新增测 slow
+  await act(async () => {
+    view.rerender(
+      <SourcesTab
+        availableSources={[first, second]}
+        currentSource='playing'
+        currentId='other'
+        videoTitle='test'
+        sourceSearchLoading
+        sourceSearchError={null}
+        isActive
+      />,
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(probeVodEpisodeUrl).toHaveBeenCalledTimes(2);
+  expect(probeVodEpisodeUrl).toHaveBeenLastCalledWith(
+    second.episodes[0],
+    expect.anything(),
+    'slow',
+    expect.any(AbortSignal),
+  );
+
+  await act(async () => {
+    releaseFirst();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(probeVodEpisodeUrl).toHaveBeenCalledTimes(2);
+  view.unmount();
+});
+
+it('普通源测速进行中切集，旧请求完成后只补测最终目标集', async () => {
+  const series = {
+    ...source,
+    episodes: [
+      'https://example.test/1.m3u8',
+      'https://example.test/2.m3u8',
+      'https://example.test/3.m3u8',
+    ],
+    episodes_titles: ['1', '2', '3'],
+  };
+  let finish!: () => void;
+  jest.mocked(probeVodEpisodeUrl).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve(info);
+      }),
+  );
+  const panel = (index: number) => (
+    <SourcesTab
+      availableSources={[series]}
+      currentSource='playing'
+      currentId='other'
+      currentEpisodeIndex={index}
+      sourceSearchLoading
+      sourceSearchError={null}
+      isActive
+    />
+  );
+  const view = render(panel(0));
+  await act(async () => undefined);
+  view.rerender(panel(1));
+  view.rerender(panel(2));
+  expect(probeVodEpisodeUrl).toHaveBeenCalledTimes(1);
+  await act(async () => finish());
+  expect(
+    jest.mocked(probeVodEpisodeUrl).mock.calls.map(([url]) => url),
+  ).toEqual([series.episodes[0], series.episodes[2]]);
+  expect(getSnapshot().get('candidate-1')?.episodeIndex).toBe(2);
 });

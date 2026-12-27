@@ -19,16 +19,37 @@ export async function clearDisplayPageCaches(): Promise<void> {
   }
 }
 
+// @serwist/next defaultCache 曾以 cross-origin 缓存所有跨域请求，升级后在 activate 时释放。
+export const LEGACY_SW_CACHE_NAMES = ['cross-origin'] as const;
+
+export async function clearLegacySwCaches(): Promise<void> {
+  try {
+    if (typeof caches === 'undefined') return;
+    await Promise.allSettled(
+      LEGACY_SW_CACHE_NAMES.map((name) => caches.delete(name)),
+    );
+  } catch {
+    // CacheStorage 不可用时跳过清理，不影响 SW 激活。
+  }
+}
+
 type CacheNamedHandler = {
   cacheName?: string;
 };
 
 type RuntimeCacheEntry = {
+  matcher?: unknown;
   handler: unknown;
 };
 
-// Serwist 按数组顺序取第一条匹配的规则，默认规则末尾的 /.*/ NetworkOnly 会接走所有同源请求，
-// 自定义规则必须排在默认规则之前才会生效
+const EXCLUDED_DEFAULT_CACHE_NAMES = new Set(['apis', 'cross-origin']);
+
+function isCatchAllMatcher(matcher: unknown): boolean {
+  return matcher instanceof RegExp && matcher.source === '.*';
+}
+
+// Serwist 按数组顺序取第一条匹配的规则；自定义规则排在默认规则之前，
+// 同时剔除默认 apis、cross-origin 与 /.*/ 兜底规则，让跨域与未匹配请求直接走浏览器网络。
 export function composeRuntimeCaching<T extends RuntimeCacheEntry>(
   customEntries: T[],
   defaultEntries: T[],
@@ -37,7 +58,13 @@ export function composeRuntimeCaching<T extends RuntimeCacheEntry>(
     ...customEntries,
     ...defaultEntries.filter((entry) => {
       const handler = entry.handler as CacheNamedHandler;
-      return handler.cacheName !== 'apis';
+      if (
+        handler.cacheName &&
+        EXCLUDED_DEFAULT_CACHE_NAMES.has(handler.cacheName)
+      ) {
+        return false;
+      }
+      return !isCatchAllMatcher(entry.matcher);
     }),
   ];
 }
@@ -78,12 +105,4 @@ export function shouldHandleTmdbImageCache(input: {
   return Boolean(
     match && isValidTmdbImageSize(match[1]) && isValidTmdbImagePath(match[2]),
   );
-}
-
-// 跨域图片多为不透明响应，Chrome 按每条约 7MB 计入配额；只走网络，复用浏览器 HTTP 缓存
-export function shouldBypassCrossOriginImageCache(input: {
-  sameOrigin: boolean;
-  destination: string;
-}): boolean {
-  return !input.sameOrigin && input.destination === 'image';
 }

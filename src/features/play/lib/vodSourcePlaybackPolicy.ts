@@ -1,3 +1,5 @@
+import type { LoadPolicy } from 'hls.js';
+
 import { resolveVodFragmentTimeoutMs } from '@/features/play/lib/vodAutoRoutePolicy';
 import { normalizeRuntimeParam } from '@/lib/runtime-params';
 
@@ -60,11 +62,15 @@ export type VodHlsBufferOverrides = {
   maxBufferSize: number;
 };
 
-export type VodHlsLoadingOverrides = {
-  manifestLoadingTimeOut: number;
-  levelLoadingTimeOut: number;
+export type VodHlsControlLoadPolicies = {
+  manifestLoadPolicy: LoadPolicy;
+  playlistLoadPolicy: LoadPolicy;
+  keyLoadPolicy: LoadPolicy;
 };
 
+const DEFAULT_HLS_MANIFEST_TIMEOUT_MS = 10_000;
+const DEFAULT_HLS_KEY_TTFB_TIMEOUT_MS = 8_000;
+const DEFAULT_HLS_KEY_LOAD_TIMEOUT_MS = 20_000;
 const XIGUA_SEGMENT_PROXY_TIMEOUT_MS = 28_000;
 const XIGUA_M3U8_PROXY_TIMEOUT_MS = 28_000;
 const XIGUA_HLS_LOADING_TIMEOUT_MS = 30_000;
@@ -89,15 +95,79 @@ export function getVodHlsBufferOverrides(
   };
 }
 
-export function getVodHlsLoadingOverrides(
-  sourceKey: string,
-): Partial<VodHlsLoadingOverrides> {
-  if (sourceKey !== 'xigua') {
-    return {};
-  }
+function createControlLoadPolicy(
+  maxTimeToFirstByteMs: number,
+  maxLoadTimeMs: number,
+  hasFallbackRoute: boolean,
+): LoadPolicy {
   return {
-    manifestLoadingTimeOut: XIGUA_HLS_LOADING_TIMEOUT_MS,
-    levelLoadingTimeOut: XIGUA_HLS_LOADING_TIMEOUT_MS,
+    default: {
+      maxTimeToFirstByteMs,
+      maxLoadTimeMs,
+      timeoutRetry: hasFallbackRoute
+        ? {
+            maxNumRetry: 0,
+            retryDelayMs: 0,
+            maxRetryDelayMs: 0,
+            backoff: 'exponential',
+          }
+        : {
+            maxNumRetry: 1,
+            retryDelayMs: 1_000,
+            maxRetryDelayMs: 4_000,
+            backoff: 'exponential',
+          },
+      errorRetry: hasFallbackRoute
+        ? {
+            maxNumRetry: 1,
+            retryDelayMs: 500,
+            maxRetryDelayMs: 500,
+            backoff: 'exponential',
+          }
+        : {
+            maxNumRetry: 2,
+            retryDelayMs: 1_000,
+            maxRetryDelayMs: 4_000,
+            backoff: 'exponential',
+          },
+    },
+  };
+}
+
+// 存在可回落线路时缩短清单与密钥重试，避免 5xx 长时间空等才换路；无备选线路时保留适度重试，仍受页面预算约束。
+export function buildVodHlsLoadPolicies(
+  sourceKey: string,
+  hasFallbackRoute: boolean,
+): VodHlsControlLoadPolicies {
+  const manifestTimeoutMs =
+    sourceKey === 'xigua'
+      ? XIGUA_HLS_LOADING_TIMEOUT_MS
+      : DEFAULT_HLS_MANIFEST_TIMEOUT_MS;
+  const keyTtfbTimeoutMs =
+    sourceKey === 'xigua'
+      ? XIGUA_HLS_LOADING_TIMEOUT_MS
+      : DEFAULT_HLS_KEY_TTFB_TIMEOUT_MS;
+  const keyLoadTimeoutMs =
+    sourceKey === 'xigua'
+      ? XIGUA_HLS_LOADING_TIMEOUT_MS
+      : DEFAULT_HLS_KEY_LOAD_TIMEOUT_MS;
+
+  return {
+    manifestLoadPolicy: createControlLoadPolicy(
+      manifestTimeoutMs,
+      manifestTimeoutMs,
+      hasFallbackRoute,
+    ),
+    playlistLoadPolicy: createControlLoadPolicy(
+      manifestTimeoutMs,
+      manifestTimeoutMs,
+      hasFallbackRoute,
+    ),
+    keyLoadPolicy: createControlLoadPolicy(
+      keyTtfbTimeoutMs,
+      keyLoadTimeoutMs,
+      hasFallbackRoute,
+    ),
   };
 }
 

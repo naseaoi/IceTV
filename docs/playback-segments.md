@@ -23,9 +23,11 @@
 ### 预热时机
 
 - 当前集与候选清单在起播前预取，候选用于起播失败后的自动换源。下一集逐集解析、清单预取与预连接由 `scheduleNextEpisodePreload()` 的 `warmUp` 调度，真实起播且达到 `healthyBufferSeconds` 后每集一次。
+- 片尾预载只留下一集的原始主清单与所选一档子清单，合计最多 1 MiB、最长 120 秒，按请求、响应最终地址及代理内层地址的签名有效期收紧。源和完整请求地址须相同，不能套用分片归一化键。命中时跳过当前集的 `Warm-Only`，仍按起播时的开关过滤广告。
+- 主清单和子清单只供同一次起播的首次请求，首档不同则放弃子清单，重新加载走网络。回填预载时序供 ABR 估算切档成本，清单命中不算线路成功。
 - 关闭连播或开启省流量时跳过下一集预热。分片预载另受片尾窗口限制，西瓜跳过媒体预载。
-- 详情请求和入口预热经 `video-prefetch.ts` 的 `fetchSharedPlaybackDetail()` 按账号、源和 ID 短时共享在途与成功结果，成功写快照，失败不缓存。完整搜索可接管同标题在途预热，quick 首播不能等它。
-- 继续观看、历史、常看和片单卡片经 `usePlaybackIntentPrefetch()` 延迟响应 hover / focus，遵守省流量，不能可见即预热。单源搜索卡片跳转前可存普通源详情快照；懒解析源仍等完整详情。
+- 详情请求和入口预热经 `video-prefetch.ts` 的 `fetchSharedPlaybackDetail()` 按账号、源和 ID 短时共享在途与成功结果，成功写快照，失败不缓存。标题预热与播放页完整搜索共用 `src/lib/search-stream.client.ts` 的 `subscribePlaybackSearch()`，按账号与归一化关键词共享在途流式任务，预热本身算一个订阅者，仅完整结束时按源序写入会话缓存并截断至条数上限；断流不写缓存。quick 首播不能等它。
+- 继续观看、历史、常看和片单卡片经 `usePlaybackIntentPrefetch()` 延迟响应 hover / focus，遵守省流量，不能可见即预热；触发时经动态 `import` 同步预加载播放器模块与 `proxy-modes`，不向列表页静态引入播放器代码。单源搜索卡片跳转前可存普通源详情快照；懒解析源仍等完整详情。
 - `src/lib/source-playback-stats.ts` 的常用源统计键是站点 `SearchResult.source`，误用测速与自动换源的 `{source}-{id}` 会静默查空。
 
 ### 西瓜媒体限流
