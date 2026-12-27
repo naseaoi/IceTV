@@ -63,7 +63,8 @@ function scrollList(top: number) {
 async function showSourceList() {
   const onBindingChange = jest.fn();
   render(<DanmakuEpisodePicker {...props} onBindingChange={onBindingChange} />);
-  fireEvent.click(await screen.findByRole('button', { name: '返回源列表' }));
+  // 剧集按钮上百个，按角色轮询要逐个计算名称，机器繁忙时会超过默认时限
+  fireEvent.click(await screen.findByText('返回源列表'));
   return { onBindingChange };
 }
 
