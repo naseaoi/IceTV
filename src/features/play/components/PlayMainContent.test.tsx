@@ -1,6 +1,18 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
-import type { ComponentProps, ReactNode, RefObject } from 'react';
+import {
+  act,
+  fireEvent,
+  render as renderView,
+  screen,
+  waitFor,
+} from '@testing-library/react';
+import {
+  type ComponentProps,
+  type ReactNode,
+  type RefObject,
+  Profiler,
+} from 'react';
 
+import { RuntimeConfigProvider } from '@/components/RuntimeConfigProvider';
 import {
   buildLoadingTimeoutMessage,
   PlayMainContent,
@@ -17,7 +29,25 @@ import {
   createVodPlaybackIntent,
   getVodSourceAttempt,
 } from '@/features/play/lib/vodPlaybackIntent';
+import { PartyContext } from '@/features/watch-party/hooks/party-context';
+import { PartyProgressGuard } from '@/features/watch-party/lib/party-progress';
+import type {
+  PartySession,
+  PartyState,
+} from '@/features/watch-party/lib/party-session';
+import {
+  type RuntimeConfig,
+  DEFAULT_RUNTIME_CONFIG,
+} from '@/lib/runtime-config';
 import type { SearchResult } from '@/lib/types';
+
+jest.mock('@/lib/clipboard', () => ({
+  copyTextToClipboard: jest.fn().mockResolvedValue(true),
+}));
+
+jest.mock('@/lib/toast', () => ({
+  showToast: jest.fn(),
+}));
 
 jest.mock('next/navigation', () => ({
   usePathname: () => '/play',
@@ -32,14 +62,17 @@ jest.mock('@/features/play/lib/vodHlsRuntime', () => ({
 jest.mock('@/components/PlayerPageLayout', () => ({
   PlayerPageLayout: ({
     artRef,
+    titleAside,
     playerOverlay,
     rightPanel,
   }: {
     artRef: RefObject<HTMLDivElement | null>;
+    titleAside?: ReactNode;
     playerOverlay: ReactNode;
     rightPanel: ReactNode;
   }) => (
     <>
+      {titleAside && <div data-testid='title-aside'>{titleAside}</div>}
       <div ref={artRef}>
         <video />
       </div>
@@ -76,12 +109,18 @@ jest.mock('@/features/play/components/EpisodeSelector', () => ({
     onSourceChange,
     onChange,
     onSourceDetailFetched,
+    canCreateParty,
+    creatingParty,
+    onCreateParty,
   }: {
     detailLoading: boolean;
     sourcePlaybackDisplay: SourcePlaybackDisplay;
     onSourceChange: (source: string, id: string, title: string) => void;
     onChange: (episode: number) => void;
     onSourceDetailFetched?: (detail: SearchResult) => void;
+    canCreateParty?: boolean;
+    creatingParty?: boolean;
+    onCreateParty?: () => void;
   }) => (
     <div
       data-detail-loading={detailLoading}
@@ -104,6 +143,11 @@ jest.mock('@/features/play/components/EpisodeSelector', () => ({
       >
         重新测速
       </button>
+      {canCreateParty && onCreateParty && (
+        <button type='button' disabled={creatingParty} onClick={onCreateParty}>
+          一起看
+        </button>
+      )}
     </div>
   ),
 }));
@@ -126,6 +170,108 @@ jest.mock('@/components/LoadingStatePanel', () => ({
     </div>
   ),
 }));
+
+const IDLE_PARTY_STATE: PartyState = {
+  status: 'idle',
+  connected: false,
+  roomId: '',
+  code: '',
+  listed: false,
+  hasPassword: false,
+  password: null,
+  selfId: '',
+  hostId: '',
+  members: [],
+  messages: [],
+  playback: null,
+  closedReason: null,
+};
+
+function createTestPartySession(initial: Partial<PartyState> = {}) {
+  let state: PartyState = { ...IDLE_PARTY_STATE, ...initial };
+  const listeners = new Set<() => void>();
+  const update = (patch: Partial<PartyState>) => {
+    state = { ...state, ...patch };
+    listeners.forEach((listener) => listener());
+  };
+  const create = jest.fn(async () => {
+    update({
+      status: 'joined',
+      connected: true,
+      roomId: 'r1',
+      code: 'K7M2P9QX',
+      selfId: 'self',
+      hostId: 'self',
+      members: [
+        {
+          id: 'self',
+          nickname: '我',
+          avatar: null,
+          isHost: true,
+          online: true,
+        },
+      ],
+      messages: [],
+      playback: {
+        source: 'source-a',
+        videoId: 'source-a-id',
+        title: '测试视频',
+        year: '2026',
+        episode: { index: 0 },
+        position: 0,
+        playing: true,
+        rate: 1,
+        blockAd: false,
+        serverAt: Date.now(),
+        revision: 1,
+      },
+    });
+  });
+  const send = jest.fn().mockResolvedValue({ serverNow: Date.now() });
+  const session = {
+    getState: () => state,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    isHost: () => state.status === 'joined' && state.selfId === state.hostId,
+    create,
+    send,
+    leave: jest.fn(() => update(IDLE_PARTY_STATE)),
+  } as unknown as PartySession;
+  return { session, create, send, update };
+}
+
+function render(
+  ui: ReactNode,
+  options?: {
+    session?: PartySession;
+    runtimeConfig?: Partial<RuntimeConfig>;
+  },
+) {
+  const session = options?.session ?? createTestPartySession().session;
+  const config: RuntimeConfig = {
+    ...DEFAULT_RUNTIME_CONFIG,
+    ...options?.runtimeConfig,
+  };
+  const Wrapper = ({ children }: { children: ReactNode }) => (
+    <RuntimeConfigProvider initialConfig={config}>
+      <PartyContext.Provider
+        value={{
+          session,
+          progressGuard: new PartyProgressGuard(),
+          detachedRef: { current: null },
+          pageTargetRef: { current: null },
+          remount: jest.fn(),
+          chatDraftRef: { current: { roomId: '', text: '' } },
+        }}
+      >
+        {children}
+      </PartyContext.Provider>
+    </RuntimeConfigProvider>
+  );
+  return renderView(ui, { wrapper: Wrapper });
+}
 
 describe('PlayMainContent', () => {
   const originalMatchMedia = window.matchMedia;
@@ -1073,5 +1219,154 @@ describe('PlayMainContent', () => {
     } finally {
       bodyVideo.remove();
     }
+  });
+
+  it('标题行在看按钮在 2 人以上显示，startupLocked 时禁用，点击后弹窗确认创建并邀请', async () => {
+    const party = createTestPartySession();
+    const samplePlayback = jest.fn(() => ({
+      source: 'source-a',
+      videoId: 'source-a-id',
+      title: '测试视频',
+      year: '2026',
+      episode: { index: 0 },
+      position: 12,
+      playing: true,
+      rate: 1,
+      blockAd: false,
+      sampledAt: Date.now(),
+    }));
+    const props = {
+      ...createBaseProps(),
+      viewerCount: 2,
+      samplePlayback,
+    };
+
+    const { rerender } = render(
+      <PlayMainContent {...props} currentEpisodeIndex={-1} />,
+      {
+        session: party.session,
+        runtimeConfig: { ENABLE_WATCH_PARTY: true },
+      },
+    );
+
+    const lockedButton = screen.getByRole('button', { name: /2\s*人在看/ });
+    expect(lockedButton).toBeDisabled();
+    fireEvent.click(lockedButton);
+    expect(screen.queryByText('邀请在看的人')).toBeNull();
+
+    rerender(<PlayMainContent {...props} currentEpisodeIndex={0} />);
+    const button = screen.getByRole('button', { name: /2\s*人在看/ });
+    expect(button).toBeEnabled();
+    fireEvent.click(button);
+
+    expect(screen.getByText('邀请在看的人')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '创建并邀请' }));
+
+    await waitFor(() => expect(party.create).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(party.send).toHaveBeenCalledWith({ action: 'invite' }),
+    );
+  });
+
+  it('标题行邀请与「一起看」共用同一份 creating 状态，不会同时创建两个观影室', async () => {
+    const party = createTestPartySession();
+    let resolveCreate!: () => void;
+    party.create.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveCreate = resolve;
+        }),
+    );
+    const samplePlayback = jest.fn(() => ({
+      source: 'source-a',
+      videoId: 'source-a-id',
+      title: '测试视频',
+      year: '2026',
+      episode: { index: 0 },
+      position: 12,
+      playing: true,
+      rate: 1,
+      blockAd: false,
+      sampledAt: Date.now(),
+    }));
+
+    render(
+      <PlayMainContent
+        {...createBaseProps()}
+        viewerCount={3}
+        samplePlayback={samplePlayback}
+      />,
+      {
+        session: party.session,
+        runtimeConfig: { ENABLE_WATCH_PARTY: true },
+      },
+    );
+
+    const watchTogetherBtn = screen.getByRole('button', { name: '一起看' });
+    const watchingBtn = screen.getByRole('button', { name: /3\s*人在看/ });
+    fireEvent.click(watchTogetherBtn);
+
+    expect(party.create).toHaveBeenCalledTimes(1);
+    expect(watchTogetherBtn).toBeDisabled();
+    expect(watchingBtn).toBeDisabled();
+
+    await act(async () => {
+      resolveCreate();
+    });
+  });
+
+  it('观影室收到他人聊天消息不触发 PlayMainContent 整体重渲染', () => {
+    const party = createTestPartySession({
+      status: 'joined',
+      connected: true,
+      roomId: 'r1',
+      code: 'K7M2P9QX',
+      selfId: 'self',
+      hostId: 'self',
+      members: [
+        {
+          id: 'self',
+          nickname: '我',
+          avatar: null,
+          isHost: true,
+          online: true,
+        },
+      ],
+      messages: [],
+    });
+
+    let renders = 0;
+    render(
+      <Profiler
+        id='play-main-content'
+        onRender={() => {
+          renders += 1;
+        }}
+      >
+        <PlayMainContent {...createBaseProps()} viewerCount={2} />
+      </Profiler>,
+      {
+        session: party.session,
+        runtimeConfig: { ENABLE_WATCH_PARTY: true },
+      },
+    );
+
+    const rendersBefore = renders;
+    act(() => {
+      party.update({
+        messages: [
+          {
+            id: 1,
+            at: Date.now(),
+            authorId: 'other',
+            nickname: '小明',
+            kind: 'chat',
+            text: '你好',
+          },
+        ],
+      });
+    });
+
+    expect(renders).toBe(rendersBefore);
   });
 });

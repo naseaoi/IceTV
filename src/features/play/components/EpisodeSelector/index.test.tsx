@@ -25,12 +25,10 @@ import type {
   PartyState,
 } from '@/features/watch-party/lib/party-session';
 import { MOBILE_QUERY } from '@/hooks/useIsMobileViewport';
-import { copyTextToClipboard } from '@/lib/clipboard';
 import {
   type RuntimeConfig,
   DEFAULT_RUNTIME_CONFIG,
 } from '@/lib/runtime-config';
-import { showToast } from '@/lib/toast';
 import type { SearchResult } from '@/lib/types';
 
 function restoreProperty(
@@ -258,14 +256,6 @@ jest.mock('@/features/play/components/EpisodeSelector/InfoTab', () => ({
       )}
     </div>
   ),
-}));
-
-jest.mock('@/lib/clipboard', () => ({
-  copyTextToClipboard: jest.fn().mockResolvedValue(true),
-}));
-
-jest.mock('@/lib/toast', () => ({
-  showToast: jest.fn(),
 }));
 
 const IDLE_PARTY_STATE: PartyState = {
@@ -806,19 +796,6 @@ describe('EpisodeSelector', () => {
       year: '2026',
     };
 
-    const samplePlaybackValue = {
-      source: 'giri',
-      videoId: '25524',
-      title: '测试影片',
-      year: '2026',
-      episode: { index: 0 },
-      position: 10,
-      playing: true,
-      rate: 1,
-      blockAd: false,
-      sampledAt: Date.now(),
-    };
-
     let isMobileMatches = false;
     const mediaListeners = new Set<(event: MediaQueryListEvent) => void>();
     let originalMatchMedia: PropertyDescriptor | undefined;
@@ -861,86 +838,63 @@ describe('EpisodeSelector', () => {
           },
         })),
       });
-      jest.mocked(copyTextToClipboard).mockResolvedValue(true);
     });
 
     afterEach(() => {
       restoreProperty(window, 'matchMedia', originalMatchMedia);
     });
 
-    it('开关关闭时不显示「一起看」入口，开启且详情就绪时显示', async () => {
-      const { unmount } = render(
+    it('按 canCreateParty 展示桌面与移动端「一起看」入口，creatingParty 期间禁用', async () => {
+      const onCreateParty = jest.fn();
+      const { rerender } = render(
         <EpisodeSelector
           totalEpisodes={1}
           episodes_titles={['第1集']}
           detail={sampleDetail}
+          canCreateParty={false}
+          onCreateParty={onCreateParty}
         />,
-        { runtimeConfig: { ENABLE_WATCH_PARTY: false } },
       );
 
       expect(screen.queryByRole('button', { name: '一起看' })).toBeNull();
       expect(
         screen.queryByRole('button', { name: '一起看桌面入口' }),
       ).toBeNull();
-      unmount();
 
-      render(
+      rerender(
         <EpisodeSelector
           totalEpisodes={1}
           episodes_titles={['第1集']}
           detail={sampleDetail}
+          canCreateParty
+          onCreateParty={onCreateParty}
         />,
-        { runtimeConfig: { ENABLE_WATCH_PARTY: true } },
-      );
-
-      expect(
-        screen.getByRole('button', { name: '一起看' }),
-      ).toBeInTheDocument();
-      await waitFor(() =>
-        expect(
-          screen.getByRole('button', { name: '一起看桌面入口' }),
-        ).toBeInTheDocument(),
-      );
-    });
-
-    it('点击「一起看」在影片未就绪时提示，建房成功后自动切到聊天并复制邀请链接', async () => {
-      const party = createTestPartySession();
-      const samplePlayback = jest
-        .fn()
-        .mockReturnValueOnce(null)
-        .mockReturnValueOnce(samplePlaybackValue);
-
-      render(
-        <EpisodeSelector
-          totalEpisodes={1}
-          episodes_titles={['第1集']}
-          detail={sampleDetail}
-          samplePlayback={samplePlayback}
-        />,
-        {
-          session: party.session,
-          runtimeConfig: { ENABLE_WATCH_PARTY: true },
-        },
       );
 
       const mobileBtn = screen.getByRole('button', { name: '一起看' });
+      expect(mobileBtn).toBeEnabled();
       fireEvent.click(mobileBtn);
-      expect(showToast).toHaveBeenCalledWith('影片尚未就绪', 'info');
-      expect(party.create).not.toHaveBeenCalled();
+      expect(onCreateParty).toHaveBeenCalledTimes(1);
 
-      fireEvent.click(mobileBtn);
-      await waitFor(() => expect(party.create).toHaveBeenCalledTimes(1));
-      await waitFor(() =>
-        expect(showToast).toHaveBeenCalledWith('邀请链接已复制', 'success'),
-      );
+      const desktopBtn = await screen.findByRole('button', {
+        name: '一起看桌面入口',
+      });
+      expect(desktopBtn).toBeEnabled();
+      fireEvent.click(desktopBtn);
+      expect(onCreateParty).toHaveBeenCalledTimes(2);
 
-      // 进房后「一起看」消失，桌面和手机都选中「聊天」标签
-      expect(screen.queryByRole('button', { name: '一起看' })).toBeNull();
-      const chatButtons = screen.getAllByRole('button', { name: '聊天' });
-      expect(chatButtons.length).toBeGreaterThanOrEqual(2);
-      chatButtons.forEach((btn) =>
-        expect(btn).toHaveAttribute('aria-current', 'page'),
+      rerender(
+        <EpisodeSelector
+          totalEpisodes={1}
+          episodes_titles={['第1集']}
+          detail={sampleDetail}
+          canCreateParty
+          creatingParty
+          onCreateParty={onCreateParty}
+        />,
       );
+      expect(mobileBtn).toBeDisabled();
+      expect(desktopBtn).toBeDisabled();
     });
 
     it('进房自动选中聊天标签，退房后标签消失并回到详情', () => {

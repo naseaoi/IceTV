@@ -63,17 +63,10 @@ import {
   SeasonPanelDecor,
 } from '@/features/season-skin/components/SeasonDecor';
 import {
-  type PartyInviteViewersTarget,
-  PartyInviteViewersDialog,
-} from '@/features/watch-party/components/PartyInviteViewersDialog';
-import {
-  selectIsHost,
   useParty,
   usePartyState,
 } from '@/features/watch-party/hooks/party-context';
-import { useCreateParty } from '@/features/watch-party/hooks/useCreateParty';
 import { usePartyChatUnread } from '@/features/watch-party/hooks/usePartyChatUnread';
-import type { PartyPlaybackInput } from '@/features/watch-party/types';
 import { MOBILE_QUERY, useIsMobileViewport } from '@/hooks/useIsMobileViewport';
 import { useVerticalScrollEdgeFade } from '@/hooks/useVerticalScrollEdgeFade';
 import { getDisplayEpisodeCount } from '@/lib/episode-groups';
@@ -209,7 +202,6 @@ interface EpisodeSelectorProps {
   detail?: SearchResult | null;
   detailLoading?: boolean;
   videoYear?: string;
-  viewerCount?: number;
   favorited?: boolean;
   favoriteStatus?: 'loading' | 'error';
   onToggleFavorite?: () => void;
@@ -237,8 +229,14 @@ interface EpisodeSelectorProps {
   onEnterVertical?: () => void;
   /** 每集观看进度，下标为集索引 */
   episodeProgress?: (EpisodeProgressView | null)[];
-  /** 采集当前播放状态，用于创建私密观影室 */
-  samplePlayback?: () => Omit<PartyPlaybackInput, 'seq'> | null;
+  /** 是否可新建观影室 */
+  canCreateParty?: boolean;
+  /** 是否正在创建观影室 */
+  creatingParty?: boolean;
+  /** 创建私密观影室 */
+  onCreateParty?: () => Promise<boolean> | void;
+  /** 邀请正在看同一作品的人 */
+  onInviteViewers?: () => void;
 }
 
 type MobileSheetKey = 'episodes' | 'sources' | 'danmaku' | 'reviews';
@@ -288,7 +286,6 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   detail = null,
   detailLoading = false,
   videoYear = '',
-  viewerCount = 0,
   favorited = false,
   favoriteStatus,
   onToggleFavorite,
@@ -307,27 +304,16 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   openPartyChatRequest = 0,
   immersive = false,
   onEnterVertical,
-  samplePlayback,
+  canCreateParty = false,
+  creatingParty = false,
+  onCreateParty,
+  onInviteViewers,
 }) => {
   const runtimeConfig = useRuntimeConfig();
   const danmakuEnabled = runtimeConfig.ENABLE_DANMAKU;
-  const watchPartyEnabled = runtimeConfig.ENABLE_WATCH_PARTY;
 
   const { session } = useParty();
   const inParty = usePartyState((state) => state.status === 'joined');
-  const hostedMemberCount = usePartyState((state) =>
-    selectIsHost(state) ? state.members.length : 0,
-  );
-  const canCreateParty =
-    watchPartyEnabled && !detailLoading && Boolean(detail) && !inParty;
-  const [inviteTarget, setInviteTarget] =
-    useState<PartyInviteViewersTarget | null>(null);
-  // 在看人数含本人与同房成员，房外还有人时才能邀请
-  const handleInviteViewers =
-    viewerCount > Math.max(1, hostedMemberCount) &&
-    (canCreateParty || hostedMemberCount > 0)
-      ? () => setInviteTarget(inParty ? 'room' : 'new')
-      : undefined;
 
   const variantSources = useMemo(() => {
     if (!detail) {
@@ -413,8 +399,6 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
 
   const desktopChatUnread = usePartyChatUnread(desktopTab === 'chat');
   const mobileChatUnread = usePartyChatUnread(mobileContentTab === 'chat');
-  const { creating: creatingParty, createParty: handleCreateParty } =
-    useCreateParty(samplePlayback);
   useEffect(() => {
     if (!reviewsRequest) return;
     setDesktopTab('reviews');
@@ -678,15 +662,13 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
           videoTitle={videoTitle || ''}
           detail={detail}
           videoYear={videoYear}
-          viewerCount={viewerCount}
-          onInviteViewers={handleInviteViewers}
           favorited={favorited}
           onToggleFavorite={onToggleFavorite || (() => {})}
           favoriteStatus={favoriteStatus}
           download={download}
           onCreateWatchParty={
-            layout === 'desktop' && canCreateParty
-              ? handleCreateParty
+            layout === 'desktop' && canCreateParty && onCreateParty
+              ? () => void onCreateParty()
               : undefined
           }
           watchPartyCreating={creatingParty}
@@ -839,13 +821,13 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
             <Star className='h-3.5 w-3.5' />
             评价
           </button>
-          {canCreateParty && (
+          {canCreateParty && onCreateParty && (
             <button
               type='button'
               disabled={creatingParty}
               aria-busy={creatingParty}
               className={MOBILE_ACTION_BUTTON_CLASS}
-              onClick={() => void handleCreateParty()}
+              onClick={() => void onCreateParty()}
             >
               {creatingParty ? (
                 <Spinner className='h-3.5 w-3.5' />
@@ -910,7 +892,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                 {mobileContentTab === 'chat' ? (
                   <PartyChatSlot
                     mobile
-                    onInviteViewers={handleInviteViewers}
+                    onInviteViewers={onInviteViewers}
                     focusRequest={chatFocusRequest}
                     onFocusHandled={handleChatFocusHandled}
                   />
@@ -982,7 +964,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
         <PlayerPanelContent>
           {inParty && desktopTab === 'chat' && (
             <PartyChatSlot
-              onInviteViewers={handleInviteViewers}
+              onInviteViewers={onInviteViewers}
               focusRequest={chatFocusRequest}
               onFocusHandled={handleChatFocusHandled}
             />
@@ -1044,11 +1026,6 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
           {desktopTab === 'reviews' && renderReviewsTab()}
         </PlayerPanelContent>
       </div>
-      <PartyInviteViewersDialog
-        target={inviteTarget}
-        onCreate={handleCreateParty}
-        onClose={() => setInviteTarget(null)}
-      />
     </div>
   );
 };

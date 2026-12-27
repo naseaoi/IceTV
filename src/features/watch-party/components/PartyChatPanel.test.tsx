@@ -410,7 +410,9 @@ describe('PartyChatPanel', () => {
     renderWithSession(<PartyChatPanel />, guest.session);
     fireEvent.click(screen.getByRole('button', { name: '观影室更多操作' }));
     expect(screen.queryByRole('menuitem', { name: '重置邀请链接' })).toBeNull();
-    expect(screen.getByRole('button', { name: '邀请' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: '复制邀请链接' }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: '关闭观影室' })).toBeNull();
     expect(
       screen.getByRole('menuitem', { name: '退出观影室' }),
@@ -431,7 +433,10 @@ describe('PartyChatPanel', () => {
     await waitFor(() => expect(mockCopy).toHaveBeenCalledWith('K7M2P9QX'));
     expect(mockToast).toHaveBeenCalledWith('房间码已复制', 'success');
 
-    fireEvent.click(screen.getByRole('button', { name: '邀请' }));
+    const inviteButton = screen.getByRole('button', { name: '复制邀请链接' });
+    expect(inviteButton).toHaveAttribute('title', '复制邀请链接');
+    expect(inviteButton).toHaveTextContent('');
+    fireEvent.click(inviteButton);
     await waitFor(() =>
       expect(mockCopy).toHaveBeenLastCalledWith(
         'http://localhost/party/K7M2P9QX',
@@ -784,7 +789,7 @@ describe('PartyChatPanel', () => {
     );
 
     act(() => host.update({ hasPassword: true, password: '1234' }));
-    fireEvent.click(screen.getByRole('button', { name: '邀请' }));
+    fireEvent.click(screen.getByRole('button', { name: '复制邀请链接' }));
     await waitFor(() =>
       expect(mockCopy).toHaveBeenCalledWith(
         'http://localhost/party/K7M2P9QX\n密码：1234',

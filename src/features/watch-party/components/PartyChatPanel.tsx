@@ -336,8 +336,8 @@ export function PartyChatPanel({
               <span
                 className={`hidden shrink-0 -space-x-1.5 ${
                   statusIcons.length > 0
-                    ? '[@container_(min-width:370px)]:flex'
-                    : '[@container_(min-width:310px)]:flex'
+                    ? '[@container_(min-width:330px)]:flex'
+                    : '[@container_(min-width:280px)]:flex'
                 }`}
               >
                 {members.slice(0, AVATAR_STACK_LIMIT).map((member) => (
@@ -400,11 +400,12 @@ export function PartyChatPanel({
           )}
           <button
             type='button'
+            aria-label='复制邀请链接'
+            title='复制邀请链接'
             onClick={() => void copyCurrentInvite()}
-            className='inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-gray-900/[0.05] px-2 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-900/[0.09] hover:text-gray-900 dark:bg-white/[0.07] dark:text-gray-200 dark:hover:bg-white/[0.12] dark:hover:text-white [@container_(min-width:320px)]:px-2.5'
+            className='inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-gray-500 transition-colors hover:bg-gray-900/[0.05] hover:text-gray-900 dark:text-gray-400 dark:hover:bg-white/[0.07] dark:hover:text-white'
           >
             <Link2 aria-hidden='true' className='h-3.5 w-3.5' />
-            邀请
           </button>
           <MoreMenu
             label='观影室更多操作'

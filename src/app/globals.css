@@ -839,6 +839,22 @@ div[data-media-provider] video {
   }
 }
 
+/* 在看人数绿点光环：出现时向外扩散两次后静止，不循环 */
+.watching-dot-ring {
+  animation: watching-dot-ring 1100ms var(--motion-ease-out) 220ms 2 both;
+}
+
+@keyframes watching-dot-ring {
+  0% {
+    opacity: 0.7;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.8);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .motion-drop-panel,
   .motion-drop-panel[data-open='false'] {
@@ -869,6 +885,7 @@ div[data-media-provider] video {
 
   .heart-ring,
   .heart-particle,
+  .watching-dot-ring,
   .count-roll-out-up,
   .count-roll-out-down {
     display: none;

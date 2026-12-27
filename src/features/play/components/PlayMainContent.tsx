@@ -16,6 +16,7 @@ import { useRuntimeConfig } from '@/components/RuntimeConfigProvider';
 import EpisodeSelector from '@/features/play/components/EpisodeSelector';
 import { EnterVerticalButton } from '@/features/play/components/vertical/EnterVerticalButton';
 import { VerticalImmersiveOverlay } from '@/features/play/components/vertical/VerticalImmersiveOverlay';
+import { WatchingCountBadge } from '@/features/play/components/WatchingCountBadge';
 import type {
   SourceRecommendation,
   VideoLoadingStage,
@@ -39,6 +40,8 @@ import {
   resolveVodStartupTimeouts,
   VOD_STARTUP_PROGRESS_POLL_MS,
 } from '@/features/play/lib/vodSourcePlaybackPolicy';
+import { PartyInviteViewersDialog } from '@/features/watch-party/components/PartyInviteViewersDialog';
+import { usePlayWatchPartyActions } from '@/features/watch-party/hooks/usePlayWatchPartyActions';
 import type { PartyPlaybackInput } from '@/features/watch-party/types';
 import { useBackNavigation } from '@/hooks/useBackNavigation';
 import { useIsMobileViewport } from '@/hooks/useIsMobileViewport';
@@ -360,6 +363,11 @@ export function PlayMainContent(props: PlayMainContentProps) {
 
   // 普通首次加载的详情、历史恢复由 loading 门禁隔离，不计入媒体起播无进展超时
   const startupLocked = detailLoading || currentEpisodeIndex < 0;
+  const watchParty = usePlayWatchPartyActions({
+    ready: !detailLoading && Boolean(detail),
+    viewerCount,
+    samplePlayback,
+  });
 
   useEffect(() => {
     // 网页全屏会把播放器节点移到 body，优先从实例读取 video，避免监控失盲
@@ -551,185 +559,206 @@ export function PlayMainContent(props: PlayMainContentProps) {
   };
 
   return (
-    <PlayerPageLayout
-      activePath='/play'
-      title={videoTitle}
-      titleFallback='影片标题'
-      isPanelCollapsed={isEpisodeSelectorCollapsed}
-      onTogglePanel={() =>
-        setIsEpisodeSelectorCollapsed(!isEpisodeSelectorCollapsed)
-      }
-      artRef={artRef}
-      titleSuffix={
-        currentEpisodeIndex >= 0 && totalEpisodes > 1
-          ? detail?.episodes_titles?.[currentEpisodeIndex] ||
-            `第 ${currentEpisodeIndex + 1} 集`
-          : null
-      }
-      titleActions={
-        // 窄屏的入口在侧栏操作行，这里只服务平板竖持的宽屏标题栏
-        canReenter && isMobileViewport === false ? (
-          <EnterVerticalButton onClick={reenter} />
-        ) : undefined
-      }
-      immersive={immersive}
-      onSwitchToNormal={switchToNormal}
-      immersiveOverlay={
-        <VerticalImmersiveOverlay
-          artRef={artRef}
-          artPlayerRef={artPlayerRef}
-          videoTitle={videoTitle}
-          totalEpisodes={totalEpisodes}
-          episodesTitles={detail?.episodes_titles || []}
-          currentEpisodeIndex={currentEpisodeIndex}
-          nextEpisodeIndex={getNextPlaybackEpisode(detail, currentEpisodeIndex)}
-          favorited={favorited}
-          favoriteStatus={favoriteStatus}
-          onToggleFavorite={onToggleFavorite}
-          danmakuEnabled={danmakuEnabled}
-          onToggleDanmaku={onToggleDanmaku}
-          onSendDanmaku={onSendDanmaku}
-          isVideoLoading={isVideoLoading}
-          hasBlockingOverlay={Boolean(
-            playbackError || authRecoveryVisible || loadingTimedOut,
-          )}
-          startupLocked={startupLocked}
-          onEpisodeChange={onEpisodeChange}
-          onOpenEpisodes={handleOpenEpisodes}
-          onOpenSources={onOpenSources}
-          onOpenReviews={handleOpenReviews}
-          onTogglePartyChat={onTogglePartyChat}
-          partyChatViewing={partyChatViewing}
-          onOpenDanmakuSettings={handleOpenDanmakuSettings}
-          onBack={goBack}
-          onSwitchToNormal={switchToNormal}
-        />
-      }
-      mobilePanelAlwaysVisible
-      playerOverlay={
-        <>
-          <PlayLoadingOverlay
-            visible={isVideoLoading && !playbackError}
-            loadingTimedOut={loadingTimedOut}
-            startupMessage={startupMessage}
-            videoLoadingStage={videoLoadingStage}
-            realtimeLoadSpeed={loadingStatusText}
-            timeoutSeconds={
-              (totalLimitReached ? totalLoadingTimeoutMs : loadingTimeoutMs) /
-              1000
-            }
-            totalLimit={totalLimitReached}
-            onRetry={onRetryPlayback}
-            onOpenSources={onOpenSources}
-          />
-          {playbackError && (
-            <PlaybackErrorOverlay
-              message={playbackError}
-              onRetry={onRetryPlayback}
-              onOpenSources={onOpenSources}
+    <>
+      <PlayerPageLayout
+        activePath='/play'
+        title={videoTitle}
+        titleFallback='影片标题'
+        isPanelCollapsed={isEpisodeSelectorCollapsed}
+        onTogglePanel={() =>
+          setIsEpisodeSelectorCollapsed(!isEpisodeSelectorCollapsed)
+        }
+        artRef={artRef}
+        titleSuffix={
+          currentEpisodeIndex >= 0 && totalEpisodes > 1
+            ? detail?.episodes_titles?.[currentEpisodeIndex] ||
+              `第 ${currentEpisodeIndex + 1} 集`
+            : null
+        }
+        titleActions={
+          // 窄屏的入口在侧栏操作行，这里只服务平板竖持的宽屏标题栏
+          canReenter && isMobileViewport === false ? (
+            <EnterVerticalButton onClick={reenter} />
+          ) : undefined
+        }
+        titleAside={
+          viewerCount >= 2 ? (
+            <WatchingCountBadge
+              viewerCount={viewerCount}
+              onInviteViewers={watchParty.inviteViewers}
+              disabled={startupLocked || watchParty.creatingParty}
             />
-          )}
-          {authRecoveryVisible && (
-            <AuthRecoveryOverlay
-              message={authRecoveryReasonMessage}
-              onReloginAndRecover={onReloginAndRecover}
-              onDismissAuthRecovery={onDismissAuthRecovery}
-            />
-          )}
-          {/* 起播慢时最需要换源，提示须浮在加载遮罩（z-500）之上才能点击 */}
-          {sourceRecommendation && !playbackError && (
-            <div
-              className='absolute right-3 top-3 z-[505] max-w-[min(22rem,calc(100%-1.5rem))] animate-menu-in-down rounded-xl bg-black/80 px-3 py-2 text-xs text-white shadow-lg ring-1 ring-white/10 sm:right-4 sm:top-4'
-              // 竖屏时顶栏两侧有按钮且需避开刘海，提示放到顶栏下方
-              style={
-                immersive
-                  ? {
-                      top: 'calc(max(0.75rem, env(safe-area-inset-top)) + 3rem)',
-                    }
-                  : undefined
-              }
-            >
-              <div className='font-medium'>
-                发现更优源：{sourceRecommendation.sourceName}
-              </div>
-              <div className='mt-0.5 text-white/75'>
-                {sourceRecommendation.quality} ·{' '}
-                {sourceRecommendation.loadSpeed}
-              </div>
-              <div className='mt-1.5 flex items-center gap-3'>
-                <button
-                  type='button'
-                  disabled={startupLocked}
-                  className='inline-flex items-center gap-1 font-medium text-brand-300 hover:text-brand-200 disabled:cursor-not-allowed disabled:opacity-50'
-                  onClick={() => {
-                    const { source, id, title } = sourceRecommendation;
-                    onDismissSourceRecommendationRef.current?.();
-                    onSourceChange(source, id, title);
-                  }}
-                >
-                  <ArrowLeftRight className='h-3.5 w-3.5' />
-                  切换
-                </button>
-                <button
-                  type='button'
-                  className='text-white/60 hover:text-white/85'
-                  onClick={() => onDismissSourceRecommendationRef.current?.()}
-                >
-                  忽略
-                </button>
-              </div>
-            </div>
-          )}
-        </>
-      }
-      rightPanel={
-        // 外壳提前挂载仅用于展示；首次决策仍拥有播放目标，完成前冻结面板操作。
-        <fieldset
-          disabled={startupLocked}
-          className='contents [&_button:disabled]:cursor-not-allowed [&_button:disabled]:opacity-50'
-        >
-          <EpisodeSelector
-            totalEpisodes={totalEpisodes}
-            episodes_titles={detail?.episodes_titles || []}
-            value={currentEpisodeIndex + 1}
-            episodeProgress={episodeProgress}
-            onChange={onEpisodeChange}
-            onSourceChange={onSourceChange}
-            currentSource={currentSource}
-            currentId={currentId}
-            sourcePlaybackDisplay={sourcePlaybackDisplay}
+          ) : undefined
+        }
+        immersive={immersive}
+        onSwitchToNormal={switchToNormal}
+        immersiveOverlay={
+          <VerticalImmersiveOverlay
+            artRef={artRef}
+            artPlayerRef={artPlayerRef}
             videoTitle={videoTitle}
-            searchKeyword={searchTitle}
-            availableSources={availableSources}
-            sourceSearchLoading={sourceSearchLoading}
-            sourceSearchError={sourceSearchError}
-            precomputedVideoInfo={precomputedVideoInfo}
-            detail={detail}
-            detailLoading={detailLoading}
-            videoYear={videoYear}
-            viewerCount={viewerCount}
+            totalEpisodes={totalEpisodes}
+            episodesTitles={detail?.episodes_titles || []}
+            currentEpisodeIndex={currentEpisodeIndex}
+            nextEpisodeIndex={getNextPlaybackEpisode(
+              detail,
+              currentEpisodeIndex,
+            )}
             favorited={favorited}
             favoriteStatus={favoriteStatus}
             onToggleFavorite={onToggleFavorite}
-            download={download}
-            videoCover={videoCover}
-            videoDoubanId={videoDoubanId}
-            onSourceDetailFetched={onSourceDetailFetched}
-            onAddSources={onAddSources}
-            onDanmakuReload={onDanmakuReload}
-            onDanmakuHeatmapChange={onDanmakuHeatmapChange}
-            artPlayer={artPlayer}
-            openSourcesRequest={openSourcesRequest}
-            openEpisodesRequest={openEpisodesRequest}
-            openReviewsRequest={openReviewsRequest}
-            openDanmakuRequest={openDanmakuRequest}
-            openPartyChatRequest={openPartyChatRequest}
-            immersive={immersive}
-            onEnterVertical={canReenter ? reenter : undefined}
-            samplePlayback={samplePlayback}
+            danmakuEnabled={danmakuEnabled}
+            onToggleDanmaku={onToggleDanmaku}
+            onSendDanmaku={onSendDanmaku}
+            isVideoLoading={isVideoLoading}
+            hasBlockingOverlay={Boolean(
+              playbackError || authRecoveryVisible || loadingTimedOut,
+            )}
+            startupLocked={startupLocked}
+            onEpisodeChange={onEpisodeChange}
+            onOpenEpisodes={handleOpenEpisodes}
+            onOpenSources={onOpenSources}
+            onOpenReviews={handleOpenReviews}
+            onTogglePartyChat={onTogglePartyChat}
+            partyChatViewing={partyChatViewing}
+            onOpenDanmakuSettings={handleOpenDanmakuSettings}
+            onBack={goBack}
+            onSwitchToNormal={switchToNormal}
           />
-        </fieldset>
-      }
-    />
+        }
+        mobilePanelAlwaysVisible
+        playerOverlay={
+          <>
+            <PlayLoadingOverlay
+              visible={isVideoLoading && !playbackError}
+              loadingTimedOut={loadingTimedOut}
+              startupMessage={startupMessage}
+              videoLoadingStage={videoLoadingStage}
+              realtimeLoadSpeed={loadingStatusText}
+              timeoutSeconds={
+                (totalLimitReached ? totalLoadingTimeoutMs : loadingTimeoutMs) /
+                1000
+              }
+              totalLimit={totalLimitReached}
+              onRetry={onRetryPlayback}
+              onOpenSources={onOpenSources}
+            />
+            {playbackError && (
+              <PlaybackErrorOverlay
+                message={playbackError}
+                onRetry={onRetryPlayback}
+                onOpenSources={onOpenSources}
+              />
+            )}
+            {authRecoveryVisible && (
+              <AuthRecoveryOverlay
+                message={authRecoveryReasonMessage}
+                onReloginAndRecover={onReloginAndRecover}
+                onDismissAuthRecovery={onDismissAuthRecovery}
+              />
+            )}
+            {/* 起播慢时最需要换源，提示须浮在加载遮罩（z-500）之上才能点击 */}
+            {sourceRecommendation && !playbackError && (
+              <div
+                className='absolute right-3 top-3 z-[505] max-w-[min(22rem,calc(100%-1.5rem))] animate-menu-in-down rounded-xl bg-black/80 px-3 py-2 text-xs text-white shadow-lg ring-1 ring-white/10 sm:right-4 sm:top-4'
+                // 竖屏时顶栏两侧有按钮且需避开刘海，提示放到顶栏下方
+                style={
+                  immersive
+                    ? {
+                        top: 'calc(max(0.75rem, env(safe-area-inset-top)) + 3rem)',
+                      }
+                    : undefined
+                }
+              >
+                <div className='font-medium'>
+                  发现更优源：{sourceRecommendation.sourceName}
+                </div>
+                <div className='mt-0.5 text-white/75'>
+                  {sourceRecommendation.quality} ·{' '}
+                  {sourceRecommendation.loadSpeed}
+                </div>
+                <div className='mt-1.5 flex items-center gap-3'>
+                  <button
+                    type='button'
+                    disabled={startupLocked}
+                    className='inline-flex items-center gap-1 font-medium text-brand-300 hover:text-brand-200 disabled:cursor-not-allowed disabled:opacity-50'
+                    onClick={() => {
+                      const { source, id, title } = sourceRecommendation;
+                      onDismissSourceRecommendationRef.current?.();
+                      onSourceChange(source, id, title);
+                    }}
+                  >
+                    <ArrowLeftRight className='h-3.5 w-3.5' />
+                    切换
+                  </button>
+                  <button
+                    type='button'
+                    className='text-white/60 hover:text-white/85'
+                    onClick={() => onDismissSourceRecommendationRef.current?.()}
+                  >
+                    忽略
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
+        }
+        rightPanel={
+          // 外壳提前挂载仅用于展示；首次决策仍拥有播放目标，完成前冻结面板操作。
+          <fieldset
+            disabled={startupLocked}
+            className='contents [&_button:disabled]:cursor-not-allowed [&_button:disabled]:opacity-50'
+          >
+            <EpisodeSelector
+              totalEpisodes={totalEpisodes}
+              episodes_titles={detail?.episodes_titles || []}
+              value={currentEpisodeIndex + 1}
+              episodeProgress={episodeProgress}
+              onChange={onEpisodeChange}
+              onSourceChange={onSourceChange}
+              currentSource={currentSource}
+              currentId={currentId}
+              sourcePlaybackDisplay={sourcePlaybackDisplay}
+              videoTitle={videoTitle}
+              searchKeyword={searchTitle}
+              availableSources={availableSources}
+              sourceSearchLoading={sourceSearchLoading}
+              sourceSearchError={sourceSearchError}
+              precomputedVideoInfo={precomputedVideoInfo}
+              detail={detail}
+              detailLoading={detailLoading}
+              videoYear={videoYear}
+              favorited={favorited}
+              favoriteStatus={favoriteStatus}
+              onToggleFavorite={onToggleFavorite}
+              download={download}
+              videoCover={videoCover}
+              videoDoubanId={videoDoubanId}
+              onSourceDetailFetched={onSourceDetailFetched}
+              onAddSources={onAddSources}
+              onDanmakuReload={onDanmakuReload}
+              onDanmakuHeatmapChange={onDanmakuHeatmapChange}
+              artPlayer={artPlayer}
+              openSourcesRequest={openSourcesRequest}
+              openEpisodesRequest={openEpisodesRequest}
+              openReviewsRequest={openReviewsRequest}
+              openDanmakuRequest={openDanmakuRequest}
+              openPartyChatRequest={openPartyChatRequest}
+              immersive={immersive}
+              onEnterVertical={canReenter ? reenter : undefined}
+              canCreateParty={watchParty.canCreateParty}
+              creatingParty={watchParty.creatingParty}
+              onCreateParty={watchParty.createParty}
+              onInviteViewers={watchParty.inviteViewers}
+            />
+          </fieldset>
+        }
+      />
+      <PartyInviteViewersDialog
+        target={watchParty.inviteTarget}
+        onCreate={watchParty.createParty}
+        onClose={watchParty.closeInviteDialog}
+      />
+    </>
   );
 }

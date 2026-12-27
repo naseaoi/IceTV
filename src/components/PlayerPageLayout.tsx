@@ -22,6 +22,7 @@ interface PlayerPageLayoutProps {
   artRef: RefObject<HTMLDivElement | null>;
   titleSuffix?: ReactNode;
   titleActions?: ReactNode;
+  titleAside?: ReactNode;
   titleDescription?: ReactNode;
   tags?: ReactNode[];
   playerOverlay?: ReactNode;
@@ -91,6 +92,7 @@ export function PlayerPageLayout({
   artRef,
   titleSuffix,
   titleActions,
+  titleAside,
   titleDescription,
   tags = [],
   playerOverlay,
@@ -135,8 +137,13 @@ export function PlayerPageLayout({
               {titleSuffix}
             </span>
           )}
-          {titleActions && (
-            <div className='ml-auto min-w-0'>{titleActions}</div>
+          {(titleActions || titleAside) && (
+            <div className='ml-auto flex min-w-0 items-center gap-2'>
+              {titleActions && <div className='min-w-0'>{titleActions}</div>}
+              {titleAside && (
+                <div className='flex shrink-0 items-center'>{titleAside}</div>
+              )}
+            </div>
           )}
         </div>
         {titleDescription && (
@@ -188,14 +195,22 @@ export function PlayerPageLayout({
                 : 'flex-shrink-0 px-4 pt-3 phone-landscape:hidden md:hidden'
             }
           >
-            <div className='flex min-w-0 items-baseline gap-2'>
-              <h1 className='min-w-0 truncate text-base font-semibold text-gray-900 dark:text-gray-100'>
-                {title || titleFallback}
-              </h1>
-              {titleSuffix && (
-                <span className='max-w-[45%] flex-shrink-0 truncate text-[13px] text-gray-500 dark:text-gray-400'>
-                  {titleSuffix}
-                </span>
+            <div className='flex min-w-0 items-center gap-2'>
+              <div className='flex min-w-0 flex-1 items-baseline gap-2'>
+                <h1 className='min-w-0 truncate text-base font-semibold text-gray-900 dark:text-gray-100'>
+                  {title || titleFallback}
+                </h1>
+                {titleSuffix && (
+                  <span className='max-w-[45%] flex-shrink-0 truncate text-[13px] text-gray-500 dark:text-gray-400'>
+                    {titleSuffix}
+                  </span>
+                )}
+              </div>
+              {/* 按钮比标题行高，负外边距让它出现时不撑高这一行 */}
+              {titleAside && (
+                <div className='-my-0.5 flex shrink-0 items-center'>
+                  {titleAside}
+                </div>
               )}
             </div>
             {titleActions && <div className='mt-2'>{titleActions}</div>}
