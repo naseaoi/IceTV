@@ -57,6 +57,17 @@ beforeEach(() => {
 });
 
 it('binds a matching playable source with catalog identity and the new episode baseline', async () => {
+  (resolvePlayableSourceForUser as jest.Mock).mockResolvedValue({
+    detail: {
+      ...detail,
+      episodes: ['one', 'two', 'another'],
+      episode_group_kind: 'lines',
+      episode_groups: [
+        { label: 'A', count: 2 },
+        { label: 'B', count: 1 },
+      ],
+    },
+  });
   await expect(bindCatalogFavorite(user, 'douban+1')).resolves.toEqual({
     status: 'bound',
     key: 'allowed+1',

@@ -142,7 +142,7 @@ export function mergeSelection(
 ) {
   const year = normalizeWorkYear(favorite.year);
   return {
-    sql: `SELECT favorite_key, favorite_json FROM favorites WHERE username = ? AND (favorite_key = ? OR (title_norm = ? AND (year_norm = ? OR year_norm = '' OR ? = ''))) ORDER BY saved_at ASC, favorite_key ASC`,
+    sql: `SELECT favorite_key, favorite_json FROM favorites f WHERE username = ? AND (favorite_key = ? OR (title_norm = ? AND (year_norm = ? OR year_norm = '' OR ? = ''))) ORDER BY saved_at ASC, favorite_key ASC`,
     params: [username, key, normalizeWorkTitle(favorite.title), year, year],
   };
 }
@@ -184,14 +184,29 @@ export function mergeFavorite(
     incomingCatalog && target && target.key !== key
       ? { ...target.favorite }
       : { ...favorite };
-  // 通知基线由服务端保留，资料/状态重存不能确认更新；目录换为真实源时重新起算。
+  const previous = target?.favorite;
+  const sameVod =
+    !incomingCatalog &&
+    (merged.origin ?? 'vod') === 'vod' &&
+    (previous?.origin ?? 'vod') === 'vod';
+  // 卡片与旧页面的集数刻度可能不同，已有源的集数和检查时间只随定时刷新推进。
+  if (sameVod && previous && previous.total_episodes > 0) {
+    merged.total_episodes = previous.total_episodes;
+    merged.metadata_checked_at = previous.metadata_checked_at;
+  } else if (sameVod && merged.total_episodes === 0) {
+    // 未知集数的新收藏立即参与检查，重存保留上次尝试时间。
+    merged.metadata_checked_at = previous?.metadata_checked_at;
+  }
+  const tracking =
+    sameVod && previous?.total_episodes === 0 && merged.total_episodes > 0
+      ? undefined
+      : previous;
   merged.update_baseline_episodes =
-    target?.favorite.update_baseline_episodes ??
-    target?.favorite.total_episodes ??
+    tracking?.update_baseline_episodes ??
+    tracking?.total_episodes ??
     merged.total_episodes;
-  merged.update_message_read_episodes =
-    target?.favorite.update_message_read_episodes;
-  merged.update_detected_at = target?.favorite.update_detected_at;
+  merged.update_message_read_episodes = tracking?.update_message_read_episodes;
+  merged.update_detected_at = tracking?.update_detected_at;
   merged.tracking_enabled = (
     target?.favorite ??
     binding?.snapshot ??

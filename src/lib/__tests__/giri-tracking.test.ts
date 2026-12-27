@@ -57,6 +57,7 @@ describe('Giri tracking from upstream metadata to stored messages', () => {
   afterEach(async () => {
     await db.deleteFavorite(username, 'giri', '27100');
     await db.deletePlayRecord(username, 'giri', '27100');
+    jest.restoreAllMocks();
     global.fetch = originalFetch;
   });
 
@@ -132,7 +133,7 @@ describe('Giri tracking from upstream metadata to stored messages', () => {
       source_name: 'Giri资源',
       cover: '',
       year: '2026',
-      total_episodes: 16,
+      total_episodes: 8,
       save_time: 1,
       origin: 'vod',
       metadata_checked_at: 0,
@@ -144,11 +145,11 @@ describe('Giri tracking from upstream metadata to stored messages', () => {
     expect(summary).toMatchObject({
       trackingUnreadCount: 1,
       latestUnreadAt: expect.any(Number),
-      latestUnread: { type: 'tracking-update', toEpisodes: 18 },
+      latestUnread: { type: 'tracking-update', toEpisodes: 9 },
     });
     expect(summary.latestTracking).toMatchObject({
-      fromEpisodes: 16,
-      toEpisodes: 18,
+      fromEpisodes: 8,
+      toEpisodes: 9,
     });
     expect(summary.latestTracking!.id).toMatch(/^favorite-tracking:/);
     expect((await getUserMessagePage(username, 20)).items).toContainEqual(
@@ -156,16 +157,14 @@ describe('Giri tracking from upstream metadata to stored messages', () => {
     );
     await readUserMessage(username, summary.latestTracking!.id);
     expect((await getUserMessageSummary(username)).trackingUnreadCount).toBe(0);
-    const read = await db.getFavorite(username, 'giri', '27100');
-    await db.saveFavorite(username, 'giri', '27100', {
-      ...read!,
-      metadata_checked_at: 0,
-    });
+    const day = 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(now + day);
     upstreamResponse = createGiriTrackingResponse(10, 10);
     await refreshRecordAndFavorites();
     expect(
       (await getUserMessageSummary(username)).latestTracking,
-    ).toMatchObject({ fromEpisodes: 18, toEpisodes: 20 });
+    ).toMatchObject({ fromEpisodes: 9, toEpisodes: 10 });
     await db.updateUserMessageState(username, {
       notificationSettings: {
         mutedKinds: ['tracking-update'],
@@ -179,11 +178,7 @@ describe('Giri tracking from upstream metadata to stored messages', () => {
     expect((await getUserMessageSummary(username)).trackingUnreadCount).toBe(1);
     await readAllUserMessages(username);
     expect((await getUserMessageSummary(username)).trackingUnreadCount).toBe(0);
-    const acknowledged = await db.getFavorite(username, 'giri', '27100');
-    await db.saveFavorite(username, 'giri', '27100', {
-      ...acknowledged!,
-      metadata_checked_at: 0,
-    });
+    clock.mockReturnValue(now + 2 * day);
     upstreamResponse = createGiriTrackingResponse(11, 11);
     await refreshRecordAndFavorites();
     expect((await getUserMessageSummary(username)).trackingUnreadCount).toBe(1);

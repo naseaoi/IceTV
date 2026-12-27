@@ -132,7 +132,7 @@ export function PlaybackPosterCard({
         source_name: sourceName || '',
         year: year,
         cover: cover,
-        total_episodes: 1,
+        total_episodes: 0,
         save_time: Date.now(),
       });
       if (notify) showToast('已加入收藏', 'success');

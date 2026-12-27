@@ -56,6 +56,11 @@ it('MySQL 合并在同一事务写入 JSON/投影并删除目录项', async () =
       watched_at: undefined,
     }),
   ).toBe('source+1');
+  expect(
+    connection.query.mock.calls.find(([sql]) =>
+      sql.includes('FROM favorites f'),
+    )?.[0],
+  ).toMatch(/FOR UPDATE OF f$/);
   const write = connection.execute.mock.calls[0];
   expect(write[0]).toContain('watch_status, watched_at, projection_version');
   expect(write[1].slice(-3)).toEqual(['completed', 50, 2]);
@@ -97,6 +102,8 @@ it('MySQL 批量恢复自动状态同事务清空 JSON 与投影字段', async (
   expect(JSON.parse(params[0]).watched_at).toBeUndefined();
   expect(params.slice(-5)).toEqual([null, null, 2, 'demo', 'douban+1']);
   expect(
-    connection.query.mock.calls.some(([sql]) => sql.endsWith('FOR UPDATE')),
+    connection.query.mock.calls.some(([sql]) =>
+      sql.endsWith('FOR UPDATE OF f'),
+    ),
   ).toBe(true);
 });

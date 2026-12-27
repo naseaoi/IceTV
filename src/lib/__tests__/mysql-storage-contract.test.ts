@@ -39,6 +39,7 @@ import { assertWatchHistoryContract } from '@/lib/__tests__/__fixtures__/watch-h
 import { assertWatchLevelContract } from '@/lib/__tests__/__fixtures__/watch-level-contract';
 import type { AnnouncementRow } from '@/lib/announcement-storage';
 import {
+  getPlayRecordEpisodeDisplay,
   hasPlayRecordUpdate,
   hasUnreadPlayRecordMessage,
   isTrackingEnabled,
@@ -1401,6 +1402,48 @@ function createFakePool() {
       const [username, key, value] = params as [string, string, string];
       upsertJsonRecord(currentState.favorites, username, key, value);
       return [[], []];
+    }
+
+    if (
+      normalized.startsWith(
+        'UPDATE play_records AS p FORCE INDEX (PRIMARY) STRAIGHT_JOIN favorites AS f',
+      )
+    ) {
+      const [username, ...keys] = params as string[];
+      const records = currentState.playRecords.get(username);
+      const favorites = currentState.favorites.get(username);
+      let affectedRows = 0;
+      for (const [key, json] of favorites ?? []) {
+        if (
+          !records?.has(key) ||
+          (keys.length && !keys.includes(key)) ||
+          /^(douban|bangumi)\+/.test(key)
+        )
+          continue;
+        const favorite = JSON.parse(json) as Favorite;
+        if ((favorite.origin ?? 'vod') !== 'vod') continue;
+        const record = JSON.parse(records.get(key)!) as PlayRecord;
+        const { totalEpisodes } = getPlayRecordEpisodeDisplay({
+          ...record,
+          group_index: Number.isInteger(record.group_index)
+            ? record.group_index
+            : undefined,
+          group_total: Number.isInteger(record.group_total)
+            ? record.group_total
+            : undefined,
+        });
+        if (
+          favorite.total_episodes > 0 &&
+          Number.isSafeInteger(totalEpisodes) &&
+          totalEpisodes > favorite.total_episodes
+        )
+          favorite.total_episodes = totalEpisodes;
+        favorite.update_baseline_episodes = favorite.total_episodes;
+        delete favorite.update_message_read_episodes;
+        favorites!.set(key, JSON.stringify(favorite));
+        affectedRows++;
+      }
+      return [{ affectedRows }, []];
     }
 
     if (

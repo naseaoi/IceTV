@@ -239,6 +239,8 @@ export default function ContinueCard({
     showToast(enabled ? '已开启追更' : '已取消追更', 'success');
   }, [id, kind, source, visibleTrackingEnabled]);
 
+  // 当前组可能是短线路或单季，首次获取详情后再确定收藏总数。
+  const favoriteEpisodes = resumeGroup ? 0 : totalEpisodes;
   const openActions = useCallback(
     async (anchorRect?: CardActionAnchor) => {
       let favorited: boolean | null = null;
@@ -268,7 +270,7 @@ export default function ContinueCard({
                 source_name: sourceName || '',
                 year: year || '',
                 cover: poster,
-                total_episodes: totalEpisodes,
+                total_episodes: favoriteEpisodes,
                 save_time: Date.now(),
                 search_title: query || '',
               });
@@ -295,7 +297,7 @@ export default function ContinueCard({
                   year,
                   cover: poster,
                   sourceName: sourceName || '',
-                  totalEpisodes,
+                  totalEpisodes: favoriteEpisodes,
                   searchTitle: query || undefined,
                 })
             : null,
@@ -321,7 +323,7 @@ export default function ContinueCard({
       id,
       sourceName,
       year,
-      totalEpisodes,
+      favoriteEpisodes,
       query,
       handlePlay,
       handleDelete,

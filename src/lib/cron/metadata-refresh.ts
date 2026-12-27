@@ -9,6 +9,7 @@ import {
 } from '@/lib/cron/metadata-candidates';
 import { db } from '@/lib/db';
 import {
+  getDisplayEpisodeCount,
   hasValidEpisodeGroups,
   resolvePlayRecordEpisode,
 } from '@/lib/episode-groups';
@@ -433,7 +434,9 @@ export function buildRefreshedFavorite(
   detail: SearchResult | null,
   checkedAt: number,
 ): Favorite {
-  const total = detail?.episodes?.length || favorite.total_episodes;
+  const total = detail?.episodes?.length
+    ? getDisplayEpisodeCount(detail)
+    : favorite.total_episodes;
   // 收藏只有总数快照。同时收敛历史遗留的超界水位，避免已删线路持续吞掉新集。
   const watermarkLimit = Math.min(favorite.total_episodes, total);
   const next: Favorite = {
@@ -454,7 +457,13 @@ export function buildRefreshedFavorite(
       favorite.catalog_origin?.title || detail.title || favorite.title;
     next.year = favorite.catalog_origin?.year || detail.year || favorite.year;
     next.total_episodes = total;
-    if (total > favorite.total_episodes) next.update_detected_at = checkedAt;
+    if (favorite.total_episodes <= 0) {
+      next.update_baseline_episodes = total;
+      next.update_message_read_episodes = undefined;
+      next.update_detected_at = undefined;
+    } else if (total > favorite.total_episodes) {
+      next.update_detected_at = checkedAt;
+    }
   }
   return next;
 }

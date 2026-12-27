@@ -7,7 +7,10 @@ import type { FavoriteLibraryPage } from '@/features/favorites/lib/library-query
 import type { FavoriteItem } from '@/features/favorites/types';
 import { isCatalogFavoriteSource } from '@/lib/catalog-favorites';
 import { fetchWithAuth } from '@/lib/db.client.internal';
-import { isTrackingEnabled } from '@/lib/play-records';
+import {
+  getPlayRecordEpisodeDisplay,
+  isTrackingEnabled,
+} from '@/lib/play-records';
 import type { FavoritePageItem } from '@/lib/types';
 import { parseStorageKey } from '@/lib/utils';
 
@@ -48,15 +51,19 @@ export function toFavoriteItem({
 }: FavoritePageItem): FavoriteItem | null {
   const parsed = parseStorageKey(key);
   if (!parsed) return null;
+  const display =
+    playRecord && favorite.origin !== 'live'
+      ? getPlayRecordEpisodeDisplay(playRecord)
+      : undefined;
   return {
     id: parsed.id,
     source: parsed.source,
     title: favorite.title,
     year: favorite.year,
     poster: favorite.cover,
-    episodes: favorite.total_episodes,
+    episodes: display?.totalEpisodes ?? favorite.total_episodes,
     source_name: favorite.source_name,
-    currentEpisode: playRecord?.index,
+    currentEpisode: display?.currentEpisode ?? playRecord?.index,
     progress:
       playRecord && playRecord.total_time > 0
         ? (playRecord.play_time / playRecord.total_time) * 100
