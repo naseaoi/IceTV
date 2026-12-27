@@ -235,6 +235,74 @@ it('excludes already aborted requests and resource limits', async () => {
   expect(recordSourceSearchOutcome).not.toHaveBeenCalled();
 });
 
+it.each(['timeout', 'limit', 'cancel'])(
+  '额外分页 %s 不取消共享加载，父级取消仍丢弃结果',
+  async (mode) => {
+    jest.useFakeTimers();
+    const controller = new AbortController();
+    let signal!: AbortSignal;
+    let finish!: (value: Response) => void;
+    let fail!: () => void;
+    const page = (id: number) =>
+      ({
+        ok: true,
+        headers: new Headers(),
+        body: null,
+        arrayBuffer: async () =>
+          new TextEncoder().encode(
+            JSON.stringify({
+              list: [
+                {
+                  ...item,
+                  vod_id: id,
+                  vod_play_url: '1$https://example.com/1.m3u8',
+                },
+              ],
+              pagecount: 3,
+            }),
+          ).buffer,
+      }) as Response;
+    fetchMock.mockImplementation(async (url: string, init: RequestInit) => {
+      if (url.includes('pg=2')) return page(2);
+      if (!url.includes('pg=3')) return page(1);
+      signal = init.signal!;
+      return new Promise<Response>((resolve, reject) => {
+        fail = () => reject(new ResourceLimitError());
+        finish = resolve;
+      });
+    });
+    const result = searchFromApi(site, 'movie', {
+      maxSearchPages: 3,
+      signal: controller.signal,
+      reportFailure: true,
+    });
+    const flush = () =>
+      new Promise<void>((resolve) =>
+        jest.requireActual('timers').setImmediate(resolve),
+      );
+    await flush();
+    if (mode === 'cancel') controller.abort();
+    if (mode === 'limit') fail();
+    if (mode === 'timeout') jest.advanceTimersByTime(4000);
+    expect((await result).map((row) => row.id)).toEqual(
+      mode === 'cancel' ? [] : ['1', '2'],
+    );
+    if (mode !== 'limit') {
+      expect(signal.aborted).toBe(false);
+      finish(page(3));
+      await flush();
+      expect(setCachedSearchPage).toHaveBeenCalledWith(
+        expect.anything(),
+        'movie',
+        3,
+        'ok',
+        expect.any(Array),
+        undefined,
+      );
+    }
+  },
+);
+
 it('counts page one once while fetching subsequent pages', async () => {
   fetchMock.mockImplementation(
     async () => new Response(JSON.stringify({ list: [], pagecount: 2 })),

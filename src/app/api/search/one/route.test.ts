@@ -90,3 +90,13 @@ it('补查仍只有子串匹配时返回未找到结果', async () => {
   expect(await response.json()).toEqual({ result: null, error: '未找到结果' });
   expect(global.fetch).toHaveBeenCalledTimes(2);
 });
+
+it('已断开的请求跳过搜索与补查', async () => {
+  const controller = new AbortController();
+  controller.abort();
+  await GET({
+    url: 'http://localhost/api/search/one?q=龍珠&resourceId=cms',
+    signal: controller.signal,
+  } as NextRequest);
+  expect(global.fetch).not.toHaveBeenCalled();
+});

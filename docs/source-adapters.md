@@ -17,6 +17,7 @@
 
 - 统一回源入口 `src/lib/downstream-sources/request.server.ts` 管理 `timeoutMs`、父级 `signal` 与 `UPSTREAM_METADATA_MAX_BYTES`，禁止自行 `fetch`。
 - 按响应类型用 `requestSourceText()`、`requestSourceJson(label, url, options)` 或 `requestSourceBytes()`；`label` 会进入失败日志，须用固定名称。
+- 普通 CMS 详情接口与 HTML 回退、西瓜卡通搜索及详情的多入口回退，每条链总预算 15 秒，单步至多 10 秒。普通 CMS 首项带 `vod_id` 时只接受与请求编号匹配的详情。
 - 连续请求共用预算时在外层建 `createTimedAbortController()`，如天涯网页搜索与批量详情。父级取消与 `ResourceLimitError` 原样透传，多入口回退遇父级取消也可返回空数组。
 - 搜索失败抛含状态码、超时或底层错误类型的 Error，多入口分别列原因，禁止包含关键词与完整地址。
 - `searchSpecialSource()` 将适配器故障转为 `SearchSourceUnavailableError`，原因留在 `[search.failure]`，见[搜索采样](source-health.md#搜索采样与诊断)。
@@ -49,6 +50,7 @@
 - HTTP 200 仍须检查业务 `code`。`Unauthorized` 仅使请求所用 token 失效，重登后重试一次，迟到失败不能清除新会话。
 - `/v3/search` 只取 `data.theater.search_data`，不混入推荐和相似作品。无分页，年份未知，统一标短剧。
 - `/v2/theater_parent/detail` 一次返回全集，按集号排序，作品名取顶层 `title`。共享详情只存作品与集 ID 的懒地址；播放时重取详情，同作品仅合并在途请求，完成即释放。
+- 作品和集编号都匹配且 `son_video_url` 明确为空字符串时按无可用剧集处理；缺集或缺字段仍属解析失败。
 - 七牛系 CDN 域名可变。签名 MP4 的 `sign` 触发实例短缓存；适配器另查十进制毫秒 `video_expiry_time`，剩余不足 10 分钟拒绝，缺失或非法时照常取址。
 - HTTP 视频升级 HTTPS，支持 Range、跨域，无需特定 Referer 或 UA。播放用自动或直连。
 

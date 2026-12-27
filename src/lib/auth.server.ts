@@ -1,6 +1,7 @@
 ﻿import 'server-only';
 
 import { NextRequest } from 'next/server';
+import { createHmac } from 'node:crypto';
 
 export type AuthRole = 'owner' | 'admin' | 'user';
 
@@ -106,8 +107,6 @@ export function shouldRefreshSession(
 
 let _cachedSecret: string | null = null;
 let _cachedKey: CryptoKey | null = null;
-let _cachedSigningSecret: string | null = null;
-let _cachedSigningKey: CryptoKey | null = null;
 
 async function getCachedKey(secret: string): Promise<CryptoKey> {
   if (_cachedKey && _cachedSecret === secret) {
@@ -125,35 +124,11 @@ async function getCachedKey(secret: string): Promise<CryptoKey> {
   return _cachedKey;
 }
 
-async function getCachedSigningKey(secret: string): Promise<CryptoKey> {
-  if (_cachedSigningKey && _cachedSigningSecret === secret) {
-    return _cachedSigningKey;
-  }
-
-  const keyData = new TextEncoder().encode(secret);
-  _cachedSigningKey = await crypto.subtle.importKey(
-    'raw',
-    keyData,
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  );
-  _cachedSigningSecret = secret;
-
-  return _cachedSigningKey;
-}
-
 export async function generateSignature(
   data: string,
   secret: string,
 ): Promise<string> {
-  const messageData = new TextEncoder().encode(data);
-  const key = await getCachedSigningKey(secret);
-  const signature = await crypto.subtle.sign('HMAC', key, messageData);
-
-  return Array.from(new Uint8Array(signature))
-    .map((byte) => byte.toString(16).padStart(2, '0'))
-    .join('');
+  return createHmac('sha256', secret).update(data).digest('hex');
 }
 
 export async function verifySignature(

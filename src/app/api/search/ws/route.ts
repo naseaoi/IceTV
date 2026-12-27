@@ -7,7 +7,7 @@ import { getAvailableApiSites, getConfigForRead } from '@/lib/config';
 import { normalizeRuntimeParams } from '@/lib/runtime-params';
 import { collectSearchAggregation } from '@/lib/search-aggregate';
 import {
-  peekCachedSearchAggregate,
+  readCachedSearchAggregate,
   refreshCachedSearchAggregate,
 } from '@/lib/search-cache';
 import {
@@ -47,7 +47,7 @@ export async function GET(request: NextRequest) {
   const maxSearchPages = runtimeParams.SearchDownstreamMaxPage;
   const sourceFailureCooldownMs =
     runtimeParams.SourceFailureCooldownSeconds * 1000;
-  // 单源总预算覆盖首页 + 两轮额外分页
+  // 单源总预算覆盖首页、额外分页与简繁补查
   const sourceTimeoutMs =
     runtimeParams.SearchRequestTimeoutSeconds * 1000 * 2.5;
   const sourceConcurrency = getSearchSourceConcurrency(
@@ -67,7 +67,7 @@ export async function GET(request: NextRequest) {
     : apiSites;
   const cachedAggregate = retrySources
     ? null
-    : peekCachedSearchAggregate(aggregateCacheParams);
+    : await readCachedSearchAggregate(aggregateCacheParams);
 
   if (cachedAggregate) {
     if (!cachedAggregate.fresh) {
@@ -91,6 +91,7 @@ export async function GET(request: NextRequest) {
       buildCachedSearchStream(
         query,
         apiSites.length,
+        apiSites.map((site) => site.key),
         cachedAggregate.entry.results,
         describeFailedSearchSources(
           apiSites,
@@ -128,6 +129,7 @@ export async function GET(request: NextRequest) {
 function buildCachedSearchStream(
   query: string,
   totalSources: number,
+  sourceKeys: string[],
   results: unknown[],
   failedSources: SearchFailedSource[],
 ): string {
@@ -136,6 +138,7 @@ function buildCachedSearchStream(
       type: 'start',
       query,
       totalSources,
+      sources: sourceKeys,
       timestamp: Date.now(),
     },
     {

@@ -168,6 +168,18 @@ describe('upstream proxy pool', () => {
     expect(unchanged).toBeGreaterThan(0);
   });
 
+  it('近期成功的节点仅在连续失败跨主机时退避，成功清除主机记录', () => {
+    process.env.UPSTREAM_PROXY_POOL = nodes[0];
+    const route = getUpstreamRoutes('example.com')[0];
+    reportUpstreamRouteFailure(route, 'previous.example');
+    reportUpstreamRouteSuccess(route, 'ok.example');
+    for (let i = 0; i < 3; i++) reportUpstreamRouteFailure(route, 'a.example');
+    reportUpstreamRouteFailure(route, 'a.example.');
+    expect(ids()).toContain(route.id);
+    reportUpstreamRouteFailure(route, 'b.example');
+    expect(ids()).not.toContain(route.id);
+  });
+
   it('trips after three failures and doubles probation backoff up to five minutes', () => {
     process.env.UPSTREAM_PROXY_POOL = nodes[0];
     let now = 1_000_000;

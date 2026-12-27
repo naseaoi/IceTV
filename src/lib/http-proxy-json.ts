@@ -317,15 +317,14 @@ function fetchHttpsStreamThroughProxy(
             return;
           }
 
-          const parsed = parseProxyHeader(
-            headerBuffer.subarray(0, headerEndIndex),
-          );
-          if (parsed.status < 200 || parsed.status >= 300) {
-            fail(new Error(`代理请求失败: ${parsed.status}`));
-            return;
-          }
-
+          let parsed: ReturnType<typeof parseProxyHeader>;
           try {
+            parsed = parseProxyHeader(headerBuffer.subarray(0, headerEndIndex));
+            if (parsed.status < 200 || parsed.status >= 300) {
+              fail(new Error(`代理请求失败: ${parsed.status}`));
+              return;
+            }
+
             bodyDecoder = createProxyBodyDecoder(parsed.headers);
           } catch (error) {
             fail(error as Error);

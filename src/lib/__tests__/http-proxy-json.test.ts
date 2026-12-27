@@ -201,3 +201,14 @@ it('响应头分隔符跨分片且正文大于头上限时完整保留正文', a
   expect((await reader.read()).done).toBe(true);
   expect(socket.destroy).not.toHaveBeenCalled();
 });
+
+it('非法响应头只拒绝对应请求', async () => {
+  const { socket, result } = setup();
+  expect(() =>
+    socket.emit(
+      'data',
+      Buffer.from('HTTP/1.1 200 OK\r\nBad Header: value\r\n\r\n'),
+    ),
+  ).not.toThrow();
+  await expect(result).rejects.toThrow();
+});

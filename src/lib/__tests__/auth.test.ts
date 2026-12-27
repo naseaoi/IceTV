@@ -155,3 +155,21 @@ describe('会话续期阈值', () => {
     expect(await verifySignature('alice:123', signature, 'secret')).toBe(false);
   });
 });
+
+it('UTF-8 签名与旧 WebCrypto HMAC 字节一致且旧值仍可验证', async () => {
+  const data = '分片/01.ts?name=測試';
+  const secret = '签名密钥-test';
+  const encoder = new global.TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const old = Buffer.from(
+    await crypto.subtle.sign('HMAC', key, encoder.encode(data)),
+  ).toString('hex');
+  await expect(generateSignature(data, secret)).resolves.toBe(old);
+  await expect(verifySignature(data, old, secret)).resolves.toBe(true);
+});

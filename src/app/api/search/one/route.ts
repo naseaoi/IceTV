@@ -53,6 +53,7 @@ export async function GET(request: NextRequest) {
     const isMatch = (result: { title: string }) =>
       simplifySearchText(result.title) === normalizedQuery;
     const results = await searchFromApi(targetSite, query, {
+      signal: request.signal,
       maxSearchPages,
       isMatch,
     });

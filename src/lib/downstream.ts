@@ -459,40 +459,41 @@ async function searchFromApiQuery(
     const pagesToFetch = Math.min(pageCount - 1, MAX_SEARCH_PAGES - 1);
 
     if (pagesToFetch > 0) {
-      results = [...results];
-      const additionalPageTasks = [];
-
-      for (let page = 2; page <= pagesToFetch + 1; page++) {
-        const pageUrl = buildCmsSearchUrl(apiSite.api, query, page);
-
-        additionalPageTasks.push(async () => {
-          if (options.signal?.aborted) {
-            return [];
-          }
-
-          const pageResult = await searchWithCache(
-            apiSite,
-            query,
-            page,
-            pageUrl,
-            searchTimeoutMs,
-            options.signal,
-          );
-          return pageResult.results;
-        });
-      }
-
-      const additionalResults = await runWithConcurrency(
-        additionalPageTasks,
-        EXTRA_SEARCH_PAGE_CONCURRENCY,
-        () => !options.signal?.aborted,
+      const wait = createTimedAbortController(
+        options.signal,
+        searchTimeoutMs / 2,
       );
-
-      additionalResults.forEach((pageResults) => {
-        if (pageResults.length > 0) {
-          results.push(...pageResults);
-        }
-      });
+      try {
+        const tasks = Array.from(
+          { length: pagesToFetch },
+          (_, index) => async () => {
+            const page = index + 2;
+            try {
+              const result = await searchWithCache(
+                apiSite,
+                query,
+                page,
+                buildCmsSearchUrl(apiSite.api, query, page),
+                searchTimeoutMs,
+                wait.signal,
+              );
+              return result.results;
+            } catch {
+              // 单页失败或等待到期只缺该页，已启动的共享加载仍在自身预算内填缓存。
+              return [];
+            }
+          },
+        );
+        const additional = await runWithConcurrency(
+          tasks,
+          EXTRA_SEARCH_PAGE_CONCURRENCY,
+          () => !wait.signal.aborted,
+        );
+        if (options.signal?.aborted) return [];
+        results = results.concat(additional.flat());
+      } finally {
+        wait.cleanup();
+      }
     }
 
     return uniqueSearchResults(results);
@@ -568,6 +569,7 @@ async function getDetailWithPageFallback(
   apiSite: ApiSite,
   id: string,
 ): Promise<SearchResult> {
+  const deadline = Date.now() + 15_000;
   let apiDetail: SearchResult | null = null;
   try {
     apiDetail = await getDetailFromVodApi(apiSite, id);
@@ -578,7 +580,13 @@ async function getDetailWithPageFallback(
     if (error instanceof ResourceLimitError) throw error;
   }
 
-  const pageDetail = await handleSpecialSourceDetail(id, apiSite);
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) throw new Error('详情请求超时');
+  const pageDetail = await handleSpecialSourceDetail(
+    id,
+    apiSite,
+    Math.min(10_000, remaining),
+  );
   if (!apiDetail) {
     return pageDetail;
   }
@@ -596,11 +604,13 @@ async function getDetailFromVodApi(
   apiSite: ApiSite,
   id: string,
 ): Promise<SearchResult> {
-  const detailUrl = `${apiSite.api}${API_CONFIG.detail.path}${id}`;
+  const detailUrl = new URL(apiSite.api);
+  detailUrl.searchParams.set('ac', 'videolist');
+  detailUrl.searchParams.set('ids', id);
 
   const abortState = createTimedAbortController(undefined, 10000);
   try {
-    const response = await fetchUpstream(detailUrl, {
+    const response = await fetchUpstream(detailUrl.href, {
       headers: API_CONFIG.detail.headers,
       signal: abortState.signal,
     });
@@ -623,7 +633,15 @@ async function getDetailFromVodApi(
       throw new Error('获取到的详情内容无效');
     }
 
-    const videoDetail = data.list[0];
+    const first = data.list[0];
+    const videoDetail =
+      first?.vod_id == null
+        ? first
+        : data.list.find(
+            (item: { vod_id?: unknown }) =>
+              item?.vod_id != null && String(item.vod_id) === id,
+          );
+    if (!videoDetail) throw new Error('获取到的详情内容无效');
     const { episodes: parsedEpisodes, titles } = videoDetail.vod_play_url
       ? parseVodPlayUrl(videoDetail.vod_play_url)
       : { episodes: [], titles: [] };
@@ -662,10 +680,11 @@ async function getDetailFromVodApi(
 async function handleSpecialSourceDetail(
   id: string,
   apiSite: ApiSite,
+  timeoutMs: number,
 ): Promise<SearchResult> {
-  const detailUrl = `${apiSite.detail}/index.php/vod/detail/id/${id}.html`;
+  const detailUrl = `${apiSite.detail}/index.php/vod/detail/id/${encodeURIComponent(id)}.html`;
 
-  const abortState = createTimedAbortController(undefined, 10000);
+  const abortState = createTimedAbortController(undefined, timeoutMs);
   let html = '';
   try {
     const response = await fetchUpstream(detailUrl, {

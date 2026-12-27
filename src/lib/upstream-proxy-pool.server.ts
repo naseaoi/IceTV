@@ -11,6 +11,8 @@ export interface UpstreamRoute {
 
 interface NodeHealth {
   failures: number;
+  firstHost?: string;
+  multipleHosts?: boolean;
   downUntil: number;
   backoffMs: number;
 }
@@ -269,7 +271,7 @@ export function reportUpstreamRouteFailure(
   if (!route.proxyUrl && !isUpstreamProxyPoolConfigured()) return;
   const [states, key] = healthStore(route, hostname);
   const now = Date.now();
-  const state = states.get(key) ?? {
+  const state: NodeHealth = states.get(key) ?? {
     failures: 0,
     downUntil: 0,
     backoffMs: 0,
@@ -277,7 +279,16 @@ export function reportUpstreamRouteFailure(
   // 下线期间仍在途的请求失败不再累计，避免一次故障把冷却翻倍到上限
   if (state.downUntil > now) return;
   state.failures += 1;
-  if (state.backoffMs > 0 || state.failures >= FAILURE_THRESHOLD) {
+  if (route.proxyUrl) {
+    const host = normalizeHost(hostname);
+    state.firstHost ??= host;
+    if (state.firstHost !== host) state.multipleHosts = true;
+  }
+  if (
+    state.backoffMs > 0 ||
+    (state.failures >= FAILURE_THRESHOLD &&
+      (!route.proxyUrl || state.multipleHosts || !isProxyRecentlyAlive(route)))
+  ) {
     state.backoffMs = state.backoffMs
       ? Math.min(state.backoffMs * 2, MAX_DOWN_MS)
       : MIN_DOWN_MS;

@@ -31,6 +31,7 @@ jest.mock('@/lib/search-cache', () => ({
     jest.requireActual('@/lib/search-cache').makeSearchAggregateCacheKey,
   persistCachedSearchAggregate: jest.fn(),
   peekCachedSearchAggregate: jest.fn(() => null),
+  readCachedSearchAggregate: jest.fn(async () => null),
   loadCachedSearchAggregate: jest.fn((_params, loader) => loader()),
   refreshCachedSearchAggregate: jest.fn((_params, loader) => loader()),
   setCachedSearchAggregate: jest.fn(),

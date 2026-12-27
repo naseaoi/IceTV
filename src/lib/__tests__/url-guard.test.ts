@@ -2,7 +2,10 @@
 
 import { ReadableStream } from 'stream/web';
 
-import { UpstreamCooldownError } from '@/lib/server-resource-errors';
+import {
+  ResourceLimitError,
+  UpstreamCooldownError,
+} from '@/lib/server-resource-errors';
 
 import {
   clearUrlGuardDnsCacheForTests,
@@ -174,6 +177,20 @@ describe('upstream route failover', () => {
       jest.advanceTimersByTime(5 * 60_000);
       await request();
       expect(via().slice(3)).toEqual(['proxy', 'direct']);
+    });
+
+    it.each([
+      [new ResourceLimitError(), 2],
+      [new UpstreamCooldownError(10), 2],
+      [new UpstreamCooldownError(10, true), 1],
+    ] as const)('直连对照仅在收到冷却响应时暂停 %p', async (error, count) => {
+      byRoute.mockImplementation((name) => {
+        if (name === 'direct') throw error;
+        return reply(403);
+      });
+      await expect(request()).resolves.toMatchObject({ status: 403 });
+      await request();
+      expect(via().filter((name) => name === 'direct')).toHaveLength(count);
     });
 
     it('keeps the original status when direct cannot connect', async () => {
@@ -470,21 +487,60 @@ describe('url guard', () => {
     jest.useRealTimers();
   });
 
-  it('rejects hanging DNS at the validation deadline without negative caching', async () => {
+  it.each(['0', '30000'])(
+    '同主机 DNS 合并且消费者独立超时，TTL=%s',
+    async (ttl) => {
+      jest.useFakeTimers();
+      process.env.PROXY_DNS_CACHE_TTL_MS = ttl;
+      let finish!: () => void;
+      lookup.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve([{ address: '93.184.216.34' }]);
+          }),
+      );
+      const url = 'https://slow.example/a';
+      const rejected = expect(
+        validateProxyUrlForRequest(url, { timeoutMs: 100 }),
+      ).rejects.toThrow('timeout');
+      const active = validateProxyUrlForRequest(url, { timeoutMs: 500 });
+      await advanceTime(100);
+      await rejected;
+      expect(getUrlGuardDnsCacheSizeForTests()).toBe(0);
+      expect(lookup).toHaveBeenCalledTimes(1);
+      finish();
+      await expect(active).resolves.toMatchObject({ ok: true });
+      await validateProxyUrlForRequest(url);
+      expect(lookup).toHaveBeenCalledTimes(ttl === '0' ? 2 : 1);
+      expect(jest.getTimerCount()).toBe(0);
+    },
+  );
+
+  it('挂起的 DNS 超过复用预算后重新解析，旧结果不能覆盖新记录', async () => {
     jest.useFakeTimers();
-    lookup.mockImplementationOnce(() => new Promise(() => {}));
-    const pending = validateProxyUrlForRequest('https://slow.example/a', {
-      timeoutMs: 100,
-    });
-    const rejected = expect(pending).rejects.toThrow('timeout');
-    await advanceTime(100);
+    process.env.PROXY_DNS_CACHE_TTL_MS = '30000';
+    let fail!: () => void;
+    lookup.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          fail = () => reject(new Error('late'));
+        }),
+    );
+    const url = 'https://slow.example/a';
+    const rejected = expect(validateProxyUrlForRequest(url)).rejects.toThrow(
+      'timeout',
+    );
+    jest.runOnlyPendingTimers();
     await rejected;
-    expect(getUrlGuardDnsCacheSizeForTests()).toBe(0);
-    await expect(
-      validateProxyUrlForRequest('https://slow.example/a'),
-    ).resolves.toMatchObject({ ok: true });
+    const next = validateProxyUrlForRequest(url);
     expect(lookup).toHaveBeenCalledTimes(2);
-    expect(jest.getTimerCount()).toBe(0);
+    await expect(next).resolves.toMatchObject({ ok: true });
+    fail();
+    await advanceTime(0);
+    await expect(validateProxyUrlForRequest(url)).resolves.toMatchObject({
+      ok: true,
+    });
+    expect(lookup).toHaveBeenCalledTimes(2);
   });
 
   it('preserves the caller abort reason while DNS is pending', async () => {

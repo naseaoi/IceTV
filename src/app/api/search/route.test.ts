@@ -50,6 +50,8 @@ jest.mock('@/lib/search-cache', () => ({
   makeSearchAggregateCacheKey:
     jest.requireActual('@/lib/search-cache').makeSearchAggregateCacheKey,
   peekCachedSearchAggregate: jest.fn(),
+  readCachedSearchAggregate: (params: unknown) =>
+    (peekCachedSearchAggregate as jest.Mock)(params),
   loadCachedSearchAggregate: jest.fn((_params, loader) => loader()),
   refreshCachedSearchAggregate: jest.fn((_params, loader) => loader()),
   persistCachedSearchAggregate: jest.fn(),
@@ -201,36 +203,25 @@ it('ranks before the quick-search source limit, preserving same-tier order and p
 });
 
 it('keeps upstream exception details out of source_error events', async () => {
-  const error = new Error('https://private.example/?token=secret');
   (runSearchAggregation as jest.Mock).mockImplementationOnce(
     async (options) => {
-      options.onSourceError(sites[0], error);
+      options.onSourceError(
+        sites[0],
+        new Error('https://private.example/?token=secret'),
+      );
       return [];
     },
   );
-  const log = jest.spyOn(console, 'error').mockImplementation(() => {});
-  try {
-    const response = await streamGET(request());
-    const text = await response.text();
-    const events = text
-      .trim()
-      .split('\n\n')
-      .map((line) => JSON.parse(line.slice(6)));
-    expect(events.find((event) => event.type === 'source_error')).toMatchObject(
-      {
-        source: sites[0].key,
-        error: '搜索失败',
-      },
-    );
-    expect(text).not.toContain('secret');
-    expect(log).toHaveBeenCalledWith(
-      '流式搜索源请求失败:',
-      sites[0].key,
-      error,
-    );
-  } finally {
-    log.mockRestore();
-  }
+  const text = await (await streamGET(request())).text();
+  const events = text
+    .trim()
+    .split('\n\n')
+    .map((line) => JSON.parse(line.slice(6)));
+  expect(events.find((event) => event.type === 'source_error')).toMatchObject({
+    source: sites[0].key,
+    error: '搜索失败',
+  });
+  expect(text).not.toContain('secret');
 });
 
 it('reports failed sources from fresh and cached aggregates', async () => {

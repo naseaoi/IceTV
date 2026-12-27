@@ -23,6 +23,7 @@ type SearchTask = {
   frames: Uint8Array[];
   bytes: number;
   done: boolean;
+  persisting?: Promise<void>;
   error?: unknown;
 };
 const tasks = new Map<string, SearchTask>();
@@ -36,8 +37,9 @@ export function createSharedSearchStream(
   signal: AbortSignal,
 ): ReadableStream<Uint8Array> {
   if (subscriberCount >= MAX_SUBSCRIBERS) throw new ResourceLimitError(503, 1);
+  const aggregateKey = makeSearchAggregateCacheKey(cacheParams);
   const key = JSON.stringify([
-    makeSearchAggregateCacheKey(cacheParams),
+    aggregateKey,
     options.retryFailed ? options.apiSites.map((site) => site.key) : null,
   ]);
   let task = tasks.get(key);
@@ -64,6 +66,11 @@ export function createSharedSearchStream(
   const removeTask = () => {
     if (tasks.get(key) === shared) tasks.delete(key);
   };
+  const releaseFrames = () => {
+    replayBytes -= shared.bytes;
+    shared.bytes = 0;
+    shared.frames = [];
+  };
   const detach = () => {
     if (detached) return;
     detached = true;
@@ -72,11 +79,11 @@ export function createSharedSearchStream(
     subscriberCount--;
     subscriber.wake();
     if (shared.subscribers.size === 0) {
+      // complete 后即使所有订阅者已读完，持久化期间仍保留回放。
+      if (shared.done && tasks.get(key) === shared) return;
       removeTask();
-      shared.abort.abort();
-      replayBytes -= shared.bytes;
-      shared.bytes = 0;
-      shared.frames = [];
+      if (!shared.done) shared.abort.abort();
+      releaseFrames();
     }
   };
   const onAbort = () => {
@@ -139,6 +146,7 @@ export function createSharedSearchStream(
           type: 'start',
           query: options.query,
           totalSources: options.apiSites.length,
+          sources: options.apiSites.map((site) => site.key),
         });
         let completedSources = 0;
         const aggregate = await collectSearchAggregation({
@@ -154,10 +162,9 @@ export function createSharedSearchStream(
               results,
             });
           },
-          onSourceError: (site, error) => {
+          onSourceError: (site) => {
             completedSources++;
             if (shared.abort.signal.aborted) return;
-            console.error('流式搜索源请求失败:', site.key, error);
             publish({
               type: 'source_error',
               source: site.key,
@@ -167,26 +174,39 @@ export function createSharedSearchStream(
           },
         });
         if (shared.abort.signal.aborted) return;
-        if (options.retryFailed) {
-          mergeRetriedSearchAggregate(
-            cacheParams,
-            new Set(options.apiSites.map((site) => site.key)),
-            aggregate,
-          );
-        } else {
-          await persistCachedSearchAggregate(cacheParams, aggregate);
-        }
         publish({
           type: 'complete',
           totalResults: aggregate.results.length,
           completedSources,
         });
+        shared.done = true;
+        try {
+          if (options.retryFailed) {
+            // 完整流已发 complete，但写入尚未结束时，稍后的回填会覆盖本地重试结果。
+            const full = tasks.get(JSON.stringify([aggregateKey, null]));
+            if (full?.persisting) await full.persisting.catch(() => {});
+            mergeRetriedSearchAggregate(
+              cacheParams,
+              new Set(options.apiSites.map((site) => site.key)),
+              aggregate,
+            );
+          } else {
+            shared.persisting = persistCachedSearchAggregate(
+              cacheParams,
+              aggregate,
+            );
+            await shared.persisting;
+          }
+        } catch (error) {
+          console.warn('流式搜索聚合缓存写入失败:', error);
+        }
       } catch (error) {
         shared.error = error;
         shared.abort.abort();
       } finally {
         shared.done = true;
         removeTask();
+        if (shared.subscribers.size === 0) releaseFrames();
         shared.subscribers.forEach((consumer) => consumer.wake());
       }
     })();

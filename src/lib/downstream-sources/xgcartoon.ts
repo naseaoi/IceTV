@@ -44,6 +44,7 @@ async function fetchXgcartoonHtml(
   url: string,
   signal?: AbortSignal,
   referer?: string,
+  timeoutMs = 10_000,
   onFailure?: (reason: string) => void,
 ): Promise<{ html: string; finalUrl: string } | null> {
   try {
@@ -55,6 +56,7 @@ async function fetchXgcartoonHtml(
       url,
       {
         headers,
+        timeoutMs,
         redirect: 'follow',
         signal,
       },
@@ -76,15 +78,23 @@ async function fetchXgcartoonHtmlFromOrigins(
   referer?: string,
   failures?: string[],
 ): Promise<{ origin: string; html: string; finalUrl: string } | null> {
+  const deadline = Date.now() + 15_000;
   for (const [index, origin] of origins.entries()) {
-    if (signal?.aborted) {
+    const remaining = deadline - Date.now();
+    if (signal?.aborted || remaining <= 0) {
       return null;
     }
 
     const url = toAbsoluteUrl(path, origin);
-    const result = await fetchXgcartoonHtml(url, signal, referer, (reason) => {
-      failures?.push(`入口${index + 1}: ${reason}`);
-    });
+    const result = await fetchXgcartoonHtml(
+      url,
+      signal,
+      referer,
+      Math.min(10_000, remaining),
+      (reason) => {
+        failures?.push(`入口${index + 1}: ${reason}`);
+      },
+    );
     if (!result) {
       continue;
     }

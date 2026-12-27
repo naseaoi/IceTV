@@ -159,6 +159,24 @@ async function rewriteM3U8Content(
       ? { allowCORS: 'true' }
       : {};
 
+  let base: URL | undefined;
+  try {
+    base = new URL(baseUrl);
+  } catch {
+    // 无效的基地址沿用通用解析器回退。
+  }
+  const resolveTarget = (path: string) => {
+    if (path.startsWith('http://') || path.startsWith('https://')) return path;
+    if (base) {
+      if (path.startsWith('//')) return base.protocol + path;
+      try {
+        return new URL(path, base).href;
+      } catch {
+        // 异常地址沿用通用解析器的回退规则。
+      }
+    }
+    return resolveUrl(baseUrl, path);
+  };
   const lines = content.split('\n');
   const rewrittenLines: Array<string | Promise<string>> = [];
   const proxyUrlCache = new Map<string, Promise<string>>();
@@ -166,10 +184,9 @@ async function rewriteM3U8Content(
   const buildProxyPath = async (
     path: 'segment' | 'm3u8' | 'key',
     targetUrl: string,
-    extra: Record<string, string> = {},
   ) => {
-    const extraKey = new URLSearchParams(extra).toString();
-    const cacheKey = `${path}\0${targetUrl}\0${extraKey}`;
+    const extra = path === 'm3u8' ? nestedPlaylistRoute : undefined;
+    const cacheKey = `${path}\0${targetUrl}`;
     const cached = proxyUrlCache.get(cacheKey);
     if (cached) {
       return cached;
@@ -204,7 +221,7 @@ async function rewriteM3U8Content(
     const line = lines[i].trim();
 
     if (line && !line.startsWith('#')) {
-      const resolvedUrl = resolveUrl(baseUrl, line);
+      const resolvedUrl = resolveTarget(line);
       rewrittenLines.push(
         effectiveAllowCors
           ? resolvedUrl
@@ -221,7 +238,7 @@ async function rewriteM3U8Content(
         rewriteUriAttribute(
           line,
           'SERVER-URI',
-          baseUrl,
+          resolveTarget,
           true,
           async (targetUrl) => targetUrl,
         ),
@@ -237,7 +254,7 @@ async function rewriteM3U8Content(
         rewriteUriAttribute(
           line,
           'URI',
-          baseUrl,
+          resolveTarget,
           effectiveAllowCors,
           async (targetUrl) => targetUrl,
         ),
@@ -250,7 +267,7 @@ async function rewriteM3U8Content(
         rewriteUriAttribute(
           line,
           'URI',
-          baseUrl,
+          resolveTarget,
           effectiveAllowCors,
           (targetUrl) => buildProxyPath('segment', targetUrl),
         ),
@@ -263,7 +280,7 @@ async function rewriteM3U8Content(
         rewriteUriAttribute(
           line,
           'URI',
-          baseUrl,
+          resolveTarget,
           isLive && effectiveAllowCors,
           (targetUrl) => buildProxyPath('key', targetUrl),
         ),
@@ -276,9 +293,9 @@ async function rewriteM3U8Content(
         rewriteUriAttribute(
           line,
           'URI',
-          baseUrl,
+          resolveTarget,
           isLive && effectiveAllowCors,
-          (targetUrl) => buildProxyPath('m3u8', targetUrl, nestedPlaylistRoute),
+          (targetUrl) => buildProxyPath('m3u8', targetUrl),
         ),
       );
       continue;
@@ -290,10 +307,8 @@ async function rewriteM3U8Content(
         i++;
         const nextLine = lines[i].trim();
         if (nextLine && !nextLine.startsWith('#')) {
-          const resolvedUrl = resolveUrl(baseUrl, nextLine);
-          rewrittenLines.push(
-            buildProxyPath('m3u8', resolvedUrl, nestedPlaylistRoute),
-          );
+          const resolvedUrl = resolveTarget(nextLine);
+          rewrittenLines.push(buildProxyPath('m3u8', resolvedUrl));
         } else {
           rewrittenLines.push(nextLine);
         }
@@ -319,14 +334,14 @@ function hasUriAttribute(line: string, attributeName: string): boolean {
 function rewriteUriAttribute(
   line: string,
   attributeName: string,
-  baseUrl: string,
+  resolveTarget: (path: string) => string,
   allowDirect: boolean,
   buildProxyUrl: (targetUrl: string) => Promise<string>,
 ): string | Promise<string> {
   const uriMatch = line.match(createUriAttributePattern(attributeName));
   if (!uriMatch) return line;
 
-  const resolvedUrl = resolveUrl(baseUrl, uriMatch[2]);
+  const resolvedUrl = resolveTarget(uriMatch[2]);
   const replaceUri = (url: string) =>
     line.replace(uriMatch[0], () => `${uriMatch[1]}${url}${uriMatch[3]}`);
   return allowDirect

@@ -4,6 +4,7 @@ import type { NextRequest } from 'next/server';
 
 import { installStreamPolyfills } from '@/app/api/test-utils/stream-polyfills';
 import { getAvailableApiSites, getConfigForRead } from '@/lib/config';
+import { db } from '@/lib/db';
 import { searchFromApi } from '@/lib/downstream';
 import { DEFAULT_RUNTIME_PARAMS } from '@/lib/runtime-params';
 import { clearSearchSourceFailureCooldownsForTests } from '@/lib/search-aggregate';
@@ -69,7 +70,10 @@ const events = async (response: Response) =>
     .split('\n\n')
     .map((line) => JSON.parse(line.slice(6)));
 
+let sequence = 0;
 beforeEach(() => {
+  // 清本地缓存不清 SQLite，各用例使用不同聚合键。
+  sites[0].api = `https://a.example/${++sequence}`;
   jest.clearAllMocks();
   clearSearchCachesForTests();
   clearSearchSourceFailureCooldownsForTests();
@@ -90,7 +94,9 @@ beforeEach(() => {
       }),
   );
 });
-afterEach(() => {
+afterEach(async () => {
+  await tick();
+  jest.restoreAllMocks();
   clearSearchCachesForTests();
 });
 
@@ -105,6 +111,11 @@ it('同键并发共享各源任务，后到者回放已完成源并收到后续�
   pending.get('b')![0].finish([video('b')]);
   const [left, right] = await Promise.all([firstEvents, secondEvents]);
   expect(left).toEqual(right);
+  expect(left[0]).toMatchObject({
+    type: 'start',
+    totalSources: 2,
+    sources: ['a', 'b'],
+  });
   expect(
     left
       .filter((event) => event.type === 'source_result')
@@ -115,6 +126,7 @@ it('同键并发共享各源任务，后到者回放已完成源并收到后续�
     totalResults: 2,
     completedSources: 2,
   });
+  await tick();
   expect(
     peekCachedSearchAggregate({
       query: 'test',
@@ -124,6 +136,11 @@ it('同键并发共享各源任务，后到者回放已完成源并收到后续�
     })?.entry.results,
   ).toHaveLength(2);
   const cached = await events(await GET(request()));
+  expect(cached[0]).toMatchObject({
+    type: 'start',
+    totalSources: 2,
+    sources: ['a', 'b'],
+  });
   expect(
     cached.find((event) => event.source === 'aggregate-cache'),
   ).toBeDefined();
@@ -247,4 +264,82 @@ it('订阅者达到上限返回繁忙，取消后恢复准入', async () => {
   expect(next.status).toBe(200);
   await next.body!.cancel();
   await tick();
+});
+
+it('本地冷启动重放共享聚合，重试只调度选中源', async () => {
+  const first = await GET(request());
+  pending.forEach((loads, key) => loads[0].finish([video(key)]));
+  await events(first);
+  await tick();
+  clearSearchCachesForTests();
+  const read = jest.spyOn(db, 'getSharedCache');
+  const cached = await events(await GET(request()));
+  expect(cached.some((event) => event.source === 'aggregate-cache')).toBe(true);
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(searchFromApi).toHaveBeenCalledTimes(2);
+  clearSearchCachesForTests();
+  const retry = await GET({
+    ...request(),
+    url: request().url + '&retry=a',
+  } as NextRequest);
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(searchFromApi).toHaveBeenCalledTimes(3);
+  pending.get('a')![1].finish([video('a')]);
+  await events(retry);
+});
+
+it('查库失败照常搜索，写入等待期间可完整读完和回放，写失败只告警', async () => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  let fail!: () => void;
+  jest
+    .spyOn(db, 'getSharedCache')
+    .mockRejectedValueOnce(new Error('read'))
+    .mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          fail = () => reject(new Error('write'));
+        }),
+    );
+  const first = await GET(request());
+  pending.forEach((loads, key) => loads[0].finish([video(key)]));
+  const result = await events(first);
+  expect(result.at(-1).type).toBe('complete');
+  const replay = await GET(request());
+  expect(searchFromApi).toHaveBeenCalledTimes(2);
+  fail();
+  await tick();
+  expect(warn).toHaveBeenCalled();
+  expect(await events(replay)).toEqual(result);
+});
+
+it('完整聚合慢写入期间重试成功，写入结束后本地仍保留重试结果', async () => {
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  (searchFromApi as jest.Mock).mockRejectedValueOnce(new Error('offline'));
+  const first = await GET(request());
+  let resume!: () => void;
+  const write = db.setSharedCache.bind(db);
+  jest.spyOn(db, 'setSharedCache').mockImplementationOnce(async (...args) => {
+    await new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    return write(...args);
+  });
+  pending.get('b')![0].finish([video('b')]);
+  expect(await events(first)).toContainEqual(
+    expect.objectContaining({ type: 'source_error', source: 'a' }),
+  );
+  await tick();
+  const retry = await GET({
+    ...request(),
+    url: request().url + '&retry=a',
+  } as NextRequest);
+  pending.get('a')![0].finish([video('a')]);
+  await events(retry);
+  resume();
+  await tick();
+  const cached = await events(await GET(request()));
+  expect(cached.some((event) => event.type === 'source_error')).toBe(false);
+  expect(
+    cached.find((event) => event.source === 'aggregate-cache').results,
+  ).toEqual([video('b'), video('a')]);
 });

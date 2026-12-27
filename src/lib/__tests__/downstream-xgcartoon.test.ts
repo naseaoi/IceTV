@@ -216,6 +216,23 @@ describe('西瓜逐集解析预算与取消', () => {
     jest.clearAllMocks();
   });
 
+  it.each(['搜索', '详情'])(
+    '%s多入口共用十五秒，每步最多十秒',
+    async (mode) => {
+      (global.fetch as jest.Mock).mockImplementation(waitForAbort);
+      const assertion = expect(
+        mode === '搜索'
+          ? searchFromXgcartoon(site, 'test')
+          : getDetailFromXgcartoon(site, 'test'),
+      ).rejects.toThrow();
+      await advanceTime(10_000);
+      expect(global.fetch).toHaveBeenCalledTimes(2);
+      await advanceTime(5_000);
+      await assertion;
+      expect(global.fetch).toHaveBeenCalledTimes(2);
+    },
+  );
+
   it('全部域名挂起时总预算在 20 秒中止播放页回退和后续取址', async () => {
     const fetchMock = global.fetch as jest.Mock;
     fetchMock.mockImplementation(waitForAbort);

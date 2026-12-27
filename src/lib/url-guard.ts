@@ -4,7 +4,10 @@ import net from 'net';
 import { waitForSharedLoad } from '@/lib/concurrency';
 import { isDevProxyActive } from '@/lib/dev-proxy';
 import { createTimedAbortController } from '@/lib/downstream-sources/shared';
-import { UpstreamCooldownError } from '@/lib/server-resource-errors';
+import {
+  ResourceLimitError,
+  UpstreamCooldownError,
+} from '@/lib/server-resource-errors';
 import {
   type UpstreamRoute,
   fetchViaUpstreamRoute,
@@ -53,6 +56,13 @@ type DnsCacheEntry = {
 };
 
 const dnsCache = new Map<string, DnsCacheEntry>();
+const dnsInflight = new Map<
+  string,
+  {
+    task: Promise<DnsCacheEntry['addresses']>;
+    expiresAt: number;
+  }
+>();
 let dnsLookup: DnsLookup = lookup;
 
 export type UrlValidationResult =
@@ -257,7 +267,12 @@ async function loadUpstream(
         return settleSuspects(checked);
       } catch (error) {
         if (signal.aborted) throw error;
-        pauseDirectCheck(hostname);
+        if (
+          !(error instanceof ResourceLimitError) ||
+          (error instanceof UpstreamCooldownError && error.responseReceived)
+        ) {
+          pauseDirectCheck(hostname);
+        }
         return new Response(null, {
           status: response.status,
           statusText: response.statusText,
@@ -296,6 +311,7 @@ function isReusableBody(body: BodyInit): boolean {
 
 export function clearUrlGuardDnsCacheForTests(): void {
   dnsCache.clear();
+  dnsInflight.clear();
 }
 
 export function getUrlGuardDnsCacheSizeForTests(): number {
@@ -422,12 +438,30 @@ async function lookupAndCacheHostname(
     return cached.addresses;
   }
 
-  let addresses: { address: string }[];
+  const pending = dnsInflight.get(hostname);
+  if (pending && pending.expiresAt > now) return pending.task;
+  // 底层 lookup 不可取消。限制复用窗口和在途表大小，替换后的迟到结果不再写缓存。
+  const task = dnsLookup(hostname, { all: true, verbatim: true });
+  dnsInflight.delete(hostname);
+  dnsInflight.set(hostname, { task, expiresAt: now + getFetchTimeoutMs() });
+  if (dnsInflight.size > DNS_CACHE_MAX_ENTRIES) {
+    const oldest = dnsInflight.keys().next().value;
+    if (oldest !== undefined) dnsInflight.delete(oldest);
+  }
   try {
-    addresses = await dnsLookup(hostname, { all: true, verbatim: true });
+    const addresses = await task;
+    if (ttlMs > 0 && dnsInflight.get(hostname)?.task === task) {
+      const completedAt = Date.now();
+      setDnsCacheEntry(
+        hostname,
+        { addresses, expiresAt: completedAt + ttlMs },
+        completedAt,
+      );
+    }
+    return addresses;
   } catch (error) {
     const negativeTtlMs = getDnsNegativeCacheTtlMs();
-    if (negativeTtlMs > 0) {
+    if (negativeTtlMs > 0 && dnsInflight.get(hostname)?.task === task) {
       const completedAt = Date.now();
       setDnsCacheEntry(
         hostname,
@@ -436,17 +470,9 @@ async function lookupAndCacheHostname(
       );
     }
     throw error;
+  } finally {
+    if (dnsInflight.get(hostname)?.task === task) dnsInflight.delete(hostname);
   }
-
-  if (ttlMs > 0) {
-    const completedAt = Date.now();
-    setDnsCacheEntry(
-      hostname,
-      { addresses, expiresAt: completedAt + ttlMs },
-      completedAt,
-    );
-  }
-  return addresses;
 }
 
 // hostname 来自外部 URL，基数不可控；Map 按插入顺序充当 LRU，命中时移到队尾
