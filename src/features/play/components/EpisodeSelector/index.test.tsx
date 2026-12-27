@@ -18,6 +18,7 @@ import EpisodeSelector, {
   buildMobileEpisodeStrip,
   MOBILE_EPISODE_STRIP_SIZE,
 } from '@/features/play/components/EpisodeSelector';
+import { ReviewEditor } from '@/features/reviews/components/ReviewEditor';
 import { PartyContext } from '@/features/watch-party/hooks/party-context';
 import { PartyProgressGuard } from '@/features/watch-party/lib/party-progress';
 import type {
@@ -30,6 +31,7 @@ import {
   DEFAULT_RUNTIME_CONFIG,
 } from '@/lib/runtime-config';
 import type { SearchResult } from '@/lib/types';
+import { installCloseWatcherMock } from '@/test-utils/close-watcher';
 
 function restoreProperty(
   target: object,
@@ -187,8 +189,40 @@ jest.mock('next/dynamic', () => ({
     loader: () => Promise<ComponentType<Record<string, unknown>>>,
     options?: { loading?: ComponentType },
   ) => {
-    const isPartyChat = loader.toString().includes('PartyChatPanel');
-    if (!isPartyChat) {
+    const source = loader.toString();
+    if (source.includes('ReviewsTab')) {
+      return function DynamicReviewsTabStub({
+        editRequested,
+        onEditRequestHandled,
+      }: {
+        editRequested?: boolean;
+        onEditRequestHandled?: () => void;
+      }) {
+        const [editing, setEditing] = useState(false);
+        useEffect(() => {
+          if (!editRequested) return;
+          setEditing(true);
+          onEditRequestHandled?.();
+        }, [editRequested, onEditRequestHandled]);
+        return (
+          <div
+            data-dynamic-component
+            data-reviews-tab-stub=''
+            data-editing={String(editing)}
+          >
+            {editing && (
+              <ReviewEditor
+                initial={null}
+                workTitle='三体'
+                onSubmit={jest.fn()}
+                onCancel={jest.fn()}
+              />
+            )}
+          </div>
+        );
+      };
+    }
+    if (!source.includes('PartyChatPanel')) {
       return function DynamicComponentStub() {
         return <div data-dynamic-component />;
       };
@@ -238,13 +272,33 @@ jest.mock('next/navigation', () => ({
 
 jest.mock('@/features/play/components/EpisodeSelector/InfoTab', () => ({
   InfoTab: ({
+    layout,
+    onToggleFavorite,
+    onOpenReview,
     onCreateWatchParty,
     watchPartyCreating,
   }: {
+    layout?: 'mobile' | 'desktop';
+    onToggleFavorite?: () => void;
+    onOpenReview?: () => void;
     onCreateWatchParty?: () => void;
     watchPartyCreating?: boolean;
   }) => (
-    <div data-dynamic-component>
+    <div data-dynamic-component data-info-tab-stub={layout}>
+      {onToggleFavorite && (
+        <button
+          type='button'
+          data-info-favorite={layout}
+          onClick={onToggleFavorite}
+        >
+          {layout === 'desktop' ? '收藏桌面入口' : '收藏移动入口'}
+        </button>
+      )}
+      {onOpenReview && (
+        <button type='button' data-info-review={layout} onClick={onOpenReview}>
+          {layout === 'desktop' ? '评价桌面入口' : '评价移动入口'}
+        </button>
+      )}
       {onCreateWatchParty && (
         <button
           type='button'
@@ -360,7 +414,20 @@ function render(
 }
 
 describe('EpisodeSelector', () => {
+  const originalMedia = Object.getOwnPropertyDescriptor(window, 'matchMedia');
+  beforeEach(() => {
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: () => ({
+        matches: false,
+        addEventListener: jest.fn(),
+        removeEventListener: jest.fn(),
+      }),
+    });
+  });
   afterEach(() => {
+    restoreProperty(window, 'matchMedia', originalMedia);
     mockSearchParams = new URLSearchParams();
   });
 
@@ -416,11 +483,12 @@ describe('EpisodeSelector', () => {
       window,
       'matchMedia',
     );
-    const matchMedia = jest.fn().mockReturnValue({
-      matches: true,
+    jest.useFakeTimers();
+    const matchMedia = jest.fn().mockImplementation((query: string) => ({
+      matches: query === MOBILE_QUERY,
       addEventListener: jest.fn(),
       removeEventListener: jest.fn(),
-    });
+    }));
     Object.defineProperty(window, 'matchMedia', {
       configurable: true,
       value: matchMedia,
@@ -437,11 +505,11 @@ describe('EpisodeSelector', () => {
         <EpisodeSelector totalEpisodes={0} episodes_titles={[]} />,
       );
 
-      // 移动端评价面板按 MOBILE_QUERY 判断后打开，调用次数即打开次数
-      const reviewOpens = () =>
-        matchMedia.mock.calls.filter(([query]) => query === MOBILE_QUERY)
-          .length;
-      expect(reviewOpens()).toBe(1);
+      expect(screen.getByRole('dialog', { name: '评价' })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+      act(() => {
+        jest.advanceTimersByTime(400);
+      });
       expect(window.location.search).toBe('?source=a&id=a-id');
       expect(window.location.hash).toBe('#top');
 
@@ -449,8 +517,9 @@ describe('EpisodeSelector', () => {
       mockSearchParams = new URLSearchParams(window.location.search);
       rerender(<EpisodeSelector totalEpisodes={0} episodes_titles={[]} />);
 
-      expect(reviewOpens()).toBe(1);
+      expect(screen.queryByRole('dialog', { name: '评价' })).toBeNull();
     } finally {
+      jest.useRealTimers();
       restoreProperty(window, 'matchMedia', originalMatchMedia);
     }
   });
@@ -782,6 +851,121 @@ describe('EpisodeSelector', () => {
     expect(button).toHaveAttribute('title', '竖屏播放');
     fireEvent.click(button);
     expect(onEnterVertical).toHaveBeenCalledTimes(1);
+  });
+
+  it('移动端操作行移除收藏与评价按钮，保留竖屏播放、选集、换源、弹幕与一起看', () => {
+    const { container } = render(
+      <EpisodeSelector
+        totalEpisodes={6}
+        episodes_titles={['第1集', '第2集', '第3集', '第4集', '第5集', '第6集']}
+        onToggleFavorite={jest.fn()}
+        onEnterVertical={jest.fn()}
+        canCreateParty
+        onCreateParty={jest.fn()}
+      />,
+      { runtimeConfig: { ENABLE_DANMAKU: true } },
+    );
+
+    const actionRow = container.querySelector(
+      '.md\\:hidden > .overflow-x-auto',
+    );
+    expect(actionRow).not.toBeNull();
+    const labels = Array.from(actionRow!.querySelectorAll('button')).map(
+      (btn) => btn.getAttribute('aria-label') || btn.textContent?.trim(),
+    );
+    expect(labels).toEqual(['竖屏播放', '选集', '换源', '弹幕', '一起看']);
+  });
+
+  it('详情区评价入口在移动端只打开评价抽屉而不进入编辑，桌面端切到评价并进入编辑', async () => {
+    const originalMatchMedia = Object.getOwnPropertyDescriptor(
+      window,
+      'matchMedia',
+    );
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: jest.fn().mockImplementation((query: string) => ({
+        matches: query === MOBILE_QUERY,
+        addEventListener: jest.fn(),
+        removeEventListener: jest.fn(),
+      })),
+    });
+
+    try {
+      const { container } = render(
+        <EpisodeSelector totalEpisodes={1} episodes_titles={['第1集']} />,
+      );
+
+      const mobileReviewBtn = await screen.findByRole('button', {
+        name: '评价移动入口',
+      });
+      fireEvent.click(mobileReviewBtn);
+
+      const dialog = screen.getByRole('dialog', { name: '评价' });
+      const mobileReviewsStub = dialog.querySelector('[data-reviews-tab-stub]');
+      expect(mobileReviewsStub).not.toBeNull();
+      expect(mobileReviewsStub).toHaveAttribute('data-editing', 'false');
+
+      const desktopReviewBtn = screen.getByRole('button', {
+        name: '评价桌面入口',
+      });
+      fireEvent.click(desktopReviewBtn);
+
+      const desktopNav = screen.getByRole('navigation', { name: '面板标签' });
+      const desktopReviewTab = Array.from(
+        desktopNav.querySelectorAll('button'),
+      ).find((btn) => btn.textContent?.includes('评价'));
+      expect(desktopReviewTab).toHaveAttribute('aria-current', 'page');
+
+      const desktopReviewsStub = container.querySelector(
+        '.md\\:flex [data-reviews-tab-stub]',
+      );
+      expect(desktopReviewsStub).not.toBeNull();
+      expect(desktopReviewsStub).toHaveAttribute('data-editing', 'true');
+    } finally {
+      restoreProperty(window, 'matchMedia', originalMatchMedia);
+    }
+  });
+
+  it('openReviewsRequest 在移动端或沉浸态仍打开评价抽屉且不进入编辑', () => {
+    const originalMatchMedia = Object.getOwnPropertyDescriptor(
+      window,
+      'matchMedia',
+    );
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: jest.fn().mockImplementation((query: string) => ({
+        matches: query === MOBILE_QUERY,
+        addEventListener: jest.fn(),
+        removeEventListener: jest.fn(),
+      })),
+    });
+
+    try {
+      const { rerender } = render(
+        <EpisodeSelector
+          totalEpisodes={1}
+          episodes_titles={['第1集']}
+          openReviewsRequest={0}
+        />,
+      );
+      expect(screen.queryByRole('dialog', { name: '评价' })).toBeNull();
+
+      rerender(
+        <EpisodeSelector
+          totalEpisodes={1}
+          episodes_titles={['第1集']}
+          openReviewsRequest={1}
+        />,
+      );
+
+      const dialog = screen.getByRole('dialog', { name: '评价' });
+      expect(dialog.querySelector('[data-reviews-tab-stub]')).toHaveAttribute(
+        'data-editing',
+        'false',
+      );
+    } finally {
+      restoreProperty(window, 'matchMedia', originalMatchMedia);
+    }
   });
 
   describe('私密观影室集成', () => {
@@ -1295,5 +1479,117 @@ describe('EpisodeSelector', () => {
         screen.getByRole('textbox', { name: '发送聊天消息' }),
       ).not.toHaveFocus();
     });
+
+    it('观影室移动端默认显示聊天，切到详情后可收藏并打开评价抽屉', async () => {
+      setViewportMobile(true);
+      const onToggleFavorite = jest.fn();
+      const party = createTestPartySession({
+        status: 'joined',
+        connected: true,
+        roomId: 'r1',
+        code: 'K7M2P9QX',
+        selfId: 'self',
+        hostId: 'host',
+      });
+
+      render(
+        <EpisodeSelector
+          totalEpisodes={1}
+          episodes_titles={['第1集']}
+          detail={sampleDetail}
+          onToggleFavorite={onToggleFavorite}
+        />,
+        { session: party.session },
+      );
+
+      const mobileNav = screen.getByRole('navigation', {
+        name: '观影室与详情',
+      });
+      const mobileButtons = Array.from(mobileNav.querySelectorAll('button'));
+      const mobileChatBtn = mobileButtons.find((btn) =>
+        btn.textContent?.includes('聊天'),
+      )!;
+      const mobileDetailBtn = mobileButtons.find((btn) =>
+        btn.textContent?.includes('详情'),
+      )!;
+      expect(mobileChatBtn).toHaveAttribute('aria-current', 'page');
+
+      fireEvent.click(mobileDetailBtn);
+      expect(mobileDetailBtn).toHaveAttribute('aria-current', 'page');
+
+      const favoriteBtn = await screen.findByRole('button', {
+        name: '收藏移动入口',
+      });
+      fireEvent.click(favoriteBtn);
+      expect(onToggleFavorite).toHaveBeenCalledTimes(1);
+
+      const reviewBtn = screen.getByRole('button', { name: '评价移动入口' });
+      fireEvent.click(reviewBtn);
+
+      const dialog = screen.getByRole('dialog', { name: '评价' });
+      expect(dialog.querySelector('[data-reviews-tab-stub]')).toHaveAttribute(
+        'data-editing',
+        'false',
+      );
+    });
   });
 });
+
+it.each(['收起', '窄屏', '沉浸', '收起后弹窗'])(
+  '安卓返回只响应可见的桌面子视图：%s',
+  async (scenario) => {
+    const back = installCloseWatcherMock();
+    const original = Object.getOwnPropertyDescriptor(window, 'matchMedia');
+    let mobile = false;
+    let split = true;
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: (query: string) => ({
+        matches:
+          query === MOBILE_QUERY ? mobile : query.includes('1280px') && split,
+        addEventListener: jest.fn(),
+        removeEventListener: jest.fn(),
+      }),
+    });
+    try {
+      const view = (collapsed = false, immersive = false) => (
+        <EpisodeSelector
+          totalEpisodes={1}
+          episodes_titles={['第一集']}
+          isEpisodeSelectorCollapsed={collapsed}
+          immersive={immersive}
+        />
+      );
+      const { rerender } = render(view());
+      fireEvent.click(await screen.findByText('评价桌面入口'));
+      const active = () => back.instances.filter((w) => !w.destroyed);
+      expect(active()).toHaveLength(1);
+      if (scenario === '收起后弹窗') {
+        fireEvent.click(screen.getByLabelText('展开编辑'));
+        expect(active()).toHaveLength(2);
+        rerender(view(true));
+        expect(active()).toHaveLength(1);
+        expect(
+          screen.getByRole('dialog', { name: '编辑评价' }),
+        ).toBeInTheDocument();
+        act(() => back.back());
+        await waitFor(() =>
+          expect(screen.queryByRole('dialog', { name: '编辑评价' })).toBeNull(),
+        );
+        expect(active()).toHaveLength(0);
+        return;
+      }
+      mobile = scenario === '窄屏';
+      split = scenario === '收起';
+      rerender(view(scenario === '收起', scenario === '沉浸'));
+      expect(active()).toHaveLength(0);
+      mobile = false;
+      split = false;
+      rerender(view(true));
+      expect(active()).toHaveLength(1);
+    } finally {
+      back.restore();
+      restoreProperty(window, 'matchMedia', original);
+    }
+  },
+);

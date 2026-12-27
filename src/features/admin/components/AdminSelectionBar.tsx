@@ -6,6 +6,7 @@ import {
   AdminFloatingBar,
   adminFloatingBarGhostButton,
 } from '@/features/admin/components/AdminSaveBar';
+import { useCloseOnBack } from '@/hooks/useCloseOnBack';
 
 // 列表勾选后的批量操作栏，放进 AdminFloatingDock；长列表滚到下方勾选时无需回到顶部操作
 export default function AdminSelectionBar({
@@ -19,6 +20,10 @@ export default function AdminSelectionBar({
   clearDisabled?: boolean;
   children: ReactNode;
 }) {
+  useCloseOnBack(true, () => {
+    if (!clearDisabled) onClear();
+  });
+
   return (
     <AdminFloatingBar label='批量操作'>
       <span className='min-w-0 flex-1 truncate text-sm tabular-nums'>

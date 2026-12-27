@@ -32,6 +32,7 @@ import {
   type FavoriteSort,
 } from '@/features/favorites/lib/favorite-library';
 import type { FavoriteBatchInput } from '@/features/favorites/lib/library-query';
+import { useCloseOnBack } from '@/hooks/useCloseOnBack';
 import { batchFavorites, bindCatalogFavorites } from '@/lib/db.client';
 import { FAVORITE_RENDER_CHUNK as RENDER_CHUNK } from '@/lib/favorites-count';
 import { getErrorMessage, isAbortError } from '@/lib/user-facing-error';
@@ -197,6 +198,13 @@ export function FavoritesPageClient({
     setSelecting(false);
     clearSelection();
   }, [clearSelection]);
+  const displayLibraryTotal = displayPage?.libraryTotal ?? 0;
+  const showSelectionButton = loading
+    ? (skeletonCount ?? 0) > 0
+    : displayLibraryTotal > 0;
+  useCloseOnBack(selecting && (showSelectionButton || canOperate), () => {
+    if (!batchBusy) exitSelecting();
+  });
   const gridSelection = useMemo<FavoriteGridSelection | undefined>(
     () =>
       selecting
@@ -271,7 +279,6 @@ export function FavoritesPageClient({
   };
 
   const displayTotal = displayPage?.total ?? 0;
-  const displayLibraryTotal = displayPage?.libraryTotal ?? 0;
   const displayNarrowed = displayPage?.narrowed ?? narrowed;
   const displayQuery = displayPage?.query ?? query;
   const emptyDescription = displayQuery.trim()
@@ -382,9 +389,7 @@ export function FavoritesPageClient({
             counts={counts}
             loading={countsLoading}
             action={
-              (loading
-                ? (skeletonCount ?? 0) > 0
-                : displayLibraryTotal > 0) && (
+              showSelectionButton && (
                 <>
                   <SelectModeButton
                     active={selecting}

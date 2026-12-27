@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 
+import { ReviewEditor } from '@/features/reviews/components/ReviewEditor';
 import { installCloseWatcherMock } from '@/test-utils/close-watcher';
 
 import ModalShell, { useDeferredClose } from './ModalShell';
@@ -135,6 +136,32 @@ it('安卓返回与 Esc 一样关闭弹窗，不受遮罩关闭开关限制', ()
       </ModalShell>,
     );
     expect(back.instances.every((watcher) => watcher.destroyed)).toBe(true);
+  } finally {
+    back.restore();
+  }
+});
+
+it('安卓返回在ModalShell退场前释放内联编辑监听', () => {
+  const back = installCloseWatcherMock();
+  try {
+    const { rerender } = render(
+      <ModalShell isOpen onClose={jest.fn()}>
+        <ReviewEditor
+          initial={null}
+          workTitle='三体'
+          onSubmit={jest.fn()}
+          onCancel={jest.fn()}
+        />
+      </ModalShell>,
+    );
+    expect(back.instances.filter((w) => !w.destroyed)).toHaveLength(2);
+    rerender(
+      <ModalShell isOpen={false} onClose={jest.fn()}>
+        {null}
+      </ModalShell>,
+    );
+    expect(screen.getByLabelText('评价内容')).toBeInTheDocument();
+    expect(back.instances.every((w) => w.destroyed)).toBe(true);
   } finally {
     back.restore();
   }

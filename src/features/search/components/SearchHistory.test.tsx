@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { cacheManager } from '@/lib/db.client.cache';
+import { installCloseWatcherMock } from '@/test-utils/close-watcher';
 
 import SearchHistory from './SearchHistory';
 import { SearchHistorySkeleton } from './SearchPageSkeleton';
@@ -137,4 +138,40 @@ describe('搜索历史加载条数', () => {
       3,
     );
   });
+});
+it('安卓返回结束长按删除模式，加载或清空时释放监听', () => {
+  jest.useFakeTimers();
+  const back = installCloseWatcherMock();
+  try {
+    const view = (loading = false, items = ['三体']) => (
+      <SearchHistory
+        loading={loading}
+        searchHistory={items}
+        setSearchQuery={jest.fn()}
+      />
+    );
+    const { rerender } = render(view());
+    function enter() {
+      const chip = screen.getByText('三体').closest('button')!;
+      touch(chip, 'start');
+      act(() => {
+        jest.advanceTimersByTime(600);
+      });
+      touch(chip, 'end');
+      expect(screen.getByText('完成')).toBeInTheDocument();
+    }
+    enter();
+    act(() => back.back());
+    expect(screen.queryByText('完成')).toBeNull();
+    enter();
+    rerender(view(true));
+    expect(back.instances.every((w) => w.destroyed)).toBe(true);
+    rerender(view());
+    expect(back.instances.some((w) => !w.destroyed)).toBe(true);
+    rerender(view(false, []));
+    expect(back.instances.every((w) => w.destroyed)).toBe(true);
+  } finally {
+    back.restore();
+    jest.useRealTimers();
+  }
 });

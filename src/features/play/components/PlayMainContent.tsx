@@ -710,6 +710,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
             className='contents [&_button:disabled]:cursor-not-allowed [&_button:disabled]:opacity-50'
           >
             <EpisodeSelector
+              isEpisodeSelectorCollapsed={isEpisodeSelectorCollapsed}
               totalEpisodes={totalEpisodes}
               episodes_titles={detail?.episodes_titles || []}
               value={currentEpisodeIndex + 1}

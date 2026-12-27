@@ -1,11 +1,9 @@
 import type Artplayer from 'artplayer';
 import {
   ArrowLeftRight,
-  Heart,
   LayoutGrid,
   MessageSquare,
   Smartphone,
-  Star,
   UsersRound,
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
@@ -67,7 +65,12 @@ import {
   usePartyState,
 } from '@/features/watch-party/hooks/party-context';
 import { usePartyChatUnread } from '@/features/watch-party/hooks/usePartyChatUnread';
-import { MOBILE_QUERY, useIsMobileViewport } from '@/hooks/useIsMobileViewport';
+import { BackContainerVisible } from '@/hooks/useCloseOnBack';
+import {
+  MOBILE_QUERY,
+  useIsMobileViewport,
+  useViewportQuery,
+} from '@/hooks/useIsMobileViewport';
 import { useVerticalScrollEdgeFade } from '@/hooks/useVerticalScrollEdgeFade';
 import { getDisplayEpisodeCount } from '@/lib/episode-groups';
 import { getVerticalScrollMaskStyle } from '@/lib/scroll-edge-fade';
@@ -224,6 +227,7 @@ interface EpisodeSelectorProps {
   /** 递增时切到观影室聊天标签并聚焦输入框（普通页面按聊天快捷键） */
   openPartyChatRequest?: number;
   /** 处于竖屏沉浸模式（宽屏下仍通过底部面板响应打开请求） */
+  isEpisodeSelectorCollapsed?: boolean;
   immersive?: boolean;
   /** 点击移动端操作行「竖屏播放」按钮进入竖屏沉浸模式 */
   onEnterVertical?: () => void;
@@ -303,12 +307,22 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   openDanmakuRequest = 0,
   openPartyChatRequest = 0,
   immersive = false,
+  isEpisodeSelectorCollapsed = false,
   onEnterVertical,
   canCreateParty = false,
   creatingParty = false,
   onCreateParty,
   onInviteViewers,
 }) => {
+  const isMobile = useIsMobileViewport();
+  // md 以上对应 split，窄屏对应 phone-landscape；竖屏平板收起后仍显示侧栏。
+  const sideBySide = useViewportQuery(
+    '(orientation: landscape), (min-width: 1280px)',
+  );
+  const desktopVisible =
+    isMobile === false &&
+    !immersive &&
+    (!isEpisodeSelectorCollapsed || sideBySide === false);
   const runtimeConfig = useRuntimeConfig();
   const danmakuEnabled = runtimeConfig.ENABLE_DANMAKU;
 
@@ -484,9 +498,9 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   const handleReviewEditRequestHandled = useCallback(() => {
     setReviewEditRequested(false);
   }, []);
-  const openMobileReviewEditor = useCallback(() => {
+  const openMobileReviews = useCallback(() => {
+    setReviewEditRequested(false);
     setMobileSheet('reviews');
-    setReviewEditRequested(true);
   }, []);
 
   const stripEpisodes = useMemo(
@@ -739,41 +753,6 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
     <div className={EPISODE_SELECTOR_ROOT_CLASS}>
       <div className={MOBILE_PANEL_CLASS}>
         <div className={MOBILE_ACTION_ROW_CLASS}>
-          {onToggleFavorite && (
-            <button
-              type='button'
-              aria-label={
-                favoriteStatus === 'loading'
-                  ? '正在读取收藏状态'
-                  : favoriteStatus === 'error'
-                    ? '重试收藏状态'
-                    : favorited
-                      ? '取消收藏'
-                      : '添加收藏'
-              }
-              disabled={favoriteStatus === 'loading'}
-              aria-busy={favoriteStatus === 'loading'}
-              aria-pressed={favorited}
-              className={MOBILE_ICON_BUTTON_CLASS}
-              onClick={onToggleFavorite}
-            >
-              {favoriteStatus ? (
-                favoriteStatus === 'loading' ? (
-                  <Spinner className='h-4 w-4' />
-                ) : (
-                  <Heart className='h-4 w-4 text-gray-500 dark:text-gray-400' />
-                )
-              ) : (
-                <Heart
-                  className={`h-4 w-4 ${
-                    favorited
-                      ? 'fill-red-500 text-red-500'
-                      : 'text-gray-500 dark:text-gray-400'
-                  }`}
-                />
-              )}
-            </button>
-          )}
           {onEnterVertical && (
             <button
               type='button'
@@ -813,14 +792,6 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
               弹幕
             </button>
           )}
-          <button
-            type='button'
-            className={MOBILE_ACTION_BUTTON_CLASS}
-            onClick={() => setMobileSheet('reviews')}
-          >
-            <Star className='h-3.5 w-3.5' />
-            评价
-          </button>
           {canCreateParty && onCreateParty && (
             <button
               type='button'
@@ -890,19 +861,23 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
               />
               <PlayerPanelContent>
                 {mobileContentTab === 'chat' ? (
-                  <PartyChatSlot
-                    mobile
-                    onInviteViewers={onInviteViewers}
-                    focusRequest={chatFocusRequest}
-                    onFocusHandled={handleChatFocusHandled}
-                  />
+                  <BackContainerVisible.Provider
+                    value={!immersive && sideBySide === false}
+                  >
+                    <PartyChatSlot
+                      mobile
+                      onInviteViewers={onInviteViewers}
+                      focusRequest={chatFocusRequest}
+                      onFocusHandled={handleChatFocusHandled}
+                    />
+                  </BackContainerVisible.Provider>
                 ) : (
-                  renderInfoTab('mobile', openMobileReviewEditor)
+                  renderInfoTab('mobile', openMobileReviews)
                 )}
               </PlayerPanelContent>
             </>
           ) : (
-            renderInfoTab('mobile', openMobileReviewEditor)
+            renderInfoTab('mobile', openMobileReviews)
           )}
         </div>
 
@@ -953,79 +928,81 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
         </MobileSheet>
       </div>
 
-      <div className={DESKTOP_PANEL_CLASS}>
-        <SeasonPanelDecor />
-        <TabBar
-          tabs={desktopTabs}
-          active={desktopTab}
-          onChange={setDesktopTab}
-        />
+      <BackContainerVisible.Provider value={desktopVisible}>
+        <div className={DESKTOP_PANEL_CLASS}>
+          <SeasonPanelDecor />
+          <TabBar
+            tabs={desktopTabs}
+            active={desktopTab}
+            onChange={setDesktopTab}
+          />
 
-        <PlayerPanelContent>
-          {inParty && desktopTab === 'chat' && (
-            <PartyChatSlot
-              onInviteViewers={onInviteViewers}
-              focusRequest={chatFocusRequest}
-              onFocusHandled={handleChatFocusHandled}
-            />
-          )}
-          {desktopTab === 'main' && (
-            <div
-              ref={detailScrollFade.ref}
-              {...{ [DETAIL_SCROLL_ATTR]: '' }}
-              className={DESKTOP_DETAIL_SCROLL_CLASS}
-              onScroll={detailScrollFade.onScroll}
-              // 只淡出底边：顶部是吸顶的选集标题与分页
-              style={getVerticalScrollMaskStyle(
-                false,
-                detailScrollFade.hasBottomFade,
-              )}
-            >
-              {renderInfoTab('desktop', openDesktopReviewEditor)}
-              {hasEpisodesTab && (
-                <section
-                  aria-label='选集'
-                  className='min-w-0 border-t border-gray-100 dark:border-white/[0.06]'
-                >
-                  <EpisodesTab
-                    flow
-                    title={
-                      <div className={`pt-3 ${PLAYER_PANEL_INSET_CLASS}`}>
-                        <SectionTitle
-                          label='选集'
-                          mark={<SeasonMark className='w-[18px] shrink-0' />}
-                          count={
-                            displayEpisodeCount > 1
-                              ? displayEpisodeCount
-                              : undefined
-                          }
-                        />
-                      </div>
-                    }
-                    loading={detailLoading}
-                    totalEpisodes={totalEpisodes}
-                    episodes_titles={episodes_titles}
-                    episodesPerPage={episodesPerPage}
-                    value={value}
-                    onChange={onChange}
-                    episodeGroups={detail?.episode_groups}
-                    episodeProgress={episodeProgress}
-                    variantSources={variantSources}
-                    currentSource={currentSource}
-                    currentId={currentId}
-                    onSourceChange={onSourceChange}
-                  />
-                </section>
-              )}
-            </div>
-          )}
-          {desktopTab === 'sources' && renderSourcesTab()}
-          {danmakuEnabled &&
-            desktopTab === 'danmaku' &&
-            renderDanmakuTab(false)}
-          {desktopTab === 'reviews' && renderReviewsTab()}
-        </PlayerPanelContent>
-      </div>
+          <PlayerPanelContent>
+            {inParty && desktopTab === 'chat' && (
+              <PartyChatSlot
+                onInviteViewers={onInviteViewers}
+                focusRequest={chatFocusRequest}
+                onFocusHandled={handleChatFocusHandled}
+              />
+            )}
+            {desktopTab === 'main' && (
+              <div
+                ref={detailScrollFade.ref}
+                {...{ [DETAIL_SCROLL_ATTR]: '' }}
+                className={DESKTOP_DETAIL_SCROLL_CLASS}
+                onScroll={detailScrollFade.onScroll}
+                // 只淡出底边：顶部是吸顶的选集标题与分页
+                style={getVerticalScrollMaskStyle(
+                  false,
+                  detailScrollFade.hasBottomFade,
+                )}
+              >
+                {renderInfoTab('desktop', openDesktopReviewEditor)}
+                {hasEpisodesTab && (
+                  <section
+                    aria-label='选集'
+                    className='min-w-0 border-t border-gray-100 dark:border-white/[0.06]'
+                  >
+                    <EpisodesTab
+                      flow
+                      title={
+                        <div className={`pt-3 ${PLAYER_PANEL_INSET_CLASS}`}>
+                          <SectionTitle
+                            label='选集'
+                            mark={<SeasonMark className='w-[18px] shrink-0' />}
+                            count={
+                              displayEpisodeCount > 1
+                                ? displayEpisodeCount
+                                : undefined
+                            }
+                          />
+                        </div>
+                      }
+                      loading={detailLoading}
+                      totalEpisodes={totalEpisodes}
+                      episodes_titles={episodes_titles}
+                      episodesPerPage={episodesPerPage}
+                      value={value}
+                      onChange={onChange}
+                      episodeGroups={detail?.episode_groups}
+                      episodeProgress={episodeProgress}
+                      variantSources={variantSources}
+                      currentSource={currentSource}
+                      currentId={currentId}
+                      onSourceChange={onSourceChange}
+                    />
+                  </section>
+                )}
+              </div>
+            )}
+            {desktopTab === 'sources' && renderSourcesTab()}
+            {danmakuEnabled &&
+              desktopTab === 'danmaku' &&
+              renderDanmakuTab(false)}
+            {desktopTab === 'reviews' && renderReviewsTab()}
+          </PlayerPanelContent>
+        </div>
+      </BackContainerVisible.Provider>
     </div>
   );
 };

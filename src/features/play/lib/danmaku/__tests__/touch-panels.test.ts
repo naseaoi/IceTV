@@ -3,6 +3,7 @@ import {
   DANMAKU_PANEL_OPEN_CLASS,
   DANMAKU_TOUCH_PANEL_MEDIA_QUERY,
 } from '@/features/play/lib/danmaku/touch-panels';
+import { installCloseWatcherMock } from '@/test-utils/close-watcher';
 
 type Handler = (...args: never[]) => unknown;
 
@@ -274,6 +275,30 @@ describe('bindDanmakuTouchPanels', () => {
       expect(config.classList.contains(DANMAKU_PANEL_OPEN_CLASS)).toBe(false);
       expect(configPanel.style.left).toBe('');
     } finally {
+      restore();
+    }
+  });
+
+  it('安卓返回关闭已展开的弹幕设置或样式面板，关闭与销毁时清理监听', () => {
+    const restore = mockTouchMedia(true);
+    const back = installCloseWatcherMock();
+    try {
+      const { player, emit, config, configIcon, style, styleIcon } =
+        createFixture();
+      bindDanmakuTouchPanels(player);
+
+      tap(configIcon);
+      expect(config.classList.contains(DANMAKU_PANEL_OPEN_CLASS)).toBe(true);
+      back.back();
+      expect(config.classList.contains(DANMAKU_PANEL_OPEN_CLASS)).toBe(false);
+      expect(back.instances.every((watcher) => watcher.destroyed)).toBe(true);
+
+      tap(styleIcon);
+      expect(style.classList.contains(DANMAKU_PANEL_OPEN_CLASS)).toBe(true);
+      emit('destroy');
+      expect(back.instances.every((watcher) => watcher.destroyed)).toBe(true);
+    } finally {
+      back.restore();
       restore();
     }
   });

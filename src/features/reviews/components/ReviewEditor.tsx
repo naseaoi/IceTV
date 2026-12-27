@@ -21,7 +21,7 @@ import { OptionSwitchRow } from '@/components/OptionSwitchRow';
 import Spinner from '@/components/Spinner';
 import { RatingInput } from '@/features/reviews/components/RatingInput';
 import type { VideoReviewDraft } from '@/features/reviews/hooks/useVideoReviews';
-import { useCloseOnBack } from '@/hooks/useCloseOnBack';
+import { useCloseSubviewOnBack } from '@/hooks/useCloseOnBack';
 import { REVIEW_CONTENT_MAX_LENGTH } from '@/lib/video-reviews';
 
 export interface ReviewEditorProps {
@@ -58,7 +58,7 @@ export function ReviewOptionsMenu({
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
-  useCloseOnBack(open, () => setOpen(false));
+  useCloseSubviewOnBack(open, () => setOpen(false));
 
   useEffect(() => {
     if (!open) return;
@@ -215,6 +215,9 @@ export function ReviewEditor({
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const modal = variant === 'modal';
+  useCloseSubviewOnBack(!modal && Boolean(onCancel), () => {
+    if (!savingRef.current) onCancel?.();
+  });
   const [error, setError] = useState('');
   const [expanded, setExpanded] = useState(false);
   const fullTextareaRef = useRef<HTMLTextAreaElement>(null);

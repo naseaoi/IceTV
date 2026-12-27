@@ -56,7 +56,7 @@ import {
   formatDeliveryDate,
 } from '@/features/time-capsule/lib/capsules-client';
 import type { TimeCapsuleUserMessage } from '@/features/time-capsule/types';
-import { useCloseOnBack } from '@/hooks/useCloseOnBack';
+import { BackContainerVisible, useCloseOnBack } from '@/hooks/useCloseOnBack';
 import { useListLayoutMotion } from '@/hooks/useListLayoutMotion';
 import { usePresence } from '@/hooks/usePresence';
 import {
@@ -726,7 +726,8 @@ export default function MessagePanel({
     if (view.kind === 'list') onClose();
     else setView({ kind: 'list' });
   }, [onClose, view.kind]);
-  useCloseOnBack(open, closeCurrentView);
+  useCloseOnBack(open, onClose);
+  useCloseOnBack(open && view.kind !== 'list', () => setView({ kind: 'list' }));
 
   useEffect(() => {
     if (!open) return;
@@ -845,55 +846,57 @@ export default function MessagePanel({
           ref={scrollRef}
           className='min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4'
         >
-          {view.kind === 'settings' ? (
-            <MessageSettings onSaved={onSettingsSaved} />
-          ) : view.kind === 'announcements' ? (
-            <MessageAnnouncements />
-          ) : view.kind === 'review' ? (
-            <MessageReviewDetail
-              key={view.message.id}
-              message={view.message}
-              onNavigate={onClose}
-            />
-          ) : view.kind === 'capsule' ? (
-            <CapsuleLetter letter={view.message} onNavigate={onClose} />
-          ) : loading && page.items.length === 0 ? (
-            <ListLoadingState className={MESSAGE_STATE_CLASS} />
-          ) : loadError && page.items.length === 0 ? (
-            <div className='flex min-h-full flex-col items-center justify-center gap-3 px-4 text-center'>
-              <div className='flex h-11 w-11 items-center justify-center rounded-full bg-gray-100 text-gray-400 dark:bg-gray-800 dark:text-gray-500'>
-                <RefreshCw className='h-5 w-5' />
+          <BackContainerVisible.Provider value={open}>
+            {view.kind === 'settings' ? (
+              <MessageSettings onSaved={onSettingsSaved} />
+            ) : view.kind === 'announcements' ? (
+              <MessageAnnouncements />
+            ) : view.kind === 'review' ? (
+              <MessageReviewDetail
+                key={view.message.id}
+                message={view.message}
+                onNavigate={onClose}
+              />
+            ) : view.kind === 'capsule' ? (
+              <CapsuleLetter letter={view.message} onNavigate={onClose} />
+            ) : loading && page.items.length === 0 ? (
+              <ListLoadingState className={MESSAGE_STATE_CLASS} />
+            ) : loadError && page.items.length === 0 ? (
+              <div className='flex min-h-full flex-col items-center justify-center gap-3 px-4 text-center'>
+                <div className='flex h-11 w-11 items-center justify-center rounded-full bg-gray-100 text-gray-400 dark:bg-gray-800 dark:text-gray-500'>
+                  <RefreshCw className='h-5 w-5' />
+                </div>
+                <div>
+                  <p className='text-sm font-medium text-gray-700 dark:text-gray-200'>
+                    消息加载失败
+                  </p>
+                  <p className='mt-1 text-xs text-gray-400 dark:text-gray-500'>
+                    {loadError}
+                  </p>
+                </div>
+                <button
+                  type='button'
+                  className='rounded-md bg-brand-600 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-brand-700'
+                  onClick={() => void onRetry()}
+                >
+                  重新加载
+                </button>
               </div>
-              <div>
-                <p className='text-sm font-medium text-gray-700 dark:text-gray-200'>
-                  消息加载失败
-                </p>
-                <p className='mt-1 text-xs text-gray-400 dark:text-gray-500'>
-                  {loadError}
-                </p>
-              </div>
-              <button
-                type='button'
-                className='rounded-md bg-brand-600 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-brand-700'
-                onClick={() => void onRetry()}
-              >
-                重新加载
-              </button>
-            </div>
-          ) : (
-            <MessageList
-              items={page.items}
-              hasMore={Boolean(page.nextCursor)}
-              loadingMore={loadingMore}
-              workingIds={workingIds}
-              onRead={onRead}
-              onUntrack={onUntrack}
-              onLoadMore={onLoadMore}
-              onNavigate={onClose}
-              onOpenReview={openReview}
-              onOpenCapsule={openCapsule}
-            />
-          )}
+            ) : (
+              <MessageList
+                items={page.items}
+                hasMore={Boolean(page.nextCursor)}
+                loadingMore={loadingMore}
+                workingIds={workingIds}
+                onRead={onRead}
+                onUntrack={onUntrack}
+                onLoadMore={onLoadMore}
+                onNavigate={onClose}
+                onOpenReview={openReview}
+                onOpenCapsule={openCapsule}
+              />
+            )}
+          </BackContainerVisible.Provider>
         </div>
       </div>
     </div>,

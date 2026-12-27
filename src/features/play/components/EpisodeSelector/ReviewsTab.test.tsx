@@ -211,6 +211,32 @@ describe('ReviewsTab', () => {
     expect(remove).toHaveBeenCalledTimes(1);
   });
 
+  it('未请求编辑时，已评价展示本人卡片并可手动进入编辑，未评价直接展示编辑器', () => {
+    const { rerender } = render(
+      <ReviewsTab
+        {...baseProps}
+        favorited
+        reviews={buildState({ myReview })}
+      />,
+    );
+
+    expect(screen.getByText('很好看')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '保存' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '编辑' }));
+    expect(screen.getByRole('button', { name: '保存' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '取消' })).toBeInTheDocument();
+
+    rerender(
+      <ReviewsTab
+        {...baseProps}
+        favorited
+        reviews={buildState({ myReview: null })}
+      />,
+    );
+    expect(screen.getByLabelText('评价内容')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '保存' })).toBeInTheDocument();
+  });
+
   it('opens the editor when requested from the info entry and marks own public review', () => {
     const onEditRequestHandled = jest.fn();
     render(

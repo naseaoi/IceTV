@@ -1,8 +1,9 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { ListPickerModal } from '@/features/lists/components/ListPickerModal';
 import { ProfileLists } from '@/features/lists/components/ProfileLists';
 import {
+  createList,
   fetchMyLists,
   fetchProfileLists,
 } from '@/features/lists/lib/lists-client';
@@ -10,6 +11,7 @@ import {
   clearListCountCookie,
   writeListCountCookie,
 } from '@/lib/list-count-cookies';
+import { installCloseWatcherMock } from '@/test-utils/close-watcher';
 
 jest.mock('@/features/lists/lib/lists-client', () => ({
   fetchMyLists: jest.fn(),
@@ -92,4 +94,66 @@ it('个人主页零条计数先占位，实际空状态与骨架共用留白', a
   expect(screen.getByText('暂无公开片单').parentElement).toHaveClass(
     ...classes,
   );
+});
+
+it('安卓返回先收起手动新建片单并保留名称，保存中拒绝，之后再关闭弹窗', async () => {
+  const back = installCloseWatcherMock();
+  try {
+    jest.mocked(fetchMyLists).mockResolvedValueOnce([
+      {
+        id: '1',
+        name: '已有',
+        description: '',
+        visibility: 'private',
+        itemCount: 0,
+        viewCount: 0,
+        likeCount: 0,
+        covers: [],
+        version: 1,
+        updatedAt: 1,
+      },
+    ]);
+    const onClose = jest.fn();
+    render(<ListPickerModal target={target} onClose={onClose} />);
+    fireEvent.click(await screen.findByText('新建片单'));
+    fireEvent.change(screen.getByLabelText('片单名称'), {
+      target: { value: '草稿' },
+    });
+    act(() => back.back());
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('新建片单'));
+    expect(screen.getByLabelText('片单名称')).toHaveValue('草稿');
+    let reject!: () => void;
+    jest.mocked(createList).mockImplementationOnce(
+      () =>
+        new Promise((_, fail) => {
+          reject = () => fail(new Error());
+        }),
+    );
+    fireEvent.click(screen.getByText('创建'));
+    act(() => back.back());
+    expect(screen.getByLabelText('片单名称')).toBeDisabled();
+    expect(onClose).not.toHaveBeenCalled();
+    await act(async () => reject());
+    act(() => back.back());
+    expect(screen.queryByLabelText('片单名称')).toBeNull();
+    act(() => back.back());
+    expect(onClose).toHaveBeenCalledTimes(1);
+  } finally {
+    back.restore();
+  }
+});
+
+it('默认新建片单时安卓返回直接关闭弹窗', async () => {
+  const back = installCloseWatcherMock();
+  try {
+    jest.mocked(fetchMyLists).mockResolvedValueOnce([]);
+    const onClose = jest.fn();
+    render(<ListPickerModal target={target} onClose={onClose} />);
+    await screen.findByLabelText('片单名称');
+    act(() => back.back());
+    expect(onClose).toHaveBeenCalledTimes(1);
+  } finally {
+    back.restore();
+  }
 });

@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 
 import { useAuthSession } from '@/components/AuthProvider';
 import { fetchList } from '@/features/lists/lib/lists-client';
 import type { ListDetail } from '@/features/lists/types';
+import { installCloseWatcherMock } from '@/test-utils/close-watcher';
 
 import { ListDetailPageClient } from './ListDetailPageClient';
 
@@ -164,4 +165,44 @@ it('编辑条目时信息行恢复部数，退出编辑恢复进度', async () =
   expect(
     within(metadata).getByLabelText('已看 0 部，共 4 部'),
   ).toBeInTheDocument();
+});
+
+it('编辑片单条目时安卓返回退出编辑模式', async () => {
+  const back = installCloseWatcherMock();
+  try {
+    const detail = makeDetail();
+    detail.isOwner = true;
+    await renderDetail(detail);
+
+    fireEvent.click(screen.getByRole('button', { name: '片单操作' }));
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: '排序与移出' }),
+    );
+    expect(screen.getByRole('button', { name: '取消' })).toBeInTheDocument();
+
+    act(() => back.back());
+    expect(screen.queryByRole('button', { name: '取消' })).toBeNull();
+  } finally {
+    back.restore();
+  }
+});
+
+it('片单详情刷新失败时安卓返回不再拦截已隐藏的编辑模式', async () => {
+  const back = installCloseWatcherMock();
+  try {
+    await renderDetail({ ...makeDetail(), isOwner: true });
+    fireEvent.click(screen.getByRole('button', { name: '片单操作' }));
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: '排序与移出' }),
+    );
+    expect(back.instances.some((watcher) => !watcher.destroyed)).toBe(true);
+    jest.mocked(fetchList).mockRejectedValueOnce(new Error());
+    await act(async () => {
+      window.dispatchEvent(new Event('favoritesUpdated'));
+    });
+    expect(screen.queryByRole('button', { name: '取消' })).toBeNull();
+    expect(back.instances.every((watcher) => watcher.destroyed)).toBe(true);
+  } finally {
+    back.restore();
+  }
 });

@@ -52,6 +52,7 @@ import type {
   ListViewerProgress,
 } from '@/features/lists/types';
 import { useBackNavigation } from '@/hooks/useBackNavigation';
+import { useCloseOnBack } from '@/hooks/useCloseOnBack';
 import { useListLayoutMotion } from '@/hooks/useListLayoutMotion';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { formatRelativeTime } from '@/lib/relative-time';
@@ -120,6 +121,9 @@ export function ListDetailPageClient({
   // 编辑模式下的草稿顺序，完成时一次提交；null 表示未在编辑
   const [draft, setDraft] = useState<ListItem[] | null>(null);
   const [savingDraft, setSavingDraft] = useState(false);
+  useCloseOnBack(state.status === 'ready' && draft !== null, () => {
+    if (!savingDraft) setDraft(null);
+  });
 
   useEffect(() => {
     const controller = new AbortController();

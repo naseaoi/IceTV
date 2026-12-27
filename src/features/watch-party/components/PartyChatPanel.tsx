@@ -49,7 +49,7 @@ import {
   copyPartyInvite,
 } from '@/features/watch-party/lib/copy-party-invite';
 import { writePartyParam } from '@/features/watch-party/lib/party-link';
-import { useCloseOnBack } from '@/hooks/useCloseOnBack';
+import { useCloseSubviewOnBack } from '@/hooks/useCloseOnBack';
 import { usePresence } from '@/hooks/usePresence';
 import { useRetainedValue } from '@/hooks/useRetainedValue';
 import { showToast } from '@/lib/toast';
@@ -106,7 +106,7 @@ export function PartyChatPanel({
 
   const showReconnect = usePartyReconnecting();
 
-  useCloseOnBack(membersOpen, () => setMembersOpen(false));
+  useCloseSubviewOnBack(membersOpen, () => setMembersOpen(false));
   // 菜单与资料卡叠在列表之上，Esc 先关它们
   const membersOnTop = membersOpen && !userMenu && !profileCard;
   useEffect(() => {

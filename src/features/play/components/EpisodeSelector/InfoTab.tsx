@@ -371,11 +371,19 @@ export const InfoTab: React.FC<InfoTabProps> = ({
     />
   );
 
+  const reviewButtonLabel = desktop
+    ? myReview
+      ? '编辑我的评价'
+      : '写评价'
+    : myReview
+      ? '我的评价'
+      : '评价';
+
   const reviewButton = onOpenReview && (
     <button
       type='button'
-      aria-label={myReview ? '编辑我的评价' : '写评价'}
-      title={myReview ? '编辑我的评价' : '写评价'}
+      aria-label={reviewButtonLabel}
+      title={reviewButtonLabel}
       className={actionButtonClass}
       onClick={onOpenReview}
     >
@@ -401,7 +409,7 @@ export const InfoTab: React.FC<InfoTabProps> = ({
       ) : iconOnlyActions ? null : myReview ? (
         '已评价'
       ) : (
-        '写评价'
+        '评价'
       )}
     </button>
   );

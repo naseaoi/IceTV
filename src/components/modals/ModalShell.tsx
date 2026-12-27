@@ -12,7 +12,7 @@ import {
 import { createPortal } from 'react-dom';
 
 import { useBodyScrollLock } from '@/components/user-menu/useBodyScrollLock';
-import { useCloseOnBack } from '@/hooks/useCloseOnBack';
+import { BackContainerVisible, useCloseOnBack } from '@/hooks/useCloseOnBack';
 import { usePresence } from '@/hooks/usePresence';
 
 interface ModalShellProps {
@@ -174,7 +174,9 @@ export default function ModalShell({
         className={`motion-dialog relative w-full rounded-2xl bg-white shadow-2xl shadow-black/10 ring-1 ring-gray-900/[0.08] dark:bg-gray-900 dark:shadow-black/50 dark:ring-white/[0.08] ${panelClassName || ''}`}
         onClick={(event) => event.stopPropagation()}
       >
-        {childrenSnapshot.current}
+        <BackContainerVisible.Provider value={isOpen}>
+          {childrenSnapshot.current}
+        </BackContainerVisible.Provider>
       </div>
     </div>,
     document.body,

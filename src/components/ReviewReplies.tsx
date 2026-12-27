@@ -10,6 +10,7 @@ import ProfileAvatar from '@/components/ProfileAvatar';
 import ReportDialog from '@/components/ReportDialog';
 import UserRoleBadge from '@/components/UserRoleBadge';
 import WatchLevelBadge from '@/components/WatchLevelBadge';
+import { useCloseSubviewOnBack } from '@/hooks/useCloseOnBack';
 import { formatRelativeTime } from '@/lib/relative-time';
 import type { PublicReviewReply } from '@/lib/types';
 import { getErrorMessage, isAbortError } from '@/lib/user-facing-error';
@@ -137,9 +138,14 @@ function ReplyComposer({
 }) {
   const [content, setContent] = useState('');
   const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
   const [error, setError] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const trimmed = content.trim();
+
+  useCloseSubviewOnBack(true, () => {
+    if (!sendingRef.current) onCancel();
+  });
 
   useEffect(() => {
     textareaRef.current?.focus({ preventScroll: true });
@@ -148,7 +154,8 @@ function ReplyComposer({
 
   async function submit(event?: React.FormEvent) {
     event?.preventDefault();
-    if (!trimmed || sending) return;
+    if (!trimmed || sendingRef.current) return;
+    sendingRef.current = true;
     setSending(true);
     setError('');
     try {
@@ -156,6 +163,7 @@ function ReplyComposer({
     } catch (submitError) {
       if (!isAbortError(submitError))
         setError(getErrorMessage(submitError, '操作失败，请稍后重试'));
+      sendingRef.current = false;
       setSending(false);
     }
   }

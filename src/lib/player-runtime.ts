@@ -630,6 +630,15 @@ export function bindPlayerCloseOnBack(
       () => Boolean(art.setting?.show),
       () => {
         if (!art.setting) return;
+        const inSubPanel = Boolean(
+          art.template?.$player?.querySelector(
+            '.art-setting-panel.art-current .art-setting-item-back',
+          ),
+        );
+        if (inSubPanel) {
+          art.setting.render?.();
+          return;
+        }
         art.setting.show = false;
         art.setting.render?.();
       },
@@ -638,9 +647,14 @@ export function bindPlayerCloseOnBack(
 
   function bind(event: string, isOpen: () => boolean, close: () => void) {
     let watcher: ReturnType<typeof createCloseOnBackWatcher> = null;
+    const handleClose = () => {
+      watcher = null;
+      close();
+      if (isOpen()) sync();
+    };
     const sync = () => {
       if (isOpen()) {
-        watcher ??= createCloseOnBackWatcher(close);
+        watcher ??= createCloseOnBackWatcher(handleClose);
       } else {
         watcher?.destroy();
         watcher = null;

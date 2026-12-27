@@ -24,6 +24,7 @@ import {
   removeListItem,
 } from '@/features/lists/lib/lists-client';
 import type { ListItemInput, ListSummary } from '@/features/lists/types';
+import { useCloseSubviewOnBack } from '@/hooks/useCloseOnBack';
 import { useRetainedValue } from '@/hooks/useRetainedValue';
 import { readListCountCookie } from '@/lib/list-count-cookies';
 import { getErrorMessage, isAbortError } from '@/lib/user-facing-error';
@@ -320,6 +321,10 @@ function CreateListRow({
   const [name, setName] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  useCloseSubviewOnBack(editing && !autoOpen, () => {
+    if (!saving) setEditing(false);
+  });
 
   async function submit(event: FormEvent) {
     event.preventDefault();

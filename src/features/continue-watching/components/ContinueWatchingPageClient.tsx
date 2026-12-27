@@ -28,6 +28,7 @@ import {
 } from '@/features/continue-watching/lib/layout';
 import type { TrackingListSeed } from '@/features/continue-watching/lib/tracking-calendar';
 import { useInfiniteScroll } from '@/features/douban/hooks/useInfiniteScroll';
+import { useCloseOnBack } from '@/hooks/useCloseOnBack';
 import { useRetainedValue } from '@/hooks/useRetainedValue';
 import { replaceSearchParamInUrl } from '@/lib/url-search-param';
 
@@ -118,6 +119,7 @@ export function ContinueWatchingPageClient({
     setEditing(false);
     setSelectedKeys(new Set());
   };
+  useCloseOnBack(editing, exitEditing);
 
   const changeFilter = (next: ContinueWatchingFilter) => {
     if (next === filter) return;

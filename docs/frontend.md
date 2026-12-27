@@ -107,8 +107,8 @@
 
 ### 浮层与返回
 
-- 安卓返回先关顶层，子视图先退一级，行为同 Esc 或外部点击。`ModalShell`、`MobileSheet`、`Select`、`MoreMenu` 已接入；自绘层用 `useCloseOnBack`，按打开态而非退场挂载态启用。
-- 仅安卓启用原生 CloseWatcher，避免桌面 Esc 双触发；不支持时保留浏览器返回。禁止 history 占位，会干扰 `replaceState` 与 `PageScrollRestorer` 的 `popstate`。命令式播放器共用监听工厂。
+- 安卓返回只退可见的最上层。浮层按打开态调用 `useCloseOnBack`；手动进入的内嵌视图用 `useCloseSubviewOnBack`，容器通过 `BackContainerVisible` 在隐藏或退场时释放子监听。portal 浮层独立于原容器。
+- 每层独立监听，避免重建打乱顺序。仅安卓启用 `CloseWatcher`，避免桌面 Esc 重复触发；不支持时保留浏览器返回。禁止 history 占位，以免干扰换源和滚动恢复。
 - 下拉用 `src/components/Select.tsx`（表单 `field`、工具栏 `pill`），`AdminSelect` 包装 `field`。捕获阶段拦截 `<label>` 转发，避免点整行空白也展开。
 - `Select` 与操作菜单 `MoreMenu` 挂 `body` 避免滚动容器裁切。长文本折叠用 `src/components/ExpandableText.tsx`。
 

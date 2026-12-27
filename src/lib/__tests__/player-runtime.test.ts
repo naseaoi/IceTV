@@ -962,4 +962,31 @@ describe('播放器安卓返回', () => {
       back.restore();
     }
   });
+
+  it('设置面板停在子面板时安卓返回先退回主面板，再按返回关闭设置', () => {
+    const back = installCloseWatcherMock();
+    const harness = createHoverControlsHarness();
+    const subPanel = document.createElement('div');
+    subPanel.className = 'art-setting-panel art-current';
+    subPanel.innerHTML = '<div class="art-setting-item-back"></div>';
+    harness.player.appendChild(subPanel);
+    harness.art.setting.render = jest.fn(() => {
+      subPanel.classList.remove('art-current');
+    });
+    const cleanup = bindPlayerMobileControls(harness.art);
+    try {
+      harness.art.setting.show = true;
+      back.back();
+      expect(harness.art.setting.render).toHaveBeenCalledTimes(1);
+      expect(harness.art.setting.show).toBe(true);
+
+      back.back();
+      expect(harness.art.setting.show).toBe(false);
+      expect(harness.art.setting.render).toHaveBeenCalledTimes(2);
+    } finally {
+      cleanup();
+      harness.player.remove();
+      back.restore();
+    }
+  });
 });
