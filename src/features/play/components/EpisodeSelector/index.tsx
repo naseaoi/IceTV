@@ -62,7 +62,6 @@ import {
   SeasonMark,
   SeasonPanelDecor,
 } from '@/features/season-skin/components/SeasonDecor';
-import { PartyChatPanel } from '@/features/watch-party/components/PartyChatPanel';
 import {
   type PartyInviteViewersTarget,
   PartyInviteViewersDialog,
@@ -75,7 +74,7 @@ import {
 import { useCreateParty } from '@/features/watch-party/hooks/useCreateParty';
 import { usePartyChatUnread } from '@/features/watch-party/hooks/usePartyChatUnread';
 import type { PartyPlaybackInput } from '@/features/watch-party/types';
-import { MOBILE_QUERY } from '@/hooks/useIsMobileViewport';
+import { MOBILE_QUERY, useIsMobileViewport } from '@/hooks/useIsMobileViewport';
 import { useVerticalScrollEdgeFade } from '@/hooks/useVerticalScrollEdgeFade';
 import { getDisplayEpisodeCount } from '@/lib/episode-groups';
 import { getVerticalScrollMaskStyle } from '@/lib/scroll-edge-fade';
@@ -159,6 +158,37 @@ const ReviewsTab = dynamic(
     ),
   { loading: EpisodeTabLoading },
 );
+const PartyChatPanel = dynamic(
+  () =>
+    import('@/features/watch-party/components/PartyChatPanel').then(
+      (mod) => mod.PartyChatPanel,
+    ),
+  { loading: EpisodeTabLoading },
+);
+
+// 仅挂载当前断点的一套聊天面板；水合首帧视口未知时不挂，避免双挂与水合不一致
+function PartyChatSlot({
+  mobile = false,
+  onInviteViewers,
+  focusRequest,
+  onFocusHandled,
+}: {
+  mobile?: boolean;
+  onInviteViewers?: () => void;
+  focusRequest: number;
+  onFocusHandled: () => void;
+}) {
+  const isMobile = useIsMobileViewport();
+  if (isMobile === null || isMobile !== mobile) return null;
+  return (
+    <PartyChatPanel
+      mobile={mobile}
+      onInviteViewers={onInviteViewers}
+      focusRequest={focusRequest}
+      onFocusHandled={onFocusHandled}
+    />
+  );
+}
 
 interface EpisodeSelectorProps {
   totalEpisodes: number;
@@ -199,6 +229,8 @@ interface EpisodeSelectorProps {
   openReviewsRequest?: number;
   /** 递增时打开弹幕设置面板（竖屏沉浸底部弹幕设置按钮） */
   openDanmakuRequest?: number;
+  /** 递增时切到观影室聊天标签并聚焦输入框（普通页面按聊天快捷键） */
+  openPartyChatRequest?: number;
   /** 处于竖屏沉浸模式（宽屏下仍通过底部面板响应打开请求） */
   immersive?: boolean;
   /** 点击移动端操作行「竖屏播放」按钮进入竖屏沉浸模式 */
@@ -272,6 +304,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   openEpisodesRequest = 0,
   openReviewsRequest = 0,
   openDanmakuRequest = 0,
+  openPartyChatRequest = 0,
   immersive = false,
   onEnterVertical,
   samplePlayback,
@@ -344,6 +377,10 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   const [mobileContentTab, setMobileContentTab] = useState<MobileContentTabKey>(
     () => (session.getState().status === 'joined' ? 'chat' : 'info'),
   );
+  const [chatFocusRequest, setChatFocusRequest] = useState(0);
+  const handleChatFocusHandled = useCallback(() => {
+    setChatFocusRequest(0);
+  }, []);
   const prevInPartyRef = useRef(inParty);
   useEffect(() => {
     const wasInParty = prevInPartyRef.current;
@@ -354,8 +391,25 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
     } else if (wasInParty && !inParty) {
       setDesktopTab('main');
       setMobileContentTab('info');
+      setChatFocusRequest(0);
     }
   }, [inParty]);
+  // 记下已处理的请求，退出后再进房不会重复抢焦点
+  const handledChatRequestRef = useRef(openPartyChatRequest);
+  useEffect(() => {
+    if (openPartyChatRequest === handledChatRequestRef.current || !inParty)
+      return;
+    handledChatRequestRef.current = openPartyChatRequest;
+    setDesktopTab('chat');
+    setMobileContentTab('chat');
+    setMobileSheet(null);
+    setChatFocusRequest(openPartyChatRequest);
+  }, [inParty, openPartyChatRequest]);
+  useEffect(() => {
+    if (desktopTab !== 'chat' || mobileContentTab !== 'chat') {
+      setChatFocusRequest(0);
+    }
+  }, [desktopTab, mobileContentTab]);
 
   const desktopChatUnread = usePartyChatUnread(desktopTab === 'chat');
   const mobileChatUnread = usePartyChatUnread(mobileContentTab === 'chat');
@@ -854,9 +908,11 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
               />
               <PlayerPanelContent>
                 {mobileContentTab === 'chat' ? (
-                  <PartyChatPanel
+                  <PartyChatSlot
                     mobile
                     onInviteViewers={handleInviteViewers}
+                    focusRequest={chatFocusRequest}
+                    onFocusHandled={handleChatFocusHandled}
                   />
                 ) : (
                   renderInfoTab('mobile', openMobileReviewEditor)
@@ -925,7 +981,11 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
 
         <PlayerPanelContent>
           {inParty && desktopTab === 'chat' && (
-            <PartyChatPanel onInviteViewers={handleInviteViewers} />
+            <PartyChatSlot
+              onInviteViewers={handleInviteViewers}
+              focusRequest={chatFocusRequest}
+              onFocusHandled={handleChatFocusHandled}
+            />
           )}
           {desktopTab === 'main' && (
             <div

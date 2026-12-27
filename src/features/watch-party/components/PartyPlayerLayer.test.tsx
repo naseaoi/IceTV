@@ -9,8 +9,16 @@ import type {
   PartyState,
 } from '@/features/watch-party/lib/party-session';
 import type { PartyMessage } from '@/features/watch-party/types';
+import {
+  readPartyBubbleEnabled,
+  writePartyBubbleEnabled,
+} from '@/lib/local-preferences';
+import { showToast } from '@/lib/toast';
+import { installCloseWatcherMock } from '@/test-utils/close-watcher';
 
 import { PartyPlayerLayer } from './PartyPlayerLayer';
+
+jest.mock('@/lib/toast', () => ({ showToast: jest.fn() }));
 
 const message = (
   id: number,
@@ -45,8 +53,13 @@ function setup() {
     },
     send,
   } as unknown as PartySession;
+  const videoContainer = document.createElement('div');
+  videoContainer.setAttribute('data-player-video', '');
+  const container = document.createElement('div');
   const player = document.createElement('div');
-  document.body.appendChild(player);
+  container.appendChild(player);
+  videoContainer.appendChild(container);
+  document.body.appendChild(videoContainer);
   const button = document.createElement('div');
   const controls = {
     add: jest.fn((option) => {
@@ -55,31 +68,55 @@ function setup() {
     }),
     remove: jest.fn(),
   };
-  const events = new Map<string, () => void>();
+  const events = new Map<string, Set<() => void>>();
+  const notice = { show: '' };
   const artPlayer = {
-    template: { $player: player },
+    template: { $container: container, $player: player },
     controls,
+    notice,
     fullscreen: true,
     fullscreenWeb: false,
-    on: (name: string, listener: () => void) => events.set(name, listener),
-    off: jest.fn(),
+    on: (name: string, listener: () => void) => {
+      const set = events.get(name) ?? new Set();
+      set.add(listener);
+      events.set(name, set);
+    },
+    off: jest.fn((name: string, listener: () => void) => {
+      events.get(name)?.delete(listener);
+    }),
   } as unknown as Artplayer;
+  const emit = (name: string) =>
+    act(() => {
+      events.get(name)?.forEach((listener) => listener());
+    });
 
   function Harness() {
     const [open, setOpen] = useState(false);
+    const [bubblesEnabled, setBubblesEnabled] = useState(
+      readPartyBubbleEnabled,
+    );
     return (
       <PartyContext.Provider
         value={{
           session,
           progressGuard: new PartyProgressGuard(),
+          detachedRef: { current: null },
           pageTargetRef: { current: null },
           remount: jest.fn(),
+          chatDraftRef: { current: { roomId: '', text: '' } },
         }}
       >
         <PartyPlayerLayer
           artPlayer={artPlayer}
           chatOpen={open}
           onChatOpenChange={setOpen}
+          bubblesEnabled={bubblesEnabled}
+          onToggleBubbles={() => {
+            setBubblesEnabled((prev) => {
+              writePartyBubbleEnabled(!prev);
+              return !prev;
+            });
+          }}
         />
       </PartyContext.Provider>
     );
@@ -96,11 +133,23 @@ function setup() {
     Array.from(player.querySelectorAll('.ice-party-bubble')).map(
       (item) => item.textContent,
     );
-  return { artPlayer, button, controls, player, receive, send, texts, update };
+  return {
+    artPlayer,
+    button,
+    controls,
+    emit,
+    player,
+    receive,
+    send,
+    texts,
+    update,
+    videoContainer,
+  };
 }
 
 beforeEach(() => {
   jest.useFakeTimers();
+  jest.clearAllMocks();
   localStorage.clear();
 });
 afterEach(() => {
@@ -196,4 +245,117 @@ it.each([
   expect(screen.queryAllByText(/服务正在更新/)).toHaveLength(count);
   act(() => jest.advanceTimersByTime(6_000));
   expect(screen.queryByText(/服务正在更新/)).toBeNull();
+});
+
+it('系统全屏下发送失败改在播放器内提示，非系统全屏仍用轻提示且不重复', async () => {
+  const { artPlayer, button, send } = setup();
+  send.mockRejectedValue(new Error('network'));
+  act(() => button.click());
+  const input = screen.getByRole('textbox', { name: '发送聊天消息' });
+
+  artPlayer.fullscreen = true;
+  fireEvent.change(input, { target: { value: '你好' } });
+  await act(async () => fireEvent.submit(input));
+  expect(artPlayer.notice.show).toBe('发送失败，请稍后重试');
+  expect(showToast).not.toHaveBeenCalled();
+
+  artPlayer.notice.show = '';
+  artPlayer.fullscreen = false;
+  artPlayer.fullscreenWeb = true;
+  await act(async () => fireEvent.submit(input));
+  expect(showToast).toHaveBeenCalledWith('发送失败，请稍后重试', 'error');
+  expect(artPlayer.notice.show).toBe('');
+});
+
+it('打开聊天输入时启用安卓返回收起输入条，收起后不再监听', () => {
+  const closeWatcher = installCloseWatcherMock();
+  try {
+    const { button } = setup();
+    expect(closeWatcher.instances).toHaveLength(0);
+
+    act(() => button.click());
+    expect(screen.getByRole('textbox')).toBeInTheDocument();
+    expect(closeWatcher.instances).toHaveLength(1);
+
+    act(() => closeWatcher.back());
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(closeWatcher.instances[0].destroy).toHaveBeenCalledTimes(1);
+    expect(closeWatcher.instances).toHaveLength(1);
+  } finally {
+    closeWatcher.restore();
+  }
+});
+
+it('播放器内输入条同步连按不重复发送，发送期间按钮禁用且输入框保持聚焦', async () => {
+  let finish!: () => void;
+  const { button, send } = setup();
+  send.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({ serverNow: 0 });
+      }),
+  );
+
+  act(() => button.click());
+  const input = screen.getByRole('textbox', { name: '发送聊天消息' });
+  const submitButton = screen.getByRole('button', { name: '发送' });
+  fireEvent.change(input, { target: { value: '连按测试' } });
+  expect(input).toHaveFocus();
+
+  act(() => {
+    fireEvent.submit(input);
+    fireEvent.submit(input);
+  });
+
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(submitButton).toBeDisabled();
+  expect(input).toBeEnabled();
+  expect(input).toHaveFocus();
+
+  await act(async () => finish());
+  expect(input).toHaveValue('');
+  expect(input).toHaveFocus();
+});
+
+it('输入条有未发文字时在全屏、网页全屏与竖屏沉浸间切换不关闭，完全退出后关闭', async () => {
+  const { artPlayer, button, emit, videoContainer } = setup();
+  act(() => button.click());
+  const input = screen.getByRole('textbox', { name: '发送聊天消息' });
+  fireEvent.change(input, { target: { value: '还没发完' } });
+
+  // 系统全屏切网页全屏：保持打开
+  artPlayer.fullscreenWeb = true;
+  emit('fullscreenWeb');
+  artPlayer.fullscreen = false;
+  emit('fullscreen');
+  expect(screen.getByRole('textbox', { name: '发送聊天消息' })).toHaveValue(
+    '还没发完',
+  );
+
+  // 网页全屏切竖屏沉浸：保持打开
+  await act(async () => {
+    videoContainer.dataset.immersive = 'true';
+  });
+  artPlayer.fullscreenWeb = false;
+  emit('fullscreenWeb');
+  expect(screen.getByRole('textbox', { name: '发送聊天消息' })).toHaveValue(
+    '还没发完',
+  );
+
+  // 退出竖屏沉浸回到普通小窗：关闭输入条
+  await act(async () => {
+    delete videoContainer.dataset.immersive;
+  });
+  expect(screen.queryByRole('textbox')).toBeNull();
+
+  // 系统全屏直接退出到普通小窗：同样关闭输入条
+  artPlayer.fullscreen = true;
+  emit('fullscreen');
+  act(() => button.click());
+  fireEvent.change(screen.getByRole('textbox', { name: '发送聊天消息' }), {
+    target: { value: '草稿' },
+  });
+  artPlayer.fullscreen = false;
+  emit('fullscreen');
+  expect(screen.queryByRole('textbox')).toBeNull();
 });

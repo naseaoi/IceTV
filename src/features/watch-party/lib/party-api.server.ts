@@ -124,8 +124,8 @@ function stream(
             }
           } catch (error) {
             unstable_rethrow(error);
-            if (channel) abort();
-            else disconnect?.('unauthorized');
+            console.warn('观影室连接复验异常', error);
+            abort();
           } finally {
             checking = false;
           }

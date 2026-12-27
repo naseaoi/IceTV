@@ -15,8 +15,10 @@ function renderDialog(ui: ReactNode) {
       value={{
         session,
         progressGuard: new PartyProgressGuard(),
+        detachedRef: { current: null },
         pageTargetRef: { current: null },
         remount: jest.fn(),
+        chatDraftRef: { current: { roomId: '', text: '' } },
       }}
     >
       {ui}
@@ -46,8 +48,10 @@ it('房内邀请文案不承诺对方会收到，新建时保留将创建观影�
           send: jest.fn().mockResolvedValue({ serverNow: Date.now() }),
         } as unknown as PartySession,
         progressGuard: new PartyProgressGuard(),
+        detachedRef: { current: null },
         pageTargetRef: { current: null },
         remount: jest.fn(),
+        chatDraftRef: { current: { roomId: '', text: '' } },
       }}
     >
       <PartyInviteViewersDialog

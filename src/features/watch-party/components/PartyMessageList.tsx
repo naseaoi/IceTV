@@ -1,7 +1,7 @@
 'use client';
 
 import { ChevronDown } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import ProfileAvatar from '@/components/ProfileAvatar';
 import {
@@ -27,7 +27,7 @@ function formatMessageTime(timestamp: number): string {
   return `${hours}:${minutes}`;
 }
 
-export function PartyMessageList({
+export const PartyMessageList = memo(function PartyMessageList({
   messages,
   members,
   selfId,
@@ -235,4 +235,4 @@ export function PartyMessageList({
       )}
     </div>
   );
-}
+});

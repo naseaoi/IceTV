@@ -77,12 +77,19 @@ export function PartyRoomCard({
                 className='h-3.5 w-3.5 shrink-0'
               />
             )}
-            <span
-              aria-label={`${room.memberCount} 人在房内，最多 ${PARTY_MEMBER_LIMIT} 人`}
-              className={`inline-flex shrink-0 items-center gap-1 tabular-nums ${full ? 'text-rose-600 dark:text-rose-400' : ''}`}
-            >
-              <UsersRound aria-hidden='true' className='h-3.5 w-3.5' />
-              {room.memberCount}/{PARTY_MEMBER_LIMIT}
+            <span className='inline-flex shrink-0 items-center gap-1.5'>
+              <span
+                aria-label={`${room.memberCount} 人在房内，最多 ${PARTY_MEMBER_LIMIT} 人`}
+                className={`inline-flex items-center gap-1 tabular-nums ${full ? 'text-rose-600 dark:text-rose-400' : ''}`}
+              >
+                <UsersRound aria-hidden='true' className='h-3.5 w-3.5' />
+                {room.memberCount}/{PARTY_MEMBER_LIMIT}
+              </span>
+              {full && (
+                <span className='rounded-full bg-rose-50 px-1.5 py-0.5 text-[11px] font-medium leading-none text-rose-600 dark:bg-rose-500/15 dark:text-rose-400'>
+                  已满
+                </span>
+              )}
             </span>
           </div>
         </div>

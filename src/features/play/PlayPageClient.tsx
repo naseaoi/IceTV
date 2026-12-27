@@ -91,7 +91,11 @@ import { usePlayerKeyboard } from '@/hooks/usePlayerKeyboard';
 import { deduplicatePlayRecords, generateStorageKey } from '@/lib/db.client';
 import { toDisplayText } from '@/lib/display-text';
 import { isLazyEpisodeUrl } from '@/lib/lazy-episodes';
-import { readBlockAdEnabled } from '@/lib/local-preferences';
+import {
+  readBlockAdEnabled,
+  readPartyBubbleEnabled,
+  writePartyBubbleEnabled,
+} from '@/lib/local-preferences';
 import { PLAYER_EXIT_EVENT } from '@/lib/navigation-return';
 import {
   destroyManagedHls,
@@ -476,6 +480,7 @@ function AuthenticatedPlayPageClient({
     workKey: `${videoTitle}\n${videoYear}`,
     sampleOwnPosition,
     saveProgress: () => doSaveCurrentProgress(true),
+    artPlayerRef,
   });
   const {
     viewerCount,
@@ -850,7 +855,31 @@ function AuthenticatedPlayPageClient({
 
   const inParty = usePartyState((state) => state.status === 'joined');
   const [partyChatOpen, setPartyChatOpen] = useState(false);
-  const openPartyChat = inParty ? () => setPartyChatOpen(true) : undefined;
+  const [openPartyChatRequest, setOpenPartyChatRequest] = useState(0);
+  const [partyBubblesEnabled, setPartyBubblesEnabled] = useState(
+    readPartyBubbleEnabled,
+  );
+  const handleTogglePartyBubbles = useCallback(() => {
+    const next = !partyBubblesEnabled;
+    writePartyBubbleEnabled(next);
+    setPartyBubblesEnabled(next);
+  }, [partyBubblesEnabled]);
+  const openPartyChat = inParty
+    ? () => {
+        const player = artPlayerRef.current;
+        const inOverlayMode = Boolean(
+          player?.fullscreen ||
+          player?.fullscreenWeb ||
+          artRef.current?.closest('[data-immersive="true"]'),
+        );
+        if (inOverlayMode) {
+          setPartyChatOpen(true);
+          return;
+        }
+        setIsEpisodeSelectorCollapsed(false);
+        setOpenPartyChatRequest((value) => value + 1);
+      }
+    : undefined;
   usePlayerKeyboard({
     artPlayerRef,
     episodeHandlers: {
@@ -1359,11 +1388,15 @@ function AuthenticatedPlayPageClient({
         onTogglePartyChat={
           inParty ? () => setPartyChatOpen((open) => !open) : undefined
         }
+        openPartyChatRequest={openPartyChatRequest}
+        partyChatViewing={partyChatOpen || partyBubblesEnabled}
       />
       <PartyPlayerLayer
         artPlayer={artPlayer}
         chatOpen={partyChatOpen}
         onChatOpenChange={setPartyChatOpen}
+        bubblesEnabled={partyBubblesEnabled}
+        onToggleBubbles={handleTogglePartyBubbles}
       >
         {partyInvite.offer && (
           <PartyInviteCard

@@ -11,7 +11,10 @@ import {
   closePartyAsAdmin,
   fetchPartyListings,
 } from '@/features/watch-party/lib/party-rooms.client';
-import type { PartyListing } from '@/features/watch-party/types';
+import {
+  type PartyListing,
+  PARTY_MEMBER_LIMIT,
+} from '@/features/watch-party/types';
 import { showToast } from '@/lib/toast';
 
 import { PartyPlazaPageClient } from './PartyPlazaPageClient';
@@ -75,7 +78,28 @@ it('列出公开房间并链接到进房地址，普通用户没有关闭入口'
   expect(link).toHaveAttribute('href', '/party/K7M2P9QX');
   expect(link).toHaveTextContent('第10集');
   expect(screen.getByRole('img', { name: '需要密码' })).toBeInTheDocument();
+  expect(screen.queryByText('已满')).toBeNull();
   expect(screen.queryByRole('button', { name: /关闭/ })).toBeNull();
+});
+
+it('满员房间显示已满标签且卡片仍可点击进入', async () => {
+  mockFetch.mockResolvedValue([{ ...ROOM, memberCount: PARTY_MEMBER_LIMIT }]);
+  render(<PartyPlazaPageClient />);
+  const link = await screen.findByRole('link', { name: /葬送的芙莉莲/ });
+  expect(link).toHaveAttribute('href', '/party/K7M2P9QX');
+  expect(link).toHaveTextContent(`${PARTY_MEMBER_LIMIT}/${PARTY_MEMBER_LIMIT}`);
+  expect(screen.getByText('已满')).toBeInTheDocument();
+});
+
+it('空状态提示在播放页创建并在设置里开启广场展示', async () => {
+  mockFetch.mockResolvedValue([]);
+  render(<PartyPlazaPageClient />);
+  expect(await screen.findByText('还没有公开的观影室')).toBeInTheDocument();
+  expect(
+    screen.getByText(
+      '在播放页点「一起看」创建，并在观影室设置里开启「在广场展示」',
+    ),
+  ).toBeInTheDocument();
 });
 
 it('管理员确认后关闭房间并移出列表', async () => {

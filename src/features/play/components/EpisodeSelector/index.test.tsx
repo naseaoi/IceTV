@@ -5,7 +5,13 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react';
-import type { ReactNode } from 'react';
+import {
+  type ComponentType,
+  type ReactNode,
+  Profiler,
+  useEffect,
+  useState,
+} from 'react';
 
 import { RuntimeConfigProvider } from '@/components/RuntimeConfigProvider';
 import EpisodeSelector, {
@@ -171,12 +177,59 @@ function setupStripEnv(options: StripEnvOptions = {}) {
   return { state, scrollTo, triggerResize, restore };
 }
 
+const mockDynamicPartyChat = {
+  loaderCalls: 0,
+  deferLoad: false,
+  pendingResolve: null as (() => void) | null,
+};
+
 jest.mock('next/dynamic', () => ({
   __esModule: true,
-  default: () =>
-    function DynamicComponentStub() {
-      return <div data-dynamic-component />;
-    },
+  default: (
+    loader: () => Promise<ComponentType<Record<string, unknown>>>,
+    options?: { loading?: ComponentType },
+  ) => {
+    const isPartyChat = loader.toString().includes('PartyChatPanel');
+    if (!isPartyChat) {
+      return function DynamicComponentStub() {
+        return <div data-dynamic-component />;
+      };
+    }
+    const Loading = options?.loading;
+    return function DynamicPartyChatStub({
+      mobile,
+      focusRequest,
+      onFocusHandled,
+    }: {
+      mobile?: boolean;
+      focusRequest?: number;
+      onFocusHandled?: () => void;
+    }) {
+      const [ready, setReady] = useState(!mockDynamicPartyChat.deferLoad);
+      useEffect(() => {
+        mockDynamicPartyChat.loaderCalls += 1;
+        if (!mockDynamicPartyChat.deferLoad) return;
+        mockDynamicPartyChat.pendingResolve = () => setReady(true);
+        return () => {
+          mockDynamicPartyChat.pendingResolve = null;
+        };
+      }, []);
+      useEffect(() => {
+        if (!ready || !focusRequest) return;
+        const input = document.querySelector<HTMLTextAreaElement>(
+          '[data-party-chat-stub-input]',
+        );
+        input?.focus();
+        onFocusHandled?.();
+      }, [focusRequest, onFocusHandled, ready]);
+      if (!ready) return Loading ? <Loading /> : null;
+      return (
+        <div data-party-chat-panel-stub={mobile ? 'mobile' : 'desktop'}>
+          <textarea data-party-chat-stub-input aria-label='发送聊天消息' />
+        </div>
+      );
+    };
+  },
 }));
 
 let mockSearchParams = new URLSearchParams();
@@ -303,8 +356,10 @@ function render(
         value={{
           session,
           progressGuard: new PartyProgressGuard(),
+          detachedRef: { current: null },
           pageTargetRef: { current: null },
           remount: jest.fn(),
+          chatDraftRef: { current: { roomId: '', text: '' } },
         }}
       >
         {children}
@@ -764,9 +819,53 @@ describe('EpisodeSelector', () => {
       sampledAt: Date.now(),
     };
 
+    let isMobileMatches = false;
+    const mediaListeners = new Set<(event: MediaQueryListEvent) => void>();
+    let originalMatchMedia: PropertyDescriptor | undefined;
+
+    const setViewportMobile = (mobile: boolean) => {
+      isMobileMatches = mobile;
+      act(() => {
+        mediaListeners.forEach((listener) =>
+          listener({ matches: mobile } as MediaQueryListEvent),
+        );
+      });
+    };
+
     beforeEach(() => {
       jest.clearAllMocks();
+      mockDynamicPartyChat.loaderCalls = 0;
+      mockDynamicPartyChat.deferLoad = false;
+      mockDynamicPartyChat.pendingResolve = null;
+      isMobileMatches = false;
+      mediaListeners.clear();
+      originalMatchMedia = Object.getOwnPropertyDescriptor(
+        window,
+        'matchMedia',
+      );
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        value: jest.fn().mockImplementation((query: string) => ({
+          matches: query === MOBILE_QUERY ? isMobileMatches : false,
+          addEventListener: (
+            _type: string,
+            cb: (event: MediaQueryListEvent) => void,
+          ) => {
+            if (query === MOBILE_QUERY) mediaListeners.add(cb);
+          },
+          removeEventListener: (
+            _type: string,
+            cb: (event: MediaQueryListEvent) => void,
+          ) => {
+            if (query === MOBILE_QUERY) mediaListeners.delete(cb);
+          },
+        })),
+      });
       jest.mocked(copyTextToClipboard).mockResolvedValue(true);
+    });
+
+    afterEach(() => {
+      restoreProperty(window, 'matchMedia', originalMatchMedia);
     });
 
     it('开关关闭时不显示「一起看」入口，开启且详情就绪时显示', async () => {
@@ -1021,6 +1120,226 @@ describe('EpisodeSelector', () => {
       // 切回聊天标签：圆点立即清除
       fireEvent.click(desktopChatBtn);
       expect(desktopChatBtn.querySelector('[data-tab-dot]')).toBeNull();
+    });
+
+    it('未进房不触发聊天面板按需加载；进房后只挂载当前断点的一套，跨断点切换保持单挂载', () => {
+      const party = createTestPartySession();
+      const { container } = render(
+        <EpisodeSelector
+          totalEpisodes={1}
+          episodes_titles={['第1集']}
+          detail={sampleDetail}
+        />,
+        { session: party.session },
+      );
+
+      expect(mockDynamicPartyChat.loaderCalls).toBe(0);
+      expect(
+        container.querySelectorAll('[data-party-chat-panel-stub]'),
+      ).toHaveLength(0);
+
+      act(() => {
+        party.update({
+          status: 'joined',
+          connected: true,
+          roomId: 'r1',
+          code: 'K7M2P9QX',
+          selfId: 'self',
+          hostId: 'host',
+        });
+      });
+
+      // 桌面断点只挂载桌面一套
+      expect(mockDynamicPartyChat.loaderCalls).toBe(1);
+      expect(
+        container.querySelectorAll('[data-party-chat-panel-stub]'),
+      ).toHaveLength(1);
+      expect(
+        container.querySelector('[data-party-chat-panel-stub="desktop"]'),
+      ).not.toBeNull();
+
+      // 切到移动端断点：卸载桌面、只挂移动一套
+      setViewportMobile(true);
+      expect(
+        container.querySelectorAll('[data-party-chat-panel-stub]'),
+      ).toHaveLength(1);
+      expect(
+        container.querySelector('[data-party-chat-panel-stub="mobile"]'),
+      ).not.toBeNull();
+    });
+
+    it('正在查看聊天时收到他人消息不触发 EpisodeSelector 重渲染', () => {
+      const party = createTestPartySession({
+        status: 'joined',
+        connected: true,
+        roomId: 'r1',
+        code: 'K7M2P9QX',
+        selfId: 'self',
+        hostId: 'host',
+        messages: [],
+      });
+
+      let renders = 0;
+      render(
+        <Profiler
+          id='episode-selector'
+          onRender={() => {
+            renders += 1;
+          }}
+        >
+          <EpisodeSelector
+            totalEpisodes={1}
+            episodes_titles={['第1集']}
+            detail={sampleDetail}
+          />
+        </Profiler>,
+        { session: party.session },
+      );
+
+      const rendersBeforeMessage = renders;
+      act(() => {
+        party.update({
+          messages: [
+            {
+              id: 1,
+              at: Date.now(),
+              authorId: 'other',
+              nickname: '小明',
+              kind: 'chat',
+              text: '消息一',
+            },
+          ],
+        });
+      });
+      act(() => {
+        party.update({
+          messages: [
+            ...party.session.getState().messages,
+            {
+              id: 2,
+              at: Date.now(),
+              authorId: 'other',
+              nickname: '小明',
+              kind: 'chat',
+              text: '消息二',
+            },
+          ],
+        });
+      });
+
+      expect(renders).toBe(rendersBeforeMessage);
+    });
+
+    it('聊天面板动态加载期间显示加载态，加载完成后消费快捷键聚焦请求；后续手动切回不再误聚焦', () => {
+      mockDynamicPartyChat.deferLoad = true;
+      const party = createTestPartySession({
+        status: 'joined',
+        connected: true,
+        roomId: 'r1',
+        code: 'K7M2P9QX',
+        selfId: 'self',
+        hostId: 'host',
+      });
+
+      const { rerender } = render(
+        <EpisodeSelector
+          totalEpisodes={1}
+          episodes_titles={['第1集']}
+          detail={sampleDetail}
+          openPartyChatRequest={0}
+        />,
+        { session: party.session },
+      );
+
+      // 切到详情后再发聊天快捷键请求
+      const desktopNav = screen.getByRole('navigation', { name: '面板标签' });
+      const detailBtn = Array.from(desktopNav.querySelectorAll('button')).find(
+        (btn) => btn.textContent?.includes('详情'),
+      )!;
+      const chatBtn = Array.from(desktopNav.querySelectorAll('button')).find(
+        (btn) => btn.textContent?.includes('聊天'),
+      )!;
+      fireEvent.click(detailBtn);
+
+      rerender(
+        <EpisodeSelector
+          totalEpisodes={1}
+          episodes_titles={['第1集']}
+          detail={sampleDetail}
+          openPartyChatRequest={1}
+        />,
+      );
+
+      // 切到聊天并显示加载态
+      expect(chatBtn).toHaveAttribute('aria-current', 'page');
+      expect(screen.getByText('加载中...')).toBeInTheDocument();
+
+      // 动态加载完成后自动聚焦输入框
+      act(() => {
+        mockDynamicPartyChat.pendingResolve?.();
+      });
+      const input = screen.getByRole('textbox', { name: '发送聊天消息' });
+      expect(input).toHaveFocus();
+
+      // 手动切到详情再切回聊天不会重新抢焦点
+      mockDynamicPartyChat.deferLoad = false;
+      fireEvent.click(detailBtn);
+      fireEvent.click(chatBtn);
+      expect(
+        screen.getByRole('textbox', { name: '发送聊天消息' }),
+      ).not.toHaveFocus();
+    });
+
+    it('动态加载聊天期间任一标签离开聊天会取消未消费的聚焦请求，切回后不再抢焦点', () => {
+      mockDynamicPartyChat.deferLoad = true;
+      const party = createTestPartySession({
+        status: 'joined',
+        connected: true,
+        roomId: 'r1',
+        code: 'K7M2P9QX',
+        selfId: 'self',
+        hostId: 'host',
+      });
+
+      const { rerender } = render(
+        <EpisodeSelector
+          totalEpisodes={1}
+          episodes_titles={['第1集']}
+          detail={sampleDetail}
+          openPartyChatRequest={0}
+        />,
+        { session: party.session },
+      );
+
+      const desktopNav = screen.getByRole('navigation', { name: '面板标签' });
+      const detailBtn = Array.from(desktopNav.querySelectorAll('button')).find(
+        (btn) => btn.textContent?.includes('详情'),
+      )!;
+      const chatBtn = Array.from(desktopNav.querySelectorAll('button')).find(
+        (btn) => btn.textContent?.includes('聊天'),
+      )!;
+      fireEvent.click(detailBtn);
+
+      rerender(
+        <EpisodeSelector
+          totalEpisodes={1}
+          episodes_titles={['第1集']}
+          detail={sampleDetail}
+          openPartyChatRequest={1}
+        />,
+      );
+      expect(chatBtn).toHaveAttribute('aria-current', 'page');
+
+      // 加载完成前仅桌面端切到详情（移动端标签仍停在聊天），应取消未消费的聚焦请求
+      fireEvent.click(detailBtn);
+      fireEvent.click(chatBtn);
+      act(() => {
+        mockDynamicPartyChat.pendingResolve?.();
+      });
+
+      expect(
+        screen.getByRole('textbox', { name: '发送聊天消息' }),
+      ).not.toHaveFocus();
     });
   });
 });

@@ -222,6 +222,26 @@ it.each(['unauthorized', 'disabled'])(
     expect(jest.getTimerCount()).toBe(0);
   },
 );
+it('复验异常结束事件流，房主在掉线宽限内仍可用原会话连接', async () => {
+  const { reader, read, roomId, sessionId } = await subscribe();
+  const error = new Error('database unavailable');
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+  try {
+    jest.mocked(requireActiveUser).mockRejectedValueOnce(error);
+    jest.advanceTimersByTime(60000);
+    for (let i = 0; i < 3; i++) expect(await read()).toContain('event: ping');
+    expect((await reader.read()).done).toBe(true);
+    expect(warn).toHaveBeenCalledWith(expect.any(String), error);
+    jest.advanceTimersByTime(119000);
+    const response = await events(
+      request({}, `?room=${roomId}&session=${sessionId}`),
+    );
+    expect(response.status).toBe(200);
+    await response.body!.cancel();
+  } finally {
+    warn.mockRestore();
+  }
+});
 it('积压断流，重连得到最新快照', async () => {
   const { roomId, sessionId, reader } = await subscribe();
   for (let seq = 1; seq <= 65; seq++)

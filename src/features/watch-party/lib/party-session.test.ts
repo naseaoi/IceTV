@@ -142,6 +142,26 @@ it('加入后建立事件流，忽略重复消息与旧版本播放状态', asyn
   expect(session.getState().playback?.position).toBe(99);
 });
 
+it('相同版本的广播与同步响应不通知订阅者，新快照与换房按各自版本更新', async () => {
+  await join();
+  const listen = jest.fn();
+  session.subscribe(listen);
+  const current = snapshot().playback;
+  FakeEventSource.latest.emit('playback', current);
+  const normal = reply;
+  reply = () => ({ body: { serverNow: Date.now(), playback: current } });
+  await session.send({ action: 'sync' });
+  expect(listen).not.toHaveBeenCalled();
+  FakeEventSource.latest.emit(
+    'snapshot',
+    snapshot({ playback: { ...current, revision: 6, position: 70 } }),
+  );
+  expect(session.getState().playback?.position).toBe(70);
+  reply = normal;
+  await join();
+  expect(session.getState().playback?.position).toBe(10);
+});
+
 it('加入失败抛出服务端文案并回到未进房状态', async () => {
   reply = () => ({
     status: 409,
@@ -172,18 +192,111 @@ it('普通断线等浏览器重连，会话失效时重新加入换取新会话'
   await flush();
   expect(count('/join')).toBe(1);
 
+  const normal = reply;
+  reply = (path, body) =>
+    body.action === 'sync'
+      ? { status: 403, body: { code: 'NOT_MEMBER' } }
+      : normal(path, body);
   FakeEventSource.latest.fail(2);
   await flush();
+  reply = normal;
   jest.advanceTimersByTime(1_000);
   await flush();
   expect(count('/join')).toBe(2);
   expect(FakeEventSource.latest.url).toContain('session=s2');
 });
 
+it('会话有效时按退避重开原事件流，收到快照才重置延迟', async () => {
+  await join();
+  const original = FakeEventSource.latest;
+  original.emit('snapshot', snapshot());
+  for (const delay of [1000, 2000, 5000, 1000]) {
+    const previous = FakeEventSource.latest;
+    previous.fail(2);
+    await flush();
+    session.resync();
+    await flush();
+    jest.advanceTimersByTime(delay - 1);
+    expect(FakeEventSource.latest).toBe(previous);
+    jest.advanceTimersByTime(1);
+    await flush();
+    expect(count('/join')).toBe(1);
+    expect(FakeEventSource.latest).not.toBe(previous);
+    expect(FakeEventSource.latest.url).toBe(original.url);
+    expect(session.getState().connected).toBe(false);
+    if (delay === 5000) FakeEventSource.latest.emit('snapshot', snapshot());
+  }
+  FakeEventSource.latest.fail(2);
+  await flush();
+  session.dispose();
+  expect(jest.getTimerCount()).toBe(0);
+});
+
+it('等待重开时复验发现已被移除，只重新加入一次', async () => {
+  await join();
+  FakeEventSource.latest.fail(2);
+  await flush();
+  const normal = reply;
+  reply = () => ({ status: 403, body: { code: 'NOT_MEMBER' } });
+  session.resync();
+  await flush();
+  reply = normal;
+  jest.advanceTimersByTime(1_000);
+  await flush();
+  expect(count('/join')).toBe(2);
+  expect(FakeEventSource.all).toHaveLength(2);
+  expect(FakeEventSource.latest.url).toContain('session=s2');
+});
+
+it('重开等待跨过看门狗检查时不会提前开流，换房取消原定重开', async () => {
+  await join();
+  jest.advanceTimersByTime(59_500);
+  FakeEventSource.latest.fail(2);
+  await flush();
+  jest.advanceTimersByTime(500);
+  expect(FakeEventSource.all).toHaveLength(1);
+  await session.join('ABCDEFGH');
+  await flush();
+  jest.advanceTimersByTime(1_000);
+  expect(FakeEventSource.all).toHaveLength(2);
+  expect(FakeEventSource.latest.url).toContain('session=s2');
+});
+
+it('加入请求无响应时 15 秒后按网络错误退出', async () => {
+  jest.mocked(fetch).mockImplementationOnce(() => new Promise(() => {}));
+  const failed = jest.fn();
+  void session.join(code).catch(failed);
+  jest.advanceTimersByTime(15_000);
+  await flush();
+  expect(failed).toHaveBeenCalledWith(
+    expect.objectContaining({ code: 'NETWORK', status: 0 }),
+  );
+  expect(session.getState().status).toBe('idle');
+});
+
+it('同步响应体挂起也受 8 秒截止时间限制', async () => {
+  await join();
+  jest.mocked(fetch).mockResolvedValueOnce({
+    ok: true,
+    json: () => new Promise(() => {}),
+  } as Response);
+  const failed = jest.fn();
+  void session.send({ action: 'sync' }).catch(failed);
+  await flush();
+  jest.advanceTimersByTime(8_000);
+  await flush();
+  expect(failed).toHaveBeenCalledWith(
+    expect.objectContaining({ code: 'NETWORK', status: 0 }),
+  );
+});
+
 it('重新加入遇到服务端错误时继续重试，房间不存在时退出', async () => {
   await join();
   let status = 503;
-  reply = () => ({ status, body: { error: 'x' } });
+  reply = (path) =>
+    path === '/join'
+      ? { status, body: { error: 'x' } }
+      : { status: 403, body: { code: 'NOT_MEMBER' } };
   FakeEventSource.latest.fail(2);
   await flush();
   jest.advanceTimersByTime(1_000);
@@ -287,28 +400,50 @@ it('主动离开会通知服务端', async () => {
   expect(onClosed).not.toHaveBeenCalled();
 });
 
-it('长时间断网恢复后只重新加入一次，不会把自己顶下线', async () => {
-  await join();
-  reply = () => ({ status: 503, body: { error: 'x' } });
-  FakeEventSource.latest.fail(2);
-  await flush();
-  for (let i = 0; i < 90; i += 1) {
-    jest.advanceTimersByTime(1_000);
-    await flush();
-  }
-  expect(FakeEventSource.all).toHaveLength(1);
-  reply = (path) =>
-    path === '/join'
-      ? { body: { sessionId: 'back', snapshot: snapshot() } }
-      : { body: { serverNow: Date.now() } };
-  const before = count('/join');
-  jest.advanceTimersByTime(20_000);
-  await flush();
-  jest.advanceTimersByTime(20_000);
-  await flush();
-  expect(count('/join')).toBe(before + 1);
-  expect(FakeEventSource.all).toHaveLength(2);
-});
+it.each(['有效', '已回收', '已接管'])(
+  '断网后会话%s，只有明确回收才重新加入',
+  async (result) => {
+    await join();
+    const normal = reply;
+    const original = FakeEventSource.latest;
+    for (const [i, delay] of [
+      1000, 2000, 5000, 10000, 15000, 15000,
+    ].entries()) {
+      reply = () => {
+        if (!i) throw new Error('断网');
+        return { status: i === 1 ? 429 : 503, body: {} };
+      };
+      const stream = FakeEventSource.latest;
+      stream.fail(2);
+      await flush();
+      jest.advanceTimersByTime(delay - 1);
+      expect(FakeEventSource.latest).toBe(stream);
+      jest.advanceTimersByTime(1);
+      await flush();
+      expect(count('/join')).toBe(1);
+      expect(FakeEventSource.latest).not.toBe(stream);
+      expect(FakeEventSource.latest.url).toBe(original.url);
+    }
+    if (result === '有效') {
+      reply = normal;
+      FakeEventSource.latest.emit('snapshot', snapshot());
+      expect(session.getState().connected).toBe(true);
+    } else {
+      const code = result === '已回收' ? 'NOT_MEMBER' : 'SESSION_REPLACED';
+      reply = () => ({ status: 403, body: { code } });
+      FakeEventSource.latest.fail(2);
+      await flush();
+      reply = normal;
+      jest.advanceTimersByTime(15_000);
+      await flush();
+      if (result === '已接管') {
+        expect(onClosed).toHaveBeenCalledWith('replaced');
+        expect(session.getState().status).toBe('idle');
+      } else expect(FakeEventSource.latest.url).toContain('session=s2');
+    }
+    expect(count('/join')).toBe(result === '已回收' ? 2 : 1);
+  },
+);
 
 it('休眠后会话已被回收时，切回前台立即重新加入', async () => {
   await join();

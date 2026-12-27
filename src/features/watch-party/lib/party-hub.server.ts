@@ -146,7 +146,11 @@ function readCover(value: unknown) {
 function parsePlayback(value: unknown): PartyPlaybackInput {
   const p = partyObject(value);
   const episode = partyObject(p.episode);
-  if (typeof p.playing !== 'boolean' || typeof p.blockAd !== 'boolean')
+  if (
+    typeof p.playing !== 'boolean' ||
+    typeof p.blockAd !== 'boolean' ||
+    (p.stalled !== undefined && typeof p.stalled !== 'boolean')
+  )
     invalid();
   return {
     source: text(p.source, 128),
@@ -171,6 +175,7 @@ function parsePlayback(value: unknown): PartyPlaybackInput {
     },
     position: numeric(p.position, 0, 604800, false),
     playing: p.playing,
+    stalled: p.stalled,
     rate: numeric(p.rate, 0.1, 4, false),
     blockAd: p.blockAd,
     sampledAt: numeric(p.sampledAt, 0, Number.MAX_SAFE_INTEGER, false),
@@ -877,7 +882,9 @@ export class PartyHub {
     };
   }
   private members(room: Room, except?: Session) {
-    this.broadcast(room, 'members', this.roster(room), except);
+    // 发送可能因积压同步触发掉线和嵌套广播，后续成员须收到最新名单。
+    for (const session of room.sessions.values())
+      if (session !== except) session.send?.('members', this.roster(room));
   }
   private message(
     room: Room,
@@ -901,10 +908,8 @@ export class PartyHub {
     room: Room,
     event: K,
     data: PartyEvents[K],
-    except?: Session,
   ) {
-    for (const session of room.sessions.values())
-      if (session !== except) session.send?.(event, data);
+    for (const session of room.sessions.values()) session.send?.(event, data);
   }
 }
 

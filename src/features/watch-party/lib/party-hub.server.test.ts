@@ -43,6 +43,21 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
+it('广播名单途中积压掉线，后面的成员最终看到离线状态', () => {
+  connect();
+  const first = jest.fn();
+  const disconnect = connect('a', join('a').sessionId, first);
+  const last = jest.fn();
+  connect('b', join('b').sessionId, last);
+  first.mockImplementation((event) => {
+    if (event === 'members') disconnect();
+  });
+  join('c');
+  const rosters = last.mock.calls.filter(([event]) => event === 'members');
+  expect(rosters[rosters.length - 1][1].members).toContainEqual(
+    expect.objectContaining({ id: 'a', online: false }),
+  );
+});
 it('重置仅废止旧邀请，替换会话后旧连接与操作均失效，踢出后禁止再入', () => {
   const first = join('a');
   const send = jest.fn();
@@ -104,11 +119,28 @@ it.each([
   { rate: 4.1 },
   { episode: { index: -1 } },
   { title: 'a'.repeat(301) },
+  { stalled: 'true' },
+  { stalled: null },
   { blockAd: 1 },
 ])('拒绝异常播放字段 %j', (patch) => {
   expect(() =>
     host('playback', { playback: { ...playback, ...patch } }),
   ).toThrow('参数');
+});
+it('房主缓冲状态随播放广播与快照下发，旧客户端省略字段也可播放', () => {
+  const send = jest.fn();
+  connect('h', room.sessionId, send);
+  host('playback', {
+    playback: { ...playback, playing: false, stalled: true, seq: 1 },
+  });
+  expect(send).toHaveBeenCalledWith(
+    'playback',
+    expect.objectContaining({ stalled: true }),
+  );
+  expect(join('a').snapshot.playback.stalled).toBe(true);
+  expect(
+    host('playback', { playback: { ...playback, seq: 2 } }).playback?.playing,
+  ).toBe(true);
 });
 it('消息按 Unicode 计数，跨会话限流，保留最后一百条', () => {
   connect();

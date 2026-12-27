@@ -108,6 +108,9 @@ interface PlayMainContentProps {
   playbackIntentRef?: RefObject<VodPlaybackIntent>;
   samplePlayback?: () => Omit<PartyPlaybackInput, 'seq'> | null;
   onTogglePartyChat?: () => void;
+  openPartyChatRequest?: number;
+  // 聊天已打开或已开启消息飘屏时为 true，不记未读
+  partyChatViewing?: boolean;
 }
 
 const SOURCE_RECOMMENDATION_AUTO_DISMISS_MS = 5000;
@@ -321,6 +324,8 @@ export function PlayMainContent(props: PlayMainContentProps) {
     playbackIntentRef,
     samplePlayback,
     onTogglePartyChat,
+    openPartyChatRequest,
+    partyChatViewing,
   } = props;
 
   const loadingAttemptKey = JSON.stringify([
@@ -594,6 +599,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
           onOpenSources={onOpenSources}
           onOpenReviews={handleOpenReviews}
           onTogglePartyChat={onTogglePartyChat}
+          partyChatViewing={partyChatViewing}
           onOpenDanmakuSettings={handleOpenDanmakuSettings}
           onBack={goBack}
           onSwitchToNormal={switchToNormal}
@@ -717,6 +723,7 @@ export function PlayMainContent(props: PlayMainContentProps) {
             openEpisodesRequest={openEpisodesRequest}
             openReviewsRequest={openReviewsRequest}
             openDanmakuRequest={openDanmakuRequest}
+            openPartyChatRequest={openPartyChatRequest}
             immersive={immersive}
             onEnterVertical={canReenter ? reenter : undefined}
             samplePlayback={samplePlayback}

@@ -18,6 +18,7 @@ export type PartyPlaybackInput = {
   episode: PartyEpisode;
   position: number;
   playing: boolean;
+  stalled?: boolean;
   rate: number;
   blockAd: boolean;
   sampledAt: number;

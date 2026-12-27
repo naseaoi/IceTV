@@ -24,6 +24,8 @@ import {
 } from '@/features/play/lib/sourceProbeStore';
 import { createVodPlaybackIntent } from '@/features/play/lib/vodPlaybackIntent';
 import { PlayPageClient } from '@/features/play/PlayPageClient';
+import { useParty } from '@/features/watch-party/hooks/party-context';
+import type { PartySession } from '@/features/watch-party/lib/party-session';
 import { usePlayerKeyboard } from '@/hooks/usePlayerKeyboard';
 import { deduplicatePlayRecords } from '@/lib/db.client';
 import { buildLazyEpisodeUrl } from '@/lib/lazy-episodes';
@@ -1060,5 +1062,120 @@ it('常规保存每个记录键只去重一次，并保留换源任务指定的�
     ).toHaveBeenCalledWith('next', 'next-id');
   } finally {
     log.mockRestore();
+  }
+});
+
+it('观影室聊天快捷键：普通页面展开侧栏并请求切到聊天，全屏/网页全屏/竖屏沉浸打开播放器内输入条', () => {
+  const playerHost = document.createElement('div');
+  const videoWrap = document.createElement('div');
+  const artMount = document.createElement('div');
+  videoWrap.appendChild(artMount);
+  document.body.appendChild(playerHost);
+  document.body.appendChild(videoWrap);
+
+  const sessionRef: { current: PartySession | null } = { current: null };
+  mockPlayMainContent.mockImplementation((props) => {
+    sessionRef.current = useParty().session;
+    void props;
+    return null;
+  });
+
+  try {
+    renderLoadedPage();
+    expect(
+      jest.mocked(usePlayerKeyboard).mock.calls.at(-1)?.[0].onOpenPartyChat,
+    ).toBeUndefined();
+
+    const artParams = lastArg(mockUseArtPlayer);
+    artParams.artRef.current = artMount;
+    const mockPlayer = {
+      fullscreen: false,
+      fullscreenWeb: false,
+      template: { $player: playerHost },
+      controls: { add: jest.fn(), remove: jest.fn() },
+      notice: { show: '' },
+      on: jest.fn(),
+      off: jest.fn(),
+    } as unknown as Artplayer;
+    artParams.artPlayerRef.current = mockPlayer;
+    act(() => {
+      artParams.onPlayerReady?.(mockPlayer);
+    });
+
+    // 进入观影室并收起右侧面板
+    act(() => {
+      const internal = sessionRef.current as unknown as {
+        state: Record<string, unknown>;
+        listeners: Set<() => void>;
+      };
+      internal.state = {
+        ...internal.state,
+        status: 'joined',
+        connected: true,
+        roomId: 'r1',
+        code: 'K7M2P9QX',
+        selfId: 'u1',
+        hostId: 'u1',
+      };
+      internal.listeners.forEach((listener) => listener());
+      lastArg(mockPlayMainContent).setIsEpisodeSelectorCollapsed(true);
+    });
+    expect(lastArg(mockPlayMainContent).isEpisodeSelectorCollapsed).toBe(true);
+    expect(lastArg(mockPlayMainContent).openPartyChatRequest).toBe(0);
+
+    // 1. 普通页面按快捷键：展开右侧面板、递增 openPartyChatRequest，不弹播放器内输入条
+    act(() => {
+      jest.mocked(usePlayerKeyboard).mock.calls.at(-1)?.[0].onOpenPartyChat?.();
+    });
+    expect(lastArg(mockPlayMainContent).isEpisodeSelectorCollapsed).toBe(false);
+    expect(lastArg(mockPlayMainContent).openPartyChatRequest).toBe(1);
+    expect(
+      playerHost.querySelector('form[aria-label="观影室聊天"]'),
+    ).toBeNull();
+
+    // 2. 系统全屏按快捷键：打开播放器内输入条，不递增 openPartyChatRequest
+    mockPlayer.fullscreen = true;
+    act(() => {
+      jest.mocked(usePlayerKeyboard).mock.calls.at(-1)?.[0].onOpenPartyChat?.();
+    });
+    expect(lastArg(mockPlayMainContent).openPartyChatRequest).toBe(1);
+    expect(
+      playerHost.querySelector('form[aria-label="观影室聊天"]'),
+    ).not.toBeNull();
+
+    // 3. 关闭输入条后切网页全屏按快捷键：同样打开播放器内输入条
+    act(() => {
+      lastArg(mockPlayMainContent).onTogglePartyChat?.();
+    });
+    expect(
+      playerHost.querySelector('form[aria-label="观影室聊天"]'),
+    ).toBeNull();
+    mockPlayer.fullscreen = false;
+    mockPlayer.fullscreenWeb = true;
+    act(() => {
+      jest.mocked(usePlayerKeyboard).mock.calls.at(-1)?.[0].onOpenPartyChat?.();
+    });
+    expect(lastArg(mockPlayMainContent).openPartyChatRequest).toBe(1);
+    expect(
+      playerHost.querySelector('form[aria-label="观影室聊天"]'),
+    ).not.toBeNull();
+
+    // 4. 竖屏沉浸按快捷键：同样打开播放器内输入条
+    act(() => {
+      lastArg(mockPlayMainContent).onTogglePartyChat?.();
+    });
+    mockPlayer.fullscreenWeb = false;
+    videoWrap.dataset.immersive = 'true';
+    act(() => {
+      jest.mocked(usePlayerKeyboard).mock.calls.at(-1)?.[0].onOpenPartyChat?.();
+    });
+    expect(lastArg(mockPlayMainContent).openPartyChatRequest).toBe(1);
+    expect(
+      playerHost.querySelector('form[aria-label="观影室聊天"]'),
+    ).not.toBeNull();
+  } finally {
+    mockPlayMainContent.mockImplementation(() => null);
+    playerHost.remove();
+    videoWrap.remove();
   }
 });

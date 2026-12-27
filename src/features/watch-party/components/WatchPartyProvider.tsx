@@ -14,7 +14,10 @@ import {
 import { buildPlayPagePath } from '@/features/play/lib/playPageUrl';
 import type { PartyJoinFailure } from '@/features/watch-party/components/PartyJoinErrorView';
 import {
+  type DetachReason,
+  type PartyChatDraft,
   type PartyPageTarget,
+  matchesPartyTarget,
   PartyContext,
 } from '@/features/watch-party/hooks/party-context';
 import { PARTY_CLOSED_MESSAGES } from '@/features/watch-party/lib/party-closed';
@@ -48,6 +51,7 @@ export function WatchPartyProvider({
   renderJoinError: (
     failure: PartyJoinFailure,
     actions: {
+      submitting: boolean;
       onWatchAlone: () => void;
       onSubmitPassword: (password: string) => void;
     },
@@ -55,19 +59,26 @@ export function WatchPartyProvider({
   children: (entry: PartyPageEntry) => ReactNode;
 }) {
   const searchParams = useSearchParams();
-  const [initialCode] = useState(() =>
-    parsePartyCode(searchParams.get(PARTY_PARAM)),
-  );
+  // 同一密码可在解除锁定后再次提交，用 attempt 区分每次提交
+  const [joinTarget, setJoinTarget] = useState<{
+    code: string;
+    password?: string;
+    attempt: number;
+  } | null>(() => {
+    const code = parsePartyCode(searchParams.get(PARTY_PARAM));
+    return code ? { code, attempt: 0 } : null;
+  });
   const [phase, setPhase] = useState<'joining' | 'ready'>(
-    initialCode ? 'joining' : 'ready',
+    joinTarget ? 'joining' : 'ready',
   );
   const [joinError, setJoinError] = useState<PartyJoinFailure | null>(null);
-  const [password, setPassword] = useState<string>();
-  // 同一密码可在解除锁定后再次提交
-  const [attempt, setAttempt] = useState(0);
+  const [submitting, setSubmitting] = useState(false);
   const [mount, setMount] = useState<Mount>({ key: 0, entry: null });
+  const detachedRef = useRef<DetachReason | null>(null);
   const pageTargetRef = useRef<PartyPageTarget | null>(null);
+  const chatDraftRef = useRef<PartyChatDraft>({ roomId: '', text: '' });
   const followedKeyRef = useRef('');
+  const cancelJoinRef = useRef<(() => void) | null>(null);
 
   const [session] = useState(
     () =>
@@ -100,34 +111,51 @@ export function WatchPartyProvider({
 
   // 不在卸载时主动离开：刷新与开发模式的重复挂载都会经过这里，服务端按断线宽限处理
   useEffect(() => {
-    if (!initialCode) return () => session.dispose();
+    if (!joinTarget) return () => session.dispose();
     let active = true;
-    setPhase('joining');
     // 推迟到下一个任务：重复挂载时只发一次加入，否则后到的请求会顶掉先建立的会话
     const timer = setTimeout(() => {
-      session.join(initialCode, password).then(
+      session.join(joinTarget.code, joinTarget.password).then(
         () => {
-          if (active) setPhase('ready');
+          if (!active) return;
+          setJoinError(null);
+          setSubmitting(false);
+          setPhase('ready');
         },
         (error: unknown) => {
-          if (active)
-            setJoinError({
-              message: getErrorMessage(error, '暂时无法加入观影室'),
-              code: error instanceof PartyError ? error.code : '',
-            });
+          if (!active) return;
+          setSubmitting(false);
+          setJoinError({
+            message: getErrorMessage(error, '暂时无法加入观影室'),
+            code: error instanceof PartyError ? error.code : '',
+          });
         },
       );
     });
-    return () => {
+    const cancel = () => {
       active = false;
       clearTimeout(timer);
+    };
+    cancelJoinRef.current = cancel;
+    return () => {
+      cancel();
+      if (cancelJoinRef.current === cancel) cancelJoinRef.current = null;
       session.dispose();
     };
-  }, [initialCode, password, attempt, session]);
+  }, [joinTarget, session]);
 
   useEffect(() => {
+    let joinedRoom = '';
     const sync = () => {
-      const { status, code, playback } = session.getState();
+      const { status, roomId, code, playback } = session.getState();
+      const nextRoom = status === 'joined' ? roomId : '';
+      if (joinedRoom !== nextRoom) {
+        if (joinedRoom) progressGuard.leave();
+        joinedRoom = nextRoom;
+        detachedRef.current = null;
+        followedKeyRef.current = '';
+        chatDraftRef.current = { roomId: nextRoom, text: '' };
+      }
       if (status !== 'joined' || !playback) {
         followedKeyRef.current = '';
         return;
@@ -137,6 +165,7 @@ export function WatchPartyProvider({
       );
       if (current !== code) writePartyParam(code);
       if (session.isHost()) {
+        detachedRef.current = null;
         followedKeyRef.current = '';
         return;
       }
@@ -148,40 +177,54 @@ export function WatchPartyProvider({
       // 只在房主目标变化时重新挂载；成员因源失效落到别的源时不反复重试
       if (key === followedKeyRef.current) return;
       followedKeyRef.current = key;
-      const page = pageTargetRef.current;
       if (
-        page?.source === playback.source &&
-        page.id === playback.videoId &&
-        page.blockAd === playback.blockAd
+        detachedRef.current ||
+        matchesPartyTarget(pageTargetRef.current, playback)
       )
         return;
       remount();
     };
     sync();
     return session.subscribe(sync);
-  }, [remount, session]);
+  }, [progressGuard, remount, session]);
 
   const context = useMemo(
-    () => ({ session, progressGuard, pageTargetRef, remount }),
+    () => ({
+      session,
+      progressGuard,
+      detachedRef,
+      pageTargetRef,
+      remount,
+      chatDraftRef,
+    }),
     [progressGuard, remount, session],
   );
 
   const watchAlone = () => {
+    cancelJoinRef.current?.();
+    session.dispose();
     writePartyParam(null);
+    setJoinTarget(null);
     setJoinError(null);
+    setSubmitting(false);
     setPhase('ready');
   };
 
   const submitPassword = (value: string) => {
-    setJoinError(null);
-    setPassword(value);
-    setAttempt((current) => current + 1);
+    if (submitting) return;
+    setSubmitting(true);
+    setJoinTarget((current) =>
+      current
+        ? { code: current.code, password: value, attempt: current.attempt + 1 }
+        : null,
+    );
   };
 
   return (
     <PartyContext.Provider value={context}>
       {joinError ? (
         renderJoinError(joinError, {
+          submitting,
           onWatchAlone: watchAlone,
           onSubmitPassword: submitPassword,
         })

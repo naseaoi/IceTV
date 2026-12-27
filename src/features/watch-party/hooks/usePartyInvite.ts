@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import type Artplayer from 'artplayer';
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import { useRuntimeConfig } from '@/components/RuntimeConfigProvider';
 import {
@@ -7,6 +14,7 @@ import {
 } from '@/features/watch-party/hooks/party-context';
 import type { PartyOwnPosition } from '@/features/watch-party/hooks/usePartyPlayback';
 import type { PartyInviteOffer } from '@/features/watch-party/types';
+import { toDisplayText } from '@/lib/display-text';
 import {
   PARTY_INVITE_CHANGE_EVENT,
   PARTY_INVITE_STORAGE_KEY,
@@ -41,11 +49,13 @@ export function usePartyInvite({
   workKey,
   sampleOwnPosition,
   saveProgress,
+  artPlayerRef,
 }: {
   workKey: string;
   sampleOwnPosition: () => PartyOwnPosition | null;
   // 房主换源会重新挂载播放页，进房前须先把当前位置写入个人记录
   saveProgress: () => Promise<void>;
+  artPlayerRef?: RefObject<Artplayer | null>;
 }) {
   const enabled = useRuntimeConfig().ENABLE_WATCH_PARTY;
   const { session } = useParty();
@@ -168,12 +178,18 @@ export function usePartyInvite({
       if (generation !== generationRef.current) return;
       await session.join(offer.code);
     } catch (error) {
-      showToast(getErrorMessage(error, '暂时无法加入观影室'), 'error');
+      const message = getErrorMessage(error, '暂时无法加入观影室');
+      const player = artPlayerRef?.current;
+      if (player?.fullscreen) {
+        player.notice.show = toDisplayText(message);
+      } else {
+        showToast(message, 'error');
+      }
     } finally {
       setJoining(false);
       setOffer(null);
     }
-  }, [offer, session]);
+  }, [artPlayerRef, offer, session]);
 
   const ignore = useCallback(() => {
     if (!offer) return;

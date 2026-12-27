@@ -1,4 +1,5 @@
 import { act, renderHook } from '@testing-library/react';
+import type Artplayer from 'artplayer';
 import type { ReactNode } from 'react';
 
 import { PartyContext } from '@/features/watch-party/hooks/party-context';
@@ -29,17 +30,20 @@ const OFFER = {
 };
 const OWN = { episode: { index: 2 }, time: 754 };
 
-function setup() {
+function setup(artPlayer: Artplayer | null = null) {
   const session = new PartySession(jest.fn());
   const join = jest.spyOn(session, 'join').mockResolvedValue();
   const saveProgress = jest.fn().mockResolvedValue(undefined);
+  const artPlayerRef = { current: artPlayer };
   const wrapper = ({ children }: { children: ReactNode }) => (
     <PartyContext.Provider
       value={{
         session,
         progressGuard: new PartyProgressGuard(),
+        detachedRef: { current: null },
         pageTargetRef: { current: null },
         remount: jest.fn(),
+        chatDraftRef: { current: { roomId: '', text: '' } },
       }}
     >
       {children}
@@ -47,10 +51,15 @@ function setup() {
   );
   const hook = renderHook(
     ({ workKey }) =>
-      usePartyInvite({ workKey, sampleOwnPosition: () => OWN, saveProgress }),
+      usePartyInvite({
+        workKey,
+        sampleOwnPosition: () => OWN,
+        saveProgress,
+        artPlayerRef,
+      }),
     { wrapper, initialProps: { workKey: 'a' } },
   );
-  return { ...hook, session, join, saveProgress };
+  return { ...hook, session, join, saveProgress, artPlayerRef };
 }
 
 beforeEach(() => {
@@ -100,6 +109,29 @@ it('进房失败时提示原因并撤下邀请', async () => {
   await act(() => result.current.accept());
   expect(showToast).toHaveBeenCalledWith('暂时无法加入观影室', 'error');
   expect(result.current.offer).toBeNull();
+});
+
+it('系统全屏下接受邀请失败改在播放器内提示，非系统全屏仍用轻提示且不重复', async () => {
+  const player = {
+    fullscreen: true,
+    fullscreenWeb: false,
+    notice: { show: '' },
+  } as unknown as Artplayer;
+  const { result, join } = setup(player);
+  join.mockRejectedValue(new Error('x'));
+
+  act(() => result.current.receive(OFFER));
+  await act(() => result.current.accept());
+  expect(player.notice.show).toBe('暂时无法加入观影室');
+  expect(showToast).not.toHaveBeenCalled();
+
+  player.notice.show = '';
+  player.fullscreen = false;
+  player.fullscreenWeb = true;
+  act(() => result.current.receive(OFFER));
+  await act(() => result.current.accept());
+  expect(showToast).toHaveBeenCalledWith('暂时无法加入观影室', 'error');
+  expect(player.notice.show).toBe('');
 });
 
 it('换作品或一分钟未处理时撤下邀请', () => {

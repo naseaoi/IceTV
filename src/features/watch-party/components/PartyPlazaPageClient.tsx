@@ -11,8 +11,11 @@ import {
 
 import { useAuthSession } from '@/components/AuthProvider';
 import { PARTY_PLAZA_ROUTE } from '@/components/channel-nav';
-import { LIBRARY_PILL_BUTTON_CLASS } from '@/components/LibraryPage';
-import { ListEmptyState, ListLoadingState } from '@/components/ListState';
+import {
+  LIBRARY_PILL_BUTTON_CLASS,
+  LibraryEmptyState,
+} from '@/components/LibraryPage';
+import { ListLoadingState } from '@/components/ListState';
 import LoadErrorState from '@/components/LoadErrorState';
 import ConfirmModal from '@/components/modals/ConfirmModal';
 import Spinner from '@/components/Spinner';
@@ -27,6 +30,7 @@ import {
 } from '@/features/watch-party/lib/party-rooms.client';
 import type { PartyListing } from '@/features/watch-party/types';
 import { usePendingNavigation } from '@/hooks/usePendingNavigation';
+import { useRetainedValue } from '@/hooks/useRetainedValue';
 import { useVisibilityPolling } from '@/hooks/useVisibilityPolling';
 import { showToast } from '@/lib/toast';
 import { getErrorMessage } from '@/lib/user-facing-error';
@@ -78,6 +82,7 @@ export function PartyPlazaPageClient() {
   const [rooms, setRooms] = useState<PartyListing[] | null>(null);
   const [error, setError] = useState('');
   const [closing, setClosing] = useState<PartyListing | null>(null);
+  const retainedClosing = useRetainedValue(closing);
   const requestRef = useRef<AbortController | null>(null);
 
   const refresh = useCallback(async () => {
@@ -146,10 +151,11 @@ export function PartyPlazaPageClient() {
           <ListLoadingState className={STATE_CLASS} />
         )
       ) : rooms.length === 0 ? (
-        <ListEmptyState
-          icon={<UsersRound />}
-          label='还没有公开的观影室'
-          className={STATE_CLASS}
+        <LibraryEmptyState
+          icon={UsersRound}
+          title='还没有公开的观影室'
+          description='在播放页点「一起看」创建，并在观影室设置里开启「在广场展示」'
+          action={null}
         />
       ) : (
         <ul className='grid gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3'>
@@ -167,8 +173,8 @@ export function PartyPlazaPageClient() {
         isOpen={closing !== null}
         title='关闭观影室'
         message={
-          closing
-            ? `关闭「${closing.host.nickname}」的观影室？房内成员会全部退出。`
+          retainedClosing
+            ? `关闭「${retainedClosing.host.nickname}」的观影室？房内成员会全部退出。`
             : ''
         }
         confirmText='关闭'

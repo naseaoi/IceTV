@@ -1,5 +1,6 @@
 'use client';
 
+import type Artplayer from 'artplayer';
 import { ArrowUp, MessageSquare, MessageSquareOff } from 'lucide-react';
 import {
   type FocusEvent,
@@ -13,21 +14,25 @@ import {
 import Spinner from '@/components/Spinner';
 import { useParty } from '@/features/watch-party/hooks/party-context';
 import { PARTY_MESSAGE_LENGTH } from '@/features/watch-party/types';
+import { toDisplayText } from '@/lib/display-text';
 import { showToast } from '@/lib/toast';
 import { getErrorMessage } from '@/lib/user-facing-error';
 
 /** 播放器内聊天输入。空内容回车、Esc 或点到别处即收起。 */
 export function PartyPlayerComposer({
+  artPlayer,
   bubblesEnabled,
   onToggleBubbles,
   onClose,
 }: {
+  artPlayer: Artplayer | null;
   bubblesEnabled: boolean;
   onToggleBubbles: () => void;
   onClose: () => void;
 }) {
   const { session } = useParty();
   const inputRef = useRef<HTMLInputElement>(null);
+  const sendingRef = useRef(false);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
 
@@ -35,12 +40,16 @@ export function PartyPlayerComposer({
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (sendingRef.current) return;
     const content = text.trim();
     if (!content) {
       onClose();
       return;
     }
-    if (sending) return;
+    if (document.activeElement !== inputRef.current) {
+      inputRef.current?.focus({ preventScroll: true });
+    }
+    sendingRef.current = true;
     setSending(true);
     try {
       await session.send({ action: 'message', text: content });
@@ -48,8 +57,14 @@ export function PartyPlayerComposer({
         current.startsWith(text) ? current.slice(text.length) : current,
       );
     } catch (error) {
-      showToast(getErrorMessage(error, '发送失败，请稍后重试'), 'error');
+      const message = getErrorMessage(error, '发送失败，请稍后重试');
+      if (artPlayer?.fullscreen) {
+        artPlayer.notice.show = toDisplayText(message);
+      } else {
+        showToast(message, 'error');
+      }
     } finally {
+      sendingRef.current = false;
       setSending(false);
     }
   };
@@ -102,7 +117,7 @@ export function PartyPlayerComposer({
       <button
         type='submit'
         aria-label='发送'
-        disabled={!text.trim()}
+        disabled={sending || !text.trim()}
         aria-busy={sending}
         onMouseDown={(event) => event.preventDefault()}
         className='flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand-600 text-white transition-colors hover:bg-brand-500 disabled:bg-white/15 disabled:text-gray-400'
