@@ -669,6 +669,7 @@ export class LocalSqliteStorage implements IStorage {
       'source' | 'video_id' | 'title' | 'year' | 'episode_index'
     >,
     reachedAt: number,
+    history?: Pick<WatchHistoryWrite, 'group_index' | 'group_total'>,
   ): WatchLevelUp {
     if (delta <= 0) return null;
     const previous = this.db
@@ -686,7 +687,7 @@ export class LocalSqliteStorage implements IStorage {
         .prepare(
           WATCH_LEVEL_EVENT_INSERT + ' ON CONFLICT(username, level) DO NOTHING',
         )
-        .run(...levelEventValues(username, level, reachedAt, session));
+        .run(...levelEventValues(username, level, reachedAt, session, history));
     return levelUpForDelta(before, delta);
   }
 
@@ -3766,6 +3767,7 @@ export class LocalSqliteStorage implements IStorage {
           delta,
           session,
           session.ended_at,
+          history,
         );
         const total = this.db
           .prepare(

@@ -27,8 +27,10 @@ import {
   resolveVerticalSwipeLock,
 } from '@/features/play/lib/verticalImmersive';
 import { usePartyChatUnread } from '@/features/watch-party/hooks/usePartyChatUnread';
+import { getEpisodeDisplayNumber } from '@/lib/episode-groups';
 import { isPlayerFastForwarding } from '@/lib/player-runtime';
 import { showTimedArtNotice } from '@/lib/player-utils';
+import type { EpisodeGroup } from '@/lib/types';
 import { USER_DANMAKU_MAX_LENGTH } from '@/lib/user-danmaku';
 
 interface VerticalImmersiveOverlayProps {
@@ -36,8 +38,11 @@ interface VerticalImmersiveOverlayProps {
   artPlayerRef?: RefObject<Artplayer | null>;
   videoTitle: string;
   totalEpisodes: number;
+  displayEpisodeCount: number;
   episodesTitles: string[];
+  episodeGroups?: EpisodeGroup[];
   currentEpisodeIndex: number;
+  previousEpisodeIndex: number | null;
   nextEpisodeIndex: number | null;
   favorited: boolean;
   favoriteStatus?: 'loading' | 'error';
@@ -141,8 +146,11 @@ export function VerticalImmersiveOverlay({
   artPlayerRef,
   videoTitle,
   totalEpisodes,
+  displayEpisodeCount,
   episodesTitles,
+  episodeGroups,
   currentEpisodeIndex,
+  previousEpisodeIndex,
   nextEpisodeIndex,
   favorited,
   favoriteStatus,
@@ -186,12 +194,12 @@ export function VerticalImmersiveOverlay({
   }, [video]);
 
   const latestRef = useRef({
-    currentEpisodeIndex,
+    previousEpisodeIndex,
     nextEpisodeIndex,
     onEpisodeChange,
   });
   latestRef.current = {
-    currentEpisodeIndex,
+    previousEpisodeIndex,
     nextEpisodeIndex,
     onEpisodeChange,
   };
@@ -315,9 +323,9 @@ export function VerticalImmersiveOverlay({
       lastY = touch.clientY;
       lastTime = now;
 
-      const { currentEpisodeIndex: epIndex, nextEpisodeIndex: next } =
+      const { previousEpisodeIndex: prev, nextEpisodeIndex: next } =
         latestRef.current;
-      const atBoundary = (dy > 0 && epIndex <= 0) || (dy < 0 && next === null);
+      const atBoundary = (dy > 0 && prev === null) || (dy < 0 && next === null);
       const offsetY = atBoundary ? dy * EDGE_RUBBER_BAND_FACTOR : dy;
 
       artEl.style.transition = 'none';
@@ -349,19 +357,19 @@ export function VerticalImmersiveOverlay({
       }
 
       const {
-        currentEpisodeIndex: epIndex,
+        previousEpisodeIndex: prev,
         nextEpisodeIndex: next,
         onEpisodeChange: switchTo,
       } = latestRef.current;
 
       if (action === 'prev') {
-        if (epIndex <= 0) {
+        if (prev === null) {
           snapBack();
           showTimedArtNotice(artPlayerRef?.current ?? null, '已是第一集');
           return;
         }
         clearTransform();
-        switchTo(epIndex - 1);
+        switchTo(prev);
         return;
       }
 
@@ -412,11 +420,17 @@ export function VerticalImmersiveOverlay({
       : '';
   const currentEpisodeLabel =
     currentEpisodeIndex >= 0 && totalEpisodes > 0
-      ? rawEpisodeTitle && !/^\d+$/.test(rawEpisodeTitle)
-        ? rawEpisodeTitle
-        : `第 ${currentEpisodeIndex + 1} 集`
+      ? rawEpisodeTitle
+        ? /^\d+$/.test(rawEpisodeTitle)
+          ? `第 ${Number(rawEpisodeTitle)} 集`
+          : rawEpisodeTitle
+        : `第 ${getEpisodeDisplayNumber(episodeGroups, currentEpisodeIndex, totalEpisodes)} 集`
       : '';
   const showEpisodesBar = totalEpisodes > 1;
+  const episodesBarLabel =
+    displayEpisodeCount > 1 ? `选集 · 共 ${displayEpisodeCount} 集` : '选集';
+  const episodesBarAriaLabel =
+    displayEpisodeCount > 1 ? `选集，共 ${displayEpisodeCount} 集` : '选集';
   const showCenterPlay = isPaused && !isVideoLoading && !hasBlockingOverlay;
   const canSendDanmaku =
     danmakuEnabled &&
@@ -620,7 +634,7 @@ export function VerticalImmersiveOverlay({
               type='button'
               data-vertical-ignore-gesture
               data-vertical-episodes-bar
-              aria-label={`选集，共 ${totalEpisodes} 集`}
+              aria-label={episodesBarAriaLabel}
               disabled={startupLocked}
               onClick={(event) => {
                 event.stopPropagation();
@@ -630,7 +644,7 @@ export function VerticalImmersiveOverlay({
             >
               <span className='flex min-w-0 items-center gap-1.5 font-medium tabular-nums'>
                 <LayoutGrid className='h-3.5 w-3.5 shrink-0 text-white/80' />
-                <span className='truncate'>选集 · 共 {totalEpisodes} 集</span>
+                <span className='truncate'>{episodesBarLabel}</span>
               </span>
               <ChevronRight className='h-4 w-4 shrink-0 text-white/70' />
             </button>

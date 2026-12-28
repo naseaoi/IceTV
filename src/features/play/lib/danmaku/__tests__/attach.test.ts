@@ -180,6 +180,7 @@ describe('弹幕开关意图预热', () => {
     source: 'source',
     videoId: 'video',
     episodeIndex: 0,
+    matchEpisodeIndex: 0,
     searchTitle: '测试作品',
     searchYear: '2026',
   };
@@ -350,6 +351,7 @@ const loadContext: DanmakuLoadContext = {
   source: 'source-a',
   videoId: 'video-a',
   episodeIndex: 0,
+  matchEpisodeIndex: 0,
   searchTitle: '测试视频',
   searchYear: '2026',
 };

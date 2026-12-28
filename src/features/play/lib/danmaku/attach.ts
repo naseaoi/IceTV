@@ -261,6 +261,7 @@ function buildAttachedContextKey(context: DanmakuLoadContext): string {
     context.source.trim(),
     context.videoId.trim(),
     context.episodeIndex,
+    context.matchEpisodeIndex,
     context.searchTitle.trim(),
     context.searchYear.trim(),
     context.externalDanmakuEnabled !== false,

@@ -3,6 +3,7 @@ import {
   rankCandidatesByEpisode,
   searchDanmakuCandidates,
 } from '@/features/play/lib/danmaku/client';
+import { buildDanmakuLoadContext } from '@/features/play/lib/danmaku/context';
 import {
   clearPersistedEpisodeId,
   getPersistedEpisodeId,
@@ -34,6 +35,7 @@ const context = {
   source: 'source-a',
   videoId: 'video-a',
   episodeIndex: 0,
+  matchEpisodeIndex: 0,
   searchTitle: '测试影片',
   searchYear: '2026',
 };
@@ -349,6 +351,120 @@ describe('loadDanmakuForEpisode outcomes', () => {
     expect(fetchDanmakuComments).toHaveBeenCalledWith(123, undefined, {
       force: undefined,
       keyword: '手动搜索标题',
+    });
+  });
+
+  it('线路 2 自动匹配与失效重搜按 matchEpisodeIndex 排名，映射存储与作用域仍用全局 episodeIndex', async () => {
+    const stale = {
+      episodeId: 301,
+      animeTitle: '测试影片',
+      episodeTitle: '第3集',
+    };
+    const fresh = { ...stale, episodeId: 302 };
+    const items = [{ text: 'ok', time: 1, mode: 0, color: '#ffffff' }];
+    (getPersistedEpisodeId as jest.Mock).mockResolvedValue(null);
+    (searchDanmakuCandidates as jest.Mock)
+      .mockResolvedValueOnce([stale])
+      .mockResolvedValueOnce([fresh]);
+    (rankCandidatesByEpisode as jest.Mock).mockImplementation((list) => list);
+    (fetchDanmakuComments as jest.Mock)
+      .mockRejectedValueOnce(new DanmakuEpisodeNotFoundError())
+      .mockResolvedValueOnce(items);
+
+    const line2Ep3Context = {
+      ...context,
+      episodeIndex: 14,
+      matchEpisodeIndex: 2,
+    };
+
+    await expect(
+      loadDanmakuForEpisode(line2Ep3Context, () => true),
+    ).resolves.toEqual(items);
+
+    expect(getPersistedEpisodeId).toHaveBeenCalledWith(
+      'source-a',
+      'video-a',
+      14,
+    );
+    expect(rankCandidatesByEpisode).toHaveBeenNthCalledWith(
+      1,
+      [stale],
+      2,
+      '测试影片',
+      '2026',
+    );
+    expect(rankCandidatesByEpisode).toHaveBeenNthCalledWith(
+      2,
+      [fresh],
+      2,
+      '测试影片',
+      '2026',
+    );
+    // 持久化与作用域键使用全局索引 14，避免跨线串绑
+    expect(readDanmakuEpisodeId('source-a:video-a:14')).toBe(302);
+    expect(readDanmakuEpisodeId('source-a:video-a:2')).toBeNull();
+  });
+
+  it('季分组与无分组按全局索引匹配（matchEpisodeIndex 与 episodeIndex 一致）', async () => {
+    const candidate = {
+      episodeId: 401,
+      animeTitle: '测试影片',
+      episodeTitle: '第5集',
+    };
+    (getPersistedEpisodeId as jest.Mock).mockResolvedValue(null);
+    (searchDanmakuCandidates as jest.Mock).mockResolvedValue([candidate]);
+    (rankCandidatesByEpisode as jest.Mock).mockReturnValue([candidate]);
+    (fetchDanmakuComments as jest.Mock).mockResolvedValue([
+      { text: 's2', time: 1, mode: 0, color: '#ffffff' },
+    ]);
+
+    await loadDanmakuForEpisode(
+      { ...context, episodeIndex: 4, matchEpisodeIndex: 4 },
+      () => true,
+    );
+
+    expect(rankCandidatesByEpisode).toHaveBeenCalledWith(
+      [candidate],
+      4,
+      '测试影片',
+      '2026',
+    );
+  });
+});
+
+describe('buildDanmakuLoadContext', () => {
+  it('显式 source、videoId 与 year 优先于 detail，避免 detail.year=unknown 覆盖已知年份', () => {
+    const contextFromDetail = buildDanmakuLoadContext({
+      detail: {
+        id: 'detail-id',
+        source: 'detail-src',
+        source_name: '详情源',
+        title: '详情标题',
+        year: 'unknown',
+        poster: '',
+        episodes: ['u1', 'u2', 'u3', 'u4'],
+        episodes_titles: [],
+        episode_group_kind: 'lines',
+        episode_groups: [
+          { label: '线路1', count: 2 },
+          { label: '线路2', count: 2 },
+        ],
+      },
+      source: 'explicit-src',
+      videoId: 'explicit-id',
+      episodeIndex: 2,
+      fallbackTitle: '页面标题',
+      year: '2024',
+    });
+
+    expect(contextFromDetail).toEqual({
+      source: 'explicit-src',
+      videoId: 'explicit-id',
+      episodeIndex: 2,
+      matchEpisodeIndex: 0,
+      searchTitle: '详情标题',
+      searchYear: '2024',
+      externalDanmakuEnabled: true,
     });
   });
 });

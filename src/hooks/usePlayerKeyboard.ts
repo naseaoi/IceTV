@@ -1,6 +1,10 @@
 import type Artplayer from 'artplayer';
 import { MutableRefObject, useEffect, useRef } from 'react';
 
+import {
+  getNextPlaybackEpisode,
+  getPreviousPlaybackEpisode,
+} from '@/features/play/lib/playbackStartPolicy';
 import { toDisplayText } from '@/lib/display-text';
 import {
   enterPlayerFastForward,
@@ -29,9 +33,13 @@ import {
   VOLUME_STEP,
 } from '@/lib/player-shortcuts';
 import { togglePlayerFullscreen } from '@/lib/player-utils';
+import type { SearchResult } from '@/lib/types';
 
 interface EpisodeHandlers {
-  detailRef: MutableRefObject<{ episodes: unknown[] } | null>;
+  detailRef: MutableRefObject<Pick<
+    SearchResult,
+    'episodes' | 'episode_groups' | 'episode_group_kind'
+  > | null>;
   currentEpisodeIndexRef: MutableRefObject<number>;
   handlePreviousEpisode: () => void;
   handleNextEpisode: () => void;
@@ -327,14 +335,14 @@ export function usePlayerKeyboard({
       const detail = currentEpisodeHandlers.detailRef.current;
       const index = currentEpisodeHandlers.currentEpisodeIndexRef.current;
       if (direction < 0) {
-        if (detail && index > 0) {
+        if (getPreviousPlaybackEpisode(detail, index) !== null) {
           cancelSeekForwardHold();
           currentEpisodeHandlers.handlePreviousEpisode();
           return true;
         }
         return false;
       }
-      if (detail && index < detail.episodes.length - 1) {
+      if (getNextPlaybackEpisode(detail, index) !== null) {
         cancelSeekForwardHold();
         currentEpisodeHandlers.handleNextEpisode();
         return true;

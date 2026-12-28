@@ -1,3 +1,4 @@
+import { getDisplayEpisodeCount } from '@/lib/episode-groups';
 import type { filterSourcesForPlayback, SearchType } from '@/lib/source-match';
 import { SearchResult } from '@/lib/types';
 
@@ -58,7 +59,7 @@ export const computeGroupStats = (
   // 集数：取出现频率最高的集数
   const episodeCountMap = new Map<number, number>();
   group.forEach((g) => {
-    const len = g.episodes?.length || 0;
+    const len = getDisplayEpisodeCount(g);
     if (len > 0) episodeCountMap.set(len, (episodeCountMap.get(len) || 0) + 1);
   });
   let maxCount = 0;

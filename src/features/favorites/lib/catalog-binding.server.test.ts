@@ -99,6 +99,32 @@ it('binds a matching playable source with catalog identity and the new episode b
   });
 });
 
+it('skips a multi-line single-episode movie whose display count is 1 when series_status is absent', async () => {
+  (resolvePlayableSourceForUser as jest.Mock).mockResolvedValueOnce({
+    detail: {
+      source: 'ganfan',
+      id: 'movie-1',
+      source_name: '干饭',
+      title: 'Show',
+      year: '2026',
+      type_name: '动作片',
+      episodes: ['u1', 'u2', 'u3'],
+      episodes_titles: ['正片', '正片', '正片'],
+      episode_group_kind: 'lines',
+      episode_groups: [
+        { label: '线路1', count: 1 },
+        { label: '线路2', count: 1 },
+        { label: '线路3', count: 1 },
+      ],
+    },
+  });
+  await expect(bindCatalogFavorite(user, 'douban+1')).resolves.toEqual({
+    status: 'skipped',
+    key: 'douban+1',
+  });
+  expect(db.saveFavorite).not.toHaveBeenCalled();
+});
+
 it.each(['', 'unknown'])(
   'skips a missing year %s without searching',
   async (year) => {

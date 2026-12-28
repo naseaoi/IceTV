@@ -1693,6 +1693,106 @@ describe('入口恢复与失效源回退', () => {
     ).resolves.toMatchObject(candidateRecords);
   });
 
+  it('原源不可用换到备选源时，按集号对齐、多线路单集电影回第 1 集、备选源缺集回第 1 集', async () => {
+    signIn();
+    // 场景 1：正常按集号对齐（原源记录在第 2 集，目标源首项为特别篇 -> 映射到下标 2）
+    const targetWithSp: SearchResult = {
+      ...createSeries('fallback', 4),
+      episodes_titles: ['特别篇', '第1集', '第2集', '第3集'],
+    };
+    global.fetch = jest.fn((input) => {
+      const url = String(input);
+      if (url.startsWith('/api/detail')) return reply(null, false);
+      if (url.startsWith('/api/playrecords')) {
+        return reply({
+          'removed+old': { title: '测试剧', year: '2024', index: 2 },
+        });
+      }
+      if (url.startsWith('/api/search/ws'))
+        return searchSseReply({ results: [targetWithSp] });
+      return reply({});
+    }) as unknown as typeof fetch;
+
+    const firstParams = setupHook(null, {
+      currentSource: 'removed',
+      currentId: 'old',
+      needPreferRef: { current: false },
+      optimizationEnabled: false,
+      onSourceUnavailable: jest.fn(),
+    });
+    await waitFor(() =>
+      expect(firstParams.setDetail).toHaveBeenCalledWith(targetWithSp),
+    );
+    expect(firstParams.setCurrentEpisodeIndex).toHaveBeenCalledWith(2);
+
+    // 场景 2：多线路单集电影停在线路 2（group_total === 1, index: 2）-> 落到备选源第 1 集（下标 0）
+    cleanup();
+    sessionStorage.clear();
+    const movieFallback = createSeries('fallback2', 3);
+    global.fetch = jest.fn((input) => {
+      const url = String(input);
+      if (url.startsWith('/api/detail')) return reply(null, false);
+      if (url.startsWith('/api/playrecords')) {
+        return reply({
+          'removed+old': {
+            title: '测试剧',
+            year: '2024',
+            index: 2,
+            group_index: 1,
+            group_total: 1,
+          },
+        });
+      }
+      if (url.startsWith('/api/search/ws'))
+        return searchSseReply({ results: [movieFallback] });
+      return reply({});
+    }) as unknown as typeof fetch;
+
+    const secondParams = setupHook(null, {
+      currentSource: 'removed',
+      currentId: 'old',
+      needPreferRef: { current: false },
+      optimizationEnabled: false,
+      onSourceUnavailable: jest.fn(),
+    });
+    await waitFor(() =>
+      expect(secondParams.setDetail).toHaveBeenCalledWith(movieFallback),
+    );
+    expect(secondParams.setCurrentEpisodeIndex).toHaveBeenCalledWith(0);
+
+    // 场景 3：备选源明确缺该集（仅有第 1、2、4、5 集，记录在第 3 集）-> preserveProgress 为 false，回到第 1 集（下标 0）
+    cleanup();
+    sessionStorage.clear();
+    const missingEpTarget: SearchResult = {
+      ...createSeries('fallback3', 4),
+      episodes_titles: ['第1集', '第2集', '第4集', '第5集'],
+    };
+    global.fetch = jest.fn((input) => {
+      const url = String(input);
+      if (url.startsWith('/api/detail')) return reply(null, false);
+      if (url.startsWith('/api/playrecords')) {
+        return reply({
+          'removed+old': { title: '测试剧', year: '2024', index: 3 },
+        });
+      }
+      if (url.startsWith('/api/search/ws'))
+        return searchSseReply({ results: [missingEpTarget] });
+      return reply({});
+    }) as unknown as typeof fetch;
+
+    const thirdParams = setupHook(null, {
+      currentSource: 'removed',
+      currentId: 'old',
+      needPreferRef: { current: false },
+      optimizationEnabled: false,
+      onSourceUnavailable: jest.fn(),
+    });
+    await waitFor(() =>
+      expect(thirdParams.setDetail).toHaveBeenCalledWith(missingEpTarget),
+    );
+    expect(thirdParams.setCurrentEpisodeIndex).toHaveBeenCalledWith(0);
+  });
+
   it.each([
     [
       { results: [], totalSources: 2, failedSources: ['a', 'b'] },

@@ -987,6 +987,7 @@ export class MySqlStorage implements IStorage {
       'source' | 'video_id' | 'title' | 'year' | 'episode_index'
     >,
     reachedAt: number,
+    history?: Pick<WatchHistoryWrite, 'group_index' | 'group_total'>,
   ): Promise<WatchLevelUp> {
     if (delta <= 0) return null;
     const before = await this.lockWatchLevel(connection, username);
@@ -997,7 +998,7 @@ export class MySqlStorage implements IStorage {
     for (const { level } of newlyReachedLevels(before, before + delta))
       await connection.execute(
         WATCH_LEVEL_EVENT_INSERT + ' ON DUPLICATE KEY UPDATE level = level',
-        levelEventValues(username, level, reachedAt, session),
+        levelEventValues(username, level, reachedAt, session, history),
       );
     return levelUpForDelta(before, delta);
   }
@@ -3863,6 +3864,7 @@ export class MySqlStorage implements IStorage {
         delta,
         session,
         session.ended_at,
+        history,
       );
       const [totals] = await connection.query<RowDataPacket[]>(
         'SELECT COALESCE(SUM(watch_ms), 0) AS total FROM playback_watch_buckets WHERE username = ? AND session_id = ?',

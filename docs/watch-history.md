@@ -9,10 +9,14 @@
 - `episode_group_kind` 区分重复内容的线路（`lines`）与不同内容的季卷（`seasons`）。旧快照凭 Giri 媒体地址或 Giri、干饭懒解析地址识别线路，凭西瓜卡通懒解析地址识别季，其余为 `unknown`。
 - 换源、补源、选集标题与豆瓣匹配按线路最大组集数、季或未知分组全片总数计算；播放索引与分页始终按原始拼接顺序。
 - 分组控件至少两组才显示。记录、checkpoint 与详情替换接受总数吻合的单组身份，删线后再加回仍能对齐。追更刻度见[消息水位](messages.md#数据与查询)。
+- `getEpisodeDisplayNumber()` 不分分组类型返回组内展示集号，用于标题与选集文案；`getContentEpisodeIndex()` 仅对 `lines` 返回组内偏移，供换源映射、缺集判定与弹幕匹配使用，`seasons` 与未知分组保留全局索引。
+- 多线路单集影片按 `getDisplayEpisodeCount() > 1` 省略标题、下载文件名、媒体会话与观影室集标签，类型筛选、搜索集数与连载状态推断同样使用 `getDisplayEpisodeCount()`；选集入口与竖屏选集栏仍按总条数保留以切换线路，移动端选集横条窗口限定在当前所在组内，并与选集面板共用 `getEpisodeButtonLabel()` 显示同一集名。
+- 观看历史与公开观影室房间卡遇到单集分组（`group_total === 1` / `groupTotal === 1`）时省略集标签；观影等级升级足迹在会话携带有效分组历史时记录 `group_index`。
 - `resolvePlayRecordEpisode()` 遇到标签重复、原组删除、详情缺组或无标签且无法核实组内位置时按索引回退，保持 `trusted: false`；位置巧合不能证明身份。
 - `episodeProgress.ts` 的 `buildEpisodeProgressKeys()` 对多集详情按组内或全片唯一的明确集号生成 `n:<集号>`，可跨源匹配（如 `第N集`、`N话`、纯数字、`EPn`）。多组时加 `g:<组标签>|` 前缀，剔除随更新变化的集数。
 - 特别篇、重号与无法解析的集退回同源 `i:<源>:<序号>`。连载增长会使带总数的键失配，合并旧键时去掉 `/<集数>` 后缀。
-- `getNextPlaybackEpisode()` 统一决定连播、预载、下一集按钮与竖屏上滑目标。仅季分组允许组末进入下一季首集。
+- `getNextPlaybackEpisode()` 与 `getPreviousPlaybackEpisode()` 统一决定连播、预载、上下集按钮、快捷键、媒体会话与竖屏上下滑目标。仅季分组允许组末进入下一季首集或组首回到上一季末集。
+- `resolveEpisodeTargetIndex()` 对 `lines` 分组按当前组切片与目标各线路分段匹配，组内偏移仅落到集数足够的线路，禁止因拼接总数落入相邻线路。
 
 ### 起播决策与迟到历史
 

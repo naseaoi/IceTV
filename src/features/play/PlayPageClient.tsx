@@ -49,6 +49,7 @@ import {
   preloadDanmakuPluginIfEnabled,
   reloadDanmaku,
 } from '@/features/play/lib/danmaku/attach';
+import { buildDanmakuLoadContext } from '@/features/play/lib/danmaku/context';
 import { ExternalDanmakuContext } from '@/features/play/lib/danmaku/external-context';
 import { usesSiteDanmakuOnly } from '@/features/play/lib/danmaku/external-policy';
 import { getEpisodeProgressView } from '@/features/play/lib/episodeProgress';
@@ -58,7 +59,10 @@ import {
   resolveLazyEpisodeUrl,
 } from '@/features/play/lib/lazyEpisode';
 import { cancelNextEpisodePreload } from '@/features/play/lib/nextEpisodePreload';
-import { getNextPlaybackEpisode } from '@/features/play/lib/playbackStartPolicy';
+import {
+  getNextPlaybackEpisode,
+  getPreviousPlaybackEpisode,
+} from '@/features/play/lib/playbackStartPolicy';
 import { getVodStartupNow } from '@/features/play/lib/playerLoading';
 import { clearMatchingPlaybackCheckpoint } from '@/features/play/lib/playProgressRestore';
 import { hasStartupSource } from '@/features/play/lib/playStartup';
@@ -91,6 +95,10 @@ import { useBackNavigation } from '@/hooks/useBackNavigation';
 import { usePlayerKeyboard } from '@/hooks/usePlayerKeyboard';
 import { deduplicatePlayRecords, generateStorageKey } from '@/lib/db.client';
 import { toDisplayText } from '@/lib/display-text';
+import {
+  getDisplayEpisodeCount,
+  getEpisodeDisplayNumber,
+} from '@/lib/episode-groups';
 import { isLazyEpisodeUrl } from '@/lib/lazy-episodes';
 import {
   readBlockAdEnabled,
@@ -535,14 +543,23 @@ function AuthenticatedPlayPageClient({
       setCurrentEpisodeIndex,
     });
 
+  const displayEpisodeCount = detail
+    ? getDisplayEpisodeCount(detail)
+    : totalEpisodes;
+  const currentEpisodeDisplayNumber = getEpisodeDisplayNumber(
+    detail?.episode_groups,
+    currentEpisodeIndex,
+    totalEpisodes,
+  );
+
   const download = useVodDownload({
     videoUrl,
     sourceKey: currentSource,
     fileBaseName:
-      totalEpisodes > 1
+      displayEpisodeCount > 1
         ? `${videoTitle} ${
             detail?.episodes_titles?.[currentEpisodeIndex] ||
-            `第${currentEpisodeIndex + 1}集`
+            `第${currentEpisodeDisplayNumber}集`
           }`
         : videoTitle,
   });
@@ -842,12 +859,14 @@ function AuthenticatedPlayPageClient({
     artPlayerRef,
     videoTitle,
     episodeLabel:
-      !loading && totalEpisodes > 1
+      !loading && displayEpisodeCount > 1
         ? detail?.episodes_titles?.[currentEpisodeIndex] ||
-          `第 ${currentEpisodeIndex + 1} 集`
+          `第 ${currentEpisodeDisplayNumber} 集`
         : null,
     videoCover: videoCover || detail?.poster || '',
-    hasPreviousEpisode: !loading && currentEpisodeIndex > 0,
+    hasPreviousEpisode:
+      !loading &&
+      getPreviousPlaybackEpisode(detail, currentEpisodeIndex) !== null,
     hasNextEpisode:
       !loading && getNextPlaybackEpisode(detail, currentEpisodeIndex) !== null,
     onPreviousEpisode: handlePreviousEpisodeRequest,
@@ -1099,14 +1118,14 @@ function AuthenticatedPlayPageClient({
   );
 
   const getCurrentDanmakuContext = useCallback(() => {
-    return {
+    return buildDanmakuLoadContext({
+      detail: detailRef.current,
       source: currentSourceRef.current,
       videoId: currentIdRef.current,
       episodeIndex: currentEpisodeIndexRef.current,
-      searchTitle: detailRef.current?.title || videoTitleRef.current || '',
-      searchYear: videoYearRef.current || detailRef.current?.year || '',
-      externalDanmakuEnabled: !usesSiteDanmakuOnly(detailRef.current),
-    };
+      fallbackTitle: videoTitleRef.current || '',
+      year: videoYearRef.current || '',
+    });
   }, [
     currentSourceRef,
     currentIdRef,
@@ -1403,7 +1422,7 @@ function AuthenticatedPlayPageClient({
         {partyInvite.offer && (
           <PartyInviteCard
             offer={partyInvite.offer}
-            showEpisode={totalEpisodes > 1}
+            showEpisode={displayEpisodeCount > 1}
             joining={partyInvite.joining}
             onAccept={partyInvite.accept}
             onDismiss={partyInvite.ignore}

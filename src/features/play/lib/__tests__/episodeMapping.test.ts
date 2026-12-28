@@ -286,4 +286,213 @@ describe('episodeMapping', () => {
       preserveProgress: false,
     });
   });
+
+  describe('分组片源映射', () => {
+    const multiLineMovie = createSearchResult({
+      source: 'ganfan',
+      episodes: ['g1', 'g2', 'g3'],
+      episodes_titles: ['正片', '正片', '正片'],
+      episode_group_kind: 'lines',
+      episode_groups: [
+        { label: '线路1', count: 1 },
+        { label: '线路2', count: 1 },
+        { label: '线路3', count: 1 },
+      ],
+    });
+    const singleMovie = createSearchResult({
+      source: 'ffzy',
+      episodes: ['f1'],
+      episodes_titles: ['HD'],
+    });
+    const anotherMultiLineMovie = createSearchResult({
+      source: 'giri',
+      episodes: ['r1', 'r2'],
+      episodes_titles: [],
+      episode_group_kind: 'lines',
+      episode_groups: [
+        { label: '超清', count: 1 },
+        { label: '蓝光', count: 1 },
+      ],
+    });
+
+    it('线路 2 的单集电影与单集源、另一个多线路源双向都能对上', () => {
+      // 线路 2（全局索引 1）-> 单集源
+      expect(resolveEpisodeTargetIndex(multiLineMovie, 1, singleMovie)).toEqual(
+        {
+          index: 0,
+          preserveProgress: true,
+        },
+      );
+
+      // 线路 2 无标题 -> 单集源
+      expect(
+        resolveEpisodeTargetIndex(
+          { ...multiLineMovie, episodes_titles: [] },
+          1,
+          singleMovie,
+        ),
+      ).toEqual({
+        index: 0,
+        preserveProgress: true,
+      });
+
+      // 线路 2 -> 另一个多线路源
+      expect(
+        resolveEpisodeTargetIndex(multiLineMovie, 1, anotherMultiLineMovie),
+      ).toEqual({
+        index: 0,
+        preserveProgress: true,
+      });
+
+      // 单集源 -> 多线路电影
+      expect(resolveEpisodeTargetIndex(singleMovie, 0, multiLineMovie)).toEqual(
+        {
+          index: 0,
+          preserveProgress: true,
+        },
+      );
+    });
+
+    it('多集线路组按组内偏移和组内标题切片映射，目标按先出现的组优先', () => {
+      const currentLines = createSearchResult({
+        source: 'ganfan',
+        episodes: ['a1', 'a2', 'a3', 'b1', 'b2', 'b3'],
+        episodes_titles: [],
+        episode_group_kind: 'lines',
+        episode_groups: [
+          { label: '线路1', count: 3 },
+          { label: '线路2', count: 3 },
+        ],
+      });
+      const targetSingle = createSearchResult({
+        source: 'ffzy',
+        episodes: ['f1', 'f2', 'f3'],
+        episodes_titles: [],
+      });
+      // 线路 2 第 2 集（全局索引 4，组内偏移 1）-> 单线路源下标 1
+      expect(resolveEpisodeTargetIndex(currentLines, 4, targetSingle)).toEqual({
+        index: 1,
+        preserveProgress: true,
+      });
+
+      // 目标有两条线路且第 1 组集数不足、第 2 组集数足够时，落到第 2 组对应全局索引
+      const targetUnevenLines = createSearchResult({
+        source: 'giri',
+        episodes: ['t1', 't2', 'u1', 'u2', 'u3', 'u4'],
+        episodes_titles: [],
+        episode_group_kind: 'lines',
+        episode_groups: [
+          { label: '线路A', count: 2 },
+          { label: '线路B', count: 4 },
+        ],
+      });
+      expect(
+        resolveEpisodeTargetIndex(currentLines, 5, targetUnevenLines),
+      ).toEqual({
+        index: 4,
+        preserveProgress: true,
+      });
+
+      // 目标多线路均有标题集号时，保持先出现的组优先
+      const targetTitledLines = createSearchResult({
+        source: 'giri',
+        episodes: ['t1', 't2', 't3', 'u1', 'u2', 'u3'],
+        episodes_titles: ['第1集', '第2集', '第3集', '第1集', '第2集', '第3集'],
+        episode_group_kind: 'lines',
+        episode_groups: [
+          { label: '繁中', count: 3 },
+          { label: '简中', count: 3 },
+        ],
+      });
+      expect(
+        resolveEpisodeTargetIndex(currentLines, 4, targetTitledLines),
+      ).toEqual({
+        index: 1,
+        preserveProgress: true,
+      });
+    });
+
+    it('目标线路各组集数均不足时判缺集，不因拼接总数足够落到另一条线路', () => {
+      const current = createSearchResult({
+        episodes: ['a1', 'a2', 'a3', 'a4'],
+        episodes_titles: [],
+      });
+      const targetShortLines = createSearchResult({
+        source: 'ganfan',
+        episodes: ['t1', 't2', 'u1', 'u2', 'v1', 'v2'],
+        episodes_titles: [],
+        episode_group_kind: 'lines',
+        episode_groups: [
+          { label: '线路1', count: 2 },
+          { label: '线路2', count: 2 },
+          { label: '线路3', count: 2 },
+        ],
+      });
+      // 当前第 4 集（偏移 3），目标虽拼接有 6 集，但每条线路仅 2 集 -> 判缺集
+      expect(resolveEpisodeTargetIndex(current, 3, targetShortLines)).toEqual({
+        index: 0,
+        preserveProgress: false,
+      });
+
+      // 目标每条线路都是明确集号且都缺第 3 集时同样判缺集
+      const targetMissingEp3 = createSearchResult({
+        source: 'giri',
+        episodes: ['t1', 't2', 't4', 't5', 'u1', 'u2', 'u4', 'u5'],
+        episodes_titles: [
+          '第1集',
+          '第2集',
+          '第4集',
+          '第5集',
+          '第1集',
+          '第2集',
+          '第4集',
+          '第5集',
+        ],
+        episode_group_kind: 'lines',
+        episode_groups: [
+          { label: '繁中', count: 4 },
+          { label: '简中', count: 4 },
+        ],
+      });
+      expect(resolveEpisodeTargetIndex(current, 2, targetMissingEp3)).toEqual({
+        index: 2,
+        preserveProgress: false,
+      });
+    });
+
+    it('季分组与未知分组保持按全局索引映射，不受线路规则影响', () => {
+      const seasonsSource = createSearchResult({
+        source: 'xgcartoon',
+        episodes: ['s1e1', 's1e2', 's2e1', 's2e2'],
+        episodes_titles: [],
+        episode_group_kind: 'seasons',
+        episode_groups: [
+          { label: '第一季', count: 2 },
+          { label: '第二季', count: 2 },
+        ],
+      });
+      const targetFour = createSearchResult({
+        source: 'ffzy',
+        episodes: ['f1', 'f2', 'f3', 'f4'],
+        episodes_titles: [],
+      });
+      expect(resolveEpisodeTargetIndex(seasonsSource, 2, targetFour)).toEqual({
+        index: 2,
+        preserveProgress: true,
+      });
+      expect(resolveEpisodeTargetIndex(targetFour, 2, seasonsSource)).toEqual({
+        index: 2,
+        preserveProgress: true,
+      });
+
+      const unknownGrouped = {
+        ...seasonsSource,
+        episode_group_kind: undefined,
+      };
+      expect(resolveEpisodeTargetIndex(unknownGrouped, 2, targetFour)).toEqual({
+        index: 2,
+        preserveProgress: true,
+      });
+    });
+  });
 });

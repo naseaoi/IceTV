@@ -21,6 +21,7 @@ import {
   readDetailSnapshot,
   saveDetailSnapshot,
 } from '@/features/play/lib/detailSnapshot';
+import { resolveEpisodeTargetIndex } from '@/features/play/lib/episodeMapping';
 import { fragmentMemoryCache } from '@/features/play/lib/fragmentMemoryCache';
 import {
   type ProbeSegmentSample,
@@ -1952,10 +1953,22 @@ export function usePlayInit({
             generateStorageKey(requestedSource, requestedId)
           ];
         if (intent || record) {
-          const episodeIndex = resolveTargetEpisodeIndex(
-            detailData.episodes.length,
-            intent?.episodeIndex ?? (record ? record.index - 1 : 0),
+          const groupTotal = intent?.groupTotal ?? record?.group_total;
+          const requestedEpisodeIndex =
+            groupTotal === 1
+              ? 0
+              : (intent?.episodeIndex ?? (record ? record.index - 1 : 0));
+          const resolved = resolveEpisodeTargetIndex(
+            null,
+            requestedEpisodeIndex,
+            detailData,
           );
+          const episodeIndex = resolved.preserveProgress
+            ? resolveTargetEpisodeIndex(
+                detailData.episodes.length,
+                resolved.index,
+              )
+            : 0;
           savePlayIntent({
             source: detailData.source,
             id: detailData.id,

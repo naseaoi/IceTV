@@ -11,6 +11,7 @@
 - `provider.server.ts` 的 base URL 只来自环境变量，用户输入经 `searchParams` 编入查询。默认走 URL guard，内网须显式 `DANMAKU_API_ALLOW_PRIVATE=true` 才走 `fetchPrivateUpstream()`，仍受共享额度保护。
 - [请求超时](deployment.md#接入弹幕服务)只到响应头，正文受[共享资源层总时限](upstream.md#回源预算)约束。
 - 映射按 `源:ID:集` 隔离。换源确认同集且目标允许外部匹配时，用 `carryOverDanmakuEpisodeMapping()` 继承，否则新源标题格式差异可能使重搜落空。
+- 外部自动匹配与失效重搜按必填的 `DanmakuLoadContext.matchEpisodeIndex`（由 `buildDanmakuLoadContext()` 经 `getContentEpisodeIndex()` 生成，仅 `lines` 取组内偏移）排名；映射存储、作用域键（`源:ID:集`）与站内弹幕归属继续使用全局 `episodeIndex`。播放器初始化在异步等待后原地整包刷新上下文，详情补齐分组改变匹配索引时触发重载；导航预热由 `warmupDanmakuForNavigation()` 借助本地详情快照补齐该字段。
 - 读取按账号与 scopeKey 合并在途请求。明确无映射才短暂负缓存，失败不缓存。绑定、清除和继承须失效缓存并递增映射版本，防止意图预热复用旧 Promise 或迟到读取覆盖新值。
 - danmu_api 的 episodeId 是动态 URL 索引，容量淘汰、详情缓存过期或重启都可能使旧编号失效。本站本地映射与手动绑定没有 TTL，不能把编号当永久作品身份。
 - 带标题关键词的评论冷加载先回源复核归属。搜索空结果表示暂时无法校验；有候选却缺该编号才返回专用 404。服务端不能凭失效编号和标题猜新集，否则可能串集或错置用户弹幕。

@@ -1,6 +1,9 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 
-import { EpisodesTab } from '@/features/play/components/EpisodeSelector/EpisodesTab';
+import {
+  buildEpisodePages,
+  EpisodesTab,
+} from '@/features/play/components/EpisodeSelector/EpisodesTab';
 
 describe('EpisodesTab', () => {
   beforeAll(() => {
@@ -91,5 +94,43 @@ describe('EpisodesTab', () => {
 
     fireEvent.click(screen.getByTitle('简中01'));
     expect(onChange).toHaveBeenCalledWith(2);
+  });
+
+  it('无标题分组剧集的兜底文案与提示使用组内集号，分组总数不符时按无分组分页', () => {
+    const onChange = jest.fn();
+    render(
+      <EpisodesTab
+        totalEpisodes={4}
+        episodes_titles={[]}
+        episodesPerPage={50}
+        value={3}
+        onChange={onChange}
+        episodeGroups={[
+          { label: '线路1', count: 2 },
+          { label: '线路2', count: 2 },
+        ]}
+      />,
+    );
+
+    const ep1Button = screen.getByTitle('第 1 集');
+    const ep2Button = screen.getByTitle('第 2 集');
+    expect(ep1Button).toHaveTextContent('1');
+    expect(ep2Button).toHaveTextContent('2');
+    fireEvent.click(ep2Button);
+    expect(onChange).toHaveBeenCalledWith(3);
+
+    // 分组总数与剧集数不符，或含非正集数分组，按无分组处理
+    expect(
+      buildEpisodePages(6, 50, [
+        { label: '线路1', count: 2 },
+        { label: '线路2', count: 2 },
+      ]),
+    ).toEqual([{ label: '1-6', start: 1, end: 6 }]);
+    expect(
+      buildEpisodePages(2, 50, [
+        { label: '线路1', count: 2 },
+        { label: '线路2', count: 0 },
+      ]),
+    ).toEqual([{ label: '1-2', start: 1, end: 2 }]);
   });
 });

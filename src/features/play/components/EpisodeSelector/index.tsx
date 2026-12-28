@@ -26,6 +26,7 @@ import {
 } from '@/components/PlayerPanelTabBar';
 import { useRuntimeConfig } from '@/components/RuntimeConfigProvider';
 import Spinner from '@/components/Spinner';
+import { getEpisodeButtonLabel } from '@/features/play/components/EpisodeSelector/episodeLabel';
 import {
   EpisodeProgressMark,
   getEpisodeProgressLabel,
@@ -72,14 +73,17 @@ import {
   useViewportQuery,
 } from '@/hooks/useIsMobileViewport';
 import { useVerticalScrollEdgeFade } from '@/hooks/useVerticalScrollEdgeFade';
-import { getDisplayEpisodeCount } from '@/lib/episode-groups';
+import {
+  getDisplayEpisodeCount,
+  resolveEpisodeGroupPosition,
+} from '@/lib/episode-groups';
 import { getVerticalScrollMaskStyle } from '@/lib/scroll-edge-fade';
 import {
   collapseSourcesForDisplay,
   getSourceBundle,
 } from '@/lib/source-bundle';
 import { normalizeWorkTitle } from '@/lib/source-match';
-import { SearchResult } from '@/lib/types';
+import { EpisodeGroup, SearchResult } from '@/lib/types';
 
 function EpisodeTabLoading() {
   return (
@@ -255,19 +259,35 @@ const MOBILE_EPISODE_STRIP_TARGET_OFFSET = 3;
 export function buildMobileEpisodeStrip(
   totalEpisodes: number,
   value: number,
+  episodeGroups?: EpisodeGroup[],
 ): number[] {
   if (totalEpisodes <= 1) {
     return [];
   }
 
   const current = Math.min(Math.max(1, value), totalEpisodes);
-  const maxStart = Math.max(1, totalEpisodes - MOBILE_EPISODE_STRIP_SIZE + 1);
-  const start = Math.min(
-    Math.max(1, current - MOBILE_EPISODE_STRIP_LEADING),
+  const position = resolveEpisodeGroupPosition(
+    episodeGroups,
+    current - 1,
+    totalEpisodes,
+  );
+  const rangeStart = position ? current - position.episodeOffset : 1;
+  const rangeCount = position ? position.groupCount : totalEpisodes;
+  const localCurrent = current - rangeStart + 1;
+
+  const maxStart = Math.max(1, rangeCount - MOBILE_EPISODE_STRIP_SIZE + 1);
+  const localStart = Math.min(
+    Math.max(1, localCurrent - MOBILE_EPISODE_STRIP_LEADING),
     maxStart,
   );
-  const end = Math.min(totalEpisodes, start + MOBILE_EPISODE_STRIP_SIZE - 1);
-  return Array.from({ length: end - start + 1 }, (_, i) => start + i);
+  const localEnd = Math.min(
+    rangeCount,
+    localStart + MOBILE_EPISODE_STRIP_SIZE - 1,
+  );
+  return Array.from(
+    { length: localEnd - localStart + 1 },
+    (_, i) => rangeStart + localStart + i - 1,
+  );
 }
 
 const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
@@ -504,17 +524,35 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   }, []);
 
   const stripEpisodes = useMemo(
-    () => buildMobileEpisodeStrip(totalEpisodes, value),
-    [totalEpisodes, value],
+    () => buildMobileEpisodeStrip(totalEpisodes, value, detail?.episode_groups),
+    [detail?.episode_groups, totalEpisodes, value],
+  );
+  const stripItems = useMemo(
+    () =>
+      stripEpisodes.map((episodeNumber) => ({
+        episodeNumber,
+        ...getEpisodeButtonLabel(
+          episodes_titles?.[episodeNumber - 1],
+          episodeNumber - 1,
+          totalEpisodes,
+          detail?.episode_groups,
+        ),
+      })),
+    [detail?.episode_groups, episodes_titles, stripEpisodes, totalEpisodes],
+  );
+  const stripLabelsKey = useMemo(
+    () => stripItems.map((item) => item.label).join('\0'),
+    [stripItems],
   );
   const hasStrip = stripEpisodes.length > 0;
   const stripContainerRef = useRef<HTMLDivElement>(null);
   const stripScrollStateRef = useRef<{
     positioned: boolean;
     windowStart: number | null;
+    labelsKey: string | null;
     lastWidth: number;
-  }>({ positioned: false, windowStart: null, lastWidth: 0 });
-  const latestStripRef = useRef({ stripEpisodes, value });
+  }>({ positioned: false, windowStart: null, labelsKey: null, lastWidth: 0 });
+  const latestStripRef = useRef({ stripEpisodes, stripLabelsKey, value });
 
   const scrollStripToActive = useCallback((forceAuto: boolean) => {
     const container = stripContainerRef.current;
@@ -527,13 +565,19 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
       return;
     }
 
-    const { stripEpisodes: episodes, value: currentEpisode } =
-      latestStripRef.current;
+    const {
+      stripEpisodes: episodes,
+      stripLabelsKey: labelsKey,
+      value: currentEpisode,
+    } = latestStripRef.current;
     const activeIndex = episodes.indexOf(currentEpisode);
     if (activeIndex < 0) return;
 
     // 前 stripEpisodes.length 个直接子元素与 stripEpisodes 一一对应
     const firstButton = container.children[0] as HTMLElement | undefined;
+    const activeButton = container.children[activeIndex] as
+      | HTMLElement
+      | undefined;
     const anchorIndex = Math.max(
       0,
       activeIndex - MOBILE_EPISODE_STRIP_TARGET_OFFSET,
@@ -541,13 +585,20 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
     const anchorButton = container.children[anchorIndex] as
       | HTMLElement
       | undefined;
-    if (!firstButton || !anchorButton) return;
+    if (!firstButton || !activeButton || !anchorButton) return;
 
-    const maxScrollLeft = Math.max(0, container.scrollWidth - width);
-    const left = Math.min(
-      maxScrollLeft,
-      Math.max(0, anchorButton.offsetLeft - firstButton.offsetLeft),
+    const baseLeft = firstButton.offsetLeft;
+    const anchorLeft = anchorButton.offsetLeft - baseLeft;
+    const activeLeft = activeButton.offsetLeft - baseLeft;
+    // 前置按钮较宽时保证当前集不被推出可视区右侧
+    const minLeftForActiveRight =
+      activeButton.offsetLeft + activeButton.offsetWidth - width;
+    const desiredLeft = Math.min(
+      activeLeft,
+      Math.max(anchorLeft, minLeftForActiveRight),
     );
+    const maxScrollLeft = Math.max(0, container.scrollWidth - width);
+    const left = Math.min(maxScrollLeft, Math.max(0, desiredLeft));
     const windowStart = episodes[0] ?? null;
     const reducedMotion =
       typeof window.matchMedia === 'function' &&
@@ -557,6 +608,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
       !state.positioned ||
       state.lastWidth <= 0 ||
       state.windowStart !== windowStart ||
+      state.labelsKey !== labelsKey ||
       reducedMotion;
 
     container.scrollTo({
@@ -565,21 +617,23 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
     });
     state.positioned = true;
     state.windowStart = windowStart;
+    state.labelsKey = labelsKey;
     state.lastWidth = width;
   }, []);
 
   useLayoutEffect(() => {
-    latestStripRef.current = { stripEpisodes, value };
+    latestStripRef.current = { stripEpisodes, stripLabelsKey, value };
     if (!hasStrip) {
       stripScrollStateRef.current = {
         positioned: false,
         windowStart: null,
+        labelsKey: null,
         lastWidth: 0,
       };
       return;
     }
     scrollStripToActive(false);
-  }, [hasStrip, stripEpisodes, value, scrollStripToActive]);
+  }, [hasStrip, stripEpisodes, stripLabelsKey, value, scrollStripToActive]);
 
   useEffect(() => {
     if (!hasStrip || typeof ResizeObserver === 'undefined') return;
@@ -808,21 +862,26 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
           )}
         </div>
 
-        {stripEpisodes.length > 0 && (
+        {stripItems.length > 0 && (
           <div
             ref={stripContainerRef}
             className='scrollbar-hide relative -mx-4 mt-0.5 flex scroll-px-4 gap-2 overflow-x-auto px-4 pb-1 pt-1.5'
           >
-            {stripEpisodes.map((episodeNumber) => {
+            {stripItems.map(({ episodeNumber, label, fullTitle }) => {
               const active = episodeNumber === value;
               const progress = episodeProgress?.[episodeNumber - 1];
               const progressLabel = getEpisodeProgressLabel(progress);
+              const buttonTitle = [fullTitle, progressLabel]
+                .filter(Boolean)
+                .join(' · ');
               return (
                 <button
                   key={episodeNumber}
                   type='button'
                   aria-current={active ? 'true' : undefined}
-                  className={`relative h-10 min-w-[44px] shrink-0 rounded-lg px-2 text-sm font-medium tabular-nums transition-colors ${
+                  aria-label={buttonTitle}
+                  title={buttonTitle}
+                  className={`relative flex h-10 min-w-[44px] max-w-[10rem] shrink-0 items-center justify-center rounded-lg px-2 text-sm font-medium tabular-nums transition-colors ${
                     active
                       ? 'bg-brand-600 text-white'
                       : 'overflow-hidden bg-gray-900/[0.05] text-gray-700 dark:bg-white/[0.06] dark:text-gray-200'
@@ -831,10 +890,9 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                 >
                   <EpisodeProgressMark progress={progress} active={active} />
                   {active && <SeasonEpisodeMark />}
-                  <span className='relative'>{episodeNumber}</span>
-                  {progressLabel && (
-                    <span className='sr-only'>{progressLabel}</span>
-                  )}
+                  <span className='relative block max-w-full truncate'>
+                    {label}
+                  </span>
                 </button>
               );
             })}

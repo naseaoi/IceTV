@@ -25,7 +25,10 @@ import { useVerticalImmersive } from '@/features/play/hooks/useVerticalImmersive
 import type { VodDownloadControl } from '@/features/play/hooks/useVodDownload';
 import type { DanmakuReloadHandler } from '@/features/play/lib/danmaku/types';
 import type { EpisodeProgressView } from '@/features/play/lib/episodeProgress';
-import { getNextPlaybackEpisode } from '@/features/play/lib/playbackStartPolicy';
+import {
+  getNextPlaybackEpisode,
+  getPreviousPlaybackEpisode,
+} from '@/features/play/lib/playbackStartPolicy';
 import {
   type VodStartupProgress,
   describeVodStartupState,
@@ -45,6 +48,10 @@ import { usePlayWatchPartyActions } from '@/features/watch-party/hooks/usePlayWa
 import type { PartyPlaybackInput } from '@/features/watch-party/types';
 import { useBackNavigation } from '@/hooks/useBackNavigation';
 import { useIsMobileViewport } from '@/hooks/useIsMobileViewport';
+import {
+  getDisplayEpisodeCount,
+  getEpisodeDisplayNumber,
+} from '@/lib/episode-groups';
 import { SearchResult } from '@/lib/types';
 
 interface PlayMainContentProps {
@@ -558,6 +565,10 @@ export function PlayMainContent(props: PlayMainContentProps) {
           : 'playing',
   };
 
+  const displayEpisodeCount = detail
+    ? getDisplayEpisodeCount(detail)
+    : totalEpisodes;
+
   return (
     <>
       <PlayerPageLayout
@@ -570,9 +581,9 @@ export function PlayMainContent(props: PlayMainContentProps) {
         }
         artRef={artRef}
         titleSuffix={
-          currentEpisodeIndex >= 0 && totalEpisodes > 1
+          currentEpisodeIndex >= 0 && displayEpisodeCount > 1
             ? detail?.episodes_titles?.[currentEpisodeIndex] ||
-              `第 ${currentEpisodeIndex + 1} 集`
+              `第 ${getEpisodeDisplayNumber(detail?.episode_groups, currentEpisodeIndex, totalEpisodes)} 集`
             : null
         }
         titleActions={
@@ -598,8 +609,14 @@ export function PlayMainContent(props: PlayMainContentProps) {
             artPlayerRef={artPlayerRef}
             videoTitle={videoTitle}
             totalEpisodes={totalEpisodes}
+            displayEpisodeCount={displayEpisodeCount}
             episodesTitles={detail?.episodes_titles || []}
+            episodeGroups={detail?.episode_groups}
             currentEpisodeIndex={currentEpisodeIndex}
+            previousEpisodeIndex={getPreviousPlaybackEpisode(
+              detail,
+              currentEpisodeIndex,
+            )}
             nextEpisodeIndex={getNextPlaybackEpisode(
               detail,
               currentEpisodeIndex,

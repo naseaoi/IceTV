@@ -41,6 +41,7 @@ interface PlayIntentRestoreState {
   episodeIndex: number;
   resumeTime: number;
   resumeMode: PlayIntentResumeMode;
+  groupTotal?: number;
   recordDuration?: number;
   knownEpisodeCount?: number;
 }
@@ -158,6 +159,9 @@ export function consumeMatchingPlayIntent({
       ).episodeIndex,
       resumeTime,
       resumeMode: resumeTime > 0 ? 'forced' : null,
+      ...(Number.isFinite(payload.groupTotal) && payload.groupTotal! > 0
+        ? { groupTotal: payload.groupTotal }
+        : {}),
       ...(Number.isFinite(payload.recordDuration) && payload.recordDuration! > 0
         ? { recordDuration: payload.recordDuration }
         : {}),

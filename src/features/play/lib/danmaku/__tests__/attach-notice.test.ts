@@ -33,6 +33,7 @@ const context = {
   source: 'source-a',
   videoId: 'video-a',
   episodeIndex: 0,
+  matchEpisodeIndex: 0,
   searchTitle: '测试影片',
   searchYear: '2026',
 };

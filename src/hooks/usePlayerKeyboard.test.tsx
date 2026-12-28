@@ -198,6 +198,40 @@ describe('usePlayerKeyboard', () => {
     },
   );
 
+  it('上一集快捷键在线路组首不跨线，在季分组可跨回上一季', () => {
+    const { artPlayerRef } = createPlayerHarness();
+    const handlePreviousEpisode = jest.fn();
+    const detailRef = {
+      current: {
+        episodes: ['e1', 'e2', 'e3', 'e4'],
+        episode_group_kind: 'lines' as 'lines' | 'seasons',
+        episode_groups: [
+          { label: '甲', count: 2 },
+          { label: '乙', count: 2 },
+        ],
+      },
+    };
+    const currentEpisodeIndexRef = { current: 2 };
+    renderHook(() =>
+      usePlayerKeyboard({
+        artPlayerRef,
+        episodeHandlers: {
+          detailRef,
+          currentEpisodeIndexRef,
+          handlePreviousEpisode,
+          handleNextEpisode: jest.fn(),
+        },
+      }),
+    );
+
+    dispatchShortcut('ArrowLeft', { altKey: true });
+    expect(handlePreviousEpisode).not.toHaveBeenCalled();
+
+    detailRef.current = { ...detailRef.current, episode_group_kind: 'seasons' };
+    dispatchShortcut('ArrowLeft', { altKey: true });
+    expect(handlePreviousEpisode).toHaveBeenCalledTimes(1);
+  });
+
   it('观影室聊天快捷键仅在传入回调时接管', () => {
     const { artPlayerRef } = createPlayerHarness();
     const onOpenPartyChat = jest.fn();

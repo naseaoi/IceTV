@@ -4,6 +4,7 @@ import { isPlaybackFinished } from './episodeProgress';
 import {
   decidePlaybackStart,
   getNextPlaybackEpisode,
+  getPreviousPlaybackEpisode,
   resolveEpisodeSwitchResumeTime,
 } from './playbackStartPolicy';
 
@@ -261,5 +262,31 @@ describe('起播决策矩阵', () => {
         target: { ...options.target, knownEpisodeCount: 2 },
       }),
     ).toEqual({ kind: 'park', episodeIndex: index, resumeTime: 1198 });
+  });
+
+  it('上一集：线路组首和未知分组组首不可用，季分组可跨回上一季末集，组内与无分组正常', () => {
+    const lines = detail(4, 'lines');
+    expect(getPreviousPlaybackEpisode(lines, 0)).toBeNull();
+    expect(getPreviousPlaybackEpisode(lines, 1)).toBe(0);
+    expect(getPreviousPlaybackEpisode(lines, 2)).toBeNull();
+    expect(getPreviousPlaybackEpisode(lines, 3)).toBe(2);
+
+    const unknown = detail(4, 'seasons');
+    delete unknown.episode_group_kind;
+    unknown.episodes = unknown.episodes.map(
+      (id) => `https://cdn.example/${id}.mp4`,
+    );
+    expect(getPreviousPlaybackEpisode(unknown, 2)).toBeNull();
+    expect(getPreviousPlaybackEpisode(unknown, 3)).toBe(2);
+
+    const seasons = detail(4, 'seasons');
+    expect(getPreviousPlaybackEpisode(seasons, 0)).toBeNull();
+    expect(getPreviousPlaybackEpisode(seasons, 2)).toBe(1);
+    expect(getPreviousPlaybackEpisode(seasons, 3)).toBe(2);
+
+    const ungrouped = detail(4);
+    expect(getPreviousPlaybackEpisode(ungrouped, 0)).toBeNull();
+    expect(getPreviousPlaybackEpisode(ungrouped, 2)).toBe(1);
+    expect(getPreviousPlaybackEpisode(null, 1)).toBeNull();
   });
 });

@@ -167,4 +167,63 @@ describe('sourceProbePolicy', () => {
       }),
     ).toBe(5);
   });
+
+  it('线路 2 单集电影可正常测速单集源', () => {
+    const ganfanMovie = createSearchResult({
+      source: 'ganfan',
+      episodes: ['g1', 'g2', 'g3'],
+      episodes_titles: ['正片', '正片', '正片'],
+      episode_group_kind: 'lines',
+      episode_groups: [
+        { label: '线路1', count: 1 },
+        { label: '线路2', count: 1 },
+        { label: '线路3', count: 1 },
+      ],
+    });
+    const singleMovie = createSearchResult({
+      source: 'ffzy',
+      episodes: ['f1'],
+      episodes_titles: ['HD'],
+    });
+    expect(
+      resolveSourceProbeEpisodeIndex({
+        activeDetail: ganfanMovie,
+        currentEpisodeIndex: 1,
+        targetSource: singleMovie,
+      }),
+    ).toBe(0);
+  });
+
+  it('缺少当前详情但索引非首集时交给集映射判定，不按拼接总长度误放行', () => {
+    const shortLinesTarget = createSearchResult({
+      source: 'ganfan',
+      episodes: ['a1', 'a2', 'b1', 'b2'],
+      episodes_titles: [],
+      episode_group_kind: 'lines',
+      episode_groups: [
+        { label: '线路1', count: 2 },
+        { label: '线路2', count: 2 },
+      ],
+    });
+    expect(
+      resolveSourceProbeEpisodeIndex({
+        activeDetail: null,
+        currentEpisodeIndex: 2,
+        targetSource: shortLinesTarget,
+      }),
+    ).toBeNull();
+
+    const titledTarget = createSearchResult({
+      source: 'ffzy',
+      episodes: ['sp', 'e1', 'e2', 'e3'],
+      episodes_titles: ['特别篇', '第1集', '第2集', '第3集'],
+    });
+    expect(
+      resolveSourceProbeEpisodeIndex({
+        activeDetail: null,
+        currentEpisodeIndex: 2,
+        targetSource: titledTarget,
+      }),
+    ).toBe(3);
+  });
 });

@@ -35,6 +35,7 @@ import type {
   PartyPlaybackInput,
 } from '@/features/watch-party/types';
 import {
+  getDisplayEpisodeCount,
   resolveEpisodeGroupPosition,
   resolvePlayRecordEpisode,
 } from '@/lib/episode-groups';
@@ -382,10 +383,11 @@ export function usePartyPlayback({
     }
     if (own) {
       const { index, groupIndex } = own.episode;
+      const displayEpisodeCount = detailRef.current
+        ? getDisplayEpisodeCount(detailRef.current)
+        : 0;
       const label =
-        (detailRef.current?.episodes.length ?? 0) > 1
-          ? `第${groupIndex ?? index + 1}集 `
-          : '';
+        displayEpisodeCount > 1 ? `第${groupIndex ?? index + 1}集 ` : '';
       prompt.show(`你原来看到${label}${formatTimeSimple(own.time)}`, [
         {
           label: '回到原进度',

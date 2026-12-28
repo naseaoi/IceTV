@@ -84,6 +84,10 @@ function setupStripEnv(options: StripEnvOptions = {}) {
     HTMLElement.prototype,
     'offsetLeft',
   );
+  const originalOffsetWidth = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    'offsetWidth',
+  );
   const originalMatchMedia = Object.getOwnPropertyDescriptor(
     window,
     'matchMedia',
@@ -126,6 +130,17 @@ function setupStripEnv(options: StripEnvOptions = {}) {
         offset += state.buttonWidthAt(i) + state.gap;
       }
       return offset;
+    },
+  });
+  Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
+    configurable: true,
+    get(this: HTMLElement) {
+      const parent = this.parentElement;
+      if (!parent || !parent.className.includes('overflow-x-auto')) {
+        return 0;
+      }
+      const index = Array.prototype.indexOf.call(parent.children, this);
+      return index >= 0 ? state.buttonWidthAt(index) : 0;
     },
   });
   Object.defineProperty(window, 'matchMedia', {
@@ -171,6 +186,7 @@ function setupStripEnv(options: StripEnvOptions = {}) {
     restoreProperty(HTMLElement.prototype, 'clientWidth', originalClientWidth);
     restoreProperty(HTMLElement.prototype, 'scrollWidth', originalScrollWidth);
     restoreProperty(HTMLElement.prototype, 'offsetLeft', originalOffsetLeft);
+    restoreProperty(HTMLElement.prototype, 'offsetWidth', originalOffsetWidth);
     restoreProperty(window, 'matchMedia', originalMatchMedia);
     restoreProperty(globalThis, 'ResizeObserver', originalResizeObserver);
   };
@@ -545,6 +561,334 @@ describe('EpisodeSelector', () => {
     const ep298Of300 = buildMobileEpisodeStrip(300, 298);
     expect(ep298Of300).toHaveLength(MOBILE_EPISODE_STRIP_SIZE);
     expect(ep298Of300[ep298Of300.length - 1]).toBe(300);
+  });
+
+  it('移动端选集横条在 3 组各 1 集电影中只显示当前组单集与「全部」，切组高亮并回传全局索引', () => {
+    const env = setupStripEnv();
+    const groups = [
+      { label: '线路1', count: 1 },
+      { label: '线路2', count: 1 },
+      { label: '线路3', count: 1 },
+    ];
+    const detail = {
+      id: 'movie-1',
+      source: 'ganfan',
+      source_name: '干饭',
+      title: '测试电影',
+      year: '2026',
+      poster: '',
+      episodes: ['u1', 'u2', 'u3'],
+      episodes_titles: [],
+      episode_group_kind: 'lines' as const,
+      episode_groups: groups,
+    };
+    const onChange = jest.fn();
+    try {
+      const { container, rerender } = render(
+        <EpisodeSelector
+          totalEpisodes={3}
+          episodes_titles={detail.episodes_titles}
+          detail={detail}
+          value={1}
+          onChange={onChange}
+        />,
+      );
+
+      const readStripButtons = () => {
+        const strip = container.querySelector(
+          '.overflow-x-auto.scroll-px-4',
+        ) as HTMLDivElement;
+        return Array.from(strip.querySelectorAll('button'));
+      };
+
+      for (const activeValue of [1, 2, 3]) {
+        rerender(
+          <EpisodeSelector
+            totalEpisodes={3}
+            episodes_titles={detail.episodes_titles}
+            detail={detail}
+            value={activeValue}
+            onChange={onChange}
+          />,
+        );
+        const buttons = readStripButtons();
+        expect(buttons.map((b) => b.textContent)).toEqual(['1', '全部']);
+        expect(buttons[0]).toHaveAttribute('aria-current', 'true');
+        fireEvent.click(buttons[0]);
+        expect(onChange).toHaveBeenLastCalledWith(activeValue - 1);
+      }
+      expect(env.scrollTo).toHaveBeenLastCalledWith({
+        left: 0,
+        behavior: 'auto',
+      });
+    } finally {
+      env.restore();
+    }
+  });
+
+  it('移动端选集横条在多集分组（含超过 50 集的组）中不越界、编号从 1 起、切组用 auto 定位并回传全局索引', () => {
+    const env = setupStripEnv({
+      clientWidth: 390,
+      scrollWidth: 2700,
+    });
+    const groups = [
+      { label: '繁中', count: 10 },
+      { label: '简中', count: 80 },
+    ];
+    const total = 90;
+    const episodes = Array.from({ length: total }, (_, i) => `u${i}`);
+    const detail = {
+      id: 'tv-1',
+      source: 'giri',
+      source_name: 'Giri',
+      title: '长剧',
+      year: '2026',
+      poster: '',
+      episodes,
+      episodes_titles: [],
+      episode_group_kind: 'lines' as const,
+      episode_groups: groups,
+    };
+
+    try {
+      // 超过 50 集的组内窗口限定在组内
+      const group2Head = buildMobileEpisodeStrip(total, 11, groups);
+      expect(group2Head).toHaveLength(MOBILE_EPISODE_STRIP_SIZE);
+      expect(group2Head[0]).toBe(11);
+      expect(group2Head[group2Head.length - 1]).toBe(60);
+
+      const group2Tail = buildMobileEpisodeStrip(total, 88, groups);
+      expect(group2Tail).toHaveLength(MOBILE_EPISODE_STRIP_SIZE);
+      expect(group2Tail[0]).toBe(41);
+      expect(group2Tail[group2Tail.length - 1]).toBe(90);
+
+      const onChange = jest.fn();
+      const { container, rerender } = render(
+        <EpisodeSelector
+          totalEpisodes={total}
+          episodes_titles={[]}
+          detail={detail}
+          value={5}
+          onChange={onChange}
+        />,
+      );
+      const getStripButtons = () =>
+        Array.from(
+          container
+            .querySelector('.overflow-x-auto.scroll-px-4')!
+            .querySelectorAll('button'),
+        );
+
+      // 第 1 组只显示 1..10 与「全部」，不越过组边界
+      expect(getStripButtons().map((b) => b.textContent)).toEqual([
+        ...Array.from({ length: 10 }, (_, i) => String(i + 1)),
+        '全部',
+      ]);
+
+      // 切到第 2 组第 10 集（全局第 20 集）：窗口起点变化，用 auto 定位
+      rerender(
+        <EpisodeSelector
+          totalEpisodes={total}
+          episodes_titles={[]}
+          detail={detail}
+          value={20}
+          onChange={onChange}
+        />,
+      );
+      expect(env.scrollTo).toHaveBeenLastCalledWith({
+        left: 6 * 52,
+        behavior: 'auto',
+      });
+      const group2Buttons = getStripButtons();
+      expect(group2Buttons[0].textContent).toBe('1');
+      expect(group2Buttons[group2Buttons.length - 2].textContent).toBe('50');
+      expect(group2Buttons[group2Buttons.length - 1].textContent).toBe('全部');
+      expect(group2Buttons[9]).toHaveAttribute('aria-current', 'true');
+
+      // 点击第 2 组的第 1 集按钮，回传全局索引 10
+      fireEvent.click(group2Buttons[0]);
+      expect(onChange).toHaveBeenLastCalledWith(10);
+    } finally {
+      env.restore();
+    }
+  });
+
+  it('分组总数与剧集数不符时移动端选集横条按无分组处理', () => {
+    const mismatchGroups = [
+      { label: '线路1', count: 2 },
+      { label: '线路2', count: 2 },
+    ];
+    expect(buildMobileEpisodeStrip(6, 5, mismatchGroups)).toEqual([
+      1, 2, 3, 4, 5, 6,
+    ]);
+  });
+
+  it('移动端选集横条与选集面板显示同一集名（数字、番外、第 13 集起线路、空白与无标题）', () => {
+    const env = setupStripEnv();
+    const groups = [
+      { label: '线路1', count: 5 },
+      { label: '线路2', count: 3 },
+    ];
+    const titles = [
+      '第12集',
+      '12话',
+      '番外：特别回忆录长标题',
+      '   ',
+      '',
+      '第13集',
+      '第14集',
+      'OVA',
+    ];
+    const detail = {
+      id: 'tv-labels',
+      source: 'giri',
+      source_name: 'Giri',
+      title: '测试番剧',
+      year: '2026',
+      poster: '',
+      episodes: titles.map((_, i) => `u${i}`),
+      episodes_titles: titles,
+      episode_group_kind: 'lines' as const,
+      episode_groups: groups,
+    };
+    const progress = [
+      { finished: true, ratio: 1 },
+      null,
+      null,
+      null,
+      null,
+      null,
+      { finished: false, ratio: 0.4 },
+      null,
+    ];
+
+    try {
+      const { container, rerender } = render(
+        <EpisodeSelector
+          totalEpisodes={titles.length}
+          episodes_titles={titles}
+          detail={detail}
+          episodeProgress={progress}
+          value={1}
+        />,
+      );
+
+      const readStripEpisodeButtons = () =>
+        Array.from(
+          container
+            .querySelector('.overflow-x-auto.scroll-px-4')!
+            .querySelectorAll('button'),
+        ).slice(0, -1);
+
+      const readPanelEpisodeButtons = () => {
+        const section = container.querySelector('section[aria-label="选集"]')!;
+        return Array.from(section.querySelectorAll('button')).filter((btn) =>
+          btn.hasAttribute('title'),
+        );
+      };
+
+      // 第 1 组：数字集名、番外长标题、空白与无标题回退组内序号，横条与面板完全一致
+      const stripGroup1 = readStripEpisodeButtons();
+      const panelGroup1 = readPanelEpisodeButtons();
+      expect(stripGroup1.map((b) => b.textContent)).toEqual([
+        '12',
+        '12',
+        '番外：特别回忆录长标题',
+        '4',
+        '5',
+      ]);
+      expect(stripGroup1.map((b) => b.textContent)).toEqual(
+        panelGroup1.map((b) =>
+          b.querySelector('span.truncate')?.textContent?.trim(),
+        ),
+      );
+      expect(stripGroup1.map((b) => b.getAttribute('title'))).toEqual([
+        '第12集 · 已看完',
+        '12话',
+        '番外：特别回忆录长标题',
+        '第 4 集',
+        '第 5 集',
+      ]);
+      expect(stripGroup1.map((b) => b.getAttribute('title'))).toEqual(
+        panelGroup1.map((b) => b.getAttribute('title')),
+      );
+      expect(stripGroup1.map((b) => b.getAttribute('aria-label'))).toEqual(
+        stripGroup1.map((b) => b.getAttribute('title')),
+      );
+
+      // 第 2 组：从第 13 集开始的线路，横条与面板均显示 13、14、OVA
+      rerender(
+        <EpisodeSelector
+          totalEpisodes={titles.length}
+          episodes_titles={titles}
+          detail={detail}
+          episodeProgress={progress}
+          value={6}
+        />,
+      );
+      const stripGroup2 = readStripEpisodeButtons();
+      const panelGroup2 = readPanelEpisodeButtons();
+      expect(stripGroup2.map((b) => b.textContent)).toEqual([
+        '13',
+        '14',
+        'OVA',
+      ]);
+      expect(stripGroup2.map((b) => b.textContent)).toEqual(
+        panelGroup2.map((b) =>
+          b.querySelector('span.truncate')?.textContent?.trim(),
+        ),
+      );
+      expect(stripGroup2.map((b) => b.getAttribute('title'))).toEqual([
+        '第13集',
+        '第14集 · 看到 40%',
+        'OVA',
+      ]);
+      expect(stripGroup2.map((b) => b.getAttribute('title'))).toEqual(
+        panelGroup2.map((b) => b.getAttribute('title')),
+      );
+    } finally {
+      env.restore();
+    }
+  });
+
+  it('移动端选集横条在前置按钮较宽或标题晚到导致宽度变化时重新定位并保持当前集可见', () => {
+    const env = setupStripEnv({
+      clientWidth: 390,
+      scrollWidth: 2000,
+      buttonWidthAt: () => 44,
+    });
+
+    try {
+      // 初始无标题：按钮均为 44px，第 5 集锚点为下标 1（偏移 52）
+      const { rerender } = render(
+        <EpisodeSelector totalEpisodes={10} episodes_titles={[]} value={5} />,
+      );
+      expect(env.scrollTo).toHaveBeenLastCalledWith({
+        left: 52,
+        behavior: 'auto',
+      });
+
+      // 详情刷新带来长文字标题，每颗按钮变宽为 160px：
+      // 前 3 颗总宽超过 390px，须推进滚动使当前集（下标 4，offsetLeft=688，右缘=848）完整可见（left >= 458）
+      env.state.buttonWidthAt = () => 160;
+      const longTitles = Array.from(
+        { length: 10 },
+        (_, i) => `番外特别篇第${i + 1}卷完整标题`,
+      );
+      rerender(
+        <EpisodeSelector
+          totalEpisodes={10}
+          episodes_titles={longTitles}
+          value={5}
+        />,
+      );
+      expect(env.scrollTo).toHaveBeenLastCalledWith({
+        left: 458,
+        behavior: 'auto',
+      });
+    } finally {
+      env.restore();
+    }
   });
 
   it('移动端选集横条首次用 auto 定位，同窗口切集用 smooth，并夹逼在 0 与最大值之间', () => {

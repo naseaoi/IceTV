@@ -109,7 +109,7 @@ export async function bindCatalogFavorite(
       detail.series_status ??
       parseSeriesStatus({
         type_name: detail.type_name,
-        episodeCount: detail.episodes.length,
+        episodeCount: getDisplayEpisodeCount(detail),
       });
     if (status === 'ended') return recordAttempt('skipped');
     if (signal?.aborted) return { status: 'failed', key };

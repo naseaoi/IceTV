@@ -19,7 +19,7 @@ import {
   isDanmakuFeatureEnabled,
   reloadDanmaku,
 } from '@/features/play/lib/danmaku/attach';
-import { usesSiteDanmakuOnly } from '@/features/play/lib/danmaku/external-policy';
+import { buildDanmakuLoadContext } from '@/features/play/lib/danmaku/context';
 import {
   beginDanmakuLoadNotice,
   waitForDanmakuPlayerSwitch,
@@ -130,6 +130,7 @@ interface UseArtPlayerInitState {
   autoAdvancedRef: MutableRefObject<boolean>;
   playerMediaKindRef: MutableRefObject<'hls' | 'native' | null>;
   sessionEpisodeIndexRef: MutableRefObject<number | null>;
+  sessionMatchEpisodeIndexRef: MutableRefObject<number | null>;
   playbackRouteRef: MutableRefObject<SourcePlaybackRoute | null>;
   resumePromptHandledRef: MutableRefObject<boolean>;
   endPromptsRef: MutableRefObject<Pick<PlayerPrompt, 'hide'> | null>;
@@ -198,6 +199,7 @@ export async function initializeArtPlayer(
     autoAdvancedRef,
     playerMediaKindRef,
     sessionEpisodeIndexRef,
+    sessionMatchEpisodeIndexRef,
     playbackRouteRef,
     resumePromptHandledRef,
     endPromptsRef,
@@ -219,14 +221,14 @@ export async function initializeArtPlayer(
     );
     if (isCancelled() || !artRef.current) return;
     let currentEpisodeIndex = currentEpisodeIndexRef.current;
-    const danmakuContext = {
-      source: playbackInfoContext.source,
-      videoId: playbackInfoContext.id,
-      episodeIndex: currentEpisodeIndex,
-      searchTitle: detailRef.current?.title || detail?.title || videoTitle,
-      searchYear: detailRef.current?.year || detail?.year || '',
-      externalDanmakuEnabled: !usesSiteDanmakuOnly(detailRef.current || detail),
-    };
+    const buildCurrentDanmakuContext = (index: number) =>
+      buildDanmakuLoadContext({
+        detail: detailRef.current || detail,
+        source: playbackInfoContext.source,
+        videoId: playbackInfoContext.id,
+        episodeIndex: index,
+        fallbackTitle: videoTitle,
+      });
     const preUseProxy = playbackRoute.useServerProxy;
     const buildProxyUrl = (rawUrl: string) =>
       buildVodProxyUrl({
@@ -297,9 +299,10 @@ export async function initializeArtPlayer(
     }
 
     currentEpisodeIndex = currentEpisodeIndexRef.current;
-    danmakuContext.episodeIndex = currentEpisodeIndex;
+    const danmakuContext = buildCurrentDanmakuContext(currentEpisodeIndex);
     playbackRouteRef.current = playbackRoute;
     sessionEpisodeIndexRef.current = currentEpisodeIndex;
+    sessionMatchEpisodeIndexRef.current = danmakuContext.matchEpisodeIndex;
 
     const registerStartupDiagnostics = (
       targetPlayer: NonNullable<typeof artPlayerRef.current>,
@@ -443,8 +446,14 @@ export async function initializeArtPlayer(
       return;
     }
 
-    sessionEpisodeIndexRef.current = currentEpisodeIndexRef.current;
-    danmakuContext.episodeIndex = currentEpisodeIndexRef.current;
+    // createDanmakuPluginIfEnabled 闭包持有 danmakuContext 引用并在挂载时读取，
+    // 必须原地整包刷新，避免 await 期间切集或详情刷新导致集索引与匹配索引滞后。
+    Object.assign(
+      danmakuContext,
+      buildCurrentDanmakuContext(currentEpisodeIndexRef.current),
+    );
+    sessionEpisodeIndexRef.current = danmakuContext.episodeIndex;
+    sessionMatchEpisodeIndexRef.current = danmakuContext.matchEpisodeIndex;
     artPlayerRef.current = new Artplayer({
       container: artRef.current,
       url: playbackUrl,

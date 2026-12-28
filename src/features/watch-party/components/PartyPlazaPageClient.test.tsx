@@ -159,3 +159,33 @@ it('首次加载失败可重试，之后刷新失败保留已有列表并显示�
   await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   expect(screen.getByRole('link')).toBeInTheDocument();
 });
+
+it('多线路单集影片（groupTotal 为 1）的房间卡不显示集标签，多集分组正常显示', async () => {
+  mockFetch.mockResolvedValueOnce([
+    {
+      ...ROOM,
+      code: 'MOVIE001',
+      title: '多线路电影',
+      episode: { index: 1, groupLabel: '线路2', groupIndex: 1, groupTotal: 1 },
+    },
+    {
+      ...ROOM,
+      code: 'SERIES01',
+      title: '多线路剧集',
+      episode: {
+        index: 13,
+        groupLabel: '线路2',
+        groupIndex: 2,
+        groupTotal: 12,
+      },
+    },
+  ]);
+
+  render(<PartyPlazaPageClient />);
+  const movieLink = await screen.findByRole('link', { name: /多线路电影/ });
+  expect(movieLink).not.toHaveTextContent('线路2');
+  expect(movieLink).not.toHaveTextContent('第1集');
+
+  const seriesLink = screen.getByRole('link', { name: /多线路剧集/ });
+  expect(seriesLink).toHaveTextContent('线路2 第2集');
+});

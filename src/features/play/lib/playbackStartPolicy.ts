@@ -44,8 +44,13 @@ export type PlaybackStartDecision =
   | { kind: 'park'; episodeIndex: number; resumeTime: number }
   | { kind: 'wait' };
 
+type EpisodeNavDetail = Pick<
+  SearchResult,
+  'episodes' | 'episode_groups' | 'episode_group_kind'
+>;
+
 export function getNextPlaybackEpisode(
-  detail: SearchResult | null,
+  detail: EpisodeNavDetail | null,
   index: number,
   knownEpisodeCount = 0,
 ): number | null {
@@ -64,6 +69,26 @@ export function getNextPlaybackEpisode(
     return null;
   }
   return index + 1;
+}
+
+export function getPreviousPlaybackEpisode(
+  detail: EpisodeNavDetail | null,
+  index: number,
+): number | null {
+  if (!detail || index <= 0 || index >= detail.episodes.length) return null;
+  const group = resolveEpisodeGroupPosition(
+    detail.episode_groups,
+    index,
+    detail.episodes.length,
+  );
+  if (
+    group &&
+    group.episodeOffset === 0 &&
+    getEpisodeGroupKind(detail) !== 'seasons'
+  ) {
+    return null;
+  }
+  return index - 1;
 }
 
 /** 首次与晚到历史恢复共用；主动切集和换源使用独立的位置策略。 */

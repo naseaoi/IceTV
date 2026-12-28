@@ -98,6 +98,41 @@ export async function assertWatchLevelContract(storage: IStorage) {
     );
     await storage.deletePlaybackSessionsBefore(Number.MAX_SAFE_INTEGER);
     expect(await storage.getWatchLevel(user)).toEqual(state);
+
+    // 分组会话触发升级时足迹记录组内集号（单集分组记 1），不写拼接后的全局索引
+    const groupedUser = 'level-grouped-user';
+    try {
+      const groupedResult = await storage.saveWatchSessionReport(
+        groupedUser,
+        { ...s, id: 'level-grouped-001', episode_index: 15 },
+        Array.from({ length: 8 }, (_, i) => ({
+          start: (i + 1) * cap,
+          watch_ms: cap,
+        })),
+        { total_episodes: 24, group_index: 3, group_total: 12 },
+      );
+      expect(groupedResult.levelUp).toEqual({ level: 2 });
+      expect((await storage.getWatchLevel(groupedUser)).events).toEqual([
+        expect.objectContaining({ level: 2, episodeIndex: 3 }),
+      ]);
+
+      const movieResult = await storage.saveWatchSessionReport(
+        groupedUser,
+        { ...s, id: 'level-grouped-002', episode_index: 2 },
+        Array.from({ length: 75 }, (_, i) => ({
+          start: (i + 20) * cap,
+          watch_ms: cap,
+        })),
+        { total_episodes: 3, group_index: 1, group_total: 1 },
+      );
+      expect(movieResult.levelUp).toEqual({ level: 3 });
+      expect((await storage.getWatchLevel(groupedUser)).events).toEqual([
+        expect.objectContaining({ level: 2, episodeIndex: 3 }),
+        expect.objectContaining({ level: 3, episodeIndex: 1 }),
+      ]);
+    } finally {
+      await storage.deleteUser(groupedUser);
+    }
   } finally {
     await storage.deleteUser(user);
     await storage.deleteUser('level-other');

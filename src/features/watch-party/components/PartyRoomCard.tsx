@@ -20,9 +20,9 @@ export function PartyRoomCard({
   onClose?: () => void;
 }) {
   const { episode } = room;
-  // 房间不带总集数，第 1 集无法与单集影片区分，不标注
+  // 房间不带总集数，单集分组与第 1 集均不标注
   const episodeLabel =
-    episode.index > 0
+    episode.index > 0 && episode.groupTotal !== 1
       ? [episode.groupLabel, `第${episode.groupIndex ?? episode.index + 1}集`]
           .filter(Boolean)
           .join(' ')

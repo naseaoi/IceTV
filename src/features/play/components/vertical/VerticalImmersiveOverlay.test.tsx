@@ -100,8 +100,10 @@ function renderOverlay(
     artPlayerRef,
     videoTitle: '测试短剧',
     totalEpisodes: 10,
+    displayEpisodeCount: 10,
     episodesTitles: ['第1集', '第2集'],
     currentEpisodeIndex: 0,
+    previousEpisodeIndex: null,
     nextEpisodeIndex: 1,
     favorited: false,
     onToggleFavorite: jest.fn(),
@@ -161,6 +163,102 @@ describe('VerticalImmersiveOverlay', () => {
       rerender(<VerticalImmersiveOverlay {...props} nextEpisodeIndex={1} />);
       swipeUp();
       expect(props.onEpisodeChange).toHaveBeenCalledWith(1);
+    } finally {
+      cleanupHost();
+    }
+  });
+
+  it('下滑在当前线路首集回弹，切到多季合集后可回到上一季', () => {
+    const { props, rerender, artEl, cleanupHost } = renderOverlay({
+      currentEpisodeIndex: 2,
+      previousEpisodeIndex: null,
+      nextEpisodeIndex: 3,
+    });
+    const swipeDown = () => {
+      const end = [{ clientX: 80, clientY: 600 }];
+      fireEvent.touchStart(artEl, { touches: [{ clientX: 80, clientY: 50 }] });
+      fireEvent.touchMove(artEl, { touches: end });
+      fireEvent.touchEnd(artEl, { changedTouches: end });
+    };
+    try {
+      swipeDown();
+      expect(props.onEpisodeChange).not.toHaveBeenCalled();
+      rerender(
+        <VerticalImmersiveOverlay
+          {...props}
+          currentEpisodeIndex={2}
+          previousEpisodeIndex={1}
+        />,
+      );
+      swipeDown();
+      expect(props.onEpisodeChange).toHaveBeenCalledWith(1);
+    } finally {
+      cleanupHost();
+    }
+  });
+
+  it('分组源无标题或纯空白按组内集号显示，纯数字标题按标题数字显示', () => {
+    const groups = [
+      { label: '线路1', count: 2 },
+      { label: '线路2', count: 2 },
+    ];
+    const { props, rerender, cleanupHost } = renderOverlay({
+      totalEpisodes: 4,
+      displayEpisodeCount: 2,
+      episodesTitles: [],
+      episodeGroups: groups,
+      currentEpisodeIndex: 2,
+      previousEpisodeIndex: null,
+      nextEpisodeIndex: 3,
+    });
+    try {
+      expect(screen.getByText('第 1 集')).toBeInTheDocument();
+
+      rerender(
+        <VerticalImmersiveOverlay
+          {...props}
+          episodesTitles={['', '', '   ', '13']}
+          currentEpisodeIndex={2}
+        />,
+      );
+      expect(screen.getByText('第 1 集')).toBeInTheDocument();
+
+      rerender(
+        <VerticalImmersiveOverlay
+          {...props}
+          episodesTitles={['01', '02', '03', '13']}
+          currentEpisodeIndex={3}
+          previousEpisodeIndex={2}
+          nextEpisodeIndex={null}
+        />,
+      );
+      expect(screen.getByText('第 13 集')).toBeInTheDocument();
+    } finally {
+      cleanupHost();
+    }
+  });
+
+  it('底部选集栏按展示集数显示：多线路单集电影只写「选集」，多线路多集按单线集数显示', () => {
+    const { props, rerender, cleanupHost } = renderOverlay({
+      totalEpisodes: 3,
+      displayEpisodeCount: 1,
+    });
+    try {
+      const movieButton = screen.getByRole('button', { name: '选集' });
+      expect(movieButton).toHaveTextContent('选集');
+      expect(movieButton).not.toHaveTextContent('共');
+
+      rerender(
+        <VerticalImmersiveOverlay
+          {...props}
+          totalEpisodes={24}
+          displayEpisodeCount={12}
+        />,
+      );
+      const seriesButton = screen.getByRole('button', {
+        name: '选集，共 12 集',
+      });
+      expect(seriesButton).toHaveTextContent('选集 · 共 12 集');
     } finally {
       cleanupHost();
     }
@@ -717,8 +815,10 @@ describe('竖屏沉浸观影室聊天未读红点', () => {
       artRef: { current: artEl },
       videoTitle: '测试短剧',
       totalEpisodes: 10,
+      displayEpisodeCount: 10,
       episodesTitles: ['第1集'],
       currentEpisodeIndex: 0,
+      previousEpisodeIndex: null,
       nextEpisodeIndex: 1,
       favorited: false,
       onToggleFavorite: jest.fn(),

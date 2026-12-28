@@ -3,7 +3,10 @@ import { act, renderHook } from '@testing-library/react';
 import type { UseArtPlayerParams } from '@/features/play/hooks/artPlayerTypes';
 import { useArtPlayer } from '@/features/play/hooks/useArtPlayer';
 import { initializeArtPlayer } from '@/features/play/hooks/useArtPlayer.init';
-import { reloadDanmaku } from '@/features/play/lib/danmaku/attach';
+import {
+  createDanmakuPluginIfEnabled,
+  reloadDanmaku,
+} from '@/features/play/lib/danmaku/attach';
 import {
   preloadEpisodeFragments,
   scheduleNextEpisodePreload,
@@ -103,6 +106,7 @@ type MockArtplayerOption = {
   type?: string;
   moreVideoAttr?: { crossOrigin?: string | null; preload?: string };
   customType: { m3u8: (video: HTMLVideoElement, url: string) => void };
+  plugins?: ((player: MockArtplayer) => unknown)[];
 };
 
 class MockArtplayer {
@@ -142,6 +146,7 @@ class MockArtplayer {
       this.video.removeAttribute('crossorigin');
     }
     MockArtplayer.instances.push(this);
+    option.plugins?.forEach((plugin) => plugin(this));
   }
 
   off = jest.fn((event: string) => {
@@ -190,7 +195,7 @@ jest.mock('@/features/play/lib/artPlayerSettings', () => ({
 
 jest.mock('@/features/play/lib/danmaku/attach', () => ({
   bindDanmakuSettingPersistence: jest.fn(),
-  createDanmakuPluginIfEnabled: () => Promise.resolve(null),
+  createDanmakuPluginIfEnabled: jest.fn(() => Promise.resolve(null)),
   isDanmakuFeatureEnabled: () => false,
   reloadDanmaku: jest.fn(() => Promise.resolve()),
 }));
@@ -301,6 +306,7 @@ async function setupPlayer(params = createParams()) {
     autoAdvancedRef: { current: false },
     playerMediaKindRef: { current: null },
     sessionEpisodeIndexRef: { current: null },
+    sessionMatchEpisodeIndexRef: { current: null },
     playbackRouteRef: { current: null },
     resumePromptHandledRef: { current: false },
     endPromptsRef: { current: null },
@@ -1898,11 +1904,138 @@ describe('initializeArtPlayer 拉流控制', () => {
       await act(flushMicrotasks);
       expect(MockArtplayer.instances).toHaveLength(1);
       expect(player.switchUrl).toHaveBeenCalledWith(EPISODE_2);
+      expect(reloadDanmaku).toHaveBeenCalledTimes(1);
       expect(reloadDanmaku).toHaveBeenCalledWith(
         player,
-        expect.objectContaining({ episodeIndex: 1 }),
+        expect.objectContaining({ episodeIndex: 1, matchEpisodeIndex: 1 }),
         params.danmakuEnabledRef,
       );
+    });
+
+    it('初始化 await 期间集索引变化时原地整包刷新弹幕上下文，挂载时同步读到最新 matchEpisodeIndex', async () => {
+      const groupedDetail: SearchResult = {
+        ...DETAIL,
+        episodes: [
+          EPISODE_1,
+          EPISODE_2,
+          'https://cdn.example/line2-ep1/index.m3u8',
+          'https://cdn.example/line2-ep2/index.m3u8',
+        ],
+        episodes_titles: ['第1集', '第2集', '第1集', '第2集'],
+        episode_group_kind: 'lines',
+        episode_groups: [
+          { label: '线路1', count: 2 },
+          { label: '线路2', count: 2 },
+        ],
+      };
+      jest.mocked(createDanmakuPluginIfEnabled).mockClear();
+      let resolvePlugin!: () => void;
+      let mountedContext: Record<string, unknown> | null = null;
+      jest
+        .mocked(createDanmakuPluginIfEnabled)
+        .mockImplementationOnce((context) => {
+          return new Promise((resolve) => {
+            resolvePlugin = () =>
+              resolve((() => {
+                mountedContext = { ...context };
+              }) as unknown as NonNullable<
+                Awaited<ReturnType<typeof createDanmakuPluginIfEnabled>>
+              >);
+          });
+        });
+
+      const params = createParams();
+      params.detail = groupedDetail;
+      params.detailRef.current = groupedDetail;
+      params.totalEpisodes = 4;
+      params.currentEpisodeIndex = 1;
+      params.currentEpisodeIndexRef.current = 1;
+      params.videoUrl = groupedDetail.episodes[1];
+      const container = document.createElement('div');
+      params.artRef.current = container;
+
+      const sessionMatchEpisodeIndexRef = { current: null as number | null };
+      const initPromise = initializeArtPlayer(params, {
+        loadingSessionRef: {
+          current: {
+            pendingInitialResumeTarget: null,
+            playbackStartNotified: false,
+          },
+        },
+        autoAdvanceArmedRef: { current: false },
+        autoAdvancedRef: { current: false },
+        playerMediaKindRef: { current: null },
+        sessionEpisodeIndexRef: { current: null },
+        sessionMatchEpisodeIndexRef,
+        playbackRouteRef: { current: null },
+        resumePromptHandledRef: { current: false },
+        endPromptsRef: { current: null },
+        isCancelled: () => false,
+      });
+
+      await flushMicrotasks();
+      expect(createDanmakuPluginIfEnabled).toHaveBeenCalledTimes(1);
+
+      // await createDanmakuPluginIfEnabled 期间集索引切到线路 2 第 1 集（全局索引 2）
+      params.currentEpisodeIndexRef.current = 2;
+      resolvePlugin();
+      await initPromise;
+
+      expect(createDanmakuPluginIfEnabled).toHaveBeenCalledTimes(1);
+      expect(mountedContext).toMatchObject({
+        episodeIndex: 2,
+        matchEpisodeIndex: 0,
+      });
+      expect(sessionMatchEpisodeIndexRef.current).toBe(0);
+      if (params.artPlayerRef.current?.video) {
+        runManagedVideoCleanup(params.artPlayerRef.current.video);
+      }
+    });
+
+    it('详情晚到补齐 lines 分组改变 matchEpisodeIndex 时触发一次弹幕重载', async () => {
+      const ungroupedDetail: SearchResult = {
+        ...DETAIL,
+        episodes: [
+          EPISODE_1,
+          EPISODE_2,
+          'https://cdn.example/line2-ep1/index.m3u8',
+          'https://cdn.example/line2-ep2/index.m3u8',
+        ],
+        episodes_titles: ['第1集', '第2集', '第1集', '第2集'],
+      };
+      const baseParams = createParams();
+      baseParams.detail = ungroupedDetail;
+      baseParams.detailRef.current = ungroupedDetail;
+      baseParams.totalEpisodes = 4;
+      baseParams.currentEpisodeIndex = 2;
+      baseParams.currentEpisodeIndexRef.current = 2;
+      baseParams.videoUrl = ungroupedDetail.episodes[2];
+      const { params, player, rerender } = await mountHook(baseParams);
+      jest.mocked(reloadDanmaku).mockClear();
+
+      const enriched: SearchResult = {
+        ...ungroupedDetail,
+        episode_group_kind: 'lines',
+        episode_groups: [
+          { label: '线路1', count: 2 },
+          { label: '线路2', count: 2 },
+        ],
+      };
+      params.detailRef.current = enriched;
+      rerender({ ...params, detail: enriched });
+      await act(flushMicrotasks);
+
+      expect(reloadDanmaku).toHaveBeenCalledTimes(1);
+      expect(reloadDanmaku).toHaveBeenCalledWith(
+        player,
+        expect.objectContaining({ episodeIndex: 2, matchEpisodeIndex: 0 }),
+        params.danmakuEnabledRef,
+      );
+
+      // 再次以同一详情重渲染不重复重载
+      rerender({ ...params, detail: enriched });
+      await act(flushMicrotasks);
+      expect(reloadDanmaku).toHaveBeenCalledTimes(1);
     });
 
     it('WebKit 下 HLS 换集复用播放器与 video，ManagedMediaSource 同步更新 option.url 并驱动起播与续集连播', async () => {
@@ -2512,6 +2645,7 @@ it('复用换集 B（有续播点）元数据未到就切到 C 时，C 不会被
     autoAdvancedRef: { current: false },
     playerMediaKindRef: { current: null as 'hls' | 'native' | null },
     sessionEpisodeIndexRef: { current: null as number | null },
+    sessionMatchEpisodeIndexRef: { current: null as number | null },
     playbackRouteRef: { current: null },
     resumePromptHandledRef: { current: false },
     endPromptsRef: { current: null },

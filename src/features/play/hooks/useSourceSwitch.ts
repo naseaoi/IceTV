@@ -67,7 +67,10 @@ import {
 import { resolveVodStartupTimeouts } from '@/features/play/lib/vodSourcePlaybackPolicy';
 import { deleteSkipConfig } from '@/lib/db.client';
 import { toDisplayText } from '@/lib/display-text';
-import { remapEpisodeIndexToDetail } from '@/lib/episode-groups';
+import {
+  getContentEpisodeIndex,
+  remapEpisodeIndexToDetail,
+} from '@/lib/episode-groups';
 import { isLazyEpisodeUrl } from '@/lib/lazy-episodes';
 import { readAutoSwitchSource } from '@/lib/local-preferences';
 import { savePlayIntent } from '@/lib/play-intent';
@@ -580,7 +583,11 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
         const rejectMissingEpisode =
           !preserveProgress &&
           (isAutoSwitch ||
-            (!clearTargetEpisodeProgress && episodeAnchor.episodeIndex > 0));
+            (!clearTargetEpisodeProgress &&
+              getContentEpisodeIndex(
+                episodeAnchor.detail,
+                episodeAnchor.episodeIndex,
+              ) > 0));
 
         if (detailUnavailable || rejectMissingEpisode) {
           setSourceSwitchTarget({
@@ -612,8 +619,7 @@ export function useSourceSwitch(options: UseSourceSwitchOptions) {
             return;
           }
 
-          const targetEpisodeNumber = episodeAnchor.episodeIndex + 1;
-          const notice = `该源没有第 ${targetEpisodeNumber} 集，已保留当前播放`;
+          const notice = '该源没有当前这一集，已保留当前播放';
           if (artPlayerRef.current) {
             pendingPlaybackNoticeRef.current = notice;
           } else {

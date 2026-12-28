@@ -4,6 +4,7 @@ import type { UseArtPlayerParams } from '@/features/play/hooks/artPlayerTypes';
 import { initializeArtPlayer } from '@/features/play/hooks/useArtPlayer.init';
 import { syncNextEpisodeControl } from '@/features/play/lib/artPlayerSettings';
 import { reloadDanmaku } from '@/features/play/lib/danmaku/attach';
+import { buildDanmakuLoadContext } from '@/features/play/lib/danmaku/context';
 import { usesSiteDanmakuOnly } from '@/features/play/lib/danmaku/external-policy';
 import { setDanmakuLoadNoticeVisibility } from '@/features/play/lib/danmaku/load-notice';
 import { getNextPlaybackEpisode } from '@/features/play/lib/playbackStartPolicy';
@@ -37,6 +38,7 @@ export function useArtPlayer(params: UseArtPlayerParams) {
   const autoAdvancedRef = useRef(false);
   const playerMediaKindRef = useRef<'hls' | 'native' | null>(null);
   const sessionEpisodeIndexRef = useRef<number | null>(null);
+  const sessionMatchEpisodeIndexRef = useRef<number | null>(null);
   const playbackRouteRef = useRef<SourcePlaybackRoute | null>(null);
   const resumePromptHandledRef = useRef(false);
   const endPromptsRef = useRef<Pick<PlayerPrompt, 'hide'> | null>(null);
@@ -60,28 +62,24 @@ export function useArtPlayer(params: UseArtPlayerParams) {
         null,
     );
     if (getVodRuntimeSourceUrl(player.video) !== latest.videoUrl) return;
-    // 分组刷新可能只移动绝对索引；详情晚到也可能改变站内弹幕判定。两者都只更新弹幕身份，保留相同地址的播放。
+    // 分组刷新可能移动绝对索引或补齐分组改变匹配索引；详情晚到也可能改变站内弹幕判定。均只更新弹幕身份，保留相同地址的播放。
+    const latestContext = buildDanmakuLoadContext({
+      detail: latest.detail,
+      episodeIndex: latest.currentEpisodeIndex,
+      fallbackTitle: latest.videoTitle,
+    });
     const episodeMoved =
       sessionEpisodeIndexRef.current !== null &&
-      sessionEpisodeIndexRef.current !== latest.currentEpisodeIndex;
+      sessionEpisodeIndexRef.current !== latestContext.episodeIndex;
+    const matchIndexChanged =
+      sessionMatchEpisodeIndexRef.current !== null &&
+      sessionMatchEpisodeIndexRef.current !== latestContext.matchEpisodeIndex;
     const policyChanged =
       previousExternal !== null && previousExternal !== externalDanmakuEnabled;
-    if (!episodeMoved && !policyChanged) return;
-    if (episodeMoved) {
-      sessionEpisodeIndexRef.current = latest.currentEpisodeIndex;
-    }
-    void reloadDanmaku(
-      player,
-      {
-        source: latest.detail?.source || '',
-        videoId: latest.detail?.id || '',
-        episodeIndex: latest.currentEpisodeIndex,
-        searchTitle: latest.detail?.title || latest.videoTitle,
-        searchYear: latest.detail?.year || '',
-        externalDanmakuEnabled,
-      },
-      latest.danmakuEnabledRef,
-    );
+    if (!episodeMoved && !matchIndexChanged && !policyChanged) return;
+    sessionEpisodeIndexRef.current = latestContext.episodeIndex;
+    sessionMatchEpisodeIndexRef.current = latestContext.matchEpisodeIndex;
+    void reloadDanmaku(player, latestContext, latest.danmakuEnabledRef);
   });
 
   useEffect(() => {
@@ -146,6 +144,7 @@ export function useArtPlayer(params: UseArtPlayerParams) {
         autoAdvancedRef,
         playerMediaKindRef,
         sessionEpisodeIndexRef,
+        sessionMatchEpisodeIndexRef,
         playbackRouteRef,
         resumePromptHandledRef,
         endPromptsRef,

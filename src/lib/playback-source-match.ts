@@ -1,3 +1,4 @@
+import { getDisplayEpisodeCount } from '@/lib/episode-groups';
 import { simplifySearchText } from '@/lib/search-text';
 import type { SearchType } from '@/lib/source-match';
 import { SearchResult } from '@/lib/types';
@@ -59,7 +60,7 @@ export const filterSourcesForPlayback = (
     return (
       isTitleMatched &&
       isYearMatched(result.year, options.year) &&
-      isSearchTypeMatched(result.episodes.length, options.searchType)
+      isSearchTypeMatched(getDisplayEpisodeCount(result), options.searchType)
     );
   });
 };

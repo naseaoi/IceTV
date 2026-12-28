@@ -3,6 +3,7 @@ import {
   rankCandidatesByEpisode,
   searchDanmakuCandidates,
 } from '@/features/play/lib/danmaku/client';
+import type { DanmakuLoadContext } from '@/features/play/lib/danmaku/context';
 import {
   clearPersistedEpisodeId,
   getPersistedEpisodeId,
@@ -42,14 +43,7 @@ export interface DanmakuLoadOptions {
   isCurrent?: () => boolean;
 }
 
-export interface DanmakuLoadContext {
-  source: string;
-  videoId: string;
-  episodeIndex: number;
-  searchTitle: string;
-  searchYear: string;
-  externalDanmakuEnabled?: boolean;
-}
+export type { DanmakuLoadContext } from '@/features/play/lib/danmaku/context';
 
 const MAX_CANDIDATE_ATTEMPTS = 6;
 
@@ -63,6 +57,7 @@ async function resolveEpisodeCandidates(
   source: string,
   videoId: string,
   episodeIndex: number,
+  matchEpisodeIndex: number,
   searchTitle: string,
   searchYear: string,
   forceRefresh = false,
@@ -83,7 +78,7 @@ async function resolveEpisodeCandidates(
     : await searchDanmakuCandidates(searchTitle);
   return rankCandidatesByEpisode(
     candidates,
-    episodeIndex,
+    matchEpisodeIndex,
     searchTitle,
     searchYear,
   )
@@ -109,11 +104,13 @@ async function loadThirdPartyDanmaku(
   options: DanmakuLoadOptions,
 ): Promise<ThirdPartyDanmaku> {
   const superseded = () => options.isCurrent?.() === false;
+  const { matchEpisodeIndex } = context;
   try {
     let candidates = await resolveEpisodeCandidates(
       context.source,
       context.videoId,
       context.episodeIndex,
+      matchEpisodeIndex,
       context.searchTitle,
       context.searchYear,
       options.forceRefresh,
@@ -174,7 +171,7 @@ async function loadThirdPartyDanmaku(
           });
           candidates = rankCandidatesByEpisode(
             searched,
-            context.episodeIndex,
+            matchEpisodeIndex,
             keyword,
             context.searchYear,
           )
