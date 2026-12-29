@@ -824,6 +824,20 @@ describe('parseLivePlaylist', () => {
     ]);
   });
 
+  it('将 M3U 中的 myTVlogo 台标解析为 jsDelivr 地址', () => {
+    const result = parseLivePlaylist(
+      'm3u',
+      [
+        '#EXTM3U',
+        '#EXTINF:-1 tvg-logo="https://gitee.com/mytv-android/myTVlogo/raw/main/img/央视.png",CCTV-1',
+        'https://example.test/cctv1.m3u8',
+      ].join('\n'),
+    );
+    expect(result.channels[0].logo).toBe(
+      'https://cdn.jsdelivr.net/gh/mytv-android/myTVlogo@main/img/央视.png',
+    );
+  });
+
   it('保留标准 M3U 解析', () => {
     const result = parseLivePlaylist(
       'm3u',
