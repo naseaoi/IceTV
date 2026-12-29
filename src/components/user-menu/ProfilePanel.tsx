@@ -274,177 +274,192 @@ export function ProfileForm({
         </p>
       )}
 
-      <div className='mt-5 flex flex-col items-center'>
-        <ProfileAvatar user={{ profileId, avatarSeed }} className='h-20 w-20' />
-        {session.status === 'authenticated' && (
-          <p className='mt-2.5 flex max-w-full items-center gap-1.5 text-xs text-gray-400 dark:text-gray-500'>
-            登录名
-            <span className='min-w-0 truncate font-mono text-gray-600 dark:text-gray-300'>
-              {session.username}
-            </span>
-            <UserRoleBadge
-              role={session.role === 'user' ? undefined : session.role}
+      <div
+        className={
+          required
+            ? 'mt-5'
+            : 'mt-5 md:grid md:grid-cols-2 md:items-start md:gap-7'
+        }
+      >
+        <div className='min-w-0'>
+          <div className='flex flex-col items-center'>
+            <ProfileAvatar
+              user={{ profileId, avatarSeed }}
+              className='h-20 w-20'
             />
-          </p>
-        )}
-        <div
-          role='radiogroup'
-          aria-label='选择头像'
-          className='mt-4 flex items-center gap-2'
-        >
-          {avatarOptions.map((seed, index) => {
-            const selected = seed === avatarSeed;
-            return (
-              <button
-                key={seed ?? 'current'}
-                type='button'
-                role='radio'
-                aria-checked={selected}
-                aria-label={index === 0 ? '当前头像' : `候选头像 ${index}`}
-                disabled={saving}
-                onClick={() => setAvatarSeed(seed)}
-                className={`rounded-full p-0.5 ring-2 transition ${
-                  selected
-                    ? 'ring-brand-500'
-                    : 'ring-transparent hover:ring-gray-300 dark:hover:ring-white/20'
-                }`}
-              >
-                <ProfileAvatar
-                  user={{ profileId, avatarSeed: seed }}
-                  className='h-8 w-8'
+            {session.status === 'authenticated' && (
+              <p className='mt-2.5 flex max-w-full items-center gap-1.5 text-xs text-gray-400 dark:text-gray-500'>
+                登录名
+                <span className='min-w-0 truncate font-mono text-gray-600 dark:text-gray-300'>
+                  {session.username}
+                </span>
+                <UserRoleBadge
+                  role={session.role === 'user' ? undefined : session.role}
                 />
-              </button>
-            );
-          })}
-          <button
-            type='button'
-            aria-label='换一批头像'
-            disabled={saving}
-            onClick={() =>
-              setCandidates((previous) =>
-                createCandidates().map((seed, index) =>
-                  previous[index] === avatarSeed ? previous[index] : seed,
-                ),
-              )
-            }
-            className={`${MODAL_CLOSE_BUTTON_CLASS} ml-1 h-9 w-9 bg-gray-900/[0.04] dark:bg-white/[0.06]`}
-          >
-            <RefreshCw className='h-4 w-4' />
-          </button>
-        </div>
-      </div>
-
-      <div className='mt-6'>
-        <label htmlFor='profile-nickname' className={MODAL_LABEL_CLASS}>
-          昵称
-        </label>
-        <div className='relative'>
-          <input
-            id='profile-nickname'
-            autoComplete='nickname'
-            value={nickname}
-            disabled={saving || !loaded}
-            onChange={(event) => setNickname(event.target.value)}
-            className={`${MODAL_INPUT_CLASS} pr-14`}
-          />
-          <span
-            aria-hidden='true'
-            className={`pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs tabular-nums ${
-              nicknameLength > NICKNAME_MAX_LENGTH
-                ? 'text-rose-500'
-                : 'text-gray-400 dark:text-gray-500'
-            }`}
-          >
-            {nicknameLength}/{NICKNAME_MAX_LENGTH}
-          </span>
-        </div>
-        <p
-          role='status'
-          className={`mt-1.5 min-h-[1rem] text-xs ${statusClass}`}
-        >
-          {availability.message}
-        </p>
-      </div>
-
-      {!required && (
-        <div className='mt-4'>
-          <label htmlFor='profile-bio' className={MODAL_LABEL_CLASS}>
-            简介
-          </label>
-          <div className='relative'>
-            <input
-              id='profile-bio'
-              value={bio}
-              placeholder='一句话介绍自己'
-              disabled={saving || !loaded}
-              onChange={(event) => setBio(event.target.value)}
-              className={`${MODAL_INPUT_CLASS} pr-14`}
-            />
-            <span
-              aria-hidden='true'
-              className={`pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs tabular-nums ${
-                bioLength > BIO_MAX_LENGTH
-                  ? 'text-rose-500'
-                  : 'text-gray-400 dark:text-gray-500'
-              }`}
+              </p>
+            )}
+            <div
+              role='radiogroup'
+              aria-label='选择头像'
+              className='mt-4 flex items-center gap-2'
             >
-              {bioLength}/{BIO_MAX_LENGTH}
-            </span>
-          </div>
-        </div>
-      )}
-
-      {!required && (
-        <div className='mt-4'>
-          <p id='profile-public-label' className={MODAL_LABEL_CLASS}>
-            主页公开
-          </p>
-          <div
-            role='group'
-            aria-labelledby='profile-public-label'
-            aria-busy={!loaded || undefined}
-            className='grid grid-cols-2 gap-2'
-          >
-            {LIBRARY_SCOPE_CHIPS.map(({ key, label }) => (
-              <PublicChip
-                key={key}
-                label={label}
-                active={loaded && libraryScope[key]}
-                disabled={!loaded || saving}
+              {avatarOptions.map((seed, index) => {
+                const selected = seed === avatarSeed;
+                return (
+                  <button
+                    key={seed ?? 'current'}
+                    type='button'
+                    role='radio'
+                    aria-checked={selected}
+                    aria-label={index === 0 ? '当前头像' : `候选头像 ${index}`}
+                    disabled={saving}
+                    onClick={() => setAvatarSeed(seed)}
+                    className={`rounded-full p-0.5 ring-2 transition ${
+                      selected
+                        ? 'ring-brand-500'
+                        : 'ring-transparent hover:ring-gray-300 dark:hover:ring-white/20'
+                    }`}
+                  >
+                    <ProfileAvatar
+                      user={{ profileId, avatarSeed: seed }}
+                      className='h-8 w-8'
+                    />
+                  </button>
+                );
+              })}
+              <button
+                type='button'
+                aria-label='换一批头像'
+                disabled={saving}
                 onClick={() =>
-                  setLibraryVisibility(
-                    toggleLibraryScope(libraryVisibility, key),
+                  setCandidates((previous) =>
+                    createCandidates().map((seed, index) =>
+                      previous[index] === avatarSeed ? previous[index] : seed,
+                    ),
                   )
                 }
-              />
-            ))}
-            <PublicChip
-              label='观影时长'
-              active={loaded && watchTimePublic}
-              disabled={!loaded || saving}
-              onClick={() => setWatchTimePublic(!watchTimePublic)}
-            />
+                className={`${MODAL_CLOSE_BUTTON_CLASS} ml-1 h-9 w-9 bg-gray-900/[0.04] dark:bg-white/[0.06]`}
+              >
+                <RefreshCw className='h-4 w-4' />
+              </button>
+            </div>
           </div>
-          <OptionSwitchRow
-            label='游客可见'
-            description='未登录也能查看主页和已公开的年度报告'
-            checked={guestVisible}
-            pending={!loaded}
-            disabled={saving}
-            onChange={setGuestVisible}
-            className='mt-1.5 w-full'
-          />
-        </div>
-      )}
 
-      {showLinuxDoBinding && (
-        <div className='mt-5'>
-          <p className={MODAL_LABEL_CLASS}>账号绑定</p>
-          <div className='grid grid-cols-2 gap-2'>
-            <LinuxDoBindingTile />
+          <div className='mt-6'>
+            <label htmlFor='profile-nickname' className={MODAL_LABEL_CLASS}>
+              昵称
+            </label>
+            <div className='relative'>
+              <input
+                id='profile-nickname'
+                autoComplete='nickname'
+                value={nickname}
+                disabled={saving || !loaded}
+                onChange={(event) => setNickname(event.target.value)}
+                className={`${MODAL_INPUT_CLASS} pr-14`}
+              />
+              <span
+                aria-hidden='true'
+                className={`pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs tabular-nums ${
+                  nicknameLength > NICKNAME_MAX_LENGTH
+                    ? 'text-rose-500'
+                    : 'text-gray-400 dark:text-gray-500'
+                }`}
+              >
+                {nicknameLength}/{NICKNAME_MAX_LENGTH}
+              </span>
+            </div>
+            <p
+              role='status'
+              className={`mt-1.5 min-h-[1rem] text-xs ${statusClass}`}
+            >
+              {availability.message}
+            </p>
           </div>
+
+          {!required && (
+            <div className='mt-4'>
+              <label htmlFor='profile-bio' className={MODAL_LABEL_CLASS}>
+                简介
+              </label>
+              <div className='relative'>
+                <input
+                  id='profile-bio'
+                  value={bio}
+                  placeholder='一句话介绍自己'
+                  disabled={saving || !loaded}
+                  onChange={(event) => setBio(event.target.value)}
+                  className={`${MODAL_INPUT_CLASS} pr-14`}
+                />
+                <span
+                  aria-hidden='true'
+                  className={`pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs tabular-nums ${
+                    bioLength > BIO_MAX_LENGTH
+                      ? 'text-rose-500'
+                      : 'text-gray-400 dark:text-gray-500'
+                  }`}
+                >
+                  {bioLength}/{BIO_MAX_LENGTH}
+                </span>
+              </div>
+            </div>
+          )}
         </div>
-      )}
+
+        {!required && (
+          <div className='mt-4 min-w-0 md:mt-0'>
+            <div>
+              <p id='profile-public-label' className={MODAL_LABEL_CLASS}>
+                主页公开
+              </p>
+              <div
+                role='group'
+                aria-labelledby='profile-public-label'
+                aria-busy={!loaded || undefined}
+                className='grid grid-cols-2 gap-2'
+              >
+                {LIBRARY_SCOPE_CHIPS.map(({ key, label }) => (
+                  <PublicChip
+                    key={key}
+                    label={label}
+                    active={loaded && libraryScope[key]}
+                    disabled={!loaded || saving}
+                    onClick={() =>
+                      setLibraryVisibility(
+                        toggleLibraryScope(libraryVisibility, key),
+                      )
+                    }
+                  />
+                ))}
+                <PublicChip
+                  label='观影时长'
+                  active={loaded && watchTimePublic}
+                  disabled={!loaded || saving}
+                  onClick={() => setWatchTimePublic(!watchTimePublic)}
+                />
+              </div>
+              <OptionSwitchRow
+                label='游客可见'
+                description='未登录也能查看主页和已公开的年度报告'
+                checked={guestVisible}
+                pending={!loaded}
+                disabled={saving}
+                onChange={setGuestVisible}
+                className='mt-1.5 w-full'
+              />
+            </div>
+
+            {showLinuxDoBinding && (
+              <div className='mt-5'>
+                <p className={MODAL_LABEL_CLASS}>账号绑定</p>
+                <div className='grid grid-cols-2 gap-2 md:grid-cols-1'>
+                  <LinuxDoBindingTile />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       {error && (
         <p
@@ -501,7 +516,7 @@ export function ProfilePanel({
     <ModalShell
       isOpen={open}
       onClose={requestClose}
-      panelClassName='max-w-sm p-5 sm:p-6'
+      panelClassName='max-w-sm p-5 sm:p-6 md:max-w-[44rem]'
     >
       <div role='dialog' aria-label='个人资料' aria-modal='true'>
         <ProfileForm

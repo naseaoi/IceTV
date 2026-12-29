@@ -17,6 +17,8 @@ import { usePresence } from '@/hooks/usePresence';
 
 interface ModalShellProps {
   isOpen: boolean;
+  // 首次打开时内容尚未就绪：保持遮罩、滚动锁与关闭交互，就绪后再挂载并动画入场面板
+  pending?: boolean;
   onClose: () => void;
   children: ReactNode;
   panelClassName?: string;
@@ -65,6 +67,7 @@ export function useDeferredClose(onClose: () => void) {
 
 export default function ModalShell({
   isOpen,
+  pending = false,
   onClose,
   children,
   panelClassName,
@@ -73,18 +76,20 @@ export default function ModalShell({
   initialFocusRef,
 }: ModalShellProps) {
   const { mounted, visible } = usePresence(isOpen, CLOSE_ANIMATION_MS);
+  const panel = usePresence(isOpen && !pending, CLOSE_ANIMATION_MS);
   const [backdropHeld, setBackdropHeld] = useState(false);
   const backdropOpen = isOpen && (visible || backdropHeld);
   const backdropOpenRef = useRef(false);
   const overlayRef = useRef<HTMLDivElement>(null);
-  const backdropRef = useRef<HTMLDivElement>(null);
-  // 在面板内按下、移到遮罩上松开时，click 落在两者共同的外层容器上；
-  // 只有按下也发生在遮罩上才算点击遮罩，否则框选文字拖出面板会误关弹窗
+  const centerRef = useRef<HTMLDivElement>(null);
+  // 在面板内按下、移到遮罩区域松开时，click 落在居中容器上；
+  // 只有按下也发生在居中容器上才算点击遮罩，既防止面板内拖选误关，
+  // 也天然排除按下在最外层滚动条上的情况
   const pressedOnBackdropRef = useRef(false);
   // 冻结 children 快照：关闭动画期间仍显示关闭前的内容，
   // 避免调用方同步清空数据导致"文字先消失、面板后淡出"的视觉割裂。
   const childrenSnapshot = useRef<ReactNode>(children);
-  if (isOpen) {
+  if (isOpen && !pending) {
     childrenSnapshot.current = children;
   }
 
@@ -116,9 +121,20 @@ export default function ModalShell({
   }, [isOpen]);
 
   useEffect(() => {
-    if (!mounted) return;
-    (initialFocusRef?.current ?? overlayRef.current)?.focus();
+    if (!mounted || initialFocusRef?.current) return;
+    overlayRef.current?.focus();
   }, [mounted, initialFocusRef]);
+
+  useEffect(() => {
+    if (!panel.mounted) return;
+    const overlay = overlayRef.current;
+    if (initialFocusRef?.current) {
+      initialFocusRef.current.focus();
+    } else if (!overlay?.contains(document.activeElement)) {
+      // pending 期间没有可聚焦的内容，Tab 会移到背景页面，面板出现时收回
+      overlay?.focus();
+    }
+  }, [panel.mounted, initialFocusRef]);
 
   const onCloseRef = useRef(onClose);
   useEffect(() => {
@@ -150,33 +166,42 @@ export default function ModalShell({
     <div
       ref={overlayRef}
       tabIndex={-1}
-      className='fixed inset-0 z-[9999] flex items-center justify-center p-4 outline-none'
+      className='scrollbar-visible fixed inset-0 z-[9999] overflow-y-auto overscroll-contain outline-none'
       onPointerDown={(event) => {
-        pressedOnBackdropRef.current =
-          event.target === event.currentTarget ||
-          event.target === backdropRef.current;
+        pressedOnBackdropRef.current = event.target === centerRef.current;
       }}
-      onClick={() => {
-        if (closeOnBackdrop && pressedOnBackdropRef.current) {
+      onClick={(event) => {
+        if (
+          closeOnBackdrop &&
+          pressedOnBackdropRef.current &&
+          event.target === centerRef.current
+        ) {
           onClose();
         }
+        pressedOnBackdropRef.current = false;
       }}
       role='presentation'
     >
       <div
-        ref={backdropRef}
         aria-hidden='true'
         data-open={backdropOpen}
-        className={`motion-backdrop absolute inset-0 ${backdropClassName}`}
+        className={`motion-backdrop fixed inset-0 ${backdropClassName}`}
       />
       <div
-        data-open={visible}
-        className={`motion-dialog relative w-full rounded-2xl bg-white shadow-2xl shadow-black/10 ring-1 ring-gray-900/[0.08] dark:bg-gray-900 dark:shadow-black/50 dark:ring-white/[0.08] ${panelClassName || ''}`}
-        onClick={(event) => event.stopPropagation()}
+        ref={centerRef}
+        className='relative flex min-h-full items-center justify-center p-4'
       >
-        <BackContainerVisible.Provider value={isOpen}>
-          {childrenSnapshot.current}
-        </BackContainerVisible.Provider>
+        {panel.mounted && (
+          <div
+            data-open={panel.visible}
+            className={`motion-dialog relative w-full rounded-2xl bg-white shadow-2xl shadow-black/10 ring-1 ring-gray-900/[0.08] dark:bg-gray-900 dark:shadow-black/50 dark:ring-white/[0.08] ${panelClassName || ''}`}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <BackContainerVisible.Provider value={isOpen && !pending}>
+              {childrenSnapshot.current}
+            </BackContainerVisible.Provider>
+          </div>
+        )}
       </div>
     </div>,
     document.body,

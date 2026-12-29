@@ -28,7 +28,7 @@ export const AddSourcesModal: React.FC<AddSourcesModalProps> = ({
   <ModalShell
     isOpen={isOpen}
     onClose={props.onCancel}
-    panelClassName='flex h-full max-h-[600px] max-w-2xl flex-col !rounded-xl border border-gray-200 dark:border-gray-700'
+    panelClassName='flex h-[min(600px,calc(100dvh-2rem))] max-w-2xl flex-col !rounded-xl border border-gray-200 dark:border-gray-700'
   >
     <AddSourcesContent {...props} />
   </ModalShell>

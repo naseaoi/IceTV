@@ -86,7 +86,8 @@
 - 在播放页等不宜离开的场景查看他人资料用 `ProfileCardPopover`，卡内链接一律在新标签打开。
 - `usePresence` 卸载比 CSS 离场晚约 40ms，避免主线程忙时截断动画。
 - 居中弹窗用 `ModalShell`，标题、关闭与按钮复用 `src/components/modals/modal-styles.ts`。点遮罩关闭须在遮罩按下，面板拖选到外部松开也会在共同父节点触发 click。
-- 同次提交直接切换弹窗可沿用遮罩；切入方须静态导入，懒加载会留下无遮罩空档。
+- 弹窗超出视口由 `ModalShell` 外层滚动，居中容器使用 `min-h-full` 保证溢出时从顶部完整滚动；百分比高度对子元素不再是确定值，固定高度的弹窗在 `panelClassName` 使用确定高度（如 `h-[min(600px,calc(100dvh-2rem))]`）而不使用 `h-full`。
+- 同次提交直接切换弹窗可沿用遮罩；切入方须静态导入，懒加载会留下无遮罩空档。内容须先请求再显示的弹窗传 `pending` 保持遮罩与关闭交互，不延迟 `isOpen`。
 - 常驻弹窗传 `isOpen`，父级条件卸载会丢退场。关闭清空的目标用 `useRetainedValue` 保留稳定引用，每次渲染新建对象会反复 setState。
 - 按需挂载的面板用 `useDeferredClose(onClose)` 的 `open` 和 `requestClose`，所有关闭入口等退场后再通知父级卸载。
 - 内容放在 `ModalShell` 子组件内，每次打开重挂，首帧直接读本地初值，避免副作用补读造成跳动。

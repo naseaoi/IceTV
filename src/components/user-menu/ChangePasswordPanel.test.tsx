@@ -1,4 +1,13 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
+import { useState } from 'react';
+
+import ModalShell from '@/components/modals/ModalShell';
 
 import { ChangePasswordPanel } from './ChangePasswordPanel';
 
@@ -6,18 +15,6 @@ jest.mock('@/components/AuthProvider', () => ({
   useAuthSession: () => ({
     session: { status: 'authenticated', username: 'linux_user' },
   }),
-}));
-
-jest.mock('@/components/modals/ModalShell', () => ({
-  __esModule: true,
-  default: ({
-    children,
-    isOpen,
-  }: {
-    children: React.ReactNode;
-    isOpen: boolean;
-  }) => (isOpen ? <>{children}</> : null),
-  useDeferredClose: (onClose: () => void) => [true, onClose],
 }));
 
 const originalFetch = global.fetch;
@@ -61,18 +58,93 @@ it('首次设置隐藏当前密码并提交后退出登录', async () => {
   );
 });
 
-it('读到密码状态前不打开弹窗，首次设置从不出现当前密码', async () => {
-  let resolveStatus!: (value: unknown) => void;
-  global.fetch = jest.fn().mockReturnValue(
-    new Promise((resolve) => {
-      resolveStatus = resolve;
-    }),
-  );
-  render(<ChangePasswordPanel onClose={jest.fn()} onLogout={jest.fn()} />);
-  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  resolveStatus({ ok: true, json: async () => ({ hasPassword: false }) });
-  expect(await screen.findByRole('dialog')).toBeInTheDocument();
-  expect(screen.queryByLabelText('当前密码')).not.toBeInTheDocument();
+it('从资料弹窗切入时等待状态期间保持遮罩打开且不显示表单，读到后再出现', async () => {
+  jest.useFakeTimers();
+  try {
+    let resolveStatus!: (value: unknown) => void;
+    global.fetch = jest.fn().mockReturnValue(
+      new Promise((resolve) => {
+        resolveStatus = resolve;
+      }),
+    );
+
+    function ProfileToPassword() {
+      const [panel, setPanel] = useState<'profile' | 'password' | null>(
+        'profile',
+      );
+      return (
+        <>
+          {panel === 'profile' && (
+            <ModalShell isOpen onClose={() => setPanel(null)}>
+              <button type='button' onClick={() => setPanel('password')}>
+                修改密码
+              </button>
+            </ModalShell>
+          )}
+          {panel === 'password' && (
+            <ChangePasswordPanel
+              onClose={() => setPanel(null)}
+              onLogout={jest.fn()}
+            />
+          )}
+        </>
+      );
+    }
+
+    render(<ProfileToPassword />);
+    act(() => {
+      jest.advanceTimersByTime(50);
+    });
+    expect(document.querySelector('.motion-backdrop')).toHaveAttribute(
+      'data-open',
+      'true',
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '修改密码' }));
+    expect(document.querySelector('.motion-backdrop')).toHaveAttribute(
+      'data-open',
+      'true',
+    );
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveStatus({ ok: true, json: async () => ({ hasPassword: false }) });
+    });
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.queryByLabelText('当前密码')).not.toBeInTheDocument();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('等待状态期间按 Esc 可关闭，随后状态返回不再弹出表单', async () => {
+  jest.useFakeTimers();
+  try {
+    let resolveStatus!: (value: unknown) => void;
+    global.fetch = jest.fn().mockReturnValue(
+      new Promise((resolve) => {
+        resolveStatus = resolve;
+      }),
+    );
+    const onClose = jest.fn();
+    render(<ChangePasswordPanel onClose={onClose} onLogout={jest.fn()} />);
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    await act(async () => {
+      resolveStatus({ ok: true, json: async () => ({ hasPassword: true }) });
+    });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    act(() => {
+      jest.advanceTimersByTime(130);
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 it('已有密码必须填写当前密码', async () => {
