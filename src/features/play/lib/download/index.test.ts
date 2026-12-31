@@ -111,7 +111,7 @@ test('最高 BANDWIDTH 优先，使用每次重定向后的地址，并仅过滤
   expect(filter).toHaveBeenCalledWith(text, final, 'test');
 });
 
-test('AES-128 共用密钥，去广告后隐式 IV 按原媒体序号，支持显式 IV 和 NONE', async () => {
+test('AES-128 共用密钥，去广告后隐式 IV 不计广告片，支持显式 IV 和 NONE', async () => {
   const key = new Uint8Array(16).fill(17);
   const secret = await crypto.subtle.importKey('raw', key, 'AES-CBC', false, [
     'encrypt',
@@ -130,8 +130,8 @@ test('AES-128 共用密钥，去广告后隐式 IV 按原媒体序号，支持�
   filter.mockReturnValue(text.replace('ad.ts\n', ''));
   const assets: Record<string, ArrayBuffer> = {
     'secret,k': key.buffer,
-    a: await encrypt(257, 1),
-    b: await encrypt(258, 2),
+    a: await encrypt(256, 1),
+    b: await encrypt(257, 2),
     c: await encrypt(15, 3),
     d: Uint8Array.of(4).buffer,
   };

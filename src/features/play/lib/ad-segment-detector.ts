@@ -43,6 +43,37 @@ function hasPeriodicLayout(segments: DiscontSegment[]): boolean {
   return modeFragments >= 3 && modeCount / segments.length >= 0.7;
 }
 
+// 固定切片的独立素材只在块尾出现残片。布局不符时连断点也保留。
+function detectFixedDurationTail(
+  segments: DiscontSegment[],
+): Set<number> | null {
+  const step = segments[0].tsDurations[0];
+  if (!Number.isFinite(step) || step <= 0) return null;
+
+  const result = new Set<number>();
+  let total = 0;
+  let partial = 0;
+  for (const [index, segment] of segments.entries()) {
+    const pieces = segment.tsDurations;
+    total += pieces.length;
+    if (
+      pieces.some(
+        (d, i) =>
+          i < pieces.length - 1 && Math.abs(d - step) >= EXACT_GRID_TOLERANCE,
+      )
+    )
+      return null;
+    const last = pieces[pieces.length - 1];
+    if (Math.abs(last - step) < EXACT_GRID_TOLERANCE) continue;
+    if (last <= 0 || last > step) return null;
+    partial++;
+    if (index === segments.length - 1) continue;
+    if (pieces.length === 1 || result.size > 0) return null;
+    result.add(index);
+  }
+  return partial / total <= 0.05 ? result : null;
+}
+
 function detectKnownAdTemplates(
   segments: DiscontSegment[],
   templates: readonly (readonly number[])[],
@@ -176,15 +207,20 @@ function applyAdFilterStrategy(
 ): string {
   if (!m3u8Content.includes('#EXT-X-DISCONTINUITY')) return m3u8Content;
 
+  // 初始化段可能切换编码，字节范围还可能继承上一片的偏移量。
+  if (
+    strategy.timeline === 'continuous' &&
+    /^#EXT-X-(MAP|BYTERANGE):/m.test(m3u8Content)
+  )
+    return m3u8Content;
   const { lines, segments } = parseDiscontinuitySegments(m3u8Content);
-  if (segments.length < 4) return m3u8Content;
+  const minSegments = strategy.timeline === 'continuous' ? 3 : 4;
+  if (segments.length < minSegments) return m3u8Content;
 
-  const adSet = new Set<number>();
-  if (strategyUsesSignal(strategy, 'known-ad-templates')) {
-    detectKnownAdTemplates(segments, strategy.adTemplates).forEach((index) =>
-      adSet.add(index),
-    );
-  }
+  const adSet = strategyUsesSignal(strategy, 'fixed-duration-tail')
+    ? detectFixedDurationTail(segments)
+    : new Set<number>();
+  if (!adSet) return m3u8Content;
   if (strategyUsesSignal(strategy, 'frame-grid-clips')) {
     detectFrameGridClips(segments).forEach((index) => adSet.add(index));
   }
@@ -195,9 +231,31 @@ function applyAdFilterStrategy(
     ).forEach((index) => adSet.add(index));
   }
 
+  if (strategyUsesSignal(strategy, 'known-ad-templates')) {
+    const matches = detectKnownAdTemplates(segments, strategy.adTemplates);
+    matches.forEach((index) => adSet.add(index));
+    // 片尾字幕可能同时命中模板和帧网格，合并各信号后再保护连续的重复模板末块。
+    const last = segments.length - 1;
+    const durations = segments[last].tsDurations;
+    const previous = segments[last - 1].tsDurations;
+    if (
+      matches.has(last) &&
+      previous.length === durations.length &&
+      previous.every((d) => d === durations[0]) &&
+      durations.slice(0, -1).every((d) => d === durations[0]) &&
+      durations[durations.length - 1] < durations[0] &&
+      Array.from(matches).some(
+        (i) =>
+          i !== last && segments[i].tsDurations.join() === durations.join(),
+      )
+    ) {
+      adSet.delete(last);
+    }
+  }
+
   if (
-    strategy.timeline === 'continuous-periodic' &&
-    hasPeriodicLayout(segments)
+    strategy.timeline === 'continuous' ||
+    (strategy.timeline === 'continuous-periodic' && hasPeriodicLayout(segments))
   ) {
     return rebuildContinuousPlaylist(lines, segments, adSet);
   }
@@ -211,6 +269,6 @@ export function filterM3U8AdsForSource(
   source: string | null | undefined,
 ): string {
   const strategy = getSourceAdFilterStrategy(source);
-  if (!strategy) return filterAdsFromM3U8(m3u8Content);
+  if (!strategy) return filterAdsFromM3U8(m3u8Content, manifestUrl);
   return applyAdFilterStrategy(m3u8Content, manifestUrl, strategy);
 }
