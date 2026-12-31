@@ -16,7 +16,7 @@ import {
 import { fetchVideoDetail } from '@/lib/fetchVideoDetail';
 import {
   arePlayRecordTotalsComparable,
-  deferEndedStatusUntilSeen,
+  deriveEndedUpdatePending,
   isGroupedPlayRecordScale,
 } from '@/lib/play-records';
 import type {
@@ -511,7 +511,7 @@ export function buildRefreshedPlayRecord(
 
   const episodeCount = detail?.episodes?.length || 0;
   if (!detail || episodeCount <= 0) {
-    return deferEndedStatusUntilSeen(baseRecord, record.series_status);
+    return deriveEndedUpdatePending(baseRecord, record);
   }
 
   const aligned = resolvePlayRecordEpisode(
@@ -594,5 +594,5 @@ export function buildRefreshedPlayRecord(
     );
   }
 
-  return deferEndedStatusUntilSeen(nextRecord, record.series_status);
+  return deriveEndedUpdatePending(nextRecord, record);
 }

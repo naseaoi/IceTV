@@ -39,7 +39,7 @@ const EXPECTED_SQLITE_CREATED_AT = `COALESCE(
   0
 )`;
 const EXPECTED_SQLITE_UNREAD_WHERE = `
-  COALESCE(json_extract(record_json, '$.tracking_enabled'), COALESCE(json_extract(record_json, '$.series_status'), '') <> 'ended') <> 0
+  (COALESCE(json_extract(record_json, '$.tracking_enabled'), COALESCE(json_extract(record_json, '$.series_status'), '') <> 'ended') <> 0 OR (json_type(record_json, '$.tracking_enabled') IS NULL AND json_type(record_json, '$.ended_update_pending') = 'true'))
   AND ${EXPECTED_SQLITE_TOTAL} > COALESCE(${EXPECTED_SQLITE_BASELINE}, ${EXPECTED_SQLITE_TOTAL})
   AND ${EXPECTED_SQLITE_CURRENT} < ${EXPECTED_SQLITE_TOTAL}
 `;
@@ -77,7 +77,7 @@ const EXPECTED_MYSQL_CREATED_AT = `COALESCE(
   0
 )`;
 const EXPECTED_MYSQL_UNREAD_WHERE = `
-  COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(record_json, '$.tracking_enabled')), 'null'), CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(record_json, '$.series_status')) = 'ended' THEN 'false' ELSE 'true' END) <> 'false'
+  (COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(record_json, '$.tracking_enabled')), 'null'), CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(record_json, '$.series_status')) = 'ended' THEN 'false' ELSE 'true' END) <> 'false' OR (JSON_EXTRACT(record_json, '$.tracking_enabled') IS NULL AND JSON_EXTRACT(record_json, '$.ended_update_pending') = CAST('true' AS JSON)))
   AND ${EXPECTED_MYSQL_TOTAL} > COALESCE(${EXPECTED_MYSQL_BASELINE}, ${EXPECTED_MYSQL_TOTAL})
   AND ${EXPECTED_MYSQL_CURRENT} < ${EXPECTED_MYSQL_TOTAL}
 `;

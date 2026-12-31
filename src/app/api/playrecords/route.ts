@@ -256,7 +256,11 @@ export async function PATCH(request: NextRequest) {
         if (!current) return null;
         return body.action === 'mark-update-read'
           ? markPlayRecordUpdateRead(current, body.readThroughEpisodes)
-          : { ...current, tracking_enabled: body.trackingEnabled };
+          : {
+              ...current,
+              tracking_enabled: body.trackingEnabled,
+              ended_update_pending: undefined,
+            };
       },
     );
     if (!nextRecord) {

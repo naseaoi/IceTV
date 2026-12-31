@@ -14,6 +14,7 @@ import {
   assertBatchDeletePlayRecords,
   assertBatchReadPlayRecords,
   assertMetadataRefreshPages,
+  assertTrackingStatusContract,
   assertUpdatedPlayRecordPage,
 } from '@/lib/__tests__/__fixtures__/play-record-page-contract';
 import {
@@ -595,6 +596,10 @@ describeLive('MySQL 追更查询（真实实例）', () => {
     expect(
       await storage.getWatchHistoryPage('concurrent-user', { limit: 10 }),
     ).toHaveLength(1);
+  });
+
+  it('作品状态、追更开关与完结更新标记决定更新、未读和追更列表，导出保留字段', async () => {
+    await assertTrackingStatusContract(storage);
   });
 
   it('筛选分页与追更计数及客户端判定保持一致', async () => {

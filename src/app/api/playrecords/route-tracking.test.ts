@@ -103,6 +103,74 @@ describe('进度保存不改写服务端追更状态', () => {
     });
   });
 
+  it.each([true, false])(
+    '显式设置追更为 %s 时清除完结更新标记',
+    async (trackingEnabled) => {
+      await db.savePlayRecord('demo', 'source', '1', {
+        ...base,
+        tracking_enabled: undefined,
+        series_status: 'ended',
+        ended_update_pending: true,
+      });
+      const response = await PATCH(
+        request({ key, action: 'set-tracking', trackingEnabled }),
+      );
+      expect(response.status).toBe(200);
+      const saved = await read();
+      expect(saved.ended_update_pending).toBeUndefined();
+      expect(hasPlayRecordUpdate(saved)).toBe(trackingEnabled);
+    },
+  );
+
+  it('历史完结记录忽略客户端伪造的更新标记', async () => {
+    await db.savePlayRecord('demo', 'source', '1', {
+      ...base,
+      tracking_enabled: undefined,
+      series_status: 'ended',
+    });
+    const response = await POST(
+      request({
+        key,
+        record: { ...base, series_status: 'ended', ended_update_pending: true },
+      }),
+    );
+    expect(response.status).toBe(200);
+    const saved = await read();
+    expect(saved.ended_update_pending).toBeUndefined();
+    expect(hasPlayRecordUpdate(saved)).toBe(false);
+  });
+
+  it('进度保存派生完结提醒，同刻度换源首存继承缺失的状态和提醒', async () => {
+    await db.savePlayRecord('demo', 'source', '1', {
+      ...base,
+      tracking_enabled: undefined,
+    });
+    const response = await POST(
+      request({
+        key,
+        record: {
+          ...base,
+          series_status: 'ended',
+          ended_update_pending: false,
+        },
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect((await read()).ended_update_pending).toBe(true);
+    const switched = await POST(
+      request({
+        key: 'switched+1',
+        record: { ...base, series_status: undefined },
+      }),
+    );
+    expect(switched.status).toBe(200);
+    expect(await db.getPlayRecord('demo', 'switched', '1')).toMatchObject({
+      series_status: 'ended',
+      ended_update_pending: true,
+      update_baseline_episodes: 8,
+    });
+  });
+
   it('忽略请求携带的基线、水位与时间', async () => {
     const response = await POST(
       request({
@@ -121,8 +189,8 @@ describe('进度保存不改写服务端追更状态', () => {
     );
     expect(response.status).toBe(200);
     const saved = await read();
-    // 仍有未看更新，完结状态暂不落库
-    expect(saved).toMatchObject(base);
+    expect(saved).toMatchObject({ ...base, series_status: 'ended' });
+    expect(saved.ended_update_pending).toBeUndefined();
     expect(saved.update_baseline_group_total).toBeUndefined();
     expect(saved.update_message_read_group_total).toBeUndefined();
   });

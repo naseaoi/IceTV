@@ -58,6 +58,60 @@ export async function assertMetadataRefreshPages(
   }
 }
 
+export async function assertTrackingStatusContract(
+  storage: IStorage,
+): Promise<void> {
+  const user = 'status-contract';
+  const records: Record<string, PlayRecord> = {};
+  const calendar: string[] = [];
+  for (const series_status of [undefined, 'ongoing', 'ended'] as const) {
+    for (const tracking_enabled of [undefined, true, false]) {
+      for (const pending of [undefined, null, false, true]) {
+        const key = `source+${series_status}-${tracking_enabled}-${pending}`;
+        records[key] = {
+          title: '剧集',
+          source_name: '源',
+          cover: '',
+          year: '2026',
+          play_time: 0,
+          total_time: 0,
+          save_time: 1,
+          index: 1,
+          total_episodes: 12,
+          update_baseline_episodes: 10,
+          series_status,
+          tracking_enabled,
+          ended_update_pending: pending as boolean | undefined,
+        };
+        if (tracking_enabled !== false && series_status !== 'ended')
+          calendar.push(key);
+      }
+    }
+  }
+  await storage.setPlayRecords(user, records);
+  const updated = await storage.getPlayRecordPage(
+    user,
+    50,
+    undefined,
+    undefined,
+    'updated',
+  );
+  const unread = await storage.getUnreadTrackingPlayRecordPage(user, 50);
+  const keys = Object.keys(records);
+  for (const [page, predicate] of [
+    [updated, hasPlayRecordUpdate],
+    [unread, hasUnreadPlayRecordMessage],
+  ] as const) {
+    const expected = keys.filter((key) => predicate(records[key]));
+    expect(Object.keys(page.items).sort()).toEqual(expected.sort());
+    expect(page.total).toBe(expected.length);
+  }
+  expect(
+    (await storage.getTrackingCalendarItems(user)).map(({ key }) => key).sort(),
+  ).toEqual(calendar.sort());
+  expect(await storage.getAllPlayRecords(user)).toEqual(records);
+}
+
 export async function assertUpdatedPlayRecordPage(
   storage: IStorage,
 ): Promise<void> {
