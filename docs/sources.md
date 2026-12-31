@@ -16,6 +16,7 @@
 ### 绑定与可见性
 
 - `custom_category` 的 `source` 类型以 `${sourceKey}:${typeId}` 绑定，按最后一个冒号拆分。
+- 后台分类列表中，绑定源站的停用状态由所属视频源的 `disabled` 派生展示与筛选，不写回分类自身的 `disabled`，源站重新启用后恢复分类原状态；期间单行开关锁定，批量启停跳过这些分类。
 - 普通 CMS 用分类表与列表接口；特殊源须在注册表同时声明 `categories.listClasses` 与 `categories.listPage` 才开放管理、读取与探测。
 - 分类作品 ID 须与同源搜索、详情一致。普通 CMS 用 `parseVodPlayUrl()` 识别媒体地址计集，星芽用校验后的 `theater.total`，无法识别时均为 0。
 - `channel=true` 的同名源站分类合为一个频道。导航用可见组内首条链接，一级筛选用源站名（缺失回退分类显示名），保留配置顺序与原身份。

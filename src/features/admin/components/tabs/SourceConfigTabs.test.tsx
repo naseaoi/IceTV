@@ -1094,6 +1094,110 @@ it.each([
   expect(showToast).toHaveBeenCalledWith(`已批量${label}分类`, 'success');
 });
 
+describe('所属源站停用的分类', () => {
+  const sourceDisabledConfig = {
+    ...config,
+    SourceConfig: [
+      {
+        key: 'off',
+        name: '停用源',
+        api: 'https://off.example/api',
+        from: 'custom' as const,
+        disabled: true,
+      },
+    ],
+    CustomCategories: [
+      {
+        name: '停用源分类',
+        type: 'source' as const,
+        query: 'off:1',
+        from: 'custom' as const,
+        disabled: false,
+      },
+      {
+        name: '普通分类',
+        type: 'movie' as const,
+        query: '普通',
+        from: 'custom' as const,
+        disabled: false,
+      },
+    ],
+  };
+  const select = (name: string) =>
+    fireEvent.click(screen.getByRole('checkbox', { name: `选择 ${name}` }));
+  const runBatch = (label: string) => {
+    fireEvent.click(screen.getByRole('button', { name: '批量操作' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: label }));
+  };
+  beforeEach(async () => {
+    jest.mocked(adminPost).mockResolvedValue({});
+    await act(async () => {
+      render(
+        <CategoryConfig
+          config={sourceDisabledConfig}
+          refreshConfig={jest.fn()}
+        />,
+      );
+    });
+  });
+
+  it('开关锁定并归入已禁用筛选', () => {
+    expect(
+      screen.getByRole('switch', { name: '停用源分类状态' }),
+    ).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: '筛选分类状态' }));
+    fireEvent.click(screen.getByRole('option', { name: '已禁用' }));
+    expect(screen.getByText('停用源分类')).toBeInTheDocument();
+    expect(screen.queryByText('普通分类')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['启用', 'batch_enable'],
+    ['禁用', 'batch_disable'],
+  ])('批量%s跳过该分类并说明数量', async (label, action) => {
+    select('停用源分类');
+    runBatch(label);
+    expect(showToast).toHaveBeenLastCalledWith(
+      '所选分类的源站均已停用，请先启用源站',
+      'error',
+    );
+    expect(
+      screen.queryByRole('button', { name: '确认' }),
+    ).not.toBeInTheDocument();
+
+    select('普通分类');
+    runBatch(label);
+    expect(
+      screen.getByText(/选中的 1 个分类.*另有 1 个分类因源站已停用而跳过/),
+    ).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '确认' }));
+    });
+    expect(adminPost).toHaveBeenCalledTimes(1);
+    expect(adminPost).toHaveBeenCalledWith(
+      '/api/admin/category',
+      { action, categories: [{ type: 'movie', query: '普通' }] },
+      '操作失败',
+    );
+  });
+
+  it('批量删除仍包含该分类', async () => {
+    select('停用源分类');
+    runBatch('删除');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '确认' }));
+    });
+    expect(adminPost).toHaveBeenCalledWith(
+      '/api/admin/category',
+      {
+        action: 'batch_delete',
+        categories: [{ type: 'source', query: 'off:1' }],
+      },
+      '操作失败',
+    );
+  });
+});
+
 it('分类批量失败保留选择和确认框，重试成功后清空', async () => {
   jest
     .mocked(adminPost)

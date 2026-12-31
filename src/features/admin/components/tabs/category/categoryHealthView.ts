@@ -46,12 +46,15 @@ export function matchesCategoryStatus(
   category: Pick<CustomCategory, 'type' | 'disabled'>,
   filter: CategoryStatusFilter,
   health?: CategoryHealthReportItem,
+  sourceDisabled = false,
 ): boolean {
+  const effectivelyDisabled =
+    !!category.disabled || (category.type === 'source' && sourceDisabled);
   switch (filter) {
     case 'enabled':
-      return !category.disabled;
+      return !effectivelyDisabled;
     case 'disabled':
-      return !!category.disabled;
+      return effectivelyDisabled;
     case 'attention':
       return (
         category.type === 'source' &&

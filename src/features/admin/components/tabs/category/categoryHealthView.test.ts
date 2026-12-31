@@ -80,6 +80,64 @@ describe('分类运行状态展示与筛选', () => {
       matchesCategoryStatus({ type: 'source', disabled: true }, 'all', item),
     ).toBe(true);
   });
+  it('所属源站停用时，源站分类归入已禁用、不归入已启用，待处理逻辑不变', () => {
+    expect(
+      matchesCategoryStatus(
+        { type: 'source', disabled: false },
+        'enabled',
+        item,
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      matchesCategoryStatus(
+        { type: 'source', disabled: false },
+        'disabled',
+        item,
+        true,
+      ),
+    ).toBe(true);
+    expect(
+      matchesCategoryStatus(
+        { type: 'source', disabled: true },
+        'disabled',
+        item,
+        true,
+      ),
+    ).toBe(true);
+    expect(
+      matchesCategoryStatus(
+        { type: 'source', disabled: false },
+        'attention',
+        item,
+        true,
+      ),
+    ).toBe(true);
+    expect(
+      matchesCategoryStatus(
+        { type: 'source', disabled: false },
+        'attention',
+        { ...item, level: 'good' },
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      matchesCategoryStatus(
+        { type: 'source', disabled: false },
+        'all',
+        item,
+        true,
+      ),
+    ).toBe(true);
+    expect(
+      matchesCategoryStatus(
+        { type: 'movie', disabled: false },
+        'enabled',
+        undefined,
+        true,
+      ),
+    ).toBe(true);
+  });
   it('检测结果分别表达有内容、空结果与业务失败', () => {
     const result = { query: 'a:1', latencyMs: 80, itemCount: 12 };
     expect(describeCategoryCheck({ ...result, outcome: 'ok' })).toBe(

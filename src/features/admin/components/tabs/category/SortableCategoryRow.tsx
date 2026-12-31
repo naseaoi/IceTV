@@ -37,6 +37,7 @@ interface SortableCategoryRowProps {
   isFollowingGroupDrag?: boolean;
   onSelect: (checked: boolean, range: boolean) => void;
   sourceName?: string;
+  sourceDisabled?: boolean;
   health?: CategoryHealthReportItem;
   healthLoading: boolean;
   healthError: boolean;
@@ -57,6 +58,7 @@ export function SortableCategoryRow({
   isFollowingGroupDrag = false,
   onSelect,
   sourceName,
+  sourceDisabled = false,
   health,
   healthLoading,
   healthError,
@@ -79,6 +81,7 @@ export function SortableCategoryRow({
     transition,
   } as CSSProperties;
   const operationsDisabled = isToggleLoading || isDeleteLoading;
+  const effectivelyDisabled = !!category.disabled || sourceDisabled;
 
   const description = describeCategory(category, sourceName);
   return (
@@ -113,7 +116,7 @@ export function SortableCategoryRow({
         className={`shrink-0 ${checkboxStyles}`}
       />
       <div
-        className={`min-w-0 flex-1 ${category.disabled ? 'opacity-50' : ''}`}
+        className={`min-w-0 flex-1 ${effectivelyDisabled ? 'opacity-50' : ''}`}
       >
         <div className='flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1'>
           <span
@@ -130,9 +133,9 @@ export function SortableCategoryRow({
               顶栏
             </span>
           )}
-          {category.disabled && (
+          {effectivelyDisabled && (
             <span className='text-xs text-gray-500 dark:text-gray-400'>
-              已停用
+              {sourceDisabled ? '源站已停用' : '已停用'}
             </span>
           )}
         </div>
@@ -168,9 +171,11 @@ export function SortableCategoryRow({
           </div>
         )}
         <AdminStatusSwitch
-          enabled={!category.disabled}
+          enabled={!effectivelyDisabled}
+          disabled={sourceDisabled}
           isLoading={isToggleLoading}
           ariaLabel={`${category.name || category.query}状态`}
+          title={sourceDisabled ? '所属源站已停用' : undefined}
           onToggle={() => onToggleEnable(category)}
         />
         <MoreMenu
