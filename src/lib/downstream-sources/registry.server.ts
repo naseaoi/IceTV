@@ -51,6 +51,7 @@ import {
 } from './xingya';
 
 export interface SpecialSourceAdapter {
+  omitSeasonInSearch?: boolean;
   matches: (site: ApiSite) => boolean;
   search: (
     site: ApiSite,
@@ -105,6 +106,7 @@ export const specialSourceAdapters = {
     canStartFromSearch: false,
   },
   giri: {
+    omitSeasonInSearch: true,
     matches: isGirigiriSource,
     search: searchFromGirigiri,
     detail: getDetailFromGirigiri,
@@ -119,6 +121,7 @@ export const specialSourceAdapters = {
     canStartFromSearch: false,
   },
   xifan: {
+    omitSeasonInSearch: true,
     matches: isXifanSource,
     search: searchFromXifan,
     detail: getDetailFromXifan,
@@ -137,6 +140,7 @@ export const specialSourceAdapters = {
     canStartFromSearch: false,
   },
   olevod: {
+    omitSeasonInSearch: true,
     matches: isOlevodSource,
     search: searchFromOlevod,
     detail: getDetailFromOlevod,
@@ -149,6 +153,18 @@ export const specialSourceAdapters = {
     canStartFromSearch: false,
   },
 } satisfies SpecialSourceRegistry;
+
+export function getSourceSearchKeyword(
+  adapter: SpecialSourceAdapter | undefined,
+  query: string,
+): string {
+  if (!adapter?.omitSeasonInSearch) return query;
+  const title = query.replace(
+    /第[零〇一二三四五六七八九十百千万两兩\d]+季$/u,
+    '',
+  );
+  return title === query ? query : title.trimEnd() || query;
+}
 
 export function getSpecialSourceAdapter(
   site: ApiSite,

@@ -736,6 +736,35 @@ describe('search failure log', () => {
     expect(JSON.stringify(failureLogs())).not.toContain(site.api);
   });
 
+  it.each([
+    ['DNS lookup failed', 'DNS lookup failed'],
+    ['https://secret.test/?wd=secret', 'URL validation failed'],
+  ])(
+    '特殊源包装后的 URL 校验原因只记录白名单值：%s',
+    async (reason, message) => {
+      jest
+        .mocked(searchFromGirigiri)
+        .mockImplementationOnce(
+          jest.requireActual('@/lib/downstream-sources/giri')
+            .searchFromGirigiri,
+        );
+      fetchMock.mockRejectedValueOnce(new UrlValidationError(reason));
+      await searchFromApi(
+        { key: 'giri', name: 'Giri', api: 'https://anime.girigirilove.icu' },
+        '慶餘年第二季',
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(failureLogs()).toEqual([
+        expect.objectContaining({
+          reason: 'adapter',
+          errorType: 'Error',
+          message,
+        }),
+      ]);
+      expect(JSON.stringify(failureLogs())).not.toContain('secret');
+    },
+  );
+
   it('redacts unknown validation reasons for ordinary and special sources', async () => {
     const error = new UrlValidationError(`${site.api}?wd=secret query`);
     fetchMock.mockRejectedValueOnce(error);

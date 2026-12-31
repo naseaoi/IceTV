@@ -210,6 +210,23 @@ it('混合有效和脏条目时只保留有效条目，检测与搜索均成功'
   );
 });
 
+it('普通 CMS 搜索与后台检测保留完整季数', async () => {
+  (global.fetch as jest.Mock).mockImplementation(async () =>
+    response({ list: [], total: 0 }),
+  );
+  await searchFromApi(site, '庆余年第二季');
+  await validateSourceSearch(
+    site,
+    '庆余年第二季',
+    new AbortController().signal,
+  );
+  expect(
+    (global.fetch as jest.Mock).mock.calls.map(([url]) =>
+      new URL(url).searchParams.get('wd'),
+    ),
+  ).toEqual(['庆余年第二季', '庆余年第二季']);
+});
+
 it('原词按页数搜索，补查最多第一页，补查结果使用独立缓存', async () => {
   const fetchMock = global.fetch as jest.Mock;
   fetchMock.mockImplementation(async (url: string) =>

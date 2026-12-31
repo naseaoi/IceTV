@@ -1,6 +1,10 @@
 import { loadCmsSearchPage } from '@/lib/cms-search-page.server';
 import type { ApiSite } from '@/lib/config';
-import { getSpecialSourceAdapter } from '@/lib/downstream-sources/registry.server';
+import {
+  type SpecialSourceAdapter,
+  getSourceSearchKeyword,
+  getSpecialSourceAdapter,
+} from '@/lib/downstream-sources/registry.server';
 import { searchWithScriptFallback } from '@/lib/search-script-fallback';
 import { isTitleMatchedSearchQuery } from '@/lib/search-text';
 
@@ -8,8 +12,9 @@ async function validateSourceSearchQuery(
   site: ApiSite,
   query: string,
   signal: AbortSignal,
+  matchQuery: string,
+  search?: SpecialSourceAdapter['search'],
 ): Promise<'valid' | 'no_results'> {
-  const search = getSpecialSourceAdapter(site)?.search;
   const result = search
     ? await search(site, query, signal)
     : await loadCmsSearchPage(site, query, 1, signal);
@@ -22,7 +27,9 @@ async function validateSourceSearchQuery(
     );
   }
   const results = Array.isArray(result) ? result : result.results;
-  return results.some((item) => isTitleMatchedSearchQuery(item.title, query))
+  return results.some((item) =>
+    isTitleMatchedSearchQuery(item.title, matchQuery),
+  )
     ? 'valid'
     : 'no_results';
 }
@@ -32,9 +39,11 @@ export async function validateSourceSearch(
   query: string,
   signal: AbortSignal,
 ): Promise<'valid' | 'no_results'> {
+  const adapter = getSpecialSourceAdapter(site);
   return searchWithScriptFallback(
-    query,
-    (keyword) => validateSourceSearchQuery(site, keyword, signal),
+    getSourceSearchKeyword(adapter, query),
+    (keyword) =>
+      validateSourceSearchQuery(site, keyword, signal, query, adapter?.search),
     (status) => status === 'valid',
     signal,
   );

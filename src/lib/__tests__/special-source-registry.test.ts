@@ -230,6 +230,19 @@ describe.each(entries)(
       api: fixture.api,
     };
 
+    it('只有欧乐、Giri、稀饭首次搜索省略季数', async () => {
+      jest.mocked(fixture.search).mockResolvedValue([]);
+      await searchFromApi(site, '庆余年第二季');
+      const queries = jest
+        .mocked(fixture.search)
+        .mock.calls.map(([, query]) => query);
+      expect(queries).toEqual(
+        ['olevod', 'giri', 'xifan'].includes(name)
+          ? ['庆余年']
+          : ['庆余年第二季'],
+      );
+    });
+
     it('only permits declared category browsing', () => {
       if (name === 'xingya') {
         expect(adapter.categories).toEqual({

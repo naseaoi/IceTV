@@ -4,6 +4,7 @@ import { waitForSharedLoad } from '@/lib/concurrency';
 import { API_CONFIG, ApiSite, getConfigForRead } from '@/lib/config';
 import {
   type SpecialSourceAdapter,
+  getSourceSearchKeyword,
   getSpecialSourceAdapter,
 } from '@/lib/downstream-sources/registry.server';
 import {
@@ -118,16 +119,20 @@ type SearchFailureReason =
   | 'adapter';
 
 function getSearchFailureMessage(error: unknown, reason: SearchFailureReason) {
-  if (error instanceof UrlValidationError) {
+  const validationError =
+    error instanceof Error && error.cause instanceof UrlValidationError
+      ? error.cause
+      : error;
+  if (validationError instanceof UrlValidationError) {
     // URL guard 当前只产生固定原因；白名单保证后续新增原因也不会泄露地址。
-    switch (error.reason) {
+    switch (validationError.reason) {
       case 'Invalid URL':
       case 'Only http/https allowed':
       case 'Blocked destination':
       case 'DNS lookup failed':
       case 'Redirect not allowed':
       case 'Too many redirects':
-        return error.reason;
+        return validationError.reason;
       default:
         return 'URL validation failed';
     }
@@ -266,14 +271,14 @@ export async function probeSourceSearch(
 ): Promise<void> {
   if (signal?.aborted) return;
 
-  const specialSearch = getSpecialSourceAdapter(apiSite)?.search;
-  if (specialSearch) {
+  const adapter = getSpecialSourceAdapter(apiSite);
+  if (adapter) {
     try {
       // 跳过特殊源共享搜索缓存，直接回源采样
       await searchSpecialSourceWithSample(
         apiSite,
-        query,
-        specialSearch,
+        getSourceSearchKeyword(adapter, query),
+        adapter.search,
         signal,
       );
     } catch (error) {
@@ -374,13 +379,13 @@ function uniqueSearchResults(results: SearchResult[]): SearchResult[] {
 async function searchFromApiQuery(
   apiSite: ApiSite,
   query: string,
-  options: SearchFromApiOptions = {},
+  options: SearchFromApiOptions,
+  specialSearch?: SpecialSourceSearch,
 ): Promise<SearchResult[]> {
   if (options.signal?.aborted) {
     return [];
   }
 
-  const specialSearch = getSpecialSourceAdapter(apiSite)?.search;
   if (specialSearch) {
     return uniqueSearchResults(
       await searchSpecialSource(apiSite, query, specialSearch, options),
@@ -478,21 +483,29 @@ export async function searchFromApi(
 ): Promise<SearchResult[]> {
   if (options.signal?.aborted) return [];
   try {
-    return await searchWithScriptFallback(
-      query,
-      (keyword, isFallback) =>
-        searchFromApiQuery(apiSite, keyword, {
-          ...options,
-          maxSearchPages: isFallback ? 1 : options.maxSearchPages,
-          reportFailure: true,
-        }),
-      (results) =>
-        results.some(
-          options.isMatch ??
-            ((item) => isTitleMatchedSearchQuery(item.title, query)),
+    const adapter = getSpecialSourceAdapter(apiSite);
+    const keyword = getSourceSearchKeyword(adapter, query);
+    const isMatch =
+      options.isMatch ??
+      ((item: SearchResult) => isTitleMatchedSearchQuery(item.title, query));
+    const results = await searchWithScriptFallback(
+      keyword,
+      (requestKeyword, isFallback) =>
+        searchFromApiQuery(
+          apiSite,
+          requestKeyword,
+          {
+            ...options,
+            maxSearchPages: isFallback ? 1 : options.maxSearchPages,
+            reportFailure: true,
+          },
+          adapter?.search,
         ),
+      (items) => items.some(isMatch),
       options.signal,
     );
+    // 共享缓存保留片名下的全部季，只在返回给当前消费者时按完整原词筛选。
+    return keyword === query ? results : results.filter(isMatch);
   } catch (error) {
     if (options.signal?.aborted) return [];
     if (error instanceof ResourceLimitError || options.reportFailure)

@@ -55,6 +55,28 @@ describe('search suggestions route', () => {
     expect(searchFirstPageFromApi).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['庆余年第二季', '庆余年 第二季', '庆余年 第二季'],
+    ['庆余年第2季', '庆余年第2季', '庆余年第2季'],
+    ['庆余年', '古装:剧情：剧集·国产、庆余年-第二季 特辑', '庆余年'],
+  ])(
+    '搜索 %s 时保留匹配片段或跨分隔符的原标题',
+    async (query, title, expected) => {
+      (searchFirstPageFromApi as jest.Mock).mockResolvedValueOnce([
+        { title },
+        { title: '无关作品' },
+      ]);
+      const response = await GET(
+        createRequest(
+          `http://localhost/api/search/suggestions?q=${encodeURIComponent(query)}`,
+        ),
+      );
+      await expect(response.json()).resolves.toEqual({
+        suggestions: [{ text: expected, type: 'exact', score: 2 }],
+      });
+    },
+  );
+
   it('selects the healthiest available source before taking the first site', async () => {
     (getAvailableApiSites as jest.Mock).mockResolvedValueOnce(
       ['offline', 'good'].map((key) => ({

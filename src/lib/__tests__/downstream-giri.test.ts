@@ -32,6 +32,9 @@ const item = {
   vod_pic: 'https://jpg.girigirilove.com/upload/vod/cover.webp',
   vod_year: '2026',
   vod_blurb: '简介',
+  vod_remarks: '已完结',
+  vod_isend: 0,
+  vod_total: 0,
 };
 const detailItem = {
   ...item,
@@ -47,7 +50,7 @@ function jsonResponse(value: unknown) {
 function listResponse(rows: unknown[]) {
   return jsonResponse({
     code: 1,
-    info: { offset: 0, limit: 20, total: rows.length, rows },
+    info: { offset: 0, limit: 50, total: rows.length, rows },
   });
 }
 
@@ -156,7 +159,7 @@ describe('downstream giri JSON API', () => {
     fetchMock.mockResolvedValue(listResponse([item]));
     const results = await searchFirstPageFromApi(site, '葬送 &');
     expect(fetchMock).toHaveBeenCalledWith(
-      'https://m3u8.girigirilove.com/api.php/Vod/get_list?vod_name=%E8%91%AC%E9%80%81%20%26&limit=20&offset=0',
+      'https://m3u8.girigirilove.com/api.php/Vod/get_list?vod_name=%E8%91%AC%E9%80%81%20%26&limit=50&offset=0',
       expect.any(Object),
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -167,9 +170,24 @@ describe('downstream giri JSON API', () => {
         poster: item.vod_pic,
         year: '2026',
         desc: '简介',
+        series_status: 'ended',
         source: 'giri',
         episodes: [],
       }),
+    ]);
+  });
+
+  it('只按备注判断连载，忽略上游完结标记和总集数', async () => {
+    (global.fetch as jest.Mock).mockResolvedValue(
+      listResponse([
+        { ...item, vod_remarks: '第5集' },
+        { ...item, vod_remarks: '', vod_isend: 1, vod_serial: 5, vod_total: 5 },
+      ]),
+    );
+    const results = await searchFromGirigiri(site, '葬送');
+    expect(results.map((result) => result.series_status)).toEqual([
+      'ongoing',
+      undefined,
     ]);
   });
 
@@ -185,7 +203,7 @@ describe('downstream giri JSON API', () => {
     );
     expect(results[0]).toMatchObject({ id: '26879', title: '丧失篇&夺还篇' });
     expect(global.fetch).toHaveBeenCalledWith(
-      'https://m3u8.girigirilove.com/api.php/Vod/get_list?vod_name=entity&limit=20&offset=0',
+      'https://m3u8.girigirilove.com/api.php/Vod/get_list?vod_name=entity&limit=50&offset=0',
       expect.any(Object),
     );
   });
@@ -269,6 +287,7 @@ describe('downstream giri JSON API', () => {
         title: item.vod_name,
         poster: item.vod_pic,
         desc: '详情&简介',
+        series_status: 'ended',
         episodes: [
           'https://ana.girigirilove.com/cht/01.mp4',
           'https://ana.girigirilove.com/cht/02.mp4',

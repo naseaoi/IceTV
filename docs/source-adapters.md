@@ -8,6 +8,7 @@
 
 - `src/lib/downstream-sources/registry.server.ts` 统一声明站点识别、搜索、可选详情、逐集解析、分类与 quick 能力，供搜索、后台检测及播放入口分派。缺详情函数时沿用普通 CMS 详情与配置的详情页回退。
 - `src/lib/downstream-sources/<源名>.ts` 按 API 主机识别，优先用 `shared.ts` 的 `matchesSiteHost(site, domain)` 匹配域名及子域。特殊后缀可单独判断；禁止匹配路径或查询参数，避免误认普通 CMS。
+- `omitSeasonInSearch` 声明按片名搜索、在本地匹配季数，兼容季数前有无空格的标题。仅欧乐、Giri、稀饭开启，见[匹配规则](search.md#权限与匹配)。
 - `canStartFromSearch` 与逐集解析能力分别声明，只允许跳过详情等待，仍须通过 [quick 候选检查](search.md#快速起播)。分类能力见[源站分类](sources.md#源站分类)。
 - 分组详情同时给出 `episode_groups` 与 `episode_group_kind`。干饭 `source_cn`、Giri 字幕与音轨属 `lines`，西瓜卡通 `volume-title` 属 `seasons`。见[分组与集身份](watch-history.md#分组与集身份)。
 - 在 `src/lib/__tests__/special-source-registry.test.ts` 补站点、函数与合法懒路径样例，覆盖识别互斥和各入口分派；适配器单测用精简实测夹具覆盖协议与失败边界。
@@ -66,7 +67,8 @@
 
 - `giri` 填 `https://anime.girigirilove.icu`，按主机名的 `girigirilove` 段识别。
 - 实际固定请求 `https://m3u8.girigirilove.com/api.php/Vod/get_list` 与 `get_detail`，成功码 `1`，分别读 `info.rows` 与 `info`。
-- 搜索只取 `offset=0&limit=20`，空结果为 `rows: []`；相对封面拼 `https://jpg.girigirilove.com/`。
+- 搜索只取 `offset=0&limit=50`，空结果为 `rows: []`；相对封面拼 `https://jpg.girigirilove.com/`。
+- 搜索与详情的连载状态只看 `vod_remarks`。已完结作品的 `vod_isend` 和 `vod_total` 也可能都是 0。
 - `vod_id` 兼容旧站及 `__giri_<组号>` ID。`vod_play_from` 与 `vod_play_url` 按原顺序合并，`cht` / `chs` / `DB` 保持「繁中 / 简中 / 杜比」稳定标签，供历史、追更与跨组续播定位。
 - 旧站入口拒绝中国大陆 IP，海外出口可用；偶发 Cloudflare 500 属暂时性错误。
 - 详情直接给无签名 MP4 / HLS，无 Referer 或出口 IP 绑定。逐集注册与旧播放页解码仅服务已有 `icetv-lazy://giri` 快照和缓存，仍依赖旧站可用。
@@ -80,9 +82,10 @@
 ### 欧乐影院
 
 - `olevod` 填 `https://www.olevod.com`，接口固定 `https://api.olelive.com`。每次按公开前端算法现算秒级 `_vv`，缺失或错误会报签名错误或 401；相对封面拼 `https://static.olelive.com/`。
-- 搜索仅首页，上游最多 12 条。按 `vip === true` 排除游客不可播档，画质文案不代表权限。详情须取 `/true` 变体才返回明文 `master.m3u8`，跳过空地址，全部明确为空才报无可播放剧集。
+- 搜索只请求首页 48 条。按 `vip === true` 排除游客不可播档，画质文案不代表权限。详情须取 `/true` 变体才返回明文 `master.m3u8`，跳过空地址，全部明确为空才报无可播放剧集。
 - 搜索只有分类编号，与详情共用 `/v1/pub/vod/list/type` 一级分类静态映射。「VIP蓝光影院」归电影，子类 `1207` 归短剧。一级 `5`「午夜影院」属成人分区，搜索排除、详情拒绝。
 - 集名取 `title`，`index` 只是列表序号，长篇可能从数百集起列，综艺使用日期或特辑名。缺名才给剧集补「第N集」，电影补「正片」。
+- 视频按作品分布在多个 CDN 域名，同一集只有一个地址，单域故障只影响该域名下的作品。
 - CDN 反射 `Origin` 且不验 `Referer`，可用自动或直连。403 正文 `Access forbidden: URL matched blacklist pattern.` 表示路径黑名单，补请求头或刷新签名无效。
 
 ### PPnix
@@ -113,9 +116,10 @@
 - POST `/api/proto/v5/...` 使用 Protobuf 二进制正文，只读接口显式开 `retrySafeReadOnlyBody` 允许换出口重放。参数原串拼毫秒时间戳后用 `dataKey` 做 AES-ECB，签名中的 `&` 与 `=` 保持原文。
 - `publicParams` 携带 AES-CBC 加密的公共参数，含固定订阅公钥加密的 `sig` 与实例随机设备字段。动态公钥握手返回空。`dataKey`、`dataIv` 都按 UTF-8 原串作 AES key，禁止 Base64 或十六进制解码。
 - 响应外层 field1 为 `200` 才成功，正文在 field3。搜索只取首页，空搜索可仅返回成功码，误判会触发重试并记失败；详情与取址缺 field3 仍属无效。
-- 详情按 `source_cn` 分线路，缺失回退线路代码。`yunpan` 只回显不透明标识，缺二次解析地址，整组跳过；`hongguo`、`RRSP` 部分可播，保留但排在 Ksvideo 等正常组后。
+- 详情按 `source_cn` 分线路，缺失回退线路代码。`yunpan` 整组跳过。`hongguo`、`duanju` 的 `videoUsableUrl` 无可用媒体地址，按 `vodPlayFrom` 判断，非空地址全部为 HTTP(S) m3u8 / mp4 直链才保留整条线路；逐集删除会使[续播组内位置](watch-history.md#分组与集身份)错位。
+- `RRSP` 可返回要求 Referer 的 MP4，保留为备选，排在 Ksvideo 等正常组后。
 - 多集作品混入的单集直链组排最后，避免占默认起播位。单集作品不因直链降序；组内及同优先级组保留上游顺序。过滤全空时区分格式无效与无可用剧集。
 - 路径为 m3u8 / mp4 的直链直接返回，其余用 `icetv-lazy://ganfan/play/<base64url(JSON{vodPlayFrom, playUrl})>` 调 `videoUsableUrl`。生成与解析共用校验，详情即跳过不可解析条目。
 - 取址返回的媒体头无法随浏览器播放携带，告警只记头名。超级无敌4k / Ksvideo 返回临时 HLS，`pkey` 无可解析期限，按签名地址短存。
 - 末尾独立查询参数 `&.m3u8` 也表示 HLS，须显式指定 Artplayer `m3u8` 类型。它只看 `?` 前路径，误交给原生 `<video>` 会卡起播。
-- 主要线路允许跨域，「高清4k」为无跨域头 MP4，走原生播放。后台设「自动」。
+- 主要线路允许跨域，后台设「自动」。「高清4k」的 MP4 动态分配 CDN，跨域头取决于实际地址；`v3-b2.toutiaovod.com` 与 `v3-xg-p.ixigua.com` 均可返回 `Access-Control-Allow-Origin: *`。

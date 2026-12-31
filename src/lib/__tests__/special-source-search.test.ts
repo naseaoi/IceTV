@@ -267,6 +267,73 @@ it('uses a successful xgcartoon fallback without reporting failure', async () =>
   }
 });
 
+describe('按片名回源，按完整季数匹配', () => {
+  const site = sources[0];
+  const signal = new AbortController().signal;
+  const queries: string[] = [];
+  const titles = ['庆余年第一季', '庆余年 第二季', '庆余年第二季'];
+
+  beforeEach(() => {
+    clearSearchCachesForTests();
+    queries.length = 0;
+    global.fetch = jest.fn(async (url) => {
+      const keyword = new URL(String(url)).searchParams.get('vod_name')!;
+      queries.push(keyword);
+      const matches = keyword === '庆余年' ? titles : titles.slice(0, 1);
+      const rows = matches.map((vod_name, i) => ({ vod_id: i + 1, vod_name }));
+      return new Response(JSON.stringify({ code: 1, info: { rows } }));
+    });
+  });
+  afterEach(() => {
+    global.fetch = originalFetch;
+    clearSearchCachesForTests();
+  });
+
+  it('两种标题都命中，片名和各季共用未过滤的缓存', async () => {
+    const second = await searchFirstPageFromApi(site, '庆余年第二季');
+    expect(second.map((item) => item.title)).toEqual(titles.slice(1));
+    const first = await searchFromApi(site, '庆余年  第一季');
+    expect(first.map((item) => item.title)).toEqual(titles.slice(0, 1));
+    expect(await searchFromApi(site, '庆余年')).toHaveLength(3);
+    expect(await searchFromApi(site, '庆余年第12季')).toEqual([]);
+    expect(queries).toEqual(['庆余年']);
+  });
+
+  it('自定义精确匹配仍按完整标题过滤', async () => {
+    const query = '庆余年第二季';
+    const results = await searchFromApi(site, query, {
+      isMatch: (item) => item.title === query,
+    });
+    expect(results.map((item) => item.title)).toEqual([query]);
+    expect(queries).toEqual(['庆余年']);
+  });
+
+  it.each(['第二季', '庆余年第二季特别篇'])(
+    '保留没有片名或季数不在末尾的原词：%s',
+    async (query) => {
+      await searchFromApi(site, query);
+      expect(queries).toEqual([query]);
+    },
+  );
+
+  it('繁体片名只命中其他季时，搜索和后台都只补查一次简体片名', async () => {
+    const query = '慶餘年第二季';
+    expect(await searchFromApi(site, query)).toHaveLength(2);
+    expect(queries).toEqual(['慶餘年', '庆余年']);
+    queries.length = 0;
+    expect(await validateSourceSearch(site, query, signal)).toBe('valid');
+    expect(queries).toEqual(['慶餘年', '庆余年']);
+  });
+
+  it('繁体已命中不补查，后台不把其他季当成有效结果', async () => {
+    expect(await searchFromApi(site, '慶餘年第一季')).toHaveLength(1);
+    expect(await validateSourceSearch(site, '庆余年 第三季', signal)).toBe(
+      'no_results',
+    );
+    expect(queries).toEqual(['慶餘年', '庆余年']);
+  });
+});
+
 it('简繁搜索在正常搜索与后台检测共用匹配，繁体无结果补查简体一次且失败不补查', async () => {
   const site = sources[1];
   const title = '海賊王';
