@@ -9,6 +9,7 @@
 - [缓冲与恢复](playback-recovery.md)：前向缓冲看 `vodBufferBudgetPolicy.ts` 与 `vodBufferBudgetController.ts`，换源看 `src/features/play/hooks/useSourceSwitch.ts`。
 - 另见[分片与去广告](playback-segments.md)、[直播](live.md)、[弹幕](danmaku.md)、[观看记录](watch-history.md)。
 - 新快捷键同时接入 `src/lib/player-shortcuts.ts`、`src/hooks/usePlayerKeyboard.ts` 和 `src/components/PlayerShortcutsModal.tsx`，不要在页面另监听 keydown。
+- 播放器快捷键监听 `document`，不要求播放器持有焦点；控件已 `preventDefault` 的按键不再响应。只有空格和回车按控件归属分流，其余快捷键不受焦点影响（文本框除外）：指针按过的按钮和链接把空格和回车交给播放器，菜单按 Esc 关闭后焦点回到该按钮时同样如此，用 Tab 聚焦会清除该状态；从未被指针按过的控件，以及位于 `role="dialog"` 或 `ModalShell` 内的控件自行处理。不能用 `:focus-visible` 判断：Chrome 在派发 `keydown` 前就让鼠标聚焦的控件也匹配它。
 
 ## 全屏播放
 

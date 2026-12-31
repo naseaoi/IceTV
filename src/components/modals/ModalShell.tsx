@@ -166,6 +166,7 @@ export default function ModalShell({
     <div
       ref={overlayRef}
       tabIndex={-1}
+      data-modal-shell
       className='scrollbar-visible fixed inset-0 z-[9999] overflow-y-auto overscroll-contain outline-none'
       onPointerDown={(event) => {
         pressedOnBackdropRef.current = event.target === centerRef.current;
