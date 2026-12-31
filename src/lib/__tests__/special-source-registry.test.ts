@@ -22,7 +22,6 @@ import {
   getSpecialSourceAdapter,
   specialSourceAdapters,
 } from '@/lib/downstream-sources/registry.server';
-import * as tyyszy from '@/lib/downstream-sources/tyyszy';
 import * as xgcartoon from '@/lib/downstream-sources/xgcartoon';
 import * as xifan from '@/lib/downstream-sources/xifan';
 import * as xingya from '@/lib/downstream-sources/xingya';
@@ -94,10 +93,6 @@ jest.mock('@/lib/downstream-sources/ppnix', () => ({
   ...jest.requireActual('@/lib/downstream-sources/ppnix'),
   searchFromPpnix: jest.fn(),
   getDetailFromPpnix: jest.fn(),
-}));
-jest.mock('@/lib/downstream-sources/tyyszy', () => ({
-  ...jest.requireActual('@/lib/downstream-sources/tyyszy'),
-  searchFromTyyszy: jest.fn(),
 }));
 jest.mock('@/features/play/lib/sourceProbeGuard.server', () => ({
   withAuthenticatedSourceProbeBudget: (
@@ -172,10 +167,6 @@ const fixtures: Record<keyof typeof specialSourceAdapters, Fixture> = {
     detail: xingya.getDetailFromXingya,
     resolve: xingya.resolveXingyaEpisodeUrlByPath,
     path: '/drama/546/episode/103740',
-  },
-  tyyszy: {
-    api: 'https://tyyszy.com/api.php/provide/vod',
-    search: tyyszy.searchFromTyyszy,
   },
   olevod: {
     api: 'https://www.olevod.com',

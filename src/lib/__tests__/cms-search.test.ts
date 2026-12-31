@@ -3,6 +3,7 @@
 import { installStreamPolyfills } from '@/app/api/test-utils/stream-polyfills';
 import { validateSourceSearch } from '@/features/admin/lib/source-search-validation.server';
 import { buildCmsSearchUrl } from '@/lib/cms-search.server';
+import { clearCmsSearchPreferencesForTests } from '@/lib/cms-search-page.server';
 import { probeSourceSearch, searchFromApi } from '@/lib/downstream';
 import {
   acquireUpstreamSearchSlot,
@@ -19,7 +20,7 @@ import { getSourceCacheKey } from '@/lib/source-cache-key';
 import { recordSourceSearchOutcome } from '@/lib/source-health.server';
 
 jest.mock('@/lib/config', () => ({
-  API_CONFIG: { search: { headers: {} } },
+  API_CONFIG: { search: { headers: {} }, detail: { headers: {} } },
   getConfigForRead: jest.fn().mockResolvedValue({ SiteConfig: {} }),
 }));
 jest.mock('@/lib/source-health.server', () => ({
@@ -49,6 +50,7 @@ function response(data: unknown) {
 }
 
 beforeEach(() => {
+  clearCmsSearchPreferencesForTests();
   clearSearchCachesForTests();
   jest.clearAllMocks();
   global.fetch = jest.fn();
@@ -141,7 +143,7 @@ it.each([
   await expect(
     searchFromApi(site, '龙珠', { reportFailure: true }),
   ).rejects.toBeInstanceOf(SearchSourceUnavailableError);
-  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
   expect(recordSourceSearchOutcome).toHaveBeenCalledTimes(1);
   expect(recordSourceSearchOutcome).toHaveBeenCalledWith(
     'cms',
@@ -155,7 +157,7 @@ it.each([
   expect(peekCachedSearchPage(cacheKey, '龙珠', 1)).toBeNull();
   fetchMock.mockImplementation(async () => response({ list: [item] }));
   expect(await searchFromApi(site, '龙珠')).toHaveLength(1);
-  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(fetchMock).toHaveBeenCalledTimes(3);
 });
 
 it.each([0, '0'])(

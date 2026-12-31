@@ -1,6 +1,7 @@
 /** @jest-environment node */
 
 import { installStreamPolyfills } from '@/app/api/test-utils/stream-polyfills';
+import { clearCmsSearchPreferencesForTests } from '@/lib/cms-search-page.server';
 import type { ApiSite } from '@/lib/config';
 import {
   probeSourceSearch,
@@ -54,10 +55,6 @@ jest.mock('@/lib/downstream-sources/ppnix', () => ({
   ...jest.requireActual('@/lib/downstream-sources/ppnix'),
   searchFromPpnix: jest.fn(),
 }));
-jest.mock('@/lib/downstream-sources/tyyszy', () => ({
-  ...jest.requireActual('@/lib/downstream-sources/tyyszy'),
-  searchFromTyyszy: jest.fn(),
-}));
 jest.mock('@/lib/downstream-sources/xgcartoon', () => ({
   ...jest.requireActual('@/lib/downstream-sources/xgcartoon'),
   searchFromXgcartoon: jest.fn(),
@@ -106,7 +103,6 @@ const specialSourceApis: Record<keyof typeof specialSourceAdapters, string> = {
   xgcartoon: 'https://www.xgcartoon.com',
   xifan: 'https://next.xifanacg.com',
   xingya: 'https://app.whjzjx.cn',
-  tyyszy: 'https://tyyszy.com/api.php/provide/vod',
   olevod: 'https://www.olevod.com',
   ppnix: 'https://www.ppnix.com',
 };
@@ -123,6 +119,7 @@ const fetchMock = fetchUpstream as jest.Mock;
 const item = { vod_id: 1, vod_name: 'Movie', vod_pic: '', vod_play_url: '' };
 
 beforeEach(() => {
+  clearCmsSearchPreferencesForTests();
   jest.clearAllMocks();
   (getCachedSearchPage as jest.Mock).mockReturnValue(null);
   (peekCachedSearchPage as jest.Mock).mockReturnValue(null);
@@ -354,7 +351,7 @@ it.each([
     expect(getCachedSearchPage).not.toHaveBeenCalled();
     expect(peekCachedSearchPage).not.toHaveBeenCalled();
     expect(dedupeSearchLoad).not.toHaveBeenCalled();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(outcome === 'error' ? 2 : 1);
     expect(fetchMock).toHaveBeenCalledWith(
       'https://example.com/api?ac=videolist&wd=space%20movie',
       expect.any(Object),

@@ -1,9 +1,5 @@
-import {
-  buildCmsSearchUrl,
-  mapCmsSearchItem,
-  parseCmsSearchPayload,
-  parseVodPlayUrl,
-} from '@/lib/cms-search.server';
+import { parseVodPlayUrl } from '@/lib/cms-search.server';
+import { loadCmsSearchPage } from '@/lib/cms-search-page.server';
 import { waitForSharedLoad } from '@/lib/concurrency';
 import { API_CONFIG, ApiSite, getConfigForRead } from '@/lib/config';
 import {
@@ -76,7 +72,6 @@ async function searchWithCache(
   apiSite: ApiSite,
   query: string,
   page: number,
-  url: string,
   timeoutMs = 8000,
   signal?: AbortSignal,
 ): Promise<SearchPageLoadResult> {
@@ -97,7 +92,7 @@ async function searchWithCache(
   const stale = peekCachedSearchPage(cacheSource, query, page);
   if (stale && !stale.fresh) {
     dedupeSearchLoad(cacheSource, query, page, () =>
-      fetchAndCacheSearchPage(apiSite, query, page, url, timeoutMs),
+      fetchAndCacheSearchPage(apiSite, query, page, timeoutMs),
     ).catch(() => {});
     if (stale.entry.status === 'ok') {
       return { results: stale.entry.data, pageCount: stale.entry.pageCount };
@@ -108,7 +103,7 @@ async function searchWithCache(
   return waitForSharedLoad(
     () =>
       dedupeSearchLoad(cacheSource, query, page, () =>
-        fetchAndCacheSearchPage(apiSite, query, page, url, timeoutMs),
+        fetchAndCacheSearchPage(apiSite, query, page, timeoutMs),
       ),
     signal,
   );
@@ -168,7 +163,6 @@ async function fetchAndCacheSearchPage(
   apiSite: ApiSite,
   query: string,
   page: number,
-  url: string,
   timeoutMs: number,
   signal?: AbortSignal,
 ): Promise<SearchPageLoadResult> {
@@ -184,61 +178,35 @@ async function fetchAndCacheSearchPage(
   let resourceLimited = false;
 
   try {
-    const response = await fetchUpstream(url, {
-      headers: API_CONFIG.search.headers,
-      signal: abortState.signal,
-    });
-
-    if (!response.ok) {
-      await response.body?.cancel();
-      logSearchFailure(apiSite, page, 'http', startedAt, {
-        status: response.status,
-      });
-      if (response.status === 403) {
+    const data = await loadCmsSearchPage(
+      apiSite,
+      query,
+      page,
+      abortState.signal,
+    );
+    if ('failed' in data) {
+      const { status } = data;
+      logSearchFailure(
+        apiSite,
+        page,
+        status === undefined ? 'invalid-payload' : 'http',
+        startedAt,
+        { status },
+      );
+      if (status === undefined || status === 403) {
         setCachedSearchPage(
           getSourceCacheKey(apiSite),
           query,
           page,
-          'forbidden',
+          status === 403 ? 'forbidden' : 'invalid',
           [],
         );
       }
       return { results: [], failed: true };
     }
-
-    const data = parseCmsSearchPayload(
-      await readJsonLimited<unknown>(response, UPSTREAM_METADATA_MAX_BYTES),
-    );
     latencyMs = Date.now() - startedAt;
-    if (!data) {
-      logSearchFailure(apiSite, page, 'invalid-payload', startedAt);
-      setCachedSearchPage(
-        getSourceCacheKey(apiSite),
-        query,
-        page,
-        'invalid',
-        [],
-      );
-      return { results: [], failed: true };
-    }
-    outcome = data.list.length > 0 ? 'ok' : 'empty';
-    if (data.list.length === 0) {
-      const pageCount = page === 1 ? data.pageCount : undefined;
-      setCachedSearchPage(
-        getSourceCacheKey(apiSite),
-        query,
-        page,
-        'ok',
-        [],
-        pageCount,
-      );
-      return { results: [], pageCount };
-    }
-
-    const results = data.list
-      .map((item) => mapCmsSearchItem(apiSite, item))
-      .filter((result) => result.episodes.length > 0);
-
+    outcome = data.hasItems ? 'ok' : 'empty';
+    const { results } = data;
     const pageCount = page === 1 ? data.pageCount : undefined;
     setCachedSearchPage(
       getSourceCacheKey(apiSite),
@@ -321,7 +289,6 @@ export async function probeSourceSearch(
       apiSite,
       query,
       1,
-      buildCmsSearchUrl(apiSite.api, query),
       runtimeParams.SearchRequestTimeoutSeconds * 1000,
       signal,
     );
@@ -423,14 +390,12 @@ async function searchFromApiQuery(
   try {
     const runtimeParams = await readSearchRuntimeParams();
     const searchTimeoutMs = runtimeParams.SearchRequestTimeoutSeconds * 1000;
-    const apiUrl = buildCmsSearchUrl(apiSite.api, query);
 
     const firstPageResult = options.refreshFirstPage
       ? await fetchAndCacheSearchPage(
           apiSite,
           query,
           1,
-          apiUrl,
           searchTimeoutMs,
           options.signal,
         )
@@ -438,7 +403,6 @@ async function searchFromApiQuery(
           apiSite,
           query,
           1,
-          apiUrl,
           searchTimeoutMs,
           options.signal,
         );
@@ -473,7 +437,6 @@ async function searchFromApiQuery(
                 apiSite,
                 query,
                 page,
-                buildCmsSearchUrl(apiSite.api, query, page),
                 searchTimeoutMs,
                 wait.signal,
               );

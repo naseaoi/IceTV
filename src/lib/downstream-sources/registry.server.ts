@@ -29,7 +29,6 @@ import {
   searchFromOlevod,
 } from './olevod';
 import { getDetailFromPpnix, isPpnixSource, searchFromPpnix } from './ppnix';
-import { isTyyszySource, searchFromTyyszy } from './tyyszy';
 import {
   getDetailFromXgcartoon,
   isXgcartoonSource,
@@ -136,11 +135,6 @@ export const specialSourceAdapters = {
     },
     episode: { kind: 'xingya', resolve: resolveXingyaEpisodeUrlByPath },
     canStartFromSearch: false,
-  },
-  tyyszy: {
-    matches: isTyyszySource,
-    search: searchFromTyyszy,
-    canStartFromSearch: true,
   },
   olevod: {
     matches: isOlevodSource,

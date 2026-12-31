@@ -21,7 +21,16 @@ export interface SourceRequestOptions
   timeoutMs?: number;
 }
 
-class SourceStatusError extends Error {}
+export class SourceStatusError extends Error {
+  constructor(
+    label: string,
+    readonly status: number,
+  ) {
+    super(`${label}请求失败 (${status})`);
+  }
+}
+
+export class SourceJsonError extends Error {}
 
 /**
  * 特殊源统一回源：超时默认 10 秒，正文限字节读取。失败抛出
@@ -43,7 +52,7 @@ async function requestSource<T>(
     });
     if (!response.ok) {
       await response.body?.cancel();
-      throw new SourceStatusError(`${label}请求失败 (${response.status})`);
+      throw new SourceStatusError(label, response.status);
     }
     return { data: await read(response), finalUrl: response.url || url };
   } catch (error) {
@@ -51,11 +60,10 @@ async function requestSource<T>(
     if (error instanceof SourceStatusError) throw error;
     if (abortState.isTimeout()) throw new Error(`${label}请求超时`);
     if (signal?.aborted) throw error;
-    throw new Error(
-      `${label}请求失败 (${getUpstreamErrorType(error) || 'unknown'})`,
-      // JSON 解析错误可能包含上游正文，完整错误日志也须保持脱敏。
-      error instanceof SyntaxError ? undefined : { cause: error },
-    );
+    const message = `${label}请求失败 (${getUpstreamErrorType(error) || 'unknown'})`;
+    // JSON 解析错误可能包含上游正文，完整错误日志也须保持脱敏。
+    if (error instanceof SyntaxError) throw new SourceJsonError(message);
+    throw new Error(message, { cause: error });
   } finally {
     abortState.cleanup();
   }

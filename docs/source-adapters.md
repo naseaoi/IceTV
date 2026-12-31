@@ -12,13 +12,14 @@
 - 分组详情同时给出 `episode_groups` 与 `episode_group_kind`。干饭 `source_cn`、Giri 字幕与音轨属 `lines`，西瓜卡通 `volume-title` 属 `seasons`。见[分组与集身份](watch-history.md#分组与集身份)。
 - 在 `src/lib/__tests__/special-source-registry.test.ts` 补站点、函数与合法懒路径样例，覆盖识别互斥和各入口分派；适配器单测用精简实测夹具覆盖协议与失败边界。
 - 本节维护源地址、上游协议与跨域线路限制；可感知变更按[发布说明](release.md#发布说明)更新 `CHANGELOG.md`。
+- 天涯资源走[普通 CMS 搜索兜底](search.md#普通-cms-搜索兜底)，视频 CDN 只放行浏览器直连，后台须设「直连」。
 
 ### 回源与错误分类
 
 - 统一回源入口 `src/lib/downstream-sources/request.server.ts` 管理 `timeoutMs`、父级 `signal` 与 `UPSTREAM_METADATA_MAX_BYTES`，禁止自行 `fetch`。
 - 按响应类型用 `requestSourceText()`、`requestSourceJson(label, url, options)` 或 `requestSourceBytes()`；`label` 会进入失败日志，须用固定名称。
 - 普通 CMS 详情接口与 HTML 回退、西瓜卡通搜索及详情的多入口回退，每条链总预算 15 秒，单步至多 10 秒。普通 CMS 首项带 `vod_id` 时只接受与请求编号匹配的详情。
-- 连续请求共用预算时在外层建 `createTimedAbortController()`，如天涯网页搜索与批量详情。父级取消与 `ResourceLimitError` 原样透传，多入口回退遇父级取消也可返回空数组。
+- 连续请求共用预算时在外层建 `createTimedAbortController()`。父级取消与 `ResourceLimitError` 原样透传，多入口回退遇父级取消也可返回空数组。
 - 搜索失败抛含状态码、超时或底层错误类型的 Error，多入口分别列原因，禁止包含关键词与完整地址。
 - `searchSpecialSource()` 将适配器故障转为 `SearchSourceUnavailableError`，原因留在 `[search.failure]`，见[搜索采样](source-health.md#搜索采样与诊断)。
 - 已识别作品且结构正常，明确给出空列表、仅不支持线路或空地址时用 `NoPlayableEpisodesError`。`/api/detail` 与 `/api/episode-url` 返回 404 和该文案；客户端按详情阶段「资源不存在」计失败并换源，区别于 5xx「源站出错」。
@@ -75,12 +76,6 @@
 - key 用 `xigua`：缓冲、画质与限流策略都按该 key 生效，改名会静默退回通用策略。媒体请求限额见[西瓜媒体限流](playback-segments.md#西瓜媒体限流)。
 - 站点短时间内被大量抓取会让全部入口域名暂时无响应，等待后自行恢复。上游全域名同时超时先按限流处理，不改解析器。
 - 部分作品的 1080p 档位在源头损坏：请求一直无响应，或返回另一部作品的内容。用户反馈切到 1080p 变成别的片时，先比对上游各档清单的 `EXTINF` 总时长。
-
-### 天涯资源
-
-- `tyyszy` 填 `https://tyyszy.com/api.php/provide/vod`。API 搜索关闭，网页首页提取 ID 后一次批量取详情，按网页顺序返回；详情与播放地址沿用普通 CMS。
-- 有卡片却提取不到 ID、批量详情完全缺少命中项均属失败；匹配条目都无剧集才按空结果。批量详情候选允许 quick 直接起播。
-- 视频 CDN 只放行浏览器直连，后台须设「直连」。
 
 ### 欧乐影院
 
