@@ -75,7 +75,9 @@ export function CapsuleSelectorPlaceholder() {
     <div className={CAPSULE_CONTAINER_CLASS} aria-hidden='true'>
       {PLACEHOLDER_LABELS.map((label) => (
         <span key={label} className={CAPSULE_BUTTON_CLASS}>
-          <span className='skeleton rounded text-transparent'>{label}</span>
+          <span className='skeleton block rounded text-transparent'>
+            {label}
+          </span>
         </span>
       ))}
     </div>
