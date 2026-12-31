@@ -15,14 +15,20 @@ export type HlsBufferDefaults = {
 const SLOW_NETWORK_TYPES = new Set(['slow-2g', '2g', '3g']);
 const MOBILE_USER_AGENT_PATTERN = /Android|iPhone|iPad|iPod|Mobile|Tablet/i;
 
+export function isConstrainedNetwork(
+  environment: Pick<HlsBufferEnvironment, 'saveData' | 'effectiveType'>,
+): boolean {
+  return (
+    environment.saveData === true ||
+    (!!environment.effectiveType &&
+      SLOW_NETWORK_TYPES.has(environment.effectiveType))
+  );
+}
+
 export function resolveHlsBufferDefaults(
   environment: HlsBufferEnvironment,
 ): HlsBufferDefaults {
-  if (
-    environment.saveData === true ||
-    (environment.effectiveType &&
-      SLOW_NETWORK_TYPES.has(environment.effectiveType))
-  ) {
+  if (isConstrainedNetwork(environment)) {
     return {
       maxBufferLength: 30,
       maxMaxBufferLength: 60,

@@ -2823,3 +2823,176 @@ describe('vodHlsRuntime 测速', () => {
     expect(runtime.setRealtimeLoadSpeed).not.toHaveBeenCalled();
   });
 });
+
+describe('vodHlsRuntime 前向分片预取', () => {
+  const originalFetch = global.fetch;
+
+  function makeVodFragments(prefix: string, count = 6) {
+    return Array.from({ length: count }, (_, sn) => ({
+      sn,
+      type: 'main',
+      level: 0,
+      url: `${prefix}seg-${sn}.ts`,
+      stats: {
+        loaded: 1024,
+        total: 1024,
+        loading: { start: 0, first: 50, end: 100 },
+      },
+    }));
+  }
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+
+  it('非 ppnix 源不发起前向预取', () => {
+    const fetchSpy = jest.fn(() => new Promise<Response>(() => undefined));
+    global.fetch = fetchSpy as typeof fetch;
+
+    const runtime = setupRuntime();
+    const video = createVideo();
+    runtime.load(video, EPISODE_1);
+    const hls = getFakeHls(video);
+    const fragments = makeVodFragments('https://cdn.example/ep1/');
+    hls.levels = [{ details: { live: false, startSN: 0, fragments } }];
+
+    hls.emit(FakeHls.Events.FRAG_LOADED, { frag: fragments[0] });
+    hls.emit(FakeHls.Events.FRAG_LOADING, { frag: fragments[1] });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('ppnix 源首片成功后预取后两片，复用实例切集、换源与释放后旧预取被取消且不再发请求', () => {
+    const requested: Array<{ url: string; signal?: AbortSignal }> = [];
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      requested.push({ url: String(input), signal: init?.signal ?? undefined });
+      return new Promise<Response>(() => undefined);
+    }) as typeof fetch;
+
+    const runtime = setupRuntime();
+    runtime.options.detailRef.current = { ...DETAIL, source: 'ppnix' };
+    runtime.options.playbackInfoContext = {
+      source: 'ppnix',
+      id: DETAIL.id,
+      videoUrl: EPISODE_1,
+    };
+
+    const video = createVideo();
+    runtime.load(video, EPISODE_1);
+    const hls = getFakeHls(video);
+    const ep1Fragments = makeVodFragments('https://ipfs.ppnix.com/ep1/');
+    hls.levels = [
+      { details: { live: false, startSN: 0, fragments: ep1Fragments } },
+    ];
+
+    // 首片成功前不预取
+    hls.emit(FakeHls.Events.FRAG_LOADING, { frag: ep1Fragments[0] });
+    expect(requested).toHaveLength(0);
+
+    // 首片成功后加载第 1 片，预取第 2、3 片
+    hls.emit(FakeHls.Events.FRAG_LOADED, { frag: ep1Fragments[0] });
+    hls.emit(FakeHls.Events.FRAG_LOADING, { frag: ep1Fragments[1] });
+    expect(requested.map((item) => item.url)).toEqual([
+      'https://ipfs.ppnix.com/ep1/seg-2.ts',
+      'https://ipfs.ppnix.com/ep1/seg-3.ts',
+    ]);
+    const ep1Signals = requested.map((item) => item.signal);
+
+    // 实例复用切集（仍为 ppnix）：取消第 1 集在途，且新集首片成功前不预取
+    const createdBeforeReuse = FakeHls.created;
+    runtime.load(video, EPISODE_2);
+    expect(FakeHls.created).toBe(createdBeforeReuse);
+    expect(ep1Signals.every((signal) => signal?.aborted)).toBe(true);
+
+    const ep2Fragments = makeVodFragments('https://ipfs.ppnix.com/ep2/');
+    hls.levels = [
+      { details: { live: false, startSN: 0, fragments: ep2Fragments } },
+    ];
+    hls.emit(FakeHls.Events.FRAG_LOADING, { frag: ep2Fragments[0] });
+    expect(requested).toHaveLength(2);
+
+    hls.emit(FakeHls.Events.FRAG_LOADED, { frag: ep2Fragments[0] });
+    hls.emit(FakeHls.Events.FRAG_LOADING, { frag: ep2Fragments[1] });
+    expect(requested.slice(2).map((item) => item.url)).toEqual([
+      'https://ipfs.ppnix.com/ep2/seg-2.ts',
+      'https://ipfs.ppnix.com/ep2/seg-3.ts',
+    ]);
+    const ep2Signals = requested.slice(2).map((item) => item.signal);
+
+    // 换源到非 ppnix（复用实例）：取消旧在途，新源不再预取
+    runtime.options.detailRef.current = { ...DETAIL, source: 'demo' };
+    runtime.load(video, EPISODE_1);
+    expect(ep2Signals.every((signal) => signal?.aborted)).toBe(true);
+    hls.levels = [
+      { details: { live: false, startSN: 0, fragments: ep1Fragments } },
+    ];
+    hls.emit(FakeHls.Events.FRAG_LOADED, { frag: ep1Fragments[0] });
+    hls.emit(FakeHls.Events.FRAG_LOADING, { frag: ep1Fragments[1] });
+    expect(requested).toHaveLength(4);
+
+    // 切回 ppnix 后显式释放：取消在途且后续不再发请求
+    runtime.options.detailRef.current = { ...DETAIL, source: 'ppnix' };
+    runtime.load(video, EPISODE_1);
+    hls.emit(FakeHls.Events.FRAG_LOADED, { frag: ep1Fragments[0] });
+    hls.emit(FakeHls.Events.FRAG_LOADING, { frag: ep1Fragments[1] });
+    expect(requested).toHaveLength(6);
+    const lastSignals = requested.slice(4).map((item) => item.signal);
+
+    runManagedVideoCleanup(video);
+    expect(lastSignals.every((signal) => signal?.aborted)).toBe(true);
+    hls.emit(FakeHls.Events.FRAG_LOADING, { frag: ep1Fragments[2] });
+    expect(requested).toHaveLength(6);
+  });
+
+  it('switchRoute 触发后重置前向预取：取消旧路在途、等待新路首片成功后再恢复预取', () => {
+    mockShouldAutoFallbackToServer.mockReturnValue(true);
+    mockIsServerProxy.mockReturnValue(false);
+    const requested: Array<{ url: string; signal?: AbortSignal }> = [];
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      requested.push({ url: String(input), signal: init?.signal ?? undefined });
+      return new Promise<Response>(() => undefined);
+    }) as typeof fetch;
+
+    const runtime = setupRuntime();
+    runtime.options.detailRef.current = { ...DETAIL, source: 'ppnix' };
+    runtime.options.playbackInfoContext = {
+      source: 'ppnix',
+      id: DETAIL.id,
+      videoUrl: EPISODE_1,
+    };
+
+    const video = createVideo();
+    runtime.load(video, EPISODE_1);
+    const hls = getFakeHls(video);
+    const fragments = makeVodFragments('https://ipfs.ppnix.com/route1/');
+    hls.levels = [{ details: { live: false, startSN: 0, fragments } }];
+
+    hls.emit(FakeHls.Events.FRAG_LOADED, { frag: fragments[0] });
+    hls.emit(FakeHls.Events.FRAG_LOADING, { frag: fragments[1] });
+    expect(requested.map((item) => item.url)).toEqual([
+      'https://ipfs.ppnix.com/route1/seg-2.ts',
+      'https://ipfs.ppnix.com/route1/seg-3.ts',
+    ]);
+    const oldSignals = requested.map((item) => item.signal);
+
+    // 触发线路回落（switchRoute -> forwardPrefetchController.reset）
+    hls.emit(FakeHls.Events.ERROR, FATAL_MANIFEST_ERROR);
+    expect(hls.loadSource).toHaveBeenCalledTimes(2);
+    expect(oldSignals.every((signal) => signal?.aborted)).toBe(true);
+
+    // 回落后首片成功前不再预取
+    const nextFragments = makeVodFragments('https://ipfs.ppnix.com/route2/');
+    hls.levels = [
+      { details: { live: false, startSN: 0, fragments: nextFragments } },
+    ];
+    hls.emit(FakeHls.Events.FRAG_LOADING, { frag: nextFragments[0] });
+    expect(requested).toHaveLength(2);
+
+    // 新路首片成功后恢复预取
+    hls.emit(FakeHls.Events.FRAG_LOADED, { frag: nextFragments[0] });
+    hls.emit(FakeHls.Events.FRAG_LOADING, { frag: nextFragments[1] });
+    expect(requested.slice(2).map((item) => item.url)).toEqual([
+      'https://ipfs.ppnix.com/route2/seg-2.ts',
+      'https://ipfs.ppnix.com/route2/seg-3.ts',
+    ]);
+  });
+});

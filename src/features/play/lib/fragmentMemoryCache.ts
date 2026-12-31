@@ -23,10 +23,45 @@ export type FragmentMemoryEntry = {
 
 type StoredEntry = { entry: FragmentMemoryEntry; storedAt: number };
 
+export type FragmentInFlightProgress = {
+  startAt: number;
+  firstAt: number;
+  loaded: number;
+};
+
+type InFlightRecord = {
+  promise: Promise<FragmentMemoryEntry | null>;
+  claimed: boolean;
+  progress: FragmentInFlightProgress;
+  onProgress: ((progress: FragmentInFlightProgress) => void) | null;
+};
+
+export type FragmentInFlightRegistration = {
+  unregister: () => void;
+  updateProgress: (firstAt: number, loaded: number) => void;
+  evictStored: () => boolean;
+};
+
+export type FragmentInFlightHandle = {
+  promise: Promise<FragmentMemoryEntry | null>;
+  progress: FragmentInFlightProgress;
+  release: () => void;
+};
+
 export type FragmentMemoryCache = {
   put: (url: string, entry: FragmentMemoryEntry) => boolean;
   take: (url: string) => FragmentMemoryEntry | null;
   has: (url: string) => boolean;
+  registerInFlight: (
+    url: string,
+    task: Promise<FragmentMemoryEntry | null>,
+    startAt?: number,
+  ) => FragmentInFlightRegistration | null;
+  acquireInFlight: (
+    url: string,
+    onProgress?: (progress: FragmentInFlightProgress) => void,
+  ) => FragmentInFlightHandle | null;
+  hasInFlight: (url: string) => boolean;
   clear: () => void;
   getUsage: () => { entries: number; bytes: number };
 };
@@ -59,6 +94,14 @@ function sanitizeTiming(value: number): number {
   return Math.min(value, MAX_RECORDED_TIMING_MS);
 }
 
+function sanitizeEntry(entry: FragmentMemoryEntry): FragmentMemoryEntry {
+  return {
+    ...entry,
+    ttfbMs: sanitizeTiming(entry.ttfbMs),
+    transferMs: sanitizeTiming(entry.transferMs),
+  };
+}
+
 function isConsistentEntry(entry: FragmentMemoryEntry): boolean {
   const size = entry.data.byteLength;
   if (size === 0) return false;
@@ -76,6 +119,7 @@ export function createFragmentMemoryCache(
   const ttlMs = options.ttlMs ?? FRAGMENT_MEMORY_CACHE_LIMITS.ttlMs;
   const now = options.now ?? Date.now;
   const entries = new Map<string, StoredEntry>();
+  const inFlight = new Map<string, InFlightRecord>();
   let usedBytes = 0;
 
   const remove = (key: string) => {
@@ -103,41 +147,39 @@ export function createFragmentMemoryCache(
     return key;
   };
 
+  const put = (url: string, entry: FragmentMemoryEntry): boolean => {
+    const size = entry.data.byteLength;
+    if (
+      !isCacheableFragmentUrl(url) ||
+      !isConsistentEntry(entry) ||
+      size > maxBytes ||
+      maxEntries <= 0
+    ) {
+      return false;
+    }
+    const key = normalizeSegmentCacheKey(url);
+    const at = now();
+    pruneExpired(at);
+    if (entries.get(key)?.entry.complete && !entry.complete) return false;
+    remove(key);
+    while (
+      entries.size > 0 &&
+      (entries.size >= maxEntries || usedBytes + size > maxBytes)
+    ) {
+      const oldestKey = entries.keys().next().value;
+      if (typeof oldestKey !== 'string') break;
+      remove(oldestKey);
+    }
+    entries.set(key, {
+      entry: sanitizeEntry(entry),
+      storedAt: at,
+    });
+    usedBytes += size;
+    return true;
+  };
+
   return {
-    put(url, entry) {
-      const size = entry.data.byteLength;
-      if (
-        !isCacheableFragmentUrl(url) ||
-        !isConsistentEntry(entry) ||
-        size > maxBytes ||
-        maxEntries <= 0
-      ) {
-        return false;
-      }
-      const key = normalizeSegmentCacheKey(url);
-      const at = now();
-      pruneExpired(at);
-      if (entries.get(key)?.entry.complete && !entry.complete) return false;
-      remove(key);
-      while (
-        entries.size > 0 &&
-        (entries.size >= maxEntries || usedBytes + size > maxBytes)
-      ) {
-        const oldestKey = entries.keys().next().value;
-        if (typeof oldestKey !== 'string') break;
-        remove(oldestKey);
-      }
-      entries.set(key, {
-        entry: {
-          ...entry,
-          ttfbMs: sanitizeTiming(entry.ttfbMs),
-          transferMs: sanitizeTiming(entry.transferMs),
-        },
-        storedAt: at,
-      });
-      usedBytes += size;
-      return true;
-    },
+    put,
     take(url) {
       const key = findLiveKey(url);
       const stored = key ? entries.get(key) : undefined;
@@ -148,8 +190,110 @@ export function createFragmentMemoryCache(
     has(url) {
       return findLiveKey(url) !== null;
     },
+    registerInFlight(url, task, startAt = performance.now()) {
+      if (!isCacheableFragmentUrl(url)) return null;
+      const key = normalizeSegmentCacheKey(url);
+      if (findLiveKey(url) !== null || inFlight.has(key)) return null;
+
+      let settled = false;
+      let storedEntry: FragmentMemoryEntry | null = null;
+      const record: InFlightRecord = {
+        promise: Promise.resolve(null),
+        claimed: false,
+        progress: { startAt, firstAt: 0, loaded: 0 },
+        onProgress: null,
+      };
+      const cleanup = () => {
+        if (inFlight.get(key) === record) {
+          inFlight.delete(key);
+        }
+        record.onProgress = null;
+      };
+      record.promise = Promise.resolve(task).then(
+        (entry) => {
+          settled = true;
+          const active = inFlight.get(key) === record;
+          cleanup();
+          if (
+            !active ||
+            !entry ||
+            !entry.complete ||
+            !isConsistentEntry(entry)
+          ) {
+            return null;
+          }
+          const normalized = sanitizeEntry(entry);
+          // 无人接管时写入缓存供后续命中；已被正式请求接管时直接交付，避免缓存残留副本
+          if (!record.claimed) {
+            if (put(url, normalized)) {
+              storedEntry = entries.get(key)?.entry ?? null;
+            }
+          }
+          return normalized;
+        },
+        () => {
+          settled = true;
+          cleanup();
+          return null;
+        },
+      );
+      inFlight.set(key, record);
+      return {
+        unregister: () => {
+          if (!settled) cleanup();
+        },
+        updateProgress: (firstAt: number, loaded: number) => {
+          if (settled || inFlight.get(key) !== record) return;
+          if (firstAt > 0 && record.progress.firstAt === 0) {
+            record.progress.firstAt = Math.max(
+              firstAt,
+              record.progress.startAt,
+            );
+          }
+          if (loaded > record.progress.loaded) {
+            record.progress.loaded = loaded;
+          }
+          record.onProgress?.(record.progress);
+        },
+        evictStored: () => {
+          if (!storedEntry) return false;
+          const current = entries.get(key);
+          const matched = current?.entry === storedEntry;
+          storedEntry = null;
+          if (!matched) return false;
+          remove(key);
+          return true;
+        },
+      };
+    },
+    acquireInFlight(url, onProgress) {
+      if (!isCacheableFragmentUrl(url)) return null;
+      const record = inFlight.get(normalizeSegmentCacheKey(url));
+      // 同一 ArrayBuffer 只允许一个等待者接管，防止转移给 Worker 后被复用
+      if (!record || record.claimed) return null;
+      record.claimed = true;
+      record.onProgress = onProgress ?? null;
+      let released = false;
+      return {
+        promise: record.promise,
+        progress: { ...record.progress },
+        release: () => {
+          if (released) return;
+          released = true;
+          record.claimed = false;
+          if (record.onProgress === (onProgress ?? null)) {
+            record.onProgress = null;
+          }
+        },
+      };
+    },
+    hasInFlight(url) {
+      if (!isCacheableFragmentUrl(url)) return false;
+      return inFlight.has(normalizeSegmentCacheKey(url));
+    },
     clear() {
       entries.clear();
+      inFlight.clear();
       usedBytes = 0;
     },
     getUsage() {
@@ -431,6 +575,7 @@ export function withFragmentMemoryCache(
     private callbacks: FragmentLoaderCallbacks | null = null;
     private pendingUrl: string | null = null;
     private pendingEntry: FragmentMemoryEntry | null = null;
+    private releaseInFlight: (() => void) | null = null;
     private timer: ReturnType<typeof setTimeout> | null = null;
     private controller: AbortController | null = null;
 
@@ -453,12 +598,50 @@ export function withFragmentMemoryCache(
       const loaderContext = context as FragmentLoaderContext;
       const url = resolveCacheableFragmentUrl(loaderContext);
       const entry = url ? cache.take(url) : null;
-      // 西瓜停用测速样本预热；遗留前缀也交给主 loader 整片请求，避免 Range 补齐绕过页面控速。
-      if (
-        !url ||
-        !entry ||
-        (!entry.complete && resolveVodMediaRequestPolicy('xigua', url))
-      ) {
+      if (entry) {
+        // 西瓜停用测速样本预热；遗留前缀也交给主 loader 整片请求，避免 Range 补齐绕过页面控速。
+        if (!entry.complete && resolveVodMediaRequestPolicy('xigua', url!)) {
+          this.delegate(context, config, callbacks);
+          return;
+        }
+
+        this.activeContext = loaderContext;
+        this.activeConfig = config;
+        this.callbacks = callbacks as FragmentLoaderCallbacks;
+        this.pendingUrl = url;
+        this.pendingEntry = entry;
+        this.stats.fragmentMemoryCacheHit = entry.complete
+          ? 'complete'
+          : 'prefix';
+        this.stats.loading.start = performance.now();
+
+        if (entry.complete) {
+          this.timer = setTimeout(() => this.deliverCompleteEntry(entry), 0);
+          return;
+        }
+        this.loadRemainder(
+          loaderContext,
+          config as FragmentLoaderConfig,
+          entry,
+        );
+        return;
+      }
+
+      const syncProgress = (progress: FragmentInFlightProgress) => {
+        if (this.settled) return;
+        this.stats.loading.start = progress.startAt;
+        if (progress.firstAt > 0) {
+          this.stats.loading.first = Math.max(
+            progress.firstAt,
+            this.stats.loading.start,
+          );
+        }
+        if (progress.loaded > this.stats.loaded) {
+          this.stats.loaded = progress.loaded;
+        }
+      };
+      const inFlight = url ? cache.acquireInFlight(url, syncProgress) : null;
+      if (!url || !inFlight) {
         this.delegate(context, config, callbacks);
         return;
       }
@@ -467,17 +650,10 @@ export function withFragmentMemoryCache(
       this.activeConfig = config;
       this.callbacks = callbacks as FragmentLoaderCallbacks;
       this.pendingUrl = url;
-      this.pendingEntry = entry;
-      this.stats.fragmentMemoryCacheHit = entry.complete
-        ? 'complete'
-        : 'prefix';
-      this.stats.loading.start = performance.now();
-
-      if (entry.complete) {
-        this.timer = setTimeout(() => this.deliverCompleteEntry(entry), 0);
-        return;
-      }
-      this.loadRemainder(loaderContext, config as FragmentLoaderConfig, entry);
+      this.releaseInFlight = inFlight.release;
+      this.stats.fragmentMemoryCacheHit = 'complete';
+      syncProgress(inFlight.progress);
+      this.waitForInFlight(inFlight);
     }
 
     abort(): void {
@@ -497,6 +673,7 @@ export function withFragmentMemoryCache(
 
     destroy(): void {
       if (!this.delegated && !this.settled) this.restorePendingEntry();
+      this.settled = true;
       this.clearPending();
       this.callbacks = null;
       this.activeContext = null;
@@ -515,9 +692,32 @@ export function withFragmentMemoryCache(
         clearTimeout(this.timer);
         this.timer = null;
       }
+      const releaseInFlight = this.releaseInFlight;
+      this.releaseInFlight = null;
+      releaseInFlight?.();
       const controller = this.controller;
       this.controller = null;
       controller?.abort();
+    }
+
+    private waitForInFlight(inFlight: FragmentInFlightHandle): void {
+      const isCurrent = () =>
+        this.releaseInFlight === inFlight.release && !this.settled;
+      void inFlight.promise.then(
+        (entry) => {
+          if (!isCurrent()) return;
+          this.clearPending();
+          if (entry?.complete) {
+            this.deliverCompleteEntry(entry);
+            return;
+          }
+          this.fallbackToBaseLoader();
+        },
+        () => {
+          if (!isCurrent()) return;
+          this.fallbackToBaseLoader();
+        },
+      );
     }
 
     private restorePendingEntry(): void {

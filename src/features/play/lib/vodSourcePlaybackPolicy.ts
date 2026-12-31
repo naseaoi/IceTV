@@ -35,6 +35,12 @@ export function shouldSkipVodSpeculativeMedia(sourceKey: string): boolean {
   return sourceKey === 'xigua';
 }
 
+const PPNIX_FORWARD_PREFETCH_COUNT = 2;
+
+export function getVodForwardPrefetchCount(sourceKey: string): number {
+  return sourceKey === 'ppnix' ? PPNIX_FORWARD_PREFETCH_COUNT : 0;
+}
+
 export const VOD_STARTUP_PROGRESS_POLL_MS = 250;
 const VOD_STARTUP_TOTAL_WINDOW_MULTIPLIER = 4;
 

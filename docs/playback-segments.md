@@ -26,6 +26,8 @@
 - 片尾预载只留下一集的原始主清单与所选一档子清单，合计最多 1 MiB、最长 120 秒，按请求、响应最终地址及代理内层地址的签名有效期收紧。源和完整请求地址须相同，不能套用分片归一化键。命中时跳过当前集的 `Warm-Only`，仍按起播时的开关过滤广告。
 - 主清单和子清单只供同一次起播的首次请求，首档不同则放弃子清单，重新加载走网络。回填预载时序供 ABR 估算切档成本，清单命中不算线路成功。
 - 关闭连播或开启省流量时跳过下一集预热。分片预载另受片尾窗口限制，西瓜跳过媒体预载。
+- `vodSourcePlaybackPolicy.ts` 的 `getVodForwardPrefetchCount()` 为 `ppnix` 开启当前集点播后两片前向预取，其余源返回 0 且不创建控制器。由 `vodForwardPrefetch.ts` 在首片主轨分片下载完成后按当前档位 `details.fragments` 并发预取 `N+1`、`N+2`，超时沿用当前 `hls.config.fragLoadPolicy.default` 的首字节与整片上限，复用 24 MiB / 8 条全局内存缓存与单片 12 MiB 上限，跳过省流量与慢网（复用 `src/lib/hls-buffer-policy.ts`）、直播、初始化段、字节范围、LL-HLS part、测速分片与 `/api/proxy/` 代理分片；窗口移动、线路切换或释放时取消窗外在途并移除本控制器写入的未消费窗外条目（保留当前片与其他写入方条目），预取失败静默且本窗口内不重试。
+- `fragmentMemoryCache.ts` 登记在途预取并按归一化键合并，每条在途记录仅允许一个等待者接管（释放后可再次接管，其余请求直接走基础加载器）。`FragmentMemoryCacheLoader` 等待在途期间持续同步预取起点、首字节时间与已收字节到 `stats`，成功按完整缓存路径交付并回填真实耗时，首字节超时、失败、取消或不完整时回退基础加载器整片重拉；正式请求 `abort` / `destroy` 仅解除自身等待，不取消在途预取。
 - 详情请求和入口预热经 `video-prefetch.ts` 的 `fetchSharedPlaybackDetail()` 按账号、源和 ID 短时共享在途与成功结果，成功写快照，失败不缓存。标题预热与播放页完整搜索共用 `src/lib/search-stream.client.ts` 的 `subscribePlaybackSearch()`，按账号与归一化关键词共享在途流式任务，预热本身算一个订阅者，仅完整结束时按源序写入会话缓存并截断至条数上限；断流不写缓存。quick 首播不能等它。
 - 继续观看、历史、常看和片单卡片经 `usePlaybackIntentPrefetch()` 延迟响应 hover / focus，遵守省流量，不能可见即预热；触发时经动态 `import` 同步预加载播放器模块与 `proxy-modes`，不向列表页静态引入播放器代码。单源搜索卡片跳转前可存普通源详情快照；懒解析源仍等完整详情。
 - `src/lib/source-playback-stats.ts` 的常用源统计键是站点 `SearchResult.source`，误用测速与自动换源的 `{source}-{id}` 会静默查空。

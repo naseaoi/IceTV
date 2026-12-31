@@ -1,5 +1,6 @@
 import {
   buildVodHlsLoadPolicies,
+  getVodForwardPrefetchCount,
   getVodHlsBufferOverrides,
   resolveVodM3U8ProxyTimeoutMs,
   resolveVodMediaRequestPolicy,
@@ -174,5 +175,12 @@ describe('VOD source playback policy', () => {
     expect(resolveVodSourceFragmentTimeoutMs('xigua', 45_000)).toBe(45_000);
     expect(resolveVodSourceFragmentTimeoutMs('other', 10_000)).toBe(10_000);
     expect(resolveVodSourceFragmentTimeoutMs(undefined, 10_000)).toBe(10_000);
+  });
+
+  it('enables two-segment forward prefetch only for ppnix', () => {
+    expect(getVodForwardPrefetchCount('ppnix')).toBe(2);
+    expect(getVodForwardPrefetchCount('xigua')).toBe(0);
+    expect(getVodForwardPrefetchCount('other')).toBe(0);
+    expect(getVodForwardPrefetchCount('')).toBe(0);
   });
 });

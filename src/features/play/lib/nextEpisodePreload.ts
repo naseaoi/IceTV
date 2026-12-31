@@ -1,8 +1,6 @@
 import { filterM3U8AdsForSource } from '@/features/play/lib/ad-segment-detector';
 import {
   type FragmentMemoryCache,
-  type FragmentMemoryEntry,
-  createFragmentEntryFromResponse,
   fragmentMemoryCache,
   FragmentMemoryCacheLoader,
   isCacheableFragmentUrl,
@@ -10,6 +8,14 @@ import {
 import { resolveLazyEpisodeUrl } from '@/features/play/lib/lazyEpisode';
 import { isPlayPagePath } from '@/features/play/lib/playPageUrl';
 import { storePreloadedPlaylist } from '@/features/play/lib/preloadedPlaylist';
+import {
+  type PreloadFetcher,
+  defaultPreloadFetcher,
+  discardBody,
+  isSaveDataEnabled,
+  loadSegmentEntry,
+  SEGMENT_PRELOAD_MAX_BYTES,
+} from '@/features/play/lib/preloadSegment';
 import {
   buildVodProxyUrl,
   isVodM3u8Url,
@@ -19,17 +25,18 @@ import { createTimedAbortController } from '@/lib/downstream-sources/shared';
 import { getManagedVideo } from '@/lib/player-runtime';
 import { resolveSourcePlaybackRoute } from '@/lib/proxy-modes';
 
+export type { PreloadFetcher } from '@/features/play/lib/preloadSegment';
+
 export const NEXT_EPISODE_PRELOAD_LIMITS = {
   remainingSeconds: 60,
   healthyBufferSeconds: 15,
   maxSegments: 3,
-  maxBytes: 12 * 1024 * 1024,
+  maxBytes: SEGMENT_PRELOAD_MAX_BYTES,
   checkIntervalMs: 2_000,
 } as const;
 
 const BUFFER_TOLERANCE_SECONDS = 0.5;
 const PLAYLIST_TIMEOUT_MS = 10_000;
-const SEGMENT_TIMEOUT_MS = 20_000;
 
 export type NextEpisodeWarmUpConditions = {
   autoPlayNext: boolean;
@@ -208,31 +215,6 @@ export function selectPreloadSegmentUrls(
     .filter((url): url is string => isCacheableFragmentUrl(url));
 }
 
-type PreloadResponse = {
-  ok: boolean;
-  status: number;
-  url?: string;
-  headers?: { get: (name: string) => string | null } | null;
-  body?: ReadableStream<Uint8Array> | null;
-  text: () => Promise<string>;
-  arrayBuffer: () => Promise<ArrayBuffer>;
-};
-
-export type PreloadFetcher = (
-  url: string,
-  init: RequestInit,
-) => Promise<PreloadResponse>;
-
-const defaultFetcher: PreloadFetcher = (url, init) => fetch(url, init);
-
-async function discardBody(response: PreloadResponse): Promise<void> {
-  try {
-    await response.body?.cancel();
-  } catch {
-    // 丢弃响应体失败不影响后续逻辑
-  }
-}
-
 async function loadPlaylist(
   sourceKey: string,
   url: string,
@@ -270,73 +252,6 @@ async function loadPlaylist(
   }
 }
 
-async function readBodyWithLimit(
-  response: PreloadResponse,
-  maxBytes: number,
-): Promise<Uint8Array | null> {
-  const reader = response.body?.getReader();
-  if (!reader) {
-    const buffer = await response.arrayBuffer();
-    return buffer.byteLength <= maxBytes ? new Uint8Array(buffer) : null;
-  }
-
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (!value) continue;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      await reader.cancel().catch(() => undefined);
-      return null;
-    }
-    chunks.push(value);
-  }
-  const data = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    data.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return data;
-}
-
-async function loadSegmentEntry(
-  url: string,
-  fetcher: PreloadFetcher,
-  signal: AbortSignal,
-  maxBytes: number,
-): Promise<FragmentMemoryEntry | null> {
-  const timed = createTimedAbortController(signal, SEGMENT_TIMEOUT_MS);
-  try {
-    const startedAt = performance.now();
-    const response = await fetcher(url, {
-      mode: 'cors',
-      credentials: 'same-origin',
-      signal: timed.signal,
-    });
-    const respondedAt = performance.now();
-    const declaredBytes = Number(response.headers?.get('content-length'));
-    if (!response.ok || declaredBytes > maxBytes) {
-      await discardBody(response);
-      return null;
-    }
-    const data = await readBodyWithLimit(response, maxBytes);
-    if (!data) return null;
-    return createFragmentEntryFromResponse(response, data, {
-      streamEnded: true,
-      requestedBytes: null,
-      ttfbMs: respondedAt - startedAt,
-      transferMs: performance.now() - respondedAt,
-    });
-  } catch {
-    return null;
-  } finally {
-    timed.cleanup();
-  }
-}
-
 export type PreloadEpisodeFragmentsOptions = {
   sourceKey: string;
   episodeUrl: string;
@@ -355,7 +270,7 @@ export async function preloadEpisodeFragments(
   const { sourceKey, signal } = options;
   if (shouldSkipVodSpeculativeMedia(sourceKey)) return 0;
   const cache = options.cache ?? fragmentMemoryCache;
-  const fetcher = options.fetcher ?? defaultFetcher;
+  const fetcher = options.fetcher ?? defaultPreloadFetcher;
 
   const resolvedUrl = await resolveLazyEpisodeUrl(
     sourceKey,
@@ -465,14 +380,6 @@ function getHlsLevelBitrate(hls: HlsLike): number | null {
     if (bitrate > 0) return bitrate;
   }
   return null;
-}
-
-function isSaveDataEnabled(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  const connection = (
-    navigator as Navigator & { connection?: { saveData?: boolean } }
-  ).connection;
-  return connection?.saveData === true;
 }
 
 function checkPreloadSession(session: PreloadSession): void {

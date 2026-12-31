@@ -46,6 +46,7 @@ import {
   SERVER_ROUTE_FAILURE_THRESHOLD,
 } from '@/features/play/lib/vodAutoRoutePolicy';
 import { createVodBufferBudgetController } from '@/features/play/lib/vodBufferBudgetController';
+import { createVodForwardPrefetchController } from '@/features/play/lib/vodForwardPrefetch';
 import {
   createVodFragmentCacheRecoveryLoader,
   shouldRecoverVodFragmentHttpCache,
@@ -69,6 +70,7 @@ import {
 import { buildVodProxyUrl } from '@/features/play/lib/vodProxyUrl';
 import {
   buildVodHlsLoadPolicies,
+  getVodForwardPrefetchCount,
   getVodHlsBufferOverrides,
   resolveVodSourceFragmentTimeoutMs,
   resolveVodStartupTimeouts,
@@ -589,6 +591,14 @@ export function createVodM3u8Loader({
       video,
       bufferFullErrorDetail: Hls.ErrorDetails?.BUFFER_FULL_ERROR,
     });
+    const forwardPrefetchCount = getVodForwardPrefetchCount(sourceKey);
+    const forwardPrefetchController =
+      forwardPrefetchCount > 0
+        ? createVodForwardPrefetchController({
+            hls,
+            lookahead: forwardPrefetchCount,
+          })
+        : null;
     const failCurrentSource = (reason: string, error?: unknown) => {
       const failureKind = getHlsPlaybackFailureKind(error);
       writeSourcePlaybackFailure(
@@ -671,6 +681,7 @@ export function createVodM3u8Loader({
         hls.config,
         buildVodHlsLoadPolicies(sourceKey, hasUntriedRoute()),
       );
+      forwardPrefetchController?.reset();
       recoveryController.cancelPendingRetry();
       speedSamples.length = 0;
       sampledSpeed = undefined;
@@ -934,6 +945,7 @@ export function createVodM3u8Loader({
       vodRuntimeResourceWaits.delete(video);
       clearVodStartupProgress(video);
       rateLimitLoader.dispose();
+      forwardPrefetchController?.dispose();
       qualityController.dispose();
       recoveryController.dispose();
       cancelForbiddenRefresh?.();
@@ -1243,6 +1255,7 @@ export function createVodM3u8Loader({
       markStartupProgress();
       bufferBudgetController.handleFragmentLoaded(data?.frag);
       qualityController.handleFragmentLoaded(data?.frag);
+      forwardPrefetchController?.handleFragmentLoaded(data);
       // 恢复时重下的失败位置之前的分片可能命中浏览器缓存，不能当作线路恢复，否则直连失败永远凑不满回退阈值
       if (
         !isVodRuntimeWaitingForResource(video) &&
@@ -1321,6 +1334,7 @@ export function createVodM3u8Loader({
         : null;
       bufferBudgetController.handleFragmentLoading(data?.frag);
       qualityController.handleFragmentLoading(levelIndex);
+      forwardPrefetchController?.handleFragmentLoading(data);
     };
 
     const onHlsFragBuffered = function () {
