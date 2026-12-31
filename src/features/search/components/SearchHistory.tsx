@@ -13,6 +13,7 @@ import {
   SEARCH_HISTORY_TITLE_TEXT_CLASS,
 } from '@/features/search/lib/search-layout';
 import { normalizeSearchQueryInput } from '@/features/search/lib/searchQuery';
+import { useCloseSubviewOnBack } from '@/hooks/useCloseOnBack';
 import { useListLayoutMotion } from '@/hooks/useListLayoutMotion';
 import { useLongPress } from '@/hooks/useLongPress';
 import { clearSearchHistory, deleteSearchHistory } from '@/lib/db.client';
@@ -86,6 +87,9 @@ export default function SearchHistory({
   const containerRef = useListLayoutMotion<HTMLUListElement>(searchHistory);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [editing, setEditing] = useState(false);
+  useCloseSubviewOnBack(editing && !loading && searchHistory.length > 0, () =>
+    setEditing(false),
+  );
 
   useEffect(() => {
     if (searchHistory.length === 0) setEditing(false);

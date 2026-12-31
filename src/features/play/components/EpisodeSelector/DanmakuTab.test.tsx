@@ -6,6 +6,7 @@ import {
   buildDanmakuScopeKey,
   readDanmakuOffset,
 } from '@/lib/local-preferences';
+import { installCloseWatcherMock } from '@/test-utils/close-watcher';
 
 jest.mock(
   '@/features/play/components/EpisodeSelector/DanmakuEpisodePicker',
@@ -236,5 +237,27 @@ describe('DanmakuTab reload controls', () => {
       displayHeading.compareDocumentPosition(offsetLabel) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+  });
+
+  it('安卓返回从我的弹幕退回弹幕设置', () => {
+    const back = installCloseWatcherMock();
+    try {
+      mockRuntimeConfig.mockReturnValue({ ENABLE_USER_DANMAKU: true });
+      render(<DanmakuTab {...props} />);
+      expect(back.instances).toHaveLength(0);
+
+      fireEvent.click(screen.getByRole('button', { name: '管理' }));
+      expect(
+        screen.getByRole('button', { name: '测试返回' }),
+      ).toBeInTheDocument();
+
+      act(() => back.back());
+      expect(
+        screen.getByRole('heading', { name: '弹幕匹配', level: 3 }),
+      ).toBeInTheDocument();
+      expect(back.instances.every((watcher) => watcher.destroyed)).toBe(true);
+    } finally {
+      back.restore();
+    }
   });
 });

@@ -78,7 +78,7 @@ describe('formatWatchHistoryProgress', () => {
     ).toBe('第 3 集 · 看到 12:04');
   });
 
-  it('分组源显示组内集数', () => {
+  it('分组源显示组内集数；单集分组只显示观看位置', () => {
     expect(
       formatWatchHistoryProgress(
         createEntry({
@@ -92,6 +92,19 @@ describe('formatWatchHistoryProgress', () => {
         }),
       ),
     ).toBe('第 3 集 · 看到 01:00');
+    expect(
+      formatWatchHistoryProgress(
+        createEntry({
+          id: 'b',
+          episode_index: 2,
+          total_episodes: 3,
+          group_label: '线路2',
+          group_index: 1,
+          group_total: 1,
+          position: 60,
+        }),
+      ),
+    ).toBe('看到 01:00');
   });
 
   it('单集作品只显示观看位置；总集数未知但不在第 1 集时仍显示集数', () => {

@@ -208,12 +208,34 @@ export function isTrackingEnabled(
   return record.tracking_enabled ?? record.series_status !== 'ended';
 }
 
-export function hasPlayRecordUpdate(record: PlayRecord): boolean {
-  if (!isTrackingEnabled(record)) return false;
-
+function hasUnseenEpisodes(record: PlayRecord): boolean {
   const { currentEpisode, totalEpisodes } = getPlayRecordEpisodeDisplay(record);
   const baseline = getPlayRecordUpdateBaseline(record);
   return totalEpisodes > baseline && currentEpisode < totalEpisodes;
+}
+
+export function hasPlayRecordUpdate(record: PlayRecord): boolean {
+  return (
+    (isTrackingEnabled(record) ||
+      (record.tracking_enabled === undefined &&
+        record.ended_update_pending === true)) &&
+    hasUnseenEpisodes(record)
+  );
+}
+
+// 缺省追更随完结关闭，只延续转为完结时尚未看完的更新。
+export function deriveEndedUpdatePending(
+  record: PlayRecord,
+  previous: PlayRecord | null | undefined,
+): PlayRecord {
+  const pending =
+    record.series_status === 'ended' &&
+    record.tracking_enabled === undefined &&
+    previous &&
+    (previous.series_status !== 'ended' ||
+      previous.ended_update_pending === true) &&
+    hasUnseenEpisodes(record);
+  return { ...record, ended_update_pending: pending ? true : undefined };
 }
 
 export function getPlayRecordMessageReadThrough(record: PlayRecord): number {
@@ -267,6 +289,8 @@ export function markPlayRecordUpdateRead(
   );
   return {
     ...record,
+    ended_update_pending:
+      nextBaseline >= totalEpisodes ? undefined : record.ended_update_pending,
     ...(isGroupedPlayRecordScale(record)
       ? { update_baseline_group_total: nextBaseline }
       : { update_baseline_episodes: nextBaseline }),
@@ -391,7 +415,7 @@ export function mergePlayRecordUpdateBaseline(
       ? undefined
       : Math.min(totalEpisodes, previousLimit, messageRead);
 
-  return {
+  const merged: PlayRecord = {
     ...next,
     update_message_read_episodes: isGrouped ? undefined : nextMessageRead,
     update_message_read_group_total: isGrouped ? nextMessageRead : undefined,
@@ -402,6 +426,7 @@ export function mergePlayRecordUpdateBaseline(
       ? { update_baseline_group_total: Math.max(0, baseline) }
       : { update_baseline_episodes: Math.max(0, baseline) }),
   };
+  return deriveEndedUpdatePending(merged, previous);
 }
 
 export const SHELVED_PLAY_RECORD_AGE_MS = 30 * 86_400_000;

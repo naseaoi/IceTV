@@ -25,6 +25,7 @@ import {
   persistEpisodeId,
 } from '@/features/play/lib/danmaku/episode-storage';
 import type { DanmakuMatchCandidate } from '@/features/play/lib/danmaku/types';
+import { useCloseSubviewOnBack } from '@/hooks/useCloseOnBack';
 import {
   buildDanmakuScopeKey,
   readDanmakuEpisodeSearchTitle,
@@ -85,7 +86,10 @@ export const DanmakuEpisodePicker: React.FC<DanmakuEpisodePickerProps> = ({
   const [loading, setLoading] = useState(false);
   const [hasMoreCandidates, setHasMoreCandidates] = useState(false);
   const [boundEpisodeId, setBoundEpisodeId] = useState<number | null>(null);
-  const [openedSource, setOpenedSource] = useState<string | null>(null);
+  const [openedSource, setOpenedSource] = useState<{
+    title: string;
+    manual: boolean;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const pendingRef = useRef(false);
   const generationRef = useRef(0);
@@ -109,8 +113,12 @@ export const DanmakuEpisodePicker: React.FC<DanmakuEpisodePickerProps> = ({
   );
   const openedGroup: DanmakuSourceGroup | null = useMemo(
     () =>
-      sourceGroups.find((group) => group.animeTitle === openedSource) ?? null,
+      sourceGroups.find((group) => group.animeTitle === openedSource?.title) ??
+      null,
     [sourceGroups, openedSource],
+  );
+  useCloseSubviewOnBack(Boolean(openedGroup && openedSource?.manual), () =>
+    setOpenedSource(null),
   );
   const boundCandidate = useMemo(
     () =>
@@ -260,7 +268,7 @@ export const DanmakuEpisodePicker: React.FC<DanmakuEpisodePickerProps> = ({
   useEffect(() => {
     if (autoOpenedRef.current || boundSourceTitle === null) return;
     autoOpenedRef.current = true;
-    setOpenedSource(boundSourceTitle);
+    setOpenedSource({ title: boundSourceTitle, manual: false });
   }, [boundSourceTitle, candidates]);
 
   // 与加载器一致，优先用该集上次手动匹配时的关键词，已绑定的弹幕集才能出现在结果里
@@ -466,7 +474,9 @@ export const DanmakuEpisodePicker: React.FC<DanmakuEpisodePickerProps> = ({
                   ref={hasBound ? boundItemRef : null}
                   type='button'
                   aria-current={hasBound ? 'true' : undefined}
-                  onClick={() => setOpenedSource(group.animeTitle)}
+                  onClick={() =>
+                    setOpenedSource({ title: group.animeTitle, manual: true })
+                  }
                   className={`flex w-full shrink-0 items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors ${
                     hasBound
                       ? 'bg-brand-500/[0.08] dark:bg-brand-400/[0.08]'

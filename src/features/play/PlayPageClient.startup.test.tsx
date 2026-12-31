@@ -147,6 +147,8 @@ jest.mock('@/features/play/lib/vodProbe', () => ({
 
 jest.mock('@/features/playback-stats/hooks/usePlaybackStatsReporter', () => ({
   usePlaybackStatsReporter: () => ({
+    viewerCount: 0,
+    updateViewerCount: jest.fn(),
     startPlaybackStatsSession: jest.fn(),
     reportPlaybackStats: jest.fn(),
     handlePlaybackStatsEvent: jest.fn(),
@@ -224,6 +226,33 @@ function reply(body: unknown, status = 200): ApiRoute {
       ok: status >= 200 && status < 300,
       status,
       json: async () => body,
+    });
+}
+
+function replySearchStream(results: SearchResult[]): ApiRoute {
+  const sources = Array.from(new Set(results.map((item) => item.source)));
+  const events = [
+    { type: 'start', totalSources: sources.length, sources },
+    ...results.map((item) => ({
+      type: 'source_result',
+      source: item.source,
+      results: [item],
+    })),
+    {
+      type: 'complete',
+      totalResults: results.length,
+      completedSources: sources.length,
+    },
+  ];
+  const text = events
+    .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+    .join('');
+  return () =>
+    Promise.resolve({
+      ok: true,
+      status: 200,
+      body: null,
+      text: async () => text,
     });
 }
 
@@ -332,7 +361,7 @@ describe('PlayPageClient 起播等历史恢复', () => {
       '/api/playrecords?title': reply(createPlayRecords(resumed)),
       '/api/search/quick': reply({ detail: other }),
       '/api/detail': reply(resumed),
-      '/api/search': reply({ results: [resumed, other] }),
+      '/api/search/ws': replySearchStream([resumed, other]),
     });
     openPlayPage({});
     await flushStartup();
@@ -435,7 +464,7 @@ describe('PlayPageClient 起播等历史恢复', () => {
     beforeEach(() => {
       installFetch({
         '/api/detail': reply(resumed),
-        '/api/search': reply({ results: [] }),
+        '/api/search/ws': replySearchStream([]),
         '/api/playrecords': reply(createPlayRecords(resumed)),
       });
     });

@@ -3,6 +3,7 @@
 import { installStreamPolyfills } from '@/app/api/test-utils/stream-polyfills';
 import { validateSourceSearch } from '@/features/admin/lib/source-search-validation.server';
 import { buildCmsSearchUrl } from '@/lib/cms-search.server';
+import { clearCmsSearchPreferencesForTests } from '@/lib/cms-search-page.server';
 import { probeSourceSearch, searchFromApi } from '@/lib/downstream';
 import {
   acquireUpstreamSearchSlot,
@@ -19,7 +20,7 @@ import { getSourceCacheKey } from '@/lib/source-cache-key';
 import { recordSourceSearchOutcome } from '@/lib/source-health.server';
 
 jest.mock('@/lib/config', () => ({
-  API_CONFIG: { search: { headers: {} } },
+  API_CONFIG: { search: { headers: {} }, detail: { headers: {} } },
   getConfigForRead: jest.fn().mockResolvedValue({ SiteConfig: {} }),
 }));
 jest.mock('@/lib/source-health.server', () => ({
@@ -49,6 +50,7 @@ function response(data: unknown) {
 }
 
 beforeEach(() => {
+  clearCmsSearchPreferencesForTests();
   clearSearchCachesForTests();
   jest.clearAllMocks();
   global.fetch = jest.fn();
@@ -141,7 +143,7 @@ it.each([
   await expect(
     searchFromApi(site, '龙珠', { reportFailure: true }),
   ).rejects.toBeInstanceOf(SearchSourceUnavailableError);
-  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
   expect(recordSourceSearchOutcome).toHaveBeenCalledTimes(1);
   expect(recordSourceSearchOutcome).toHaveBeenCalledWith(
     'cms',
@@ -155,7 +157,7 @@ it.each([
   expect(peekCachedSearchPage(cacheKey, '龙珠', 1)).toBeNull();
   fetchMock.mockImplementation(async () => response({ list: [item] }));
   expect(await searchFromApi(site, '龙珠')).toHaveLength(1);
-  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(fetchMock).toHaveBeenCalledTimes(3);
 });
 
 it.each([0, '0'])(
@@ -206,6 +208,23 @@ it('混合有效和脏条目时只保留有效条目，检测与搜索均成功'
     'ok',
     expect.any(Number),
   );
+});
+
+it('普通 CMS 搜索与后台检测保留完整季数', async () => {
+  (global.fetch as jest.Mock).mockImplementation(async () =>
+    response({ list: [], total: 0 }),
+  );
+  await searchFromApi(site, '庆余年第二季');
+  await validateSourceSearch(
+    site,
+    '庆余年第二季',
+    new AbortController().signal,
+  );
+  expect(
+    (global.fetch as jest.Mock).mock.calls.map(([url]) =>
+      new URL(url).searchParams.get('wd'),
+    ),
+  ).toEqual(['庆余年第二季', '庆余年第二季']);
 });
 
 it('原词按页数搜索，补查最多第一页，补查结果使用独立缓存', async () => {

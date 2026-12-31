@@ -76,7 +76,7 @@ it('每次请求重新签名，固定时间戳与实测成功的签名一致', a
   const first = new URL((global.fetch as jest.Mock).mock.calls[0][0]);
   expect(first.origin).toBe('https://api.olelive.com');
   expect(first.pathname).toBe(
-    `/v1/pub/index/search/${encodeURIComponent('庆余年 /')}/vod/0/1/12`,
+    `/v1/pub/index/search/${encodeURIComponent('庆余年 /')}/vod/0/1/48`,
   );
   expect(first.searchParams.get('_vv')).toBe(
     '02e0ae31b21150d129e110fb37a3dcb4',
@@ -111,6 +111,19 @@ it('搜索映射相对封面、年份、分类名和完结状态，保留空剧�
       douban_id: 0,
     },
   ]);
+});
+
+it('首页超过 12 条时保留所有公开作品，排除 VIP 与成人分区', async () => {
+  const items = Array.from({ length: 41 }, (_, i) => ({ ...item, id: i + 1 }));
+  const list = [...items, { ...item, vip: true }, { ...item, typeId1: 5 }];
+  (global.fetch as jest.Mock).mockResolvedValue(
+    response(searchPayload(list, list.length)),
+  );
+  const results = await searchFromOlevod(site, '庆余年');
+  expect(results.map(({ id }) => id)).toEqual(
+    items.map(({ id }) => String(id)),
+  );
+  expect(global.fetch).toHaveBeenCalledTimes(1);
 });
 
 it('搜索按 vip 字段过滤游客不可播条目，保留普通电影、剧集与超清画质', async () => {
@@ -259,6 +272,7 @@ it('详情直接返回媒体地址，过滤不可播放项并保留上游集名'
         ...item,
         content: '<p>完整简介</p>',
         typeId1Name: '连续剧',
+        class: '',
         typeIdName: '国产剧',
         urls: [
           episode,
@@ -283,7 +297,11 @@ it('详情直接返回媒体地址，过滤不可播放项并保留上游集名'
   const result = await getDetailFromOlevod(site, '55678');
   expect(result.episodes).toEqual([episode.url, 'https://cdn.example/4.m3u8']);
   expect(result.episodes_titles).toEqual(['第01集', '第04集']);
-  expect(result).toMatchObject({ desc: '完整简介', type_name: '连续剧' });
+  expect(result).toMatchObject({
+    desc: '完整简介',
+    type_name: '连续剧',
+    class: '国产剧',
+  });
   expect((global.fetch as jest.Mock).mock.calls[0][0]).toContain(
     '/detail/55678/true?_vv=',
   );

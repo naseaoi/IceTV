@@ -1,8 +1,35 @@
+import {
+  getContentEpisodeIndex,
+  getEpisodeGroupKind,
+  hasUsableEpisodeGroups,
+  resolveEpisodeGroupPosition,
+} from '@/lib/episode-groups';
 import { SearchResult } from '@/lib/types';
 
 export interface ResolvedEpisodeTarget {
   index: number;
   preserveProgress: boolean;
+}
+
+interface EpisodeSegment {
+  start: number;
+  count: number;
+}
+
+function getTargetSegments(detail: SearchResult): EpisodeSegment[] {
+  const total = detail.episodes.length;
+  if (
+    hasUsableEpisodeGroups(detail.episode_groups, total) &&
+    getEpisodeGroupKind(detail) === 'lines'
+  ) {
+    let start = 0;
+    return detail.episode_groups.map((group) => {
+      const segment = { start, count: group.count };
+      start += group.count;
+      return segment;
+    });
+  }
+  return [{ start: 0, count: total }];
 }
 
 function normalizeEpisodeTitle(title: string): string {
@@ -89,45 +116,90 @@ export function resolveEpisodeTargetIndex(
   const safeCurrentIndex = Number.isInteger(currentIndex)
     ? Math.max(0, currentIndex)
     : 0;
-  const fallbackIndex =
-    safeCurrentIndex < targetEpisodes.length ? safeCurrentIndex : 0;
 
-  const currentTitles = currentDetail?.episodes_titles || [];
+  const currentAllTitles = currentDetail?.episodes_titles || [];
+  const sourceOffset = getContentEpisodeIndex(currentDetail, safeCurrentIndex);
+  const currentLinePosition =
+    currentDetail && getEpisodeGroupKind(currentDetail) === 'lines'
+      ? resolveEpisodeGroupPosition(
+          currentDetail.episode_groups,
+          safeCurrentIndex,
+          currentDetail.episodes.length,
+        )
+      : null;
+  const currentTitles = currentLinePosition
+    ? currentAllTitles.slice(
+        safeCurrentIndex - currentLinePosition.episodeOffset,
+        safeCurrentIndex -
+          currentLinePosition.episodeOffset +
+          currentLinePosition.groupCount,
+      )
+    : currentAllTitles;
+
   const targetTitles = targetDetail?.episodes_titles || [];
-
   const currentEpisodeLabel =
-    currentTitles[safeCurrentIndex] || `${safeCurrentIndex + 1}`;
+    currentTitles[sourceOffset] || `${sourceOffset + 1}`;
   const currentEpisodeNumber =
     extractEpisodeNumberFromTitle(currentEpisodeLabel);
+  const segments = getTargetSegments(targetDetail!);
 
   if (currentEpisodeNumber !== null && targetTitles.length > 0) {
-    const matchedIndex = targetTitles.findIndex((title, index) => {
-      const candidate = title || `${index + 1}`;
-      return extractEpisodeNumberFromTitle(candidate) === currentEpisodeNumber;
-    });
-
-    if (matchedIndex >= 0) {
-      return { index: matchedIndex, preserveProgress: true };
+    for (const segment of segments) {
+      const titleLimit = Math.min(
+        segment.count,
+        Math.max(0, targetTitles.length - segment.start),
+      );
+      for (let offset = 0; offset < titleLimit; offset += 1) {
+        const candidate =
+          targetTitles[segment.start + offset] || `${offset + 1}`;
+        if (extractEpisodeNumberFromTitle(candidate) === currentEpisodeNumber) {
+          return { index: segment.start + offset, preserveProgress: true };
+        }
+      }
     }
 
     const currentSeq = parseConsecutiveNumbering(currentTitles);
-    const targetSeq = parseConsecutiveNumbering(targetTitles);
+    if (currentSeq) {
+      for (const segment of segments) {
+        const segmentTitles = targetTitles.slice(
+          segment.start,
+          segment.start + segment.count,
+        );
+        const targetSeq = parseConsecutiveNumbering(segmentTitles);
+        if (
+          targetSeq &&
+          targetSeq.length === currentSeq.length &&
+          sourceOffset < targetSeq.length
+        ) {
+          return {
+            index: segment.start + sourceOffset,
+            preserveProgress: true,
+          };
+        }
+      }
+    }
+  }
+
+  let fallbackIndex = 0;
+  let hasFallback = false;
+  for (const segment of segments) {
+    if (sourceOffset >= segment.count) continue;
+    if (!hasFallback) {
+      fallbackIndex = segment.start + sourceOffset;
+      hasFallback = true;
+    }
+    const segmentTitles = targetTitles.slice(
+      segment.start,
+      segment.start + segment.count,
+    );
     if (
-      currentSeq &&
-      targetSeq &&
-      currentSeq.length === targetSeq.length &&
-      safeCurrentIndex < targetSeq.length
+      currentEpisodeNumber !== null &&
+      titlesLookLikeEpisodeNumbering(segmentTitles)
     ) {
-      return { index: safeCurrentIndex, preserveProgress: true };
+      continue;
     }
-
-    if (titlesLookLikeEpisodeNumbering(targetTitles)) {
-      return { index: fallbackIndex, preserveProgress: false };
-    }
+    return { index: segment.start + sourceOffset, preserveProgress: true };
   }
 
-  if (safeCurrentIndex < targetEpisodes.length) {
-    return { index: safeCurrentIndex, preserveProgress: true };
-  }
-  return { index: 0, preserveProgress: false };
+  return { index: fallbackIndex, preserveProgress: false };
 }

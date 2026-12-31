@@ -20,6 +20,8 @@ jest.mock('@/lib/upstream-proxy-pool.server', () => ({
   fetchViaUpstreamRoute: (...args: unknown[]) => mockNetwork(...args),
 }));
 const mockFetch = jest.fn();
+const mockAuthorize = jest.fn().mockResolvedValue(null);
+const mockValidate = jest.fn(async (url: string) => ({ ok: true, url }));
 const mockAuthorization = jest.fn(async () => ({
   authorized: true,
   via: 'session',
@@ -45,12 +47,12 @@ jest.mock('@/lib/live-access.server', () => ({
   canUserWatchLive: async () => true,
 }));
 jest.mock('@/lib/proxy-auth', () => ({
-  authorizeProxyRequest: async () => null,
+  authorizeProxyRequest: (...args: unknown[]) => mockAuthorize(...args),
   resolveProxyAuthorization: () => mockAuthorization(),
 }));
 jest.mock('@/lib/url-guard', () => ({
   fetchWithUrlGuard: (...args: unknown[]) => mockFetch(...args),
-  validateProxyUrlForRequest: async (url: string) => ({ ok: true, url }),
+  validateProxyUrlForRequest: (url: string) => mockValidate(url),
   UrlValidationError: class extends Error {},
 }));
 jest.mock('@/lib/http-proxy-json', () => ({
@@ -103,6 +105,7 @@ it.each([
     mockFetch.mockResolvedValue({
       ok: false,
       status: 503,
+      headers: new Headers(),
       statusText: 'Unavailable',
       body: { cancel },
     });
@@ -200,6 +203,7 @@ it.each([
     mockFetch.mockClear().mockResolvedValue({
       ok: false,
       status: 503,
+      headers: new Headers(),
       body: { cancel: jest.fn().mockResolvedValue(undefined) },
     });
     await handle({
@@ -331,36 +335,77 @@ it('logo 成功响应只允许浏览器私有缓存', async () => {
   expect(response.headers.has('Vercel-CDN-Cache-Control')).toBe(false);
 });
 
-it.each(['network', 'http'])(
-  'logo %s 失败短期缓存且不重复回源',
-  async (kind) => {
-    mockFetch.mockReset();
-    if (kind === 'network')
-      mockFetch.mockRejectedValue(new Error('connection failed'));
-    else
-      mockFetch.mockResolvedValue({
-        ok: false,
-        status: 403,
-        body: { cancel: jest.fn() },
-      });
-    const target = {
-      ...request,
-      url: request.url.replace('image.jpg', `negative-${kind}.jpg`),
-    } as NextRequest;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const response = await logoRoute.GET(target);
-      expect(response.status).toBe(502);
-      expect(response.headers.get('Cache-Control')).toBe(
-        'private, max-age=120',
-      );
-    }
+it('旧收藏按原地址鉴权，校验并回源 jsDelivr，中文台标网络失败后命中负缓存', async () => {
+  const original =
+    'https://gitee.com/mytv-android/myTVlogo/raw/main/img/央视.png';
+  const cdn =
+    'https://cdn.jsdelivr.net/gh/mytv-android/myTVlogo@main/img/央视.png';
+  const target = {
+    ...request,
+    url: `http://localhost/api/proxy/logo?url=${encodeURIComponent(original)}`,
+  } as NextRequest;
+  mockFetch.mockReset().mockRejectedValue(new Error('connection failed'));
+  const response = await logoRoute.GET(target);
+  expect(mockAuthorize).toHaveBeenCalledWith(target, 'logo', original);
+  expect(mockValidate).toHaveBeenCalledWith(cdn);
+  expect(mockFetch).toHaveBeenCalledWith(cdn, expect.anything());
+  expect(response.status).toBe(502);
+  expect(response.headers.get('Cache-Control')).toBe('private, max-age=120');
+  expect((await logoRoute.GET(target)).status).toBe(502);
+  expect(mockFetch).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  [403, 7200],
+  [404, 7200],
+  [410, 7200],
+  [503, 120],
+  [200, 120],
+])('logo 上游 %i 返回非图片时负缓存 %i 秒', async (status, seconds) => {
+  const target = {
+    ...request,
+    url: request.url.replace(
+      'image.jpg',
+      `negative-${status}.jpg%3Ftoken%3Dsecret`,
+    ),
+  } as NextRequest;
+  mockFetch.mockReset().mockImplementation(
+    async () =>
+      new Response('error', {
+        status,
+        headers: { 'content-type': 'text/html' },
+      }),
+  );
+  const start = Date.now();
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(start);
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    const response = await logoRoute.GET(target);
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({ error: '台标暂时无法加载' });
+    expect(response.headers.get('Cache-Control')).toBe(
+      `private, max-age=${seconds}`,
+    );
+    clock.mockReturnValue(start + (seconds - 10) * 1000);
+    const cached = await logoRoute.GET(target);
+    expect(cached.status).toBe(502);
+    expect(cached.headers.get('Cache-Control')).toBe('private, max-age=10');
     expect(mockFetch).toHaveBeenCalledTimes(1);
-    const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 120_001);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith('台标代理回源失败', {
+      hostname: 'example.com',
+      status,
+      contentType: 'text/html',
+      source: 'live',
+    });
+    clock.mockReturnValue(start + seconds * 1000);
     await logoRoute.GET(target);
     expect(mockFetch).toHaveBeenCalledTimes(2);
+  } finally {
     clock.mockRestore();
-  },
-);
+    warn.mockRestore();
+  }
+});
 
 it('直播预检成功仅读取响应头并取消正文', async () => {
   const cancel = jest.fn().mockResolvedValue(undefined);

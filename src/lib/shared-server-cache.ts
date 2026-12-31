@@ -147,6 +147,10 @@ export function createSharedServerCache<T>(
     }
   }
 
+  function sharedCacheKey(key: string) {
+    return `${options.name}:${createHash('sha256').update(key).digest('hex')}`;
+  }
+
   async function load(
     key: string,
     loader: () => Promise<T>,
@@ -162,7 +166,7 @@ export function createSharedServerCache<T>(
         local.set(key, value);
       return value;
     }
-    const sharedKey = `${options.name}:${createHash('sha256').update(key).digest('hex')}`;
+    const sharedKey = sharedCacheKey(key);
     const deadline = Date.now() + maxWaitMs;
     let delayMs = 50;
     while (true) {
@@ -258,6 +262,15 @@ export function createSharedServerCache<T>(
     },
     set: local.set,
     peek: local.peek,
+    // 只读已有结果，不申请回源租约；保留共享记录原有的新鲜期。
+    async peekShared(key: string) {
+      if (!enabled) return null;
+      const record = await db.getSharedCache(sharedCacheKey(key));
+      const cached = local.peek(key) ?? readRecord(key, record);
+      if (cached) counters.sharedHits += 1;
+      else counters.sharedMisses += 1;
+      return cached;
+    },
     invalidate: local.invalidate,
     clear() {
       generation += 1;

@@ -56,6 +56,27 @@ it('同一集内跳过较多也算跳着看', async () => {
   expect(guard.isHeld()).toBe(true);
 });
 
+it('跳过个人位置后切下一集仍保护原进度，拖回重看追上后恢复保存', async () => {
+  const guard = await enter(own(2, 300));
+  guard.locate(2, 1_200, toIndex);
+  watch(guard);
+  guard.locate(3, 0, toIndex);
+  expect(guard.isHeld()).toBe(true);
+  expect(guard.pendingReturn()).toEqual(own(2, 300));
+  guard.locate(2, 230, toIndex);
+  guard.locate(2, 301, toIndex);
+  expect(guard.isHeld()).toBe(false);
+});
+
+it('个人那一集已看完时，房间从下一集中段拖回开头仍算接着看', async () => {
+  const guard = await enter(own(2, 2_300));
+  guard.locate(3, 600, toIndex);
+  watch(guard);
+  expect(guard.isHeld()).toBe(true);
+  guard.locate(3, 10, toIndex);
+  expect(guard.isHeld()).toBe(false);
+});
+
 it('重看旧内容期间不写，追过个人进度后恢复保存', async () => {
   const guard = await enter(own(2, 1_230));
   guard.locate(0, 0, toIndex);
@@ -157,4 +178,89 @@ it('中途进房直接采用当前位置，不再读取记录', () => {
   guard.locate(9, 0, toIndex);
   expect(load).not.toHaveBeenCalled();
   expect(guard.pendingReturn()).toEqual(own(2, 500));
+});
+
+it('同一次跟随重挂不重置，已放行后重新进房按最新个人位置保护', async () => {
+  const guard = await enter(own(2, 300));
+  guard.locate(2, 300, toIndex);
+  watch(guard);
+  guard.enter(work);
+  expect(guard.isHeld()).toBe(false);
+  guard.leave();
+  guard.enter(work, own(2, 600));
+  guard.locate(2, 1200, toIndex);
+  watch(guard);
+  expect(guard.isHeld()).toBe(true);
+  expect(guard.pendingReturn()).toEqual(own(2, 600));
+});
+
+it('未满三分钟再进房保留原进度，不沿用上个房间的接续判断或位置', async () => {
+  const guard = await enter(own(2, 300));
+  guard.locate(2, 300, toIndex);
+  watch(guard, 179);
+  guard.leave();
+  guard.enter(work, own(3, 10));
+  guard.locate(3, 10, toIndex);
+  watch(guard, 1);
+  expect(guard.pendingReturn()).toEqual(own(2, 300));
+  guard.locate(2, 300, toIndex);
+  expect(guard.isHeld()).toBe(true);
+  watch(guard, 179);
+  expect(guard.isHeld()).toBe(false);
+});
+
+it('无个人记录时重新进房仍只需重新看满三分钟', async () => {
+  const guard = await enter(null);
+  watch(guard, 179);
+  guard.leave();
+  guard.enter(work, own(2, 300));
+  guard.locate(5, 100, toIndex);
+  watch(guard, 1);
+  expect(guard.isHeld()).toBe(true);
+  watch(guard, 179);
+  expect(guard.isHeld()).toBe(false);
+});
+
+it.each([null, 100, 1200])(
+  '原进度仍受保护时重新进房忽略上个房间的位置（%s）',
+  async (position) => {
+    const load = jest.fn(async () => own(2, 300));
+    const guard = new PartyProgressGuard(load);
+    guard.enter(work);
+    if (position !== null) {
+      await flush();
+      guard.locate(2, position, toIndex);
+    }
+    guard.leave();
+    guard.enter(work, own(2, 900));
+    await flush();
+    guard.locate(2, 900, toIndex);
+    expect(guard.pendingReturn()).toEqual(own(2, 300));
+    expect(load).toHaveBeenCalledTimes(1);
+  },
+);
+
+it('已放行后重新进房没有实时位置时重读个人记录', async () => {
+  const load = jest.fn(async () => own(2, 600));
+  const guard = new PartyProgressGuard(load);
+  guard.enter(work, own(2, 300));
+  guard.locate(2, 300, toIndex);
+  watch(guard);
+  guard.leave();
+  guard.enter(work);
+  await flush();
+  guard.locate(2, 1200, toIndex);
+  expect(guard.pendingReturn()).toEqual(own(2, 600));
+  expect(load).toHaveBeenCalledTimes(1);
+});
+
+it('个人记录迟到时从远超原进度处切下一集仍保护原进度', async () => {
+  const guard = new PartyProgressGuard(async () => own(2, 300));
+  guard.enter(work);
+  guard.locate(2, 1200, toIndex);
+  await flush();
+  guard.locate(3, 10, toIndex);
+  watch(guard);
+  expect(guard.isHeld()).toBe(true);
+  expect(guard.pendingReturn()).toEqual(own(2, 300));
 });

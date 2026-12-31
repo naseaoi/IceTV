@@ -18,6 +18,7 @@ export type PartyPlaybackInput = {
   episode: PartyEpisode;
   position: number;
   playing: boolean;
+  stalled?: boolean;
   rate: number;
   blockAd: boolean;
   sampledAt: number;
@@ -43,6 +44,8 @@ export type PartyMessage = {
   kind: 'chat' | 'system';
 };
 export type PartySnapshot = {
+  // 当前房间码，重置后随 settings 事件同步给全员
+  inviteCode: string;
   listed: boolean;
   hasPassword: boolean;
   roomId: string;
@@ -59,10 +62,11 @@ export type PartyClosedReason =
   | 'replaced'
   | 'disabled'
   | 'moderated'
+  | 'restarting'
   | 'unauthorized';
 export type PartyEvents = {
   snapshot: PartySnapshot;
-  settings: Pick<PartySnapshot, 'listed' | 'hasPassword'>;
+  settings: Pick<PartySnapshot, 'listed' | 'hasPassword' | 'inviteCode'>;
   members: Pick<PartySnapshot, 'members' | 'hostId'>;
   playback: PartyPlayback;
   message: PartyMessage;
@@ -73,20 +77,18 @@ export type PartyAction =
   | { action: 'settings'; listed?: boolean; password?: string | null }
   | { action: 'playback'; playback: PartyPlaybackInput }
   | { action: 'message'; text: string }
-  | { action: 'kick'; memberId: string }
+  | { action: 'kick' | 'transferHost'; memberId: string }
   | { action: 'leave' | 'close' | 'resetInvite' | 'invite' | 'sync' };
 export type PartyJoinResult = {
   sessionId: string;
   snapshot: PartySnapshot;
-  inviteCode?: string;
+  // 仅下发给房主
   password?: string | null;
 };
-export type PartyCreateResult = PartyJoinResult & {
-  roomId: string;
-  inviteCode: string;
-};
+export type PartyCreateResult = PartyJoinResult & { roomId: string };
 export type PartyActionResult = {
   serverNow: number;
+  // 仅 resetInvite 返回，房主据此立即复制新链接
   inviteCode?: string;
   password?: string | null;
   playback?: PartyPlayback;
@@ -106,11 +108,18 @@ export type PartyListing = {
 };
 export type PartyListingResponse = { rooms: PartyListing[] };
 
-// 随播放统计上报下发给正在看同一作品的账号，领取后凭房间码直接进房
+// 下发给正在看同一作品的账号，领取后凭房间码直接进房
 export type PartyInviteOffer = {
   code: string;
   host: Pick<PartyMember, 'id' | 'nickname' | 'avatar'>;
   episode: PartyEpisode;
   // 下发时刻推算的房间播放位置，秒
   position: number;
+};
+
+// GET /api/watch-party/watching 的事件流，播放页可见期间保持连接
+export type PartyWatchingEvents = {
+  // 连接时、人数变化时与每 20 秒各发一次，兼作保活；人数含本人，不可计数的源为 0
+  viewers: { viewerCount: number };
+  invite: PartyInviteOffer;
 };

@@ -21,6 +21,7 @@ import {
   readDetailSnapshot,
   saveDetailSnapshot,
 } from '@/features/play/lib/detailSnapshot';
+import { resolveEpisodeTargetIndex } from '@/features/play/lib/episodeMapping';
 import { fragmentMemoryCache } from '@/features/play/lib/fragmentMemoryCache';
 import {
   type ProbeSegmentSample,
@@ -76,7 +77,12 @@ import {
 } from '@/lib/play-intent';
 import { prefetchM3U8 } from '@/lib/player-runtime';
 import { getSourcePlaybackRoute } from '@/lib/proxy-modes';
-import { mergeSourceBundle } from '@/lib/source-bundle';
+import {
+  PLAYBACK_SEARCH_TIMEOUT_MS,
+  sortResultsBySourceOrder,
+  subscribePlaybackSearch,
+} from '@/lib/search-stream.client';
+import { getSourceBundle, mergeSourceBundle } from '@/lib/source-bundle';
 import {
   isTrustedSourcePlaybackStat,
   readSourcePlaybackStats,
@@ -95,7 +101,6 @@ import { parseStorageKey } from '@/lib/utils';
 import {
   fetchSharedPlaybackDetail,
   getSharedPlaybackDetail,
-  getSharedPlaybackSearch,
   PlaybackDetailResourceLimitedError,
 } from '@/lib/video-prefetch';
 
@@ -105,7 +110,9 @@ const SOURCE_PROBE_FOREGROUND_LIMIT = SOURCE_PROBE_CONCURRENCY;
 const TRUSTED_SOURCE_PLAYLIST_CHECK_TIMEOUT_MS = 3_000;
 // 起播等历史恢复的上限：播放记录接口正常远在此内返回；超时按当前集起播，记录迟到时照旧由历史恢复换集
 const HISTORY_RESTORE_WAIT_TIMEOUT_MS = 1_000;
-const STARTUP_SEARCH_TIMEOUT_MS = 30_000;
+const STARTUP_SEARCH_TIMEOUT_MS = PLAYBACK_SEARCH_TIMEOUT_MS;
+const EARLY_DECISION_COLLECT_WINDOW_MS = 1_500;
+const SOURCE_STREAM_FLUSH_INTERVAL_MS = 200;
 const detailCache = new Map<
   string,
   { data: SearchResult; expiresAt: number }
@@ -572,6 +579,70 @@ export function updateVideoUrl(
   }
 }
 
+// 增量合入流式候选：保留 prev 已有详情与剧集（含 related_sources），再按服务端顺序稳定排齐
+function mergeStreamedSources(
+  prev: SearchResult[],
+  incoming: SearchResult[],
+  sourceOrder: readonly string[],
+): SearchResult[] {
+  if (incoming.length === 0) {
+    return sortResultsBySourceOrder(prev, sourceOrder);
+  }
+  const prevDetailed = prev.filter(
+    (item) => item.episodes && item.episodes.length > 0,
+  );
+  const prevDetailedKeys = new Set(prevDetailed.map(getSourceKey));
+  const incomingList: SearchResult[] = [];
+  for (const item of incoming) {
+    for (const variant of getSourceBundle(item)) {
+      incomingList.push(variant);
+    }
+  }
+  const incomingKeys = new Set(incomingList.map(getSourceKey));
+
+  const base: SearchResult[] = [];
+  const seen = new Set<string>();
+  const pushUnique = (item: SearchResult) => {
+    const key = getSourceKey(item);
+    if (seen.has(key)) return;
+    seen.add(key);
+    base.push(item);
+  };
+
+  for (const item of prev) {
+    const key = getSourceKey(item);
+    if (prevDetailedKeys.has(key) || !incomingKeys.has(key)) {
+      pushUnique(item);
+    }
+  }
+  for (const item of incomingList) {
+    pushUnique(item);
+  }
+
+  const withBundles = prevDetailed.reduce(
+    (acc, item) => mergeSourceBundle(acc, item),
+    base,
+  );
+  const baseIndex = new Map(
+    base.map((item, index) => [getSourceKey(item), index]),
+  );
+  withBundles.sort(
+    (a, b) =>
+      (baseIndex.get(getSourceKey(a)) ?? Number.MAX_SAFE_INTEGER) -
+      (baseIndex.get(getSourceKey(b)) ?? Number.MAX_SAFE_INTEGER),
+  );
+  return sortResultsBySourceOrder(withBundles, sourceOrder);
+}
+
+// 新详情优先覆盖旧条目，同时保留迟到的其他候选并按服务端顺序稳定排序
+function mergeUpdatedDetailSource(
+  prev: SearchResult[],
+  detail: SearchResult,
+  sourceOrder: readonly string[],
+): SearchResult[] {
+  return sortResultsBySourceOrder(mergeSourceBundle(prev, detail), sourceOrder);
+}
+
 function mergeSourceResult(
   preferred: SearchResult,
   fallback?: SearchResult,
@@ -820,7 +891,9 @@ export function usePlayInit({
               ? mergeSourceResult(fresh, prev)
               : prev,
           );
-          setAvailableSources((prev) => mergeSourceBundle(prev, fresh));
+          setAvailableSources((prev) =>
+            mergeUpdatedDetailSource(prev, fresh, activeSourceOrder),
+          );
         })
         .catch(() => undefined);
     };
@@ -888,71 +961,282 @@ export function usePlayInit({
     };
 
     let sourceSearchFailed = false;
-    const fetchSourcesData = async (query: string): Promise<SearchResult[]> => {
+    let activeSourceOrder: string[] = [];
+
+    interface SourcesSearchDecisionOptions {
+      requestedSource?: string;
+      requestedId?: string;
+      allowRequestedFallback?: boolean;
+    }
+
+    const startSourcesSearch = (
+      query: string,
+      decisionOptions?: SourcesSearchDecisionOptions,
+    ) => {
       setSourceSearchLoading(true);
       setSourceSearchError(null);
-      try {
-        const data = await withAbortableTimeout(
-          (searchSignal) =>
-            waitForSharedLoad(
-              () =>
-                getSharedPlaybackSearch(query) ??
-                (async () => {
-                  const response = await fetch(
-                    `/api/search?q=${encodeURIComponent(query.trim())}`,
-                    { signal: searchSignal },
-                  );
-                  if (!response.ok) throw new Error('播放源搜索失败');
-                  return response.json();
-                })(),
-              searchSignal,
-            ),
-          STARTUP_SEARCH_TIMEOUT_MS,
-          '播放源搜索失败',
-          signal,
-        );
-        if (
-          data.totalSources > 0 &&
-          data.failedSources?.length >= data.totalSources &&
-          !data.results?.length
-        ) {
-          throw new Error('播放源搜索失败');
-        }
-        sourceSearchFailed = false;
+      sourceSearchFailed = false;
 
-        const { filterSourcesForPlayback } =
-          await import('@/lib/playback-source-match');
-        if (signal.aborted) return [];
-        const results = filterSourcesForPlayback(data.results, {
-          title: videoTitleRef.current,
-          year: videoYearRef.current,
-          searchType:
-            searchType === 'tv' || searchType === 'movie' ? searchType : '',
-        });
-        setAvailableSources((prev) => {
-          const detailed = prev.filter(
-            (item) => item.episodes && item.episodes.length > 0,
-          );
-          const sourceOrder = new Map(
-            results.map((item, index) => [item.source, index]),
-          );
-          return detailed
-            .reduce((acc, item) => mergeSourceBundle(acc, item), results)
-            .sort(
-              (a, b) =>
-                (sourceOrder.get(a.source) ?? Number.MAX_SAFE_INTEGER) -
-                (sourceOrder.get(b.source) ?? Number.MAX_SAFE_INTEGER),
+      let sourceOrder: string[] = [];
+      let matchedSources: SearchResult[] = [];
+      let pendingBatch: SearchResult[] = [];
+      let hasFlushedFirstBatch = false;
+      let flushTimer: ReturnType<typeof setTimeout> | null = null;
+      let collectTimer: ReturnType<typeof setTimeout> | null = null;
+      let firstMatchAt: number | null = null;
+      let requestedSettled =
+        !decisionOptions?.requestedSource || !decisionOptions?.requestedId;
+      let requestedMatched = false;
+      let decisionResolved = false;
+
+      let resolveReady!: (sources: SearchResult[]) => void;
+      const ready = new Promise<SearchResult[]>((resolve) => {
+        resolveReady = resolve;
+      });
+
+      // 起播前只有一个决策者。首批详情全部失败时复用同一流和截止时间，直到新候选到达或搜索结束。
+      let finished = false;
+      let wake: (() => void) | undefined;
+      const waitForAlternatives = async (failed: ReadonlySet<string>) => {
+        const available = () =>
+          matchedSources.filter((item) => !failed.has(getSourceKey(item)));
+        while (!signal.aborted && !finished && !available().length) {
+          await new Promise<void>((resolve) => {
+            wake = resolve;
+          });
+          wake = undefined;
+        }
+        flushPendingBatch();
+        return available();
+      };
+
+      const flushPendingBatch = () => {
+        if (flushTimer !== null) {
+          clearTimeout(flushTimer);
+          flushTimer = null;
+        }
+        if (signal.aborted || pendingBatch.length === 0) return;
+        const batch = pendingBatch;
+        pendingBatch = [];
+        const currentOrder = sourceOrder;
+        setAvailableSources((prev) =>
+          mergeStreamedSources(prev, batch, currentOrder),
+        );
+      };
+
+      const scheduleFlush = () => {
+        if (!hasFlushedFirstBatch) {
+          hasFlushedFirstBatch = true;
+          flushPendingBatch();
+        } else if (flushTimer === null) {
+          flushTimer = setTimeout(() => {
+            flushTimer = null;
+            flushPendingBatch();
+          }, SOURCE_STREAM_FLUSH_INTERVAL_MS);
+        }
+      };
+
+      const resolveDecisionNow = () => {
+        if (decisionResolved) return;
+        decisionResolved = true;
+        if (collectTimer !== null) {
+          clearTimeout(collectTimer);
+          collectTimer = null;
+        }
+        flushPendingBatch();
+        resolveReady([...matchedSources]);
+      };
+
+      const evaluateDecision = () => {
+        if (!decisionOptions || decisionResolved || signal.aborted) return;
+        if (
+          requestedMatched &&
+          decisionOptions.allowRequestedFallback !== false
+        ) {
+          resolveDecisionNow();
+          return;
+        }
+        if (!requestedSettled || matchedSources.length === 0) return;
+        const elapsed = firstMatchAt !== null ? Date.now() - firstMatchAt : 0;
+        const remaining = EARLY_DECISION_COLLECT_WINDOW_MS - elapsed;
+        if (remaining <= 0) {
+          resolveDecisionNow();
+          return;
+        }
+        if (collectTimer === null) {
+          collectTimer = setTimeout(() => {
+            collectTimer = null;
+            resolveDecisionNow();
+          }, remaining);
+        }
+      };
+
+      type BufferedStreamEvent =
+        | { type: 'source_result'; source: string; results: SearchResult[] }
+        | { type: 'source_error'; source: string };
+
+      let filterFn:
+        | ((
+            results: SearchResult[],
+            options: {
+              title: string;
+              year: string;
+              searchType: 'tv' | 'movie' | '';
+            },
+          ) => SearchResult[])
+        | null = null;
+      const pendingEvents: BufferedStreamEvent[] = [];
+
+      const handleStreamEvent = (event: BufferedStreamEvent) => {
+        if (signal.aborted) return;
+        if (!filterFn) {
+          pendingEvents.push(event);
+          return;
+        }
+        if (event.type === 'source_result') {
+          const matched = filterFn(event.results, {
+            title: videoTitleRef.current,
+            year: videoYearRef.current,
+            searchType:
+              searchType === 'tv' || searchType === 'movie' ? searchType : '',
+          });
+          if (matched.length > 0) {
+            matchedSources = mergeStreamedSources(
+              matchedSources,
+              matched,
+              sourceOrder,
             );
+            pendingBatch.push(...matched);
+            wake?.();
+            scheduleFlush();
+            if (firstMatchAt === null) {
+              firstMatchAt = Date.now();
+            }
+            if (
+              decisionOptions?.requestedSource &&
+              decisionOptions?.requestedId &&
+              matched.some(
+                (item) =>
+                  item.source === decisionOptions.requestedSource &&
+                  item.id === decisionOptions.requestedId,
+              )
+            ) {
+              requestedMatched = true;
+              requestedSettled = true;
+            }
+          }
+          if (
+            decisionOptions?.requestedSource &&
+            event.source === decisionOptions.requestedSource
+          ) {
+            requestedSettled = true;
+          }
+          evaluateDecision();
+        } else if (
+          decisionOptions?.requestedSource &&
+          event.source === decisionOptions.requestedSource
+        ) {
+          requestedSettled = true;
+          evaluateDecision();
+        }
+      };
+
+      const filterReady = import('@/lib/playback-source-match').then((mod) => {
+        if (signal.aborted) return;
+        filterFn = mod.filterSourcesForPlayback;
+        const queued = pendingEvents.splice(0);
+        for (const event of queued) {
+          handleStreamEvent(event);
+        }
+      });
+      // 分包加载失败由下方搜索收尾统一报错，这里只避免未处理的拒绝
+      filterReady.catch(() => undefined);
+
+      const onAbort = () => {
+        wake?.();
+        if (flushTimer !== null) {
+          clearTimeout(flushTimer);
+          flushTimer = null;
+        }
+        if (collectTimer !== null) {
+          clearTimeout(collectTimer);
+          collectTimer = null;
+        }
+        if (!decisionResolved) {
+          decisionResolved = true;
+          resolveReady([]);
+        }
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+
+      const done = subscribePlaybackSearch(query, {
+        signal,
+        timeoutMs: STARTUP_SEARCH_TIMEOUT_MS,
+        onStart: (event) => {
+          if (signal.aborted) return;
+          sourceOrder = event.sourceOrder;
+          activeSourceOrder = event.sourceOrder;
+        },
+        onSourceResult: (event) => {
+          handleStreamEvent({
+            type: 'source_result',
+            source: event.source,
+            results: event.results,
+          });
+        },
+        onSourceError: (event) => {
+          handleStreamEvent({
+            type: 'source_error',
+            source: event.source,
+          });
+        },
+      })
+        .then(async (completion) => {
+          await filterReady;
+          if (signal.aborted) return [];
+          if (completion.sourceOrder.length > 0) {
+            sourceOrder = completion.sourceOrder;
+            activeSourceOrder = completion.sourceOrder;
+          }
+          flushPendingBatch();
+          if (completion.truncated && matchedSources.length === 0) {
+            sourceSearchFailed = true;
+            setSourceSearchError('播放源搜索失败');
+          } else {
+            sourceSearchFailed = false;
+          }
+          resolveDecisionNow();
+          return matchedSources;
+        })
+        .catch(async () => {
+          await filterReady.catch(() => undefined);
+          if (signal.aborted) return [];
+          flushPendingBatch();
+          if (matchedSources.length === 0) {
+            sourceSearchFailed = true;
+            setSourceSearchError('播放源搜索失败');
+          }
+          resolveDecisionNow();
+          return matchedSources;
+        })
+        .finally(() => {
+          finished = true;
+          wake?.();
+          signal.removeEventListener('abort', onAbort);
+          if (flushTimer !== null) {
+            clearTimeout(flushTimer);
+            flushTimer = null;
+          }
+          if (collectTimer !== null) {
+            clearTimeout(collectTimer);
+            collectTimer = null;
+          }
+          if (!signal.aborted) {
+            setSourceSearchLoading(false);
+          }
         });
-        return results;
-      } catch {
-        if (signal.aborted) return [];
-        sourceSearchFailed = true;
-        setSourceSearchError('播放源搜索失败');
-        return [];
-      } finally {
-        if (!signal.aborted) setSourceSearchLoading(false);
-      }
+
+      return { ready, done, waitForAlternatives };
     };
 
     const fetchQuickPlayableData = async (
@@ -998,9 +1282,11 @@ export function usePlayInit({
       startupPlayRecordsRequest = readPlayRecordsForPlayback(
         sources.map((source) => generateStorageKey(source.source, source.id)),
       );
-      void startupPlayRecordsRequest.then(
+      const request = startupPlayRecordsRequest;
+      void request.then(
         (records) => {
-          startupPlayRecords = records;
+          if (request === startupPlayRecordsRequest)
+            startupPlayRecords = records;
         },
         () => undefined,
       );
@@ -1273,7 +1559,7 @@ export function usePlayInit({
               videoYearRef.current = fastDetail.year;
             }
           }
-          void fetchSourcesData(searchTitle || videoTitleRef.current);
+          void startSourcesSearch(searchTitle || videoTitleRef.current).done;
           await finalizePlaybackDetail(fastDetail);
           return;
         }
@@ -1310,7 +1596,7 @@ export function usePlayInit({
               [] as SearchResult[],
             ),
           );
-          void fetchSourcesData(quickQuery);
+          void startSourcesSearch(quickQuery).done;
           await finalizePlaybackDetail(quickDetail);
           // quick 可能直接用搜索结果起播，与详情快照同样后台核对一次完整详情
           revalidateDetailSnapshot(
@@ -1323,6 +1609,7 @@ export function usePlayInit({
         if (quickDetail?.episodes?.length) deferredQuickDetail = quickDetail;
       }
 
+      let streamedSearch: ReturnType<typeof startSourcesSearch> | undefined;
       let sourcesInfo: SearchResult[];
       if (cachedGroup) {
         const { filterSourcesForPlayback } =
@@ -1347,12 +1634,40 @@ export function usePlayInit({
           if (signal.aborted) return;
         }
         const query = searchTitle || videoTitleRef.current;
-        sourcesInfo = query ? await fetchSourcesData(query) : [];
+        if (query) {
+          const waitingForRequestedSource =
+            !!requestedSource && !!requestedId && !preferRequested;
+          const allowRequestedFallback =
+            !waitingForRequestedSource ||
+            detailFailureKinds.get(
+              JSON.stringify([requestedSource, requestedId]),
+            ) !== 'notFound';
+          streamedSearch = startSourcesSearch(query, {
+            requestedSource: waitingForRequestedSource
+              ? requestedSource
+              : undefined,
+            requestedId: waitingForRequestedSource ? requestedId : undefined,
+            allowRequestedFallback,
+          });
+          sourcesInfo = await streamedSearch.ready;
+        } else {
+          sourcesInfo = [];
+        }
       }
       if (signal.aborted || initIntent !== playbackIntentRef.current) return;
       if (deferredQuickDetail) {
-        sourcesInfo = mergeSourceBundle(sourcesInfo, deferredQuickDetail);
-        setAvailableSources(sourcesInfo);
+        sourcesInfo = mergeUpdatedDetailSource(
+          sourcesInfo,
+          deferredQuickDetail,
+          activeSourceOrder,
+        );
+        setAvailableSources((prev) =>
+          mergeUpdatedDetailSource(
+            prev,
+            deferredQuickDetail,
+            activeSourceOrder,
+          ),
+        );
       }
       if (
         requestedSource &&
@@ -1381,11 +1696,21 @@ export function usePlayInit({
             detailedResult.detail,
             matchedSource,
           );
-          sourcesInfo = mergeSourceBundle(sourcesInfo, mergedCurrentSource);
+          sourcesInfo = mergeUpdatedDetailSource(
+            sourcesInfo,
+            mergedCurrentSource,
+            activeSourceOrder,
+          );
+          setAvailableSources((prev) =>
+            mergeUpdatedDetailSource(
+              prev,
+              mergedCurrentSource,
+              activeSourceOrder,
+            ),
+          );
         } else {
           failedDetailKeys.add(requestedKey);
         }
-        setAvailableSources(sourcesInfo);
       }
       if (signal.aborted) return;
       if (sourcesInfo.length === 0) {
@@ -1400,13 +1725,22 @@ export function usePlayInit({
         return;
       }
 
-      const candidateSources = sourcesInfo.filter((source) => {
+      let candidateSources = sourcesInfo.filter((source) => {
         if (!failedDetailKeys.has(getSourceKey(source))) return true;
         const kind = detailFailureKinds.get(
           JSON.stringify([source.source, source.id]),
         );
         return kind !== 'notFound' && !!source.episodes?.length;
       });
+      if (
+        !candidateSources.length &&
+        streamedSearch &&
+        readAutoSwitchSource()
+      ) {
+        candidateSources =
+          await streamedSearch.waitForAlternatives(failedDetailKeys);
+        if (signal.aborted || initIntent !== playbackIntentRef.current) return;
+      }
       const target =
         requestedSource && requestedId && !preferRequested
           ? candidateSources.find(
@@ -1525,8 +1859,14 @@ export function usePlayInit({
         }
         if (detailResult.status === 'ok') {
           const merged = mergeSourceResult(detailResult.detail, candidate);
-          sourcesInfo = mergeSourceBundle(sourcesInfo, merged);
-          setAvailableSources(sourcesInfo);
+          sourcesInfo = mergeUpdatedDetailSource(
+            sourcesInfo,
+            merged,
+            activeSourceOrder,
+          );
+          setAvailableSources((prev) =>
+            mergeUpdatedDetailSource(prev, merged, activeSourceOrder),
+          );
           resolvedDetail = merged;
           break;
         }
@@ -1542,9 +1882,38 @@ export function usePlayInit({
           failInit('当前源加载失败');
           return;
         }
-        const nextCandidate = orderedCandidates.find(
+        let nextCandidate = orderedCandidates.find(
           (item) => !failedDetailKeys.has(getSourceKey(item)),
         );
+        if (!nextCandidate && streamedSearch) {
+          const alternatives =
+            await streamedSearch.waitForAlternatives(failedDetailKeys);
+          if (signal.aborted || initIntent !== playbackIntentRef.current)
+            return;
+          if (alternatives.length) {
+            requestStartupRecords(
+              replacingUnavailableSource
+                ? [
+                    { source: requestedSource, id: requestedId },
+                    ...alternatives,
+                  ]
+                : alternatives,
+            );
+            orderedCandidates =
+              alternatives.length === 1
+                ? alternatives
+                : preferDirectRouteSources(
+                    alternatives,
+                    await selectionContextPromise,
+                    readSourcePlaybackStats(),
+                    Date.now(),
+                    readSourceWorkFailures(),
+                  );
+            if (signal.aborted || initIntent !== playbackIntentRef.current)
+              return;
+            nextCandidate = orderedCandidates[0];
+          }
+        }
         if (!nextCandidate) {
           failInit('当前源加载失败');
           return;
@@ -1584,10 +1953,22 @@ export function usePlayInit({
             generateStorageKey(requestedSource, requestedId)
           ];
         if (intent || record) {
-          const episodeIndex = resolveTargetEpisodeIndex(
-            detailData.episodes.length,
-            intent?.episodeIndex ?? (record ? record.index - 1 : 0),
+          const groupTotal = intent?.groupTotal ?? record?.group_total;
+          const requestedEpisodeIndex =
+            groupTotal === 1
+              ? 0
+              : (intent?.episodeIndex ?? (record ? record.index - 1 : 0));
+          const resolved = resolveEpisodeTargetIndex(
+            null,
+            requestedEpisodeIndex,
+            detailData,
           );
+          const episodeIndex = resolved.preserveProgress
+            ? resolveTargetEpisodeIndex(
+                detailData.episodes.length,
+                resolved.index,
+              )
+            : 0;
           savePlayIntent({
             source: detailData.source,
             id: detailData.id,

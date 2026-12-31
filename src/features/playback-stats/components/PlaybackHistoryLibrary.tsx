@@ -25,6 +25,7 @@ import {
   usePlayHistorySession,
 } from '@/features/playback-stats/hooks/usePlaybackHistory';
 import { groupWatchHistoryByDay } from '@/features/playback-stats/lib/history';
+import { useCloseOnBack } from '@/hooks/useCloseOnBack';
 import { useListLayoutMotion } from '@/hooks/useListLayoutMotion';
 import type { WatchHistoryEntry } from '@/lib/types';
 
@@ -144,6 +145,7 @@ export function PlaybackHistoryLibrary({
     setEditing(false);
     setSelectedIds(new Set());
   };
+  useCloseOnBack(editing, exitEditing);
 
   const toggleSelected = (entry: WatchHistoryEntry) => {
     setSelectedIds((current) => {

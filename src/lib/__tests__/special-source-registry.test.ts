@@ -22,7 +22,6 @@ import {
   getSpecialSourceAdapter,
   specialSourceAdapters,
 } from '@/lib/downstream-sources/registry.server';
-import * as tyyszy from '@/lib/downstream-sources/tyyszy';
 import * as xgcartoon from '@/lib/downstream-sources/xgcartoon';
 import * as xifan from '@/lib/downstream-sources/xifan';
 import * as xingya from '@/lib/downstream-sources/xingya';
@@ -94,10 +93,6 @@ jest.mock('@/lib/downstream-sources/ppnix', () => ({
   ...jest.requireActual('@/lib/downstream-sources/ppnix'),
   searchFromPpnix: jest.fn(),
   getDetailFromPpnix: jest.fn(),
-}));
-jest.mock('@/lib/downstream-sources/tyyszy', () => ({
-  ...jest.requireActual('@/lib/downstream-sources/tyyszy'),
-  searchFromTyyszy: jest.fn(),
 }));
 jest.mock('@/features/play/lib/sourceProbeGuard.server', () => ({
   withAuthenticatedSourceProbeBudget: (
@@ -173,10 +168,6 @@ const fixtures: Record<keyof typeof specialSourceAdapters, Fixture> = {
     resolve: xingya.resolveXingyaEpisodeUrlByPath,
     path: '/drama/546/episode/103740',
   },
-  tyyszy: {
-    api: 'https://tyyszy.com/api.php/provide/vod',
-    search: tyyszy.searchFromTyyszy,
-  },
   olevod: {
     api: 'https://www.olevod.com',
     search: olevod.searchFromOlevod,
@@ -238,6 +229,19 @@ describe.each(entries)(
       name: `Custom ${name}`,
       api: fixture.api,
     };
+
+    it('只有欧乐、Giri、稀饭首次搜索省略季数', async () => {
+      jest.mocked(fixture.search).mockResolvedValue([]);
+      await searchFromApi(site, '庆余年第二季');
+      const queries = jest
+        .mocked(fixture.search)
+        .mock.calls.map(([, query]) => query);
+      expect(queries).toEqual(
+        ['olevod', 'giri', 'xifan'].includes(name)
+          ? ['庆余年']
+          : ['庆余年第二季'],
+      );
+    });
 
     it('only permits declared category browsing', () => {
       if (name === 'xingya') {

@@ -101,7 +101,10 @@ function result(source: string, id: string): SearchResult {
   };
 }
 
-function renderAggregateCard(openWatchRecord = jest.fn()) {
+function renderAggregateCard(
+  openWatchRecord = jest.fn(),
+  lead = result('alpha', '1'),
+) {
   render(
     <WatchRecordContext.Provider value={openWatchRecord}>
       <CardInteractionProvider>
@@ -113,7 +116,7 @@ function renderAggregateCard(openWatchRecord = jest.fn()) {
           poster='https://img.example/poster.jpg'
           episodes={3}
           source_names={['alpha 资源', 'beta 资源', 'alpha 资源']}
-          aggregateGroup={[result('alpha', '1'), result('beta', '2')]}
+          aggregateGroup={[lead, result('beta', '2')]}
         />
       </CardInteractionProvider>
     </WatchRecordContext.Provider>,
@@ -170,6 +173,25 @@ describe('VideoCard 多源聚合搜索结果', () => {
       }),
     );
     expect(showToast).toHaveBeenCalledWith('已加入收藏', 'success');
+  });
+
+  it('首源集数未知时收藏传 0，不借用聚合卡片的集数', async () => {
+    jest.mocked(getFavoriteForWork).mockResolvedValue(null);
+    jest.mocked(saveFavorite).mockResolvedValue('alpha+1');
+    renderAggregateCard(undefined, {
+      ...result('alpha', '1'),
+      episodes: [],
+      episodes_titles: [],
+    });
+    await openMenu();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('menuitem', { name: '加入收藏' }));
+    });
+    expect(saveFavorite).toHaveBeenCalledWith(
+      'alpha',
+      '1',
+      expect.objectContaining({ total_episodes: 0 }),
+    );
   });
 
   it('作品已在其他源收藏时显示取消收藏，并删除实际收藏键', async () => {

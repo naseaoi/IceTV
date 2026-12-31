@@ -17,6 +17,7 @@ import {
 } from '@/features/play/lib/episodeResumePolicy';
 import {
   getNextPlaybackEpisode,
+  getPreviousPlaybackEpisode,
   resolveEpisodeSwitchResumeTime,
 } from '@/features/play/lib/playbackStartPolicy';
 import type { ResumeMode } from '@/features/play/lib/resumePlayback';
@@ -162,8 +163,12 @@ export function useEpisodeSwitch({
   );
 
   const handlePreviousEpisode = useCallback(() => {
-    switchEpisode(currentEpisodeIndexRef.current - 1);
-  }, [switchEpisode, currentEpisodeIndexRef]);
+    const prev = getPreviousPlaybackEpisode(
+      detailRef.current,
+      currentEpisodeIndexRef.current,
+    );
+    if (prev !== null) switchEpisode(prev);
+  }, [switchEpisode, detailRef, currentEpisodeIndexRef]);
 
   const handleNextEpisode = useCallback(() => {
     const next = getNextPlaybackEpisode(

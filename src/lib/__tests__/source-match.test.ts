@@ -67,6 +67,53 @@ it('聚合统计使用按需加载的筛选函数并保留简繁来源', async (
   });
 });
 
+it('3 线路单集电影在 movie 类型筛选与聚合统计中按 1 集处理，不被误删', async () => {
+  const matcher = await import('@/lib/playback-source-match');
+  const multiLineMovie = source({
+    id: 'ganfan-movie',
+    source: 'ganfan',
+    source_name: '干饭',
+    title: '星际穿越',
+    episodes: ['u1', 'u2', 'u3'],
+    episodes_titles: ['正片', '正片', '正片'],
+    episode_group_kind: 'lines',
+    episode_groups: [
+      { label: '线路1', count: 1 },
+      { label: '线路2', count: 1 },
+      { label: '线路3', count: 1 },
+    ],
+  });
+  const singleMovie = source({
+    id: 'ffzy-movie',
+    source: 'ffzy',
+    source_name: '非凡',
+    title: '星际穿越',
+    episodes: ['f1'],
+    episodes_titles: ['HD'],
+  });
+  const options = {
+    title: '星际穿越',
+    year: '2026',
+    searchType: 'movie' as const,
+  };
+  expect(
+    filterSourcesForPlayback([multiLineMovie, singleMovie], options),
+  ).toEqual([multiLineMovie, singleMovie]);
+  expect(
+    matcher.filterSourcesForPlayback([multiLineMovie, singleMovie], options),
+  ).toEqual([multiLineMovie, singleMovie]);
+  expect(
+    computeGroupStats(
+      [multiLineMovie, singleMovie],
+      matcher.filterSourcesForPlayback,
+    ),
+  ).toEqual({
+    episodes: 1,
+    source_names: ['干饭', '非凡'],
+    douban_id: undefined,
+  });
+});
+
 it('搜索文本接口保留简繁转换、标点归一化与包含匹配', () => {
   expect(simplifySearchText('海賊王')).toBe('海贼王');
   expect(normalizeSearchMatchText('《Ａ：海賊王》')).toBe('a海贼王');

@@ -22,6 +22,7 @@ import {
   favoriteMessagesFromRows,
   favoriteReadStatement,
   favoriteTrackingStatement,
+  resetFavoriteBaselineStatement,
 } from '@/features/favorites/lib/favorite-tracking';
 import {
   applyFavoriteStatus,
@@ -486,7 +487,6 @@ export class LocalSqliteStorage implements IStorage {
     getUnreadTrackingPlayRecordPageAfter: Database.Statement;
     countUpdatedPlayRecords: Database.Statement;
     countUnreadTrackingPlayRecords: Database.Statement;
-    deletePlayRecord: Database.Statement;
     getVideoReview: Database.Statement;
     getLatestVideoReview: Database.Statement;
     setVideoReview: Database.Statement;
@@ -669,6 +669,7 @@ export class LocalSqliteStorage implements IStorage {
       'source' | 'video_id' | 'title' | 'year' | 'episode_index'
     >,
     reachedAt: number,
+    history?: Pick<WatchHistoryWrite, 'group_index' | 'group_total'>,
   ): WatchLevelUp {
     if (delta <= 0) return null;
     const previous = this.db
@@ -686,7 +687,7 @@ export class LocalSqliteStorage implements IStorage {
         .prepare(
           WATCH_LEVEL_EVENT_INSERT + ' ON CONFLICT(username, level) DO NOTHING',
         )
-        .run(...levelEventValues(username, level, reachedAt, session));
+        .run(...levelEventValues(username, level, reachedAt, session, history));
     return levelUpForDelta(before, delta);
   }
 
@@ -1214,9 +1215,6 @@ export class LocalSqliteStorage implements IStorage {
         `SELECT COUNT(*) AS count
          FROM play_records
          WHERE username = ? AND ${SQLITE_UNREAD_TRACKING_WHERE}`,
-      ),
-      deletePlayRecord: this.db.prepare(
-        'DELETE FROM play_records WHERE username = ? AND record_key = ?',
       ),
       getVideoReview: this.db.prepare(REVIEW_SQL.own),
       getLatestVideoReview: this.db.prepare(REVIEW_SQL.latest),
@@ -1802,17 +1800,23 @@ export class LocalSqliteStorage implements IStorage {
   }
 
   async deletePlayRecord(userName: string, key: string): Promise<void> {
-    const username = normalizeUsername(userName);
-    this.stmts.deletePlayRecord.run(username, key);
+    return this.deletePlayRecords(userName, [key]);
   }
 
   async deletePlayRecords(userName: string, keys: string[]): Promise<void> {
-    this.deletePlayRecordKeys(normalizeUsername(userName), keys);
+    if (!keys.length) return;
+    const username = normalizeUsername(userName);
+    this.db
+      .transaction(() => this.deletePlayRecordKeys(username, keys))
+      .immediate();
   }
 
   private deletePlayRecordKeys(username: string, keys: string[]): void {
-    if (keys.length === 0) return;
+    if (!keys.length) return;
     const uniqueKeys = [...new Set(keys)];
+    this.db
+      .prepare(resetFavoriteBaselineStatement('sqlite', uniqueKeys.length))
+      .run(username, ...uniqueKeys);
     this.db
       .prepare(
         `DELETE FROM play_records WHERE username = ? AND record_key IN (${uniqueKeys.map(() => '?').join(', ')})`,
@@ -1822,7 +1826,12 @@ export class LocalSqliteStorage implements IStorage {
 
   async deleteAllPlayRecords(userName: string): Promise<void> {
     const username = normalizeUsername(userName);
-    this.stmts.deletePlayRecordsByUser.run(username);
+    this.db
+      .transaction(() => {
+        this.db.prepare(resetFavoriteBaselineStatement('sqlite')).run(username);
+        this.stmts.deletePlayRecordsByUser.run(username);
+      })
+      .immediate();
   }
 
   async getFavoriteUpdateMessagePage(
@@ -3758,6 +3767,7 @@ export class LocalSqliteStorage implements IStorage {
           delta,
           session,
           session.ended_at,
+          history,
         );
         const total = this.db
           .prepare(

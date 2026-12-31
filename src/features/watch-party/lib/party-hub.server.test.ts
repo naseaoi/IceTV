@@ -18,7 +18,7 @@ const playback = {
 const user = (id: string) => ({ id, nickname: `昵称${id}`, avatar: null });
 let hub: PartyHub;
 let room: ReturnType<PartyHub['create']>;
-const join = (id: string, code = room.inviteCode, password?: string) =>
+const join = (id: string, code = room.snapshot.inviteCode, password?: string) =>
   hub.join(user(id), code, password, sources);
 const host = (action: string, extra = {}) =>
   hub.action(
@@ -43,6 +43,21 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
+it('广播名单途中积压掉线，后面的成员最终看到离线状态', () => {
+  connect();
+  const first = jest.fn();
+  const disconnect = connect('a', join('a').sessionId, first);
+  const last = jest.fn();
+  connect('b', join('b').sessionId, last);
+  first.mockImplementation((event) => {
+    if (event === 'members') disconnect();
+  });
+  join('c');
+  const rosters = last.mock.calls.filter(([event]) => event === 'members');
+  expect(rosters[rosters.length - 1][1].members).toContainEqual(
+    expect.objectContaining({ id: 'a', online: false }),
+  );
+});
 it('重置仅废止旧邀请，替换会话后旧连接与操作均失效，踢出后禁止再入', () => {
   const first = join('a');
   const send = jest.fn();
@@ -50,7 +65,8 @@ it('重置仅废止旧邀请，替换会话后旧连接与操作均失效，踢�
   const code = host('resetInvite').inviteCode;
   expect(() => join('b')).toThrow('邀请');
   const second = join('a');
-  expect(second.inviteCode).toBeUndefined();
+  expect(second).not.toHaveProperty('inviteCode');
+  expect(second.snapshot.inviteCode).toBe(code);
   expect(send).toHaveBeenCalledWith('closed', { reason: 'replaced' });
   connect('a', second.sessionId, send);
   cleanup();
@@ -69,7 +85,7 @@ it('加入与定位共用失败限流，超限后仅已准入账号可重入', (
     for (let i = 0; i < 9; i++) expect(() => join(id, 'bad')).toThrow('邀请');
     expect(() => hub.locate(id, 'bad')).toThrow('邀请');
   }
-  expect(() => hub.locate('a', room.inviteCode)).toThrow(
+  expect(() => hub.locate('a', room.snapshot.inviteCode)).toThrow(
     expect.objectContaining({ code: 'RATE_LIMITED' }),
   );
   expect(join('b').sessionId).toBeTruthy();
@@ -103,11 +119,28 @@ it.each([
   { rate: 4.1 },
   { episode: { index: -1 } },
   { title: 'a'.repeat(301) },
+  { stalled: 'true' },
+  { stalled: null },
   { blockAd: 1 },
 ])('拒绝异常播放字段 %j', (patch) => {
   expect(() =>
     host('playback', { playback: { ...playback, ...patch } }),
   ).toThrow('参数');
+});
+it('房主缓冲状态随播放广播与快照下发，旧客户端省略字段也可播放', () => {
+  const send = jest.fn();
+  connect('h', room.sessionId, send);
+  host('playback', {
+    playback: { ...playback, playing: false, stalled: true, seq: 1 },
+  });
+  expect(send).toHaveBeenCalledWith(
+    'playback',
+    expect.objectContaining({ stalled: true }),
+  );
+  expect(join('a').snapshot.playback.stalled).toBe(true);
+  expect(
+    host('playback', { playback: { ...playback, seq: 2 } }).playback?.playing,
+  ).toBe(true);
 });
 it('消息按 Unicode 计数，跨会话限流，保留最后一百条', () => {
   connect();
@@ -141,7 +174,7 @@ it('断线保留资格，房主超时按加入而非连线顺序移交', () => {
   expect(() => join('c', '')).toThrow('邀请');
   expect(() => join('d', '')).toThrow('邀请');
   jest.advanceTimersByTime(89999);
-  expect(host('sync').inviteCode).toBe(room.inviteCode);
+  expect(host('sync').password).toBeNull();
   jest.advanceTimersByTime(1);
   expect(join('b').snapshot.hostId).toBe('a');
 });
@@ -189,7 +222,7 @@ it('重置与改密码只保留现有成员，旧码仅供已准入成员重返'
   const code = host('resetInvite').inviteCode!;
   expect(() => join('a')).toThrow('邀请');
   leave('b', b.sessionId);
-  expect(hub.locate('b', room.inviteCode)).toEqual({
+  expect(hub.locate('b', room.snapshot.inviteCode)).toEqual({
     source: 'a',
     videoId: '1',
   });
@@ -210,7 +243,7 @@ it('连续五次密码错误锁定账号十分钟，其他成员与房间不受�
   connect();
   host('settings', { password: 'abc' });
   const attempt = (password: string) => () =>
-    join('a', room.inviteCode, password);
+    join('a', room.snapshot.inviteCode, password);
   for (let i = 0; i < 4; i++)
     expect(attempt('bad')).toThrow(
       expect.objectContaining({ code: 'WRONG_PASSWORD' }),
@@ -218,9 +251,9 @@ it('连续五次密码错误锁定账号十分钟，其他成员与房间不受�
   expect(attempt('bad')).toThrow(
     expect.objectContaining({ code: 'PASSWORD_LOCKED' }),
   );
-  expect(join('b', room.inviteCode, 'abc').sessionId).toBeTruthy();
+  expect(join('b', room.snapshot.inviteCode, 'abc').sessionId).toBeTruthy();
   const other = hub.create(user('z'), playback, sources);
-  expect(join('a', other.inviteCode).sessionId).toBeTruthy();
+  expect(join('a', other.snapshot.inviteCode).sessionId).toBeTruthy();
   jest.advanceTimersByTime(599999);
   expect(attempt('abc')).toThrow(
     expect.objectContaining({ code: 'PASSWORD_LOCKED' }),
@@ -228,7 +261,7 @@ it('连续五次密码错误锁定账号十分钟，其他成员与房间不受�
   jest.advanceTimersByTime(1);
   expect(attempt('abc')).not.toThrow();
 });
-it('设置事件与快照只含公开字段，密码与当前码仅回房主', () => {
+it('设置事件与快照共享当前码，密码仅回房主', () => {
   const send = jest.fn();
   connect('h', room.sessionId, send);
   expect(room.password).toBeNull();
@@ -236,19 +269,28 @@ it('设置事件与快照只含公开字段，密码与当前码仅回房主', (
     expect(() => host('settings', { password })).toThrow('参数');
   const password = '密'.repeat(32);
   const result = host('settings', { listed: true, password });
-  expect(result).toMatchObject({ inviteCode: room.inviteCode, password });
+  expect(result.password).toBe(password);
+  expect(room).not.toHaveProperty('inviteCode');
   expect(send).toHaveBeenCalledWith('settings', {
+    inviteCode: room.snapshot.inviteCode,
     listed: true,
     hasPassword: true,
   });
   expect(JSON.stringify(send.mock.calls)).not.toContain(password);
-  expect(JSON.stringify(send.mock.calls)).not.toContain(room.inviteCode);
-  const member = join('a', room.inviteCode, password);
+  const member = join('a', room.snapshot.inviteCode, password);
   expect(member.snapshot).toMatchObject({ listed: true, hasPassword: true });
   expect(JSON.stringify(member)).not.toContain(password);
-  expect(JSON.stringify(member)).not.toContain(room.inviteCode);
-  expect(host('sync')).toMatchObject({ password, inviteCode: room.inviteCode });
-  expect(host('resetInvite').password).toBe(password);
+  expect(member.snapshot.inviteCode).toBe(room.snapshot.inviteCode);
+  expect(host('sync').password).toBe(password);
+  const receive = jest.fn();
+  connect('a', member.sessionId, receive);
+  const reset = host('resetInvite');
+  expect(receive).toHaveBeenCalledWith('settings', {
+    inviteCode: reset.inviteCode,
+    listed: true,
+    hasPassword: true,
+  });
+  expect(JSON.stringify(receive.mock.calls)).not.toContain(password);
   expect(host('settings', { password: null }).password).toBeNull();
 });
 it('多人统计核实作品、成员与九十秒宽限，结束后保留五分钟', () => {
@@ -351,11 +393,11 @@ it('广场只列在线且已公开的可用房间，按人数和创建时间排�
   const other = hub.create(user('other'), playback, sources);
   hub.action('other', { ...other, action: 'settings', listed: true }, sources);
   hub.connect('other', other.roomId, other.sessionId, jest.fn());
-  expect(list()).toEqual([other.inviteCode, code]);
+  expect(list()).toEqual([other.snapshot.inviteCode, code]);
   connect('viewer', join('viewer', code, 'secret').sessionId);
-  expect(list()).toEqual([code, other.inviteCode]);
+  expect(list()).toEqual([code, other.snapshot.inviteCode]);
   host('kick', { memberId: 'viewer' });
-  expect(list()).toEqual([other.inviteCode]);
+  expect(list()).toEqual([other.snapshot.inviteCode]);
 });
 it.each([
   'http://example.com/a',
@@ -397,7 +439,7 @@ it('同作品邀请按当前锚点投影，领取不广播，免密入房', () =
   expect(hub.hasOpenInvite({ ...playback, year: '2026' })).toBe(false);
   expect(hub.hasOpenInvite({ ...playback, title: '其他' })).toBe(false);
   expect(claim()).toEqual({
-    code: room.inviteCode,
+    code: room.snapshot.inviteCode,
     host: user('h'),
     episode: { index: 0 },
     position: 17,
@@ -427,35 +469,71 @@ it('在房、被踢、无房主源权限及满员均不发邀请', () => {
   host('kick', { memberId: '0' });
   expect(claim('viewer')).toBeDefined();
 });
-it('三分钟一轮，每轮每人一次，每人间隔五分钟，接受后退出不受间隔限制', () => {
+it('每分钟可发一轮，每人每轮一次，领取间隔一分钟，邀请三分钟失效', () => {
   connect();
   host('invite');
+  jest.advanceTimersByTime(59999);
   expect(claim()).toBeDefined();
+  expect(() => host('invite')).toThrow('刚邀请过，请 1 分钟后再试');
+  jest.advanceTimersByTime(1);
+  host('invite');
   expect(claim()).toBeUndefined();
-  jest.advanceTimersByTime(179999);
-  expect(() => host('invite')).toThrow(
-    expect.objectContaining({ code: 'INVITE_COOLDOWN', status: 429 }),
-  );
+  jest.advanceTimersByTime(59999);
+  expect(claim()?.code).toBe(room.snapshot.inviteCode);
+  jest.advanceTimersByTime(120000);
+  expect(claim()).toBeUndefined();
+  expect(claim('new')).toBeDefined();
   jest.advanceTimersByTime(1);
   expect(hub.hasOpenInvite(playback)).toBe(false);
-  expect(claim('new')).toBeUndefined();
-
+});
+it('接受后退出不受间隔限制', () => {
+  connect();
   host('invite');
-  expect(claim('new')).toBeDefined();
-  jest.advanceTimersByTime(119999);
-  expect(claim()).toBeUndefined();
-  jest.advanceTimersByTime(1);
-  expect(claim()?.code).toBe(room.inviteCode);
-
+  jest.advanceTimersByTime(60000);
+  expect(claim()).toBeDefined();
   const guest = join('guest');
   hub.action(
     'guest',
     { roomId: room.roomId, sessionId: guest.sessionId, action: 'leave' },
     sources,
   );
-  jest.advanceTimersByTime(60000);
   host('invite');
   expect(claim()).toBeDefined();
+});
+it('主动移交仅限在线他人，撤下邀请并广播新房主，原房主保留成员身份', () => {
+  const send = jest.fn();
+  connect('h', room.sessionId, send);
+  const guest = join('a');
+  for (const memberId of ['h', 'a', 'missing'])
+    expect(() => host('transferHost', { memberId })).toThrow(
+      expect.objectContaining({ status: 400 }),
+    );
+  connect('a', guest.sessionId);
+  host('settings', { password: 'secret' });
+  host('invite');
+  host('transferHost', { memberId: 'a' });
+  expect(hub.hasOpenInvite(playback)).toBe(false);
+  expect(send).toHaveBeenCalledWith(
+    'message',
+    expect.objectContaining({ text: '昵称a 成为房主' }),
+  );
+  expect(send).toHaveBeenCalledWith('members', {
+    hostId: 'a',
+    members: [
+      expect.objectContaining({ id: 'h', isHost: false }),
+      expect.objectContaining({ id: 'a', isHost: true }),
+    ],
+  });
+  expect(host('sync')).not.toHaveProperty('password');
+  expect(() => host('invite')).toThrow('仅房主');
+  expect(
+    hub.action(
+      'a',
+      { roomId: room.roomId, sessionId: guest.sessionId, action: 'sync' },
+      sources,
+    ).password,
+  ).toBe('secret');
+  expect(hub.stats('a', room.roomId)?.isHost).toBe(true);
 });
 it('间隔跨房间生效，进其他房间或自行建房不算接受', () => {
   connect();
@@ -466,7 +544,7 @@ it('间隔跨房间生效，进其他房间或自行建房不算接受', () => {
   hub.action('other', { ...other, action: 'invite' }, sources);
   expect(claim()).toBeUndefined();
 
-  const joined = join('guest', other.inviteCode);
+  const joined = join('guest', other.snapshot.inviteCode);
   hub.action(
     'guest',
     { roomId: other.roomId, sessionId: joined.sessionId, action: 'leave' },
@@ -484,4 +562,30 @@ it('静默的房主不下发也不占用间隔', () => {
   const other = hub.create(user('other'), playback, sources);
   hub.action('other', { ...other, action: 'invite' }, sources);
   expect(hub.claimInvite('guest', work, sources, muted)?.host.id).toBe('other');
+});
+it('服务退出时通知房内成员、断开在看订阅，之后不再接受新房间与订阅', () => {
+  const member = join('a');
+  const sendHost = jest.fn();
+  const sendMember = jest.fn();
+  connect('h', room.sessionId, sendHost);
+  expect(hub.activity()).toEqual({ rooms: 1, members: 1 });
+  connect('a', member.sessionId, sendMember);
+  expect(hub.activity()).toEqual({ rooms: 1, members: 2 });
+  const params = new URLSearchParams({ title: '影片', source: 'a' });
+  const watch = (close: () => void) =>
+    hub.watch('w', 'w', params, sources, () => true, close);
+  const close = jest.fn();
+  watch(close);
+
+  hub.shutdown();
+  for (const send of [sendHost, sendMember])
+    expect(send).toHaveBeenLastCalledWith('closed', { reason: 'restarting' });
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(hub.activity()).toEqual({ rooms: 0, members: 0 });
+  const restarting = expect.objectContaining({
+    status: 503,
+    code: 'RESTARTING',
+  });
+  expect(() => watch(close)).toThrow(restarting);
+  expect(() => hub.create(user('b'), playback, sources)).toThrow(restarting);
 });

@@ -629,4 +629,298 @@ describe('withFragmentMemoryCache', () => {
     expect(loader.context).toBe(context);
     expect(instances[0]).toMatchObject({ abortCount: 1, destroyCount: 1 });
   });
+
+  describe('in-flight prefetch dedup', () => {
+    function createDeferred<T>() {
+      let resolve!: (value: T) => void;
+      let reject!: (reason?: unknown) => void;
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    }
+
+    it('stores completed in-flight entries when nobody is waiting and clears unregistered ones', async () => {
+      const cache = createFragmentMemoryCache();
+      const first = createDeferred<FragmentMemoryEntry | null>();
+      const second = createDeferred<FragmentMemoryEntry | null>();
+      const data = createBytes(128);
+
+      const regFirst = cache.registerInFlight(SEGMENT_URL, first.promise);
+      expect(regFirst).not.toBeNull();
+      expect(cache.hasInFlight(SEGMENT_URL)).toBe(true);
+      expect(cache.registerInFlight(SEGMENT_URL, first.promise)).toBeNull();
+
+      first.resolve(entryOf(data));
+      await flush();
+
+      expect(cache.hasInFlight(SEGMENT_URL)).toBe(false);
+      expect(cache.take(SEGMENT_URL)?.data).toBe(data);
+
+      const regSecond = cache.registerInFlight(
+        `${SEGMENT_URL}?b`,
+        second.promise,
+      );
+      expect(cache.hasInFlight(`${SEGMENT_URL}?b`)).toBe(true);
+      regSecond?.unregister();
+      expect(cache.hasInFlight(`${SEGMENT_URL}?b`)).toBe(false);
+
+      second.resolve(entryOf(createBytes(64)));
+      await flush();
+      expect(cache.has(`${SEGMENT_URL}?b`)).toBe(false);
+    });
+
+    it('syncs start, first byte and loaded progress to the waiting loader', async () => {
+      const cache = createFragmentMemoryCache();
+      const deferred = createDeferred<FragmentMemoryEntry | null>();
+      const data = createBytes(2_048);
+      const reg = cache.registerInFlight(SEGMENT_URL, deferred.promise, 1_000);
+      expect(reg).not.toBeNull();
+
+      // 接管前已有首字节与部分字节进度，接管时应立即同步
+      reg!.updateProgress(1_150, 512);
+
+      const { BaseLoader, loads } = createBaseLoaderHarness();
+      const Loader = withFragmentMemoryCache(BaseLoader, { cache });
+      const loader = new Loader({}) as unknown as {
+        stats: Stats;
+        load: (...args: unknown[]) => void;
+      };
+      const callbacks = createCallbacks();
+
+      loader.load(fragmentContext(), LOADER_CONFIG, callbacks);
+      expect(loader.stats.loading.start).toBe(1_000);
+      expect(loader.stats.loading.first).toBe(1_150);
+      expect(loader.stats.loaded).toBe(512);
+
+      // 等待期间继续收到分块，loaded 实时推进，first 保持首次到达时间
+      reg!.updateProgress(1_300, 1_536);
+      expect(loader.stats.loading.first).toBe(1_150);
+      expect(loader.stats.loaded).toBe(1_536);
+
+      deferred.resolve(entryOf(data, { ttfbMs: 150, transferMs: 350 }));
+      await flush();
+
+      expect(loads).toHaveLength(0);
+      expect(callbacks.onSuccess).toHaveBeenCalledTimes(1);
+      expect(loader.stats.loaded).toBe(2_048);
+      expect(
+        loader.stats.loading.first - loader.stats.loading.start,
+      ).toBeCloseTo(150, 5);
+      expect(loader.stats.loading.end - loader.stats.loading.first).toBeCloseTo(
+        350,
+        5,
+      );
+    });
+
+    it('allows only one waiter to claim an in-flight entry and delegates the second until released', async () => {
+      const cache = createFragmentMemoryCache();
+      const deferred = createDeferred<FragmentMemoryEntry | null>();
+      const data = createBytes(512);
+      cache.registerInFlight(SEGMENT_URL, deferred.promise, 100);
+
+      const { BaseLoader, loads } = createBaseLoaderHarness();
+      const Loader = withFragmentMemoryCache(BaseLoader, { cache });
+
+      const firstLoader = new Loader({}) as unknown as {
+        abort: () => void;
+        load: (...args: unknown[]) => void;
+      };
+      const secondLoader = new Loader({}) as unknown as {
+        load: (...args: unknown[]) => void;
+      };
+      const thirdLoader = new Loader({}) as unknown as {
+        load: (...args: unknown[]) => void;
+      };
+
+      const firstCallbacks = createCallbacks();
+      const secondCallbacks = createCallbacks();
+      const thirdCallbacks = createCallbacks();
+
+      firstLoader.load(fragmentContext(), LOADER_CONFIG, firstCallbacks);
+      secondLoader.load(fragmentContext(), LOADER_CONFIG, secondCallbacks);
+      expect(loads).toHaveLength(1);
+      expect(loads[0].callbacks).toBe(secondCallbacks);
+
+      // 第一个等待者释放后，允许后续等待者再次接管
+      firstLoader.abort();
+      thirdLoader.load(fragmentContext(), LOADER_CONFIG, thirdCallbacks);
+      expect(loads).toHaveLength(1);
+
+      deferred.resolve(entryOf(data));
+      await flush();
+
+      expect(firstCallbacks.onSuccess).not.toHaveBeenCalled();
+      expect(thirdCallbacks.onSuccess).toHaveBeenCalledTimes(1);
+      expect(receivedBytes(thirdCallbacks)).toEqual(Array.from(data));
+      expect(cache.has(SEGMENT_URL)).toBe(false);
+    });
+
+    it('evicts only its own stored entry without removing an overwritten entry', async () => {
+      const cache = createFragmentMemoryCache();
+      const deferred = createDeferred<FragmentMemoryEntry | null>();
+      const reg = cache.registerInFlight(SEGMENT_URL, deferred.promise);
+      deferred.resolve(entryOf(createBytes(64)));
+      await flush();
+
+      expect(cache.has(SEGMENT_URL)).toBe(true);
+      // 模拟被消费后又被其他模块写入同一地址
+      cache.take(SEGMENT_URL);
+      const otherData = createBytes(96, 9);
+      cache.put(SEGMENT_URL, entryOf(otherData));
+
+      expect(reg!.evictStored()).toBe(false);
+      expect(cache.take(SEGMENT_URL)?.data).toBe(otherData);
+    });
+
+    it('waits for an in-flight prefetch and delivers it with real timings using normalized keys', async () => {
+      const cache = createFragmentMemoryCache();
+      const deferred = createDeferred<FragmentMemoryEntry | null>();
+      const data = createBytes(3_200, 5);
+      const prefetchUrl = `${PROXY_SEGMENT_URL}&icetv-expires=1&icetv-signature=aaa`;
+      const loaderUrl = `${PROXY_SEGMENT_URL}&icetv-switch=1&icetv-expires=2&icetv-signature=bbb`;
+
+      cache.registerInFlight(prefetchUrl, deferred.promise);
+
+      const { BaseLoader, loads } = createBaseLoaderHarness();
+      const Loader = withFragmentMemoryCache(BaseLoader, { cache });
+      const loader = new Loader({}) as unknown as {
+        stats: Stats;
+        load: (...args: unknown[]) => void;
+      };
+      const callbacks = createCallbacks();
+
+      loader.load(fragmentContext(loaderUrl), LOADER_CONFIG, callbacks);
+      expect(loads).toHaveLength(0);
+      expect(callbacks.onSuccess).not.toHaveBeenCalled();
+
+      deferred.resolve(entryOf(data, { ttfbMs: 180, transferMs: 420 }));
+      await flush();
+
+      expect(loads).toHaveLength(0);
+      expect(callbacks.onProgress).toHaveBeenCalledTimes(1);
+      expect(callbacks.onSuccess).toHaveBeenCalledTimes(1);
+      expect(receivedBytes(callbacks)).toEqual(Array.from(data));
+      expect(loader.stats.fragmentMemoryCacheHit).toBe('complete');
+      expect(loader.stats.loaded).toBe(3_200);
+      expect(loader.stats.total).toBe(3_200);
+      expect(
+        loader.stats.loading.first - loader.stats.loading.start,
+      ).toBeCloseTo(180, 5);
+      expect(loader.stats.loading.end - loader.stats.loading.first).toBeCloseTo(
+        420,
+        5,
+      );
+      expect(loader.stats.bwEstimate).toBeCloseTo((3_200 * 8_000) / 420, 5);
+      // 已被正式请求消费，不残留于缓存
+      expect(cache.has(loaderUrl)).toBe(false);
+      expect(cache.hasInFlight(loaderUrl)).toBe(false);
+    });
+
+    it.each([
+      [
+        'null result',
+        (d: ReturnType<typeof createDeferred<FragmentMemoryEntry | null>>) =>
+          d.resolve(null),
+      ],
+      [
+        'rejected task',
+        (d: ReturnType<typeof createDeferred<FragmentMemoryEntry | null>>) =>
+          d.reject(new Error('network down')),
+      ],
+      [
+        'incomplete entry',
+        (d: ReturnType<typeof createDeferred<FragmentMemoryEntry | null>>) =>
+          d.resolve(
+            entryOf(createBytes(32), { complete: false, totalBytes: 64 }),
+          ),
+      ],
+    ])(
+      'falls back to the base loader when in-flight prefetch settles with %s',
+      async (_label, settle) => {
+        const cache = createFragmentMemoryCache();
+        const deferred = createDeferred<FragmentMemoryEntry | null>();
+        cache.registerInFlight(SEGMENT_URL, deferred.promise);
+
+        const { BaseLoader, loads } = createBaseLoaderHarness();
+        const Loader = withFragmentMemoryCache(BaseLoader, { cache });
+        const loader = new Loader({}) as unknown as {
+          stats: Stats;
+          load: (...args: unknown[]) => void;
+        };
+        const callbacks = createCallbacks();
+        const context = fragmentContext();
+
+        loader.load(context, LOADER_CONFIG, callbacks);
+        settle(deferred);
+        await flush();
+
+        expect(loads).toHaveLength(1);
+        expect(loads[0].context).toBe(context);
+        expect(loads[0].callbacks).toBe(callbacks);
+        expect(loads[0].startAtLoad).toBe(0);
+        expect(loader.stats.fragmentMemoryCacheHit).toBeUndefined();
+        expect(callbacks.onSuccess).not.toHaveBeenCalled();
+      },
+    );
+
+    it('settles onAbort without cancelling prefetch and suppresses later callbacks', async () => {
+      const cache = createFragmentMemoryCache();
+      const deferred = createDeferred<FragmentMemoryEntry | null>();
+      const data = createBytes(256);
+      cache.registerInFlight(SEGMENT_URL, deferred.promise);
+
+      const { BaseLoader, loads } = createBaseLoaderHarness();
+      const Loader = withFragmentMemoryCache(BaseLoader, { cache });
+      const loader = new Loader({}) as unknown as {
+        abort: () => void;
+        stats: Stats;
+        load: (...args: unknown[]) => void;
+      };
+      const callbacks = createCallbacks();
+
+      loader.load(fragmentContext(), LOADER_CONFIG, callbacks);
+      loader.abort();
+
+      expect(callbacks.onAbort).toHaveBeenCalledTimes(1);
+      expect(loader.stats.aborted).toBe(true);
+      expect(cache.hasInFlight(SEGMENT_URL)).toBe(true);
+
+      deferred.resolve(entryOf(data));
+      await flush();
+
+      expect(callbacks.onSuccess).not.toHaveBeenCalled();
+      expect(callbacks.onError).not.toHaveBeenCalled();
+      expect(loads).toHaveLength(0);
+      // 放弃等待后预取自然完成，仍存入缓存供后续命中
+      expect(cache.take(SEGMENT_URL)?.data).toBe(data);
+    });
+
+    it('suppresses all callbacks and fallbacks when destroyed while waiting', async () => {
+      const cache = createFragmentMemoryCache();
+      const deferred = createDeferred<FragmentMemoryEntry | null>();
+      cache.registerInFlight(SEGMENT_URL, deferred.promise);
+
+      const { BaseLoader, instances, loads } = createBaseLoaderHarness();
+      const Loader = withFragmentMemoryCache(BaseLoader, { cache });
+      const loader = new Loader({}) as unknown as {
+        destroy: () => void;
+        load: (...args: unknown[]) => void;
+      };
+      const callbacks = createCallbacks();
+
+      loader.load(fragmentContext(), LOADER_CONFIG, callbacks);
+      loader.destroy();
+
+      deferred.resolve(null);
+      await flush();
+
+      expect(instances[0].destroyCount).toBe(1);
+      expect(loads).toHaveLength(0);
+      expect(callbacks.onSuccess).not.toHaveBeenCalled();
+      expect(callbacks.onAbort).not.toHaveBeenCalled();
+      expect(callbacks.onError).not.toHaveBeenCalled();
+    });
+  });
 });

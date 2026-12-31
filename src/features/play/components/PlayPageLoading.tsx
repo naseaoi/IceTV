@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowLeftRight, MessageSquare, Star } from 'lucide-react';
+import { ArrowLeftRight, MessageSquare } from 'lucide-react';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { useRef, useState } from 'react';
 
@@ -11,7 +11,6 @@ import {
 } from '@/components/PlayerPanelTabBar';
 import PlayerStateOverlay from '@/components/PlayerStateOverlay';
 import { useRuntimeConfig } from '@/components/RuntimeConfigProvider';
-import Spinner from '@/components/Spinner';
 import { InfoTabLoading } from '@/features/play/components/EpisodeSelector/InfoTabLoading';
 import {
   DESKTOP_DETAIL_SCROLL_CLASS,
@@ -19,7 +18,6 @@ import {
   EPISODE_SELECTOR_ROOT_CLASS,
   MOBILE_ACTION_BUTTON_CLASS,
   MOBILE_ACTION_ROW_CLASS,
-  MOBILE_ICON_BUTTON_CLASS,
   MOBILE_INFO_SURFACE_CLASS,
   MOBILE_PANEL_CLASS,
 } from '@/features/play/components/EpisodeSelector/layout';
@@ -46,22 +44,12 @@ function PlayPanelLoading() {
   const mobileActions = [
     { label: '换源', icon: ArrowLeftRight },
     ...(danmakuEnabled ? [{ label: '弹幕', icon: MessageSquare }] : []),
-    { label: '评价', icon: Star },
   ];
 
   return (
     <div className={EPISODE_SELECTOR_ROOT_CLASS}>
       <div className={MOBILE_PANEL_CLASS}>
         <div className={MOBILE_ACTION_ROW_CLASS}>
-          <button
-            type='button'
-            aria-label='正在读取收藏状态'
-            disabled
-            aria-busy
-            className={MOBILE_ICON_BUTTON_CLASS}
-          >
-            <Spinner className='h-4 w-4' />
-          </button>
           {mobileActions.map(({ label, icon: Icon }) => (
             <button
               key={label}

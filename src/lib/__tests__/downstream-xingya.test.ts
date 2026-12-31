@@ -456,7 +456,7 @@ it.each([undefined, null, '', 'invalid', '0x1234', -1, 1.5, {}, true])(
   },
 );
 
-it('找不到集或地址为空时返回 null', async () => {
+it('找不到集返回 null，已匹配集明确空地址报告无可用剧集', async () => {
   fetchMock
     .mockResolvedValueOnce(loginResponse())
     .mockResolvedValueOnce(detailResponse());
@@ -471,7 +471,7 @@ it('找不到集或地址为空时返回 null', async () => {
   );
   await expect(
     adapter.resolveXingyaEpisodeUrlByPath(site, lazyPath),
-  ).resolves.toBeNull();
+  ).rejects.toBeInstanceOf(NoPlayableEpisodesError);
 });
 
 it.each([

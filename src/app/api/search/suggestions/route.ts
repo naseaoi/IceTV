@@ -19,6 +19,8 @@ import { AdminConfig } from '@/types/admin';
 
 export const runtime = 'nodejs';
 
+const WORD_SEPARATOR = /[ :：·、-]/;
+
 export async function GET(request: NextRequest) {
   try {
     const guardResult = await requireActiveUser(request);
@@ -91,11 +93,20 @@ async function generateSuggestions(
           )
           .map((r: any) => r.title)
           .filter(Boolean)
-          .flatMap((title: string) => title.split(/[ -:：·、-]/))
-          .filter(
-            (w: string) =>
-              w.length > 1 && normalizeSearchMatchText(w).includes(queryLower),
-          ),
+          .flatMap((title: string) => {
+            const matches = title
+              .split(WORD_SEPARATOR)
+              .filter(
+                (word) =>
+                  word.length > 1 &&
+                  normalizeSearchMatchText(word).includes(queryLower),
+              );
+            if (matches.length) return matches;
+            return title.length > 1 &&
+              normalizeSearchMatchText(title).includes(queryLower)
+              ? [title]
+              : [];
+          }),
       ),
     ).slice(0, 8);
   }
@@ -103,7 +114,7 @@ async function generateSuggestions(
   // 根据关键词与查询的匹配程度计算分数，并动态确定类型
   const realSuggestions = realKeywords.map((word) => {
     const wordLower = normalizeSearchMatchText(word);
-    const queryWords = queryLower.split(/[ -:：·、-]/);
+    const queryWords = queryLower.split(WORD_SEPARATOR);
 
     // 计算匹配分数：完全匹配得分更高
     let score = 1.0;

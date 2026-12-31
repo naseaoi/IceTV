@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import MobileSheet from '@/components/mobile/MobileSheet';
+import { ReviewEditor } from '@/features/reviews/components/ReviewEditor';
 import { installCloseWatcherMock } from '@/test-utils/close-watcher';
 
 function restoreProperty(
@@ -135,5 +136,33 @@ it('安卓返回关闭底部面板，退场期间释放监听', () => {
   } finally {
     media.restore();
     back.restore();
+  }
+});
+
+it('安卓返回在MobileSheet退场前释放内联编辑监听', () => {
+  const back = installCloseWatcherMock();
+  const media = mockDesktopMediaQuery(false);
+  try {
+    const { rerender } = render(
+      <MobileSheet open title='评价' onClose={jest.fn()}>
+        <ReviewEditor
+          initial={null}
+          workTitle='三体'
+          onSubmit={jest.fn()}
+          onCancel={jest.fn()}
+        />
+      </MobileSheet>,
+    );
+    expect(back.instances.filter((w) => !w.destroyed)).toHaveLength(2);
+    rerender(
+      <MobileSheet open={false} title='评价' onClose={jest.fn()}>
+        {null}
+      </MobileSheet>,
+    );
+    expect(screen.getByLabelText('评价内容')).toBeInTheDocument();
+    expect(back.instances.every((w) => w.destroyed)).toBe(true);
+  } finally {
+    back.restore();
+    media.restore();
   }
 });

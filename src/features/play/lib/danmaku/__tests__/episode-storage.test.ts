@@ -61,6 +61,7 @@ describe('carryOverDanmakuEpisodeMapping', () => {
       updateDanmakuWarmupPreference(false);
       const context = {
         ...nextScope,
+        matchEpisodeIndex: nextScope.episodeIndex,
         searchTitle: `原标题-${action}`,
         searchYear: '2026',
       };
@@ -112,7 +113,12 @@ describe('carryOverDanmakuEpisodeMapping', () => {
       true,
     );
     const items = await loadDanmakuForEpisode(
-      { ...nextScope, searchTitle: '测试剧 国语版', searchYear: '2024' },
+      {
+        ...nextScope,
+        matchEpisodeIndex: nextScope.episodeIndex,
+        searchTitle: '测试剧 国语版',
+        searchYear: '2024',
+      },
       () => true,
     );
 

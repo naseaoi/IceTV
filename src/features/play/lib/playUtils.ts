@@ -74,7 +74,10 @@ function parseExtinfDuration(line: string): number {
   return duration;
 }
 
-export function resolveSegmentAssetUri(uri: string): string {
+export function resolveSegmentAssetUri(
+  uri: string,
+  manifestUrl?: string,
+): string {
   try {
     const base =
       typeof window !== 'undefined'
@@ -82,7 +85,8 @@ export function resolveSegmentAssetUri(uri: string): string {
         : 'http://localhost';
     const parsed = new URL(uri, base);
     const proxiedUrl = parsed.searchParams.get('url');
-    return proxiedUrl || uri;
+    const asset = proxiedUrl || uri;
+    return manifestUrl ? new URL(asset, manifestUrl).href : asset;
   } catch {
     return uri;
   }
@@ -129,7 +133,8 @@ type SegmentAnalysis = {
   coarseRatios: number[];
   coarseBaseline: number;
   roundedModeShares: number[];
-  divergentAssetFlags: boolean[];
+  identifiedAdFlags: boolean[];
+  contentPrefix: string | null;
 };
 
 const MIN_DOMINANT_ASSET_SHARE = 0.6;
@@ -142,7 +147,7 @@ const MAX_DIVERGENT_ASSET_SHARE = 0.25;
 function extractAssetPrefix(uri: string): string {
   const withoutQuery = uri.split(/[?#]/)[0];
   const lastSlash = withoutQuery.lastIndexOf('/');
-  return lastSlash <= 0 ? '' : withoutQuery.slice(0, lastSlash);
+  return lastSlash < 0 ? '.' : withoutQuery.slice(0, lastSlash) || '/';
 }
 
 function resolveDominantAssetPrefix(
@@ -161,7 +166,7 @@ function resolveDominantAssetPrefix(
     totalDuration += segment.duration;
   });
 
-  if (durationByPrefix.size < 2 || totalDuration <= 0) return null;
+  if (totalDuration <= 0) return null;
 
   let dominantPrefix: string | null = null;
   let dominantDuration = 0;
@@ -183,9 +188,9 @@ function resolveDominantAssetPrefix(
  */
 function resolveDivergentAssetFlags(
   segments: ParsedDiscontinuitySegment[],
+  dominantPrefix: string | null,
 ): boolean[] {
   const flags = segments.map(() => false);
-  const dominantPrefix = resolveDominantAssetPrefix(segments);
   if (!dominantPrefix) return flags;
 
   const totalDuration = segments.reduce(
@@ -213,7 +218,7 @@ function resolveDivergentAssetFlags(
 const GLOBAL_HLS_TAG_RE =
   /^#(?:EXTM3U$|EXT-X-(?:(?:INDEPENDENT-SEGMENTS|I-FRAMES-ONLY)$|(?:VERSION|TARGETDURATION|MEDIA-SEQUENCE|DISCONTINUITY-SEQUENCE|PLAYLIST-TYPE|ALLOW-CACHE|START|DEFINE|SERVER-CONTROL|PART-INF|SKIP):))/;
 
-function parseDiscontinuitySegments(m3u8Content: string) {
+function parseDiscontinuitySegments(m3u8Content: string, base?: string) {
   const lines = m3u8Content.split('\n');
   const headers: string[] = [];
   const segments: ParsedDiscontinuitySegment[] = [];
@@ -249,6 +254,7 @@ function parseDiscontinuitySegments(m3u8Content: string) {
           assetPrefixes: [],
         };
       }
+      pendingDuration = 0;
       cueOutActive = false;
       continue;
     }
@@ -270,18 +276,18 @@ function parseDiscontinuitySegments(m3u8Content: string) {
       continue;
     }
 
-    if (pendingDuration > 0) {
-      current.duration += pendingDuration;
-      current.tsDurations.push(pendingDuration);
-      pendingDuration = 0;
-    }
+    if (!line) continue;
+    current.duration += pendingDuration;
+    current.tsDurations.push(pendingDuration);
+    pendingDuration = 0;
     if (cueOutActive) {
       current.hasAdTag = true;
     }
-    if (isLikelyAdUri(line)) {
+    const asset = resolveSegmentAssetUri(line, base);
+    if (isLikelyAdUri(asset)) {
       current.hasAdUri = true;
     }
-    const assetPrefix = extractAssetPrefix(resolveSegmentAssetUri(line));
+    const assetPrefix = extractAssetPrefix(asset);
     if (assetPrefix && !current.assetPrefixes.includes(assetPrefix)) {
       current.assetPrefixes.push(assetPrefix);
     }
@@ -330,6 +336,38 @@ function calculateRoundedModeShare(values: number[], digits: number): number {
   return topCount / values.length;
 }
 
+// 跨作品核对过首尾分片字节的同目录插播。清单可能把同一素材拆成两个完整块，
+// EXTINF 精度也可能由微秒变成毫秒；只匹配完整块，不在正片内部搜索子序列。
+const INSERT_TEMPLATES_MS = [
+  [4867, 3333, 5600, 2867, 2967],
+  [6033, 3333, 5767, 2233],
+  [5567, 2933, 5700, 3333, 1533],
+  [6667, 2133, 3233, 5433],
+  [6633, 3333, 4800, 1700],
+  [5933, 3333, 2800, 5300, 300],
+];
+
+function markKnownInserts(
+  segments: ParsedDiscontinuitySegment[],
+  flags: boolean[],
+) {
+  segments.forEach(({ tsDurations: first }, index) => {
+    if (!first.length) return;
+    const next = segments[index + 1]?.tsDurations ?? [];
+    for (const template of INSERT_TEMPLATES_MS) {
+      const split = first.length < template.length;
+      if (first.length + (split ? next.length : 0) !== template.length)
+        continue;
+      const pieces = split ? first.concat(next) : first;
+      if (pieces.every((d, i) => Math.round(d * 1000) === template[i])) {
+        flags[index] = true;
+        if (split) flags[index + 1] = true;
+        break;
+      }
+    }
+  });
+}
+
 function analyzeSegments(
   segments: ParsedDiscontinuitySegment[],
 ): SegmentAnalysis {
@@ -349,6 +387,13 @@ function analyzeSegments(
     );
   });
 
+  const dominantPrefix = resolveDominantAssetPrefix(segments);
+  const identifiedAdFlags = resolveDivergentAssetFlags(
+    segments,
+    dominantPrefix,
+  );
+  markKnownInserts(segments, identifiedAdFlags);
+
   return {
     maxDuration: Math.max(...segments.map((segment) => segment.duration)),
     integerRatios,
@@ -357,7 +402,8 @@ function analyzeSegments(
     roundedModeShares: segments.map((segment) =>
       calculateRoundedModeShare(segment.tsDurations, 2),
     ),
-    divergentAssetFlags: resolveDivergentAssetFlags(segments),
+    identifiedAdFlags,
+    contentPrefix: identifiedAdFlags.some(Boolean) ? dominantPrefix : null,
   };
 }
 
@@ -462,20 +508,26 @@ function isAdSegment(
   // 强信号：广告标签或广告 URL，直接判定为广告。
   if (segment.hasAdTag || segment.hasAdUri) return true;
 
-  // 强信号：切片资产路径与正片分叉（不同转码目录/码率）。
-  if (analysis.divergentAssetFlags[index]) return true;
+  // 强信号：资产目录分叉或完整插播模板。
+  if (analysis.identifiedAdFlags[index]) return true;
 
   // 量化步进指纹：覆盖 4.00 / 5.48 / 3.24 / 0.28 这类广告切片。
   if (isCoarseFingerprintAdCandidate(segments, analysis, index)) return true;
 
-  // 首尾短区间沿用旧策略，优先清理片头片尾广告。
-  const isEdge = index === 0 || index === segments.length - 1;
-  if (isEdge && isShortEdgeAdCandidate(segment, analysis.maxDuration)) {
-    return true;
-  }
-
-  if (isTrailingShortAdBlockCandidate(segments, index, analysis.maxDuration)) {
-    return true;
+  // 已定位插播时，主目录里的短片头、片尾可能只是插播切出的正片余段。
+  const isMainAsset =
+    segment.assetPrefixes.length === 1 &&
+    segment.assetPrefixes[0] === analysis.contentPrefix;
+  if (!isMainAsset) {
+    const isEdge = index === 0 || index === segments.length - 1;
+    if (isEdge && isShortEdgeAdCandidate(segment, analysis.maxDuration)) {
+      return true;
+    }
+    if (
+      isTrailingShortAdBlockCandidate(segments, index, analysis.maxDuration)
+    ) {
+      return true;
+    }
   }
 
   // 补充中插广告场景：很多源站不会打广告标签，但会用一个很短的中间区间插播广告。
@@ -487,9 +539,9 @@ function isAdSegment(
  * 识别广告区间并移除，只保留正片区间。
  *
  * 判定策略（保守）：
- * 1. 最长区间一定是正片，绝不删除
+ * 1. 以最长区间为短区间判断基准；已定位插播时，主目录首尾不单凭短时长删除
  * 2. 短区间（时长 < 最长区间的 25% 且 < 150s）标记为疑似广告
- * 3. 区间内片段 URL 命中广告关键词 → 强判定为广告
+ * 3. 区间内片段 URL 命中广告关键词，或一至两块完整匹配已知素材 → 强判定为广告
  * 4. 区间内存在 CUE-OUT / SCTE35 / OATCLS / SPLICEPOINT / ASSET / BREAK
  *    等广告标签 → 强判定为广告
  * 5. 无标签短区间默认只删除首尾；若中间区间不超过 60s 且 < 20% 最大时长、
@@ -501,12 +553,18 @@ function isAdSegment(
  *
  * 返回过滤后的 M3U8 文本。识别不到广告时原样返回，不再删除 DISCONTINUITY。
  */
-export function filterAdsFromM3U8(m3u8Content: string): string {
+export function filterAdsFromM3U8(
+  m3u8Content: string,
+  manifestUrl?: string,
+): string {
   if (!m3u8Content) return '';
   if (!m3u8Content.includes('#EXT-X-DISCONTINUITY')) return m3u8Content;
 
   const lines = m3u8Content.split('\n');
-  const { headers, segments } = parseDiscontinuitySegments(m3u8Content);
+  const { headers, segments } = parseDiscontinuitySegments(
+    m3u8Content,
+    manifestUrl && resolveSegmentAssetUri(manifestUrl),
+  );
 
   // 只有 0 或 1 个区间，没有广告可删
   if (segments.length <= 1) return m3u8Content;
@@ -516,11 +574,13 @@ export function filterAdsFromM3U8(m3u8Content: string): string {
   const adFlags = segments.map((_segment, index) =>
     isAdSegment(segments, analysis, index),
   );
-  const hasAnyAd = adFlags.some(Boolean);
 
-  // 没识别出任何广告 → 原样返回。删除 DISCONTINUITY 会让 hls.js 在真实不连续点
+  // 未定位广告或没有剩余媒体时原样返回。删除 DISCONTINUITY 会让 hls.js 在真实不连续点
   // 不重置解封装器，编码参数变化时 MSE 直接崩掉时长。
-  if (!hasAnyAd) {
+  if (
+    !adFlags.some(Boolean) ||
+    !segments.some((segment, i) => !adFlags[i] && segment.tsDurations.length)
+  ) {
     return m3u8Content;
   }
 

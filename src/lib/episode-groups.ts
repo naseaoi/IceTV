@@ -140,10 +140,7 @@ export function getDisplayEpisodeCount(
     'episodes' | 'episodes_titles' | 'episode_groups' | 'episode_group_kind'
   >,
 ): number {
-  const total = Math.max(
-    detail.episodes?.length || 0,
-    detail.episodes_titles?.length || 0,
-  );
+  const total = detail.episodes?.length || detail.episodes_titles?.length || 0;
   const groups = detail.episode_groups;
   if (
     hasUsableEpisodeGroups(groups, total) &&
@@ -179,6 +176,39 @@ export function resolveEpisodeGroupPosition(
     return null;
   }
   return resolveEpisodeIdentityPosition(groups, episodeIndex, totalEpisodes);
+}
+
+/** 把全局 0-based 集索引换算为展示用 1-based 集号（不分分组类型，只用于文案展示）。 */
+export function getEpisodeDisplayNumber(
+  groups: EpisodeGroup[] | undefined,
+  episodeIndex: number,
+  totalEpisodes: number,
+): number {
+  const position = resolveEpisodeGroupPosition(
+    groups,
+    episodeIndex,
+    totalEpisodes,
+  );
+  return (position ? position.episodeOffset : episodeIndex) + 1;
+}
+
+/** 去掉重复线路后的内容集 0-based 位置（仅 lines 分组取组内偏移，其余返回原全局索引）。 */
+export function getContentEpisodeIndex(
+  detail:
+    | Pick<SearchResult, 'episodes' | 'episode_groups' | 'episode_group_kind'>
+    | null
+    | undefined,
+  episodeIndex: number,
+): number {
+  if (!detail || getEpisodeGroupKind(detail) !== 'lines') {
+    return episodeIndex;
+  }
+  const position = resolveEpisodeGroupPosition(
+    detail.episode_groups,
+    episodeIndex,
+    detail.episodes?.length || 0,
+  );
+  return position ? position.episodeOffset : episodeIndex;
 }
 
 /** 持久化与详情重映射使用，单组仍保留标签身份。 */

@@ -8,5 +8,9 @@ export async function register() {
 
     const { setupDevCron } = await import('@/lib/cron/dev-scheduler');
     setupDevCron();
+
+    const { registerPartyShutdown } =
+      await import('@/features/watch-party/lib/party-hub.server');
+    registerPartyShutdown();
   }
 }

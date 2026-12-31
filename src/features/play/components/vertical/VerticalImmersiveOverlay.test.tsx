@@ -2,6 +2,13 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import type Artplayer from 'artplayer';
 
 import { VerticalImmersiveOverlay } from '@/features/play/components/vertical/VerticalImmersiveOverlay';
+import { PartyContext } from '@/features/watch-party/hooks/party-context';
+import { PartyProgressGuard } from '@/features/watch-party/lib/party-progress';
+import type {
+  PartySession,
+  PartyState,
+} from '@/features/watch-party/lib/party-session';
+import type { PartyMessage } from '@/features/watch-party/types';
 import { usePlayerKeyboard } from '@/hooks/usePlayerKeyboard';
 import { DEFAULT_RUNTIME_CONFIG } from '@/lib/runtime-config';
 
@@ -93,8 +100,10 @@ function renderOverlay(
     artPlayerRef,
     videoTitle: '测试短剧',
     totalEpisodes: 10,
+    displayEpisodeCount: 10,
     episodesTitles: ['第1集', '第2集'],
     currentEpisodeIndex: 0,
+    previousEpisodeIndex: null,
     nextEpisodeIndex: 1,
     favorited: false,
     onToggleFavorite: jest.fn(),
@@ -154,6 +163,102 @@ describe('VerticalImmersiveOverlay', () => {
       rerender(<VerticalImmersiveOverlay {...props} nextEpisodeIndex={1} />);
       swipeUp();
       expect(props.onEpisodeChange).toHaveBeenCalledWith(1);
+    } finally {
+      cleanupHost();
+    }
+  });
+
+  it('下滑在当前线路首集回弹，切到多季合集后可回到上一季', () => {
+    const { props, rerender, artEl, cleanupHost } = renderOverlay({
+      currentEpisodeIndex: 2,
+      previousEpisodeIndex: null,
+      nextEpisodeIndex: 3,
+    });
+    const swipeDown = () => {
+      const end = [{ clientX: 80, clientY: 600 }];
+      fireEvent.touchStart(artEl, { touches: [{ clientX: 80, clientY: 50 }] });
+      fireEvent.touchMove(artEl, { touches: end });
+      fireEvent.touchEnd(artEl, { changedTouches: end });
+    };
+    try {
+      swipeDown();
+      expect(props.onEpisodeChange).not.toHaveBeenCalled();
+      rerender(
+        <VerticalImmersiveOverlay
+          {...props}
+          currentEpisodeIndex={2}
+          previousEpisodeIndex={1}
+        />,
+      );
+      swipeDown();
+      expect(props.onEpisodeChange).toHaveBeenCalledWith(1);
+    } finally {
+      cleanupHost();
+    }
+  });
+
+  it('分组源无标题或纯空白按组内集号显示，纯数字标题按标题数字显示', () => {
+    const groups = [
+      { label: '线路1', count: 2 },
+      { label: '线路2', count: 2 },
+    ];
+    const { props, rerender, cleanupHost } = renderOverlay({
+      totalEpisodes: 4,
+      displayEpisodeCount: 2,
+      episodesTitles: [],
+      episodeGroups: groups,
+      currentEpisodeIndex: 2,
+      previousEpisodeIndex: null,
+      nextEpisodeIndex: 3,
+    });
+    try {
+      expect(screen.getByText('第 1 集')).toBeInTheDocument();
+
+      rerender(
+        <VerticalImmersiveOverlay
+          {...props}
+          episodesTitles={['', '', '   ', '13']}
+          currentEpisodeIndex={2}
+        />,
+      );
+      expect(screen.getByText('第 1 集')).toBeInTheDocument();
+
+      rerender(
+        <VerticalImmersiveOverlay
+          {...props}
+          episodesTitles={['01', '02', '03', '13']}
+          currentEpisodeIndex={3}
+          previousEpisodeIndex={2}
+          nextEpisodeIndex={null}
+        />,
+      );
+      expect(screen.getByText('第 13 集')).toBeInTheDocument();
+    } finally {
+      cleanupHost();
+    }
+  });
+
+  it('底部选集栏按展示集数显示：多线路单集电影只写「选集」，多线路多集按单线集数显示', () => {
+    const { props, rerender, cleanupHost } = renderOverlay({
+      totalEpisodes: 3,
+      displayEpisodeCount: 1,
+    });
+    try {
+      const movieButton = screen.getByRole('button', { name: '选集' });
+      expect(movieButton).toHaveTextContent('选集');
+      expect(movieButton).not.toHaveTextContent('共');
+
+      rerender(
+        <VerticalImmersiveOverlay
+          {...props}
+          totalEpisodes={24}
+          displayEpisodeCount={12}
+        />,
+      );
+      const seriesButton = screen.getByRole('button', {
+        name: '选集，共 12 集',
+      });
+      expect(seriesButton).toHaveTextContent('选集 · 共 12 集');
     } finally {
       cleanupHost();
     }
@@ -655,3 +760,163 @@ it.each(['loading', 'error'] as const)(
     }
   },
 );
+
+describe('竖屏沉浸观影室聊天未读红点', () => {
+  const createMessage = (
+    id: number,
+    overrides: Partial<PartyMessage> = {},
+  ): PartyMessage => ({
+    id,
+    at: id,
+    authorId: 'host',
+    nickname: '小冰',
+    kind: 'chat',
+    text: `消息 ${id}`,
+    ...overrides,
+  });
+
+  function setupPartyOverlay(initialViewing: boolean) {
+    let state = {
+      status: 'joined',
+      connected: true,
+      closedReason: null,
+      roomId: 'room-1',
+      selfId: 'me',
+      messages: [createMessage(1)],
+    } as unknown as PartyState;
+    const listeners = new Set<() => void>();
+    const session = {
+      getState: () => state,
+      subscribe: (listener: () => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    } as unknown as PartySession;
+    const contextValue = {
+      session,
+      progressGuard: new PartyProgressGuard(),
+      detachedRef: { current: null },
+      pageTargetRef: { current: null },
+      remount: jest.fn(),
+      chatDraftRef: { current: { roomId: '', text: '' } },
+    };
+
+    const host = document.createElement('div');
+    const artEl = document.createElement('div');
+    artEl.appendChild(document.createElement('video'));
+    host.appendChild(artEl);
+    const overlayMount = document.createElement('div');
+    host.appendChild(overlayMount);
+    document.body.appendChild(host);
+
+    const parentRenderCount = { current: 0 };
+    const onTogglePartyChat = jest.fn();
+    const baseProps: Parameters<typeof VerticalImmersiveOverlay>[0] = {
+      artRef: { current: artEl },
+      videoTitle: '测试短剧',
+      totalEpisodes: 10,
+      displayEpisodeCount: 10,
+      episodesTitles: ['第1集'],
+      currentEpisodeIndex: 0,
+      previousEpisodeIndex: null,
+      nextEpisodeIndex: 1,
+      favorited: false,
+      onToggleFavorite: jest.fn(),
+      danmakuEnabled: true,
+      onToggleDanmaku: jest.fn(),
+      onSendDanmaku: jest.fn().mockResolvedValue(true),
+      isVideoLoading: false,
+      hasBlockingOverlay: false,
+      onEpisodeChange: jest.fn(),
+      onOpenEpisodes: jest.fn(),
+      onOpenSources: jest.fn(),
+      onOpenReviews: jest.fn(),
+      onTogglePartyChat,
+      partyChatViewing: initialViewing,
+      onOpenDanmakuSettings: jest.fn(),
+      onBack: jest.fn(),
+      onSwitchToNormal: jest.fn(),
+    };
+
+    function Parent({ viewing }: { viewing: boolean }) {
+      parentRenderCount.current += 1;
+      return (
+        <PartyContext.Provider value={contextValue}>
+          <VerticalImmersiveOverlay {...baseProps} partyChatViewing={viewing} />
+        </PartyContext.Provider>
+      );
+    }
+
+    const rendered = render(<Parent viewing={initialViewing} />, {
+      container: overlayMount,
+    });
+    const receive = (...next: PartyMessage[]) =>
+      act(() => {
+        state = { ...state, messages: [...state.messages, ...next] };
+        listeners.forEach((listener) => listener());
+      });
+    const getDot = () =>
+      screen
+        .getByRole('button', { name: '观影室聊天' })
+        .querySelector('[data-party-chat-unread]');
+
+    return {
+      ...rendered,
+      receive,
+      getDot,
+      parentRenderCount,
+      setViewing: (viewing: boolean) =>
+        rendered.rerender(<Parent viewing={viewing} />),
+      cleanupHost: () => host.remove(),
+    };
+  }
+
+  it('未打开聊天且关闭飘屏时收到他人聊天消息显示红点，自己与系统消息不计，且不触发父组件重渲染', () => {
+    const { receive, getDot, setViewing, parentRenderCount, cleanupHost } =
+      setupPartyOverlay(false);
+    try {
+      expect(getDot()).toBeNull();
+      const rendersBeforeMessages = parentRenderCount.current;
+
+      // 自己发送的消息与系统消息不亮红点
+      receive(
+        createMessage(2, { authorId: 'me' }),
+        createMessage(3, { kind: 'system', authorId: 'host' }),
+      );
+      expect(getDot()).toBeNull();
+
+      // 收到他人聊天消息时亮红点，且父组件未重渲染
+      receive(createMessage(4, { authorId: 'other' }));
+      expect(getDot()).not.toBeNull();
+      expect(parentRenderCount.current).toBe(rendersBeforeMessages);
+
+      // 打开聊天或开启飘屏后红点消失
+      setViewing(true);
+      expect(getDot()).toBeNull();
+    } finally {
+      cleanupHost();
+    }
+  });
+
+  it('飘屏开关从开切到关后红点规则立即生效', () => {
+    const { receive, getDot, setViewing, cleanupHost } =
+      setupPartyOverlay(true);
+    try {
+      // 飘屏开启期间收到消息不亮红点
+      receive(createMessage(2, { authorId: 'other' }));
+      expect(getDot()).toBeNull();
+
+      // 关闭飘屏后已有消息不误亮，新消息立即亮红点
+      setViewing(false);
+      expect(getDot()).toBeNull();
+      receive(createMessage(3, { authorId: 'other' }));
+      expect(getDot()).not.toBeNull();
+
+      // 重新开启飘屏后红点立即消失
+      setViewing(true);
+      expect(getDot()).toBeNull();
+    } finally {
+      cleanupHost();
+    }
+  });
+});

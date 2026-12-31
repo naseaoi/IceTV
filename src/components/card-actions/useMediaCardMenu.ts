@@ -98,7 +98,7 @@ export function useMediaCardMenu({
           source_name: target.sourceName ?? '',
           year,
           cover: target.cover,
-          total_episodes: target.totalEpisodes ?? 1,
+          total_episodes: target.totalEpisodes ?? 0,
           save_time: Date.now(),
           search_title: searchTitle,
         });

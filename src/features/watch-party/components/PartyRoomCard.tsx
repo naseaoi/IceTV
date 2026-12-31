@@ -20,9 +20,9 @@ export function PartyRoomCard({
   onClose?: () => void;
 }) {
   const { episode } = room;
-  // 房间不带总集数，第 1 集无法与单集影片区分，不标注
+  // 房间不带总集数，单集分组与第 1 集均不标注
   const episodeLabel =
-    episode.index > 0
+    episode.index > 0 && episode.groupTotal !== 1
       ? [episode.groupLabel, `第${episode.groupIndex ?? episode.index + 1}集`]
           .filter(Boolean)
           .join(' ')
@@ -77,12 +77,19 @@ export function PartyRoomCard({
                 className='h-3.5 w-3.5 shrink-0'
               />
             )}
-            <span
-              aria-label={`${room.memberCount} 人在房内，最多 ${PARTY_MEMBER_LIMIT} 人`}
-              className={`inline-flex shrink-0 items-center gap-1 tabular-nums ${full ? 'text-rose-600 dark:text-rose-400' : ''}`}
-            >
-              <UsersRound aria-hidden='true' className='h-3.5 w-3.5' />
-              {room.memberCount}/{PARTY_MEMBER_LIMIT}
+            <span className='inline-flex shrink-0 items-center gap-1.5'>
+              <span
+                aria-label={`${room.memberCount} 人在房内，最多 ${PARTY_MEMBER_LIMIT} 人`}
+                className={`inline-flex items-center gap-1 tabular-nums ${full ? 'text-rose-600 dark:text-rose-400' : ''}`}
+              >
+                <UsersRound aria-hidden='true' className='h-3.5 w-3.5' />
+                {room.memberCount}/{PARTY_MEMBER_LIMIT}
+              </span>
+              {full && (
+                <span className='rounded-full bg-rose-50 px-1.5 py-0.5 text-[11px] font-medium leading-none text-rose-600 dark:bg-rose-500/15 dark:text-rose-400'>
+                  已满
+                </span>
+              )}
             </span>
           </div>
         </div>

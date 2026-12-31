@@ -23,9 +23,12 @@ export type PlaybackHistoryResponse = {
 // 会话的 watch_seconds 由服务端按桶汇总，客户端不再上报。
 export type PlaybackSessionReport = {
   session: Omit<PlaybackSession, 'watch_seconds' | 'updated_at'>;
-  buckets: PlaybackWatchBucket[];
+  // 缺省表示只更新在看登记，不写统计与历史
+  buckets?: PlaybackWatchBucket[];
   history?: WatchHistoryWrite;
-  // 上报时是否正在播放；旧客户端不带，不参与在看人数
+  // 页面级在看登记标识，缺省按会话登记
+  presenceId?: string;
+  // 上报时是否在看，短暂停顿也算；旧客户端不带，不参与在看人数
   watching?: boolean;
   partyRoomId?: string;
   // 愿意接收同作品观影室邀请；旧客户端不带，不下发也不占用领取次数

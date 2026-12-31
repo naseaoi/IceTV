@@ -322,7 +322,11 @@ export const VersionPanel: React.FC<VersionPanelProps> = ({
         return (
           <button
             type='button'
-            onClick={() => setConfirmRestart(true)}
+            onClick={() => {
+              // 房间数随时变化，确认前取最新值
+              void upgrade.refresh();
+              setConfirmRestart(true);
+            }}
             disabled={submitting}
             className={UPDATE_ACTION_CLASS}
           >
@@ -513,7 +517,11 @@ export const VersionPanel: React.FC<VersionPanelProps> = ({
       <ConfirmModal
         isOpen={confirmRestart}
         title='重启到新版本'
-        message='重启期间站点暂时无法访问，通常 1 分钟内恢复。'
+        message={`重启期间站点暂时无法访问，通常 1 分钟内恢复。${
+          upgrade.party
+            ? `当前有 ${upgrade.party.rooms} 个观影室、${upgrade.party.members} 人在房内，重启后观影室会全部关闭。`
+            : ''
+        }`}
         confirmText='重启'
         onClose={() => setConfirmRestart(false)}
         onConfirm={async () => {

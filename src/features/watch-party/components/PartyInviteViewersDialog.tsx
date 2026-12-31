@@ -38,8 +38,8 @@ export function PartyInviteViewersDialog({
       title='邀请在看的人'
       message={
         isNew
-          ? '将创建观影室，并邀请正在看这部作品的人。对方会看到你的昵称和播放进度。'
-          : '正在看这部作品的人会收到邀请，并看到你的昵称和播放进度。'
+          ? '将创建观影室，并向正在看这部作品的人发出邀请，对方会看到你的昵称和播放进度。'
+          : '向正在看这部作品的人发出邀请，对方会看到你的昵称和播放进度。'
       }
       confirmText={isNew ? '创建并邀请' : '邀请'}
       onClose={onClose}

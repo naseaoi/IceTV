@@ -166,6 +166,7 @@ describe('playIntent', () => {
       episodeIndex: 22,
       resumeTime: 180,
       resumeMode: 'forced',
+      groupTotal: 11,
     });
   });
 
@@ -194,6 +195,7 @@ describe('playIntent', () => {
       episodeIndex: 20,
       resumeTime: 180,
       resumeMode: 'forced',
+      groupTotal: 10,
     });
   });
 });

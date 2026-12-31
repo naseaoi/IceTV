@@ -609,6 +609,47 @@ describe('useSourceSwitch 自动换源', () => {
     expect(options.playbackIntentRef.current.attempts).toBe(0);
   });
 
+  it('慢源未返回时自动换源直接使用已到达的快源，候选用尽后等新候选到达继续换源', async () => {
+    localStorage.setItem(AUTO_SWITCH_SOURCE_STORAGE_KEY, 'true');
+    const sourceA = createSource('a', THREE_EPISODES);
+    const fastB = createSource('fast-b', THREE_EPISODES);
+    const slowC = createSource('slow-c', THREE_EPISODES);
+
+    const { result, options, rerender } = setupHook({
+      availableSources: [sourceA, fastB],
+    });
+    options.sourceSearchLoading = true;
+    rerender();
+
+    // 慢源仍在搜，但 fast-b 已到，直接切换而不必等搜索结束
+    await act(async () => {
+      expect(result.current.handlePlaybackRecoveryExhausted('fatal')).toBe(
+        true,
+      );
+    });
+    await waitFor(() =>
+      expect(options.setCurrentSource).toHaveBeenCalledWith('fast-b'),
+    );
+    expect(options.playbackIntentRef.current.attempts).toBe(1);
+
+    // fast-b 也失败，当前候选用尽但搜索仍在进行：进入等待，不占名额也不报错
+    act(() => {
+      expect(result.current.handlePlaybackRecoveryExhausted('fatal')).toBe(
+        true,
+      );
+    });
+    expect(options.playbackIntentRef.current.attempts).toBe(1);
+    expect(options.setError).not.toHaveBeenCalledWith('当前源加载失败');
+
+    // 慢源 slow-c 到达（即使搜索仍未结束），自动继续换到 slow-c
+    options.availableSources = [sourceA, fastB, slowC];
+    rerender();
+    await waitFor(() =>
+      expect(options.setCurrentSource).toHaveBeenCalledWith('slow-c'),
+    );
+    expect(options.playbackIntentRef.current.attempts).toBe(2);
+  });
+
   it.each(['disabled', 'exhausted'])(
     '%s 时候选仍在搜索也立即交回失败，不登记等待',
     (state) => {
@@ -1678,7 +1719,7 @@ describe('useSourceSwitch 自动换源', () => {
     expect(player?.notice.show).toBe('');
 
     result.current.showPendingPlaybackNotice();
-    expect(player?.notice.show).toBe('该源没有第 3 集，已保留当前播放');
+    expect(player?.notice.show).toBe('该源没有当前这一集，已保留当前播放');
 
     // 提示只显示一次，之后的起播不再重复
     if (player) player.notice.show = '';
@@ -2051,5 +2092,138 @@ describe('useSourceSwitch 候选可直接起播时详情改为后台刷新', () 
       result.current.resetAutoSourceSwitch();
     });
     expect(detailSignal()?.aborted).toBe(true);
+  });
+
+  it('线路 2 单集电影换到单集源不误拒并保留播放进度', async () => {
+    const ganfanMovie: SearchResult = {
+      id: 'ganfan-id',
+      title: '测试电影',
+      poster: '',
+      episodes: [
+        'https://ganfan.example/line1.m3u8',
+        'https://ganfan.example/line2.m3u8',
+        'https://ganfan.example/line3.m3u8',
+      ],
+      episodes_titles: ['正片', '正片', '正片'],
+      source: 'ganfan',
+      source_name: '干饭',
+      year: '2026',
+      episode_group_kind: 'lines',
+      episode_groups: [
+        { label: '线路1', count: 1 },
+        { label: '线路2', count: 1 },
+        { label: '线路3', count: 1 },
+      ],
+    };
+    const singleMovie = createSource('ffzy', ['HD']);
+    const { video } = createLoadingVideo();
+    const { result, options } = setupHook({
+      availableSources: [ganfanMovie, singleMovie],
+      video,
+      playerCurrentTime: 620,
+    });
+    options.currentEpisodeIndex = 1;
+    options.currentEpisodeIndexRef.current = 1;
+
+    await act(async () => {
+      await result.current.handleSourceChange('ffzy', 'ffzy-id', '测试电影');
+    });
+
+    expect(options.currentSourceRef.current).toBe('ffzy');
+    expect(options.setCurrentEpisodeIndex).toHaveBeenCalledWith(0);
+    expect(options.resumeTimeRef.current).toBe(620);
+    expect(options.setSourceSearchError).not.toHaveBeenCalled();
+  });
+
+  it('多集线路源缺集时拒绝换源并提示，线路组首手动换源不被误拒，季分组第 2 季首集缺集仍被拒绝', async () => {
+    const groupedSource: SearchResult = {
+      id: 'ganfan-id',
+      title: '测试剧',
+      poster: '',
+      episodes: [
+        'https://ganfan.example/1.m3u8',
+        'https://ganfan.example/2.m3u8',
+        'https://ganfan.example/3.m3u8',
+        'https://ganfan.example/4.m3u8',
+        'https://ganfan.example/5.m3u8',
+        'https://ganfan.example/6.m3u8',
+      ],
+      episodes_titles: ['第1集', '第2集', '第3集', '第1集', '第2集', '第3集'],
+      source: 'ganfan',
+      source_name: '干饭',
+      year: '2026',
+      episode_group_kind: 'lines',
+      episode_groups: [
+        { label: '线路1', count: 3 },
+        { label: '线路2', count: 3 },
+      ],
+    };
+    const shortTarget = createSource('ffzy', ['第1集', '第2集']);
+    const { result, options } = setupHook({
+      availableSources: [groupedSource, shortTarget],
+    });
+    // 停在线路 2 第 3 集（全局索引 5）
+    options.currentEpisodeIndex = 5;
+    options.currentEpisodeIndexRef.current = 5;
+
+    await act(async () => {
+      await result.current.handleSourceChange('ffzy', 'ffzy-id', '测试剧');
+    });
+
+    expect(options.currentSourceRef.current).toBe('ganfan');
+    expect(options.setSourceSearchError).toHaveBeenCalledWith(
+      '该源没有当前这一集，已保留当前播放',
+    );
+
+    // 停在线路 2 第 1 集（全局索引 3）手动换到只有第 6、7 集的源：按第一集放行，不拒绝
+    const laterEpisodesTarget = createSource('bdzy', ['第6集', '第7集']);
+    const second = setupHook({
+      availableSources: [groupedSource, laterEpisodesTarget],
+    });
+    second.options.currentEpisodeIndex = 3;
+    second.options.currentEpisodeIndexRef.current = 3;
+
+    await act(async () => {
+      await second.result.current.handleSourceChange(
+        'bdzy',
+        'bdzy-id',
+        '测试剧',
+      );
+    });
+
+    expect(second.options.currentSourceRef.current).toBe('bdzy');
+    expect(second.options.setCurrentEpisodeIndex).toHaveBeenCalledWith(0);
+    expect(second.options.setSourceSearchError).not.toHaveBeenCalled();
+
+    // 季分组第 2 季首集（全局索引 3）换到只有第 1、2 集的源：仍按非首集拒绝，不静默跳到第 1 集
+    const seasonsSource: SearchResult = {
+      ...groupedSource,
+      source: 'xgcartoon',
+      id: 'xg-id',
+      episodes_titles: ['第1集', '第2集', '第3集', '第4集', '第5集', '第6集'],
+      episode_group_kind: 'seasons',
+      episode_groups: [
+        { label: '第一季', count: 3 },
+        { label: '第二季', count: 3 },
+      ],
+    };
+    const third = setupHook({
+      availableSources: [seasonsSource, shortTarget],
+    });
+    third.options.currentEpisodeIndex = 3;
+    third.options.currentEpisodeIndexRef.current = 3;
+
+    await act(async () => {
+      await third.result.current.handleSourceChange(
+        'ffzy',
+        'ffzy-id',
+        '测试剧',
+      );
+    });
+
+    expect(third.options.currentSourceRef.current).toBe('xgcartoon');
+    expect(third.options.setSourceSearchError).toHaveBeenCalledWith(
+      '该源没有当前这一集，已保留当前播放',
+    );
   });
 });

@@ -13,6 +13,7 @@ import type { PlayerWithPlugins } from '@/features/play/lib/danmaku/attach';
 import { ExternalDanmakuContext } from '@/features/play/lib/danmaku/external-context';
 import { getDanmakuReloadFeedback } from '@/features/play/lib/danmaku/reload-feedback';
 import type { DanmakuReloadHandler } from '@/features/play/lib/danmaku/types';
+import { useCloseSubviewOnBack } from '@/hooks/useCloseOnBack';
 import {
   buildDanmakuScopeKey,
   DANMAKU_OFFSET_RANGE,
@@ -67,6 +68,10 @@ export const DanmakuTab: React.FC<DanmakuTabProps> = ({
   const userDanmakuEnabled = getRuntimeConfig()?.ENABLE_USER_DANMAKU === true;
 
   const scopeKey = buildDanmakuScopeKey(source, videoId, episodeIndex);
+  useCloseSubviewOnBack(
+    Boolean(scopeKey) && userDanmakuEnabled && showMyDanmaku,
+    () => setShowMyDanmaku(false),
+  );
 
   useEffect(() => {
     setOffset(scopeKey ? readDanmakuOffset(scopeKey) : 0);

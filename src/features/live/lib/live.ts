@@ -9,6 +9,7 @@ import {
   createLiveLineId,
   getLiveUserAgent,
 } from '@/features/live/lib/liveLineId.server';
+import { normalizeLiveLogoUrl } from '@/features/live/lib/liveLogoUrl';
 import type { LiveChannel } from '@/features/live/types';
 import { runWithConcurrency } from '@/lib/concurrency';
 import { getConfigForRead } from '@/lib/config';
@@ -902,7 +903,7 @@ function parseM3U(
 
       // 提取 tvg-logo
       const tvgLogoMatch = line.match(/tvg-logo="([^"]*)"/);
-      const logo = tvgLogoMatch ? tvgLogoMatch[1] : '';
+      const logo = normalizeLiveLogoUrl(tvgLogoMatch?.[1] ?? '');
 
       // 提取 group-title
       const groupTitleMatch = line.match(/group-title="([^"]*)"/);

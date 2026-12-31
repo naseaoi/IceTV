@@ -1,6 +1,6 @@
 'use client';
 
-import { UsersRound } from 'lucide-react';
+import { AlertCircle, UsersRound } from 'lucide-react';
 import {
   type FormEvent,
   useCallback,
@@ -11,15 +11,18 @@ import {
 
 import { useAuthSession } from '@/components/AuthProvider';
 import { PARTY_PLAZA_ROUTE } from '@/components/channel-nav';
-import { LIBRARY_PILL_BUTTON_CLASS } from '@/components/LibraryPage';
-import { ListEmptyState, ListLoadingState } from '@/components/ListState';
+import {
+  LIBRARY_PILL_BUTTON_CLASS,
+  LibraryEmptyState,
+} from '@/components/LibraryPage';
+import { ListLoadingState } from '@/components/ListState';
 import LoadErrorState from '@/components/LoadErrorState';
 import ConfirmModal from '@/components/modals/ConfirmModal';
 import Spinner from '@/components/Spinner';
 import { PlazaShell } from '@/features/plaza/components/PlazaShell';
 import {
   buildPartyPath,
-  parsePartyCode,
+  extractPartyCode,
 } from '@/features/watch-party/lib/party-link';
 import {
   closePartyAsAdmin,
@@ -27,6 +30,7 @@ import {
 } from '@/features/watch-party/lib/party-rooms.client';
 import type { PartyListing } from '@/features/watch-party/types';
 import { usePendingNavigation } from '@/hooks/usePendingNavigation';
+import { useRetainedValue } from '@/hooks/useRetainedValue';
 import { useVisibilityPolling } from '@/hooks/useVisibilityPolling';
 import { showToast } from '@/lib/toast';
 import { getErrorMessage } from '@/lib/user-facing-error';
@@ -42,9 +46,10 @@ function PartyCodeForm() {
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    const code = parsePartyCode(value);
+    const code = extractPartyCode(value);
     if (code) navigate(buildPartyPath(code));
-    else showToast('请输入 8 位房间码', 'info', { key: 'party-code' });
+    else
+      showToast('请输入 8 位房间码或邀请链接', 'info', { key: 'party-code' });
   };
 
   return (
@@ -77,6 +82,7 @@ export function PartyPlazaPageClient() {
   const [rooms, setRooms] = useState<PartyListing[] | null>(null);
   const [error, setError] = useState('');
   const [closing, setClosing] = useState<PartyListing | null>(null);
+  const retainedClosing = useRetainedValue(closing);
   const requestRef = useRef<AbortController | null>(null);
 
   const refresh = useCallback(async () => {
@@ -120,6 +126,24 @@ export function PartyPlazaPageClient() {
 
   return (
     <PlazaShell active={PARTY_PLAZA_ROUTE} action={<PartyCodeForm />}>
+      {rooms !== null && error && (
+        <div
+          role='alert'
+          className='mb-3 flex items-center justify-between gap-3 rounded-xl border border-amber-200/80 bg-amber-50 px-3.5 py-2 text-xs text-amber-800 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-300'
+        >
+          <span className='flex min-w-0 items-center gap-1.5'>
+            <AlertCircle aria-hidden='true' className='h-3.5 w-3.5 shrink-0' />
+            <span className='truncate'>{error}</span>
+          </span>
+          <button
+            type='button'
+            onClick={() => void refresh()}
+            className='shrink-0 rounded-md px-2 py-0.5 font-medium text-brand-600 transition-colors hover:bg-brand-500/10 dark:text-brand-400'
+          >
+            重试
+          </button>
+        </div>
+      )}
       {rooms === null ? (
         error ? (
           <LoadErrorState message={error} onRetry={refresh} />
@@ -127,10 +151,11 @@ export function PartyPlazaPageClient() {
           <ListLoadingState className={STATE_CLASS} />
         )
       ) : rooms.length === 0 ? (
-        <ListEmptyState
-          icon={<UsersRound />}
-          label='还没有公开的观影室'
-          className={STATE_CLASS}
+        <LibraryEmptyState
+          icon={UsersRound}
+          title='还没有公开的观影室'
+          description='在播放页点「一起看」创建，并在观影室设置里开启「在广场展示」'
+          action={null}
         />
       ) : (
         <ul className='grid gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3'>
@@ -148,8 +173,8 @@ export function PartyPlazaPageClient() {
         isOpen={closing !== null}
         title='关闭观影室'
         message={
-          closing
-            ? `关闭「${closing.host.nickname}」的观影室？房内成员会全部退出。`
+          retainedClosing
+            ? `关闭「${retainedClosing.host.nickname}」的观影室？房内成员会全部退出。`
             : ''
         }
         confirmText='关闭'

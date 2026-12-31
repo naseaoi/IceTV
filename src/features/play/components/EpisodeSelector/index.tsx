@@ -1,11 +1,9 @@
 import type Artplayer from 'artplayer';
 import {
   ArrowLeftRight,
-  Heart,
   LayoutGrid,
   MessageSquare,
   Smartphone,
-  Star,
   UsersRound,
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
@@ -28,6 +26,7 @@ import {
 } from '@/components/PlayerPanelTabBar';
 import { useRuntimeConfig } from '@/components/RuntimeConfigProvider';
 import Spinner from '@/components/Spinner';
+import { getEpisodeButtonLabel } from '@/features/play/components/EpisodeSelector/episodeLabel';
 import {
   EpisodeProgressMark,
   getEpisodeProgressLabel,
@@ -62,29 +61,29 @@ import {
   SeasonMark,
   SeasonPanelDecor,
 } from '@/features/season-skin/components/SeasonDecor';
-import { PartyChatPanel } from '@/features/watch-party/components/PartyChatPanel';
 import {
-  type PartyInviteViewersTarget,
-  PartyInviteViewersDialog,
-} from '@/features/watch-party/components/PartyInviteViewersDialog';
-import {
-  selectIsHost,
   useParty,
   usePartyState,
 } from '@/features/watch-party/hooks/party-context';
-import { useCreateParty } from '@/features/watch-party/hooks/useCreateParty';
 import { usePartyChatUnread } from '@/features/watch-party/hooks/usePartyChatUnread';
-import type { PartyPlaybackInput } from '@/features/watch-party/types';
-import { MOBILE_QUERY } from '@/hooks/useIsMobileViewport';
+import { BackContainerVisible } from '@/hooks/useCloseOnBack';
+import {
+  MOBILE_QUERY,
+  useIsMobileViewport,
+  useViewportQuery,
+} from '@/hooks/useIsMobileViewport';
 import { useVerticalScrollEdgeFade } from '@/hooks/useVerticalScrollEdgeFade';
-import { getDisplayEpisodeCount } from '@/lib/episode-groups';
+import {
+  getDisplayEpisodeCount,
+  resolveEpisodeGroupPosition,
+} from '@/lib/episode-groups';
 import { getVerticalScrollMaskStyle } from '@/lib/scroll-edge-fade';
 import {
   collapseSourcesForDisplay,
   getSourceBundle,
 } from '@/lib/source-bundle';
 import { normalizeWorkTitle } from '@/lib/source-match';
-import { SearchResult } from '@/lib/types';
+import { EpisodeGroup, SearchResult } from '@/lib/types';
 
 function EpisodeTabLoading() {
   return (
@@ -159,6 +158,37 @@ const ReviewsTab = dynamic(
     ),
   { loading: EpisodeTabLoading },
 );
+const PartyChatPanel = dynamic(
+  () =>
+    import('@/features/watch-party/components/PartyChatPanel').then(
+      (mod) => mod.PartyChatPanel,
+    ),
+  { loading: EpisodeTabLoading },
+);
+
+// 仅挂载当前断点的一套聊天面板；水合首帧视口未知时不挂，避免双挂与水合不一致
+function PartyChatSlot({
+  mobile = false,
+  onInviteViewers,
+  focusRequest,
+  onFocusHandled,
+}: {
+  mobile?: boolean;
+  onInviteViewers?: () => void;
+  focusRequest: number;
+  onFocusHandled: () => void;
+}) {
+  const isMobile = useIsMobileViewport();
+  if (isMobile === null || isMobile !== mobile) return null;
+  return (
+    <PartyChatPanel
+      mobile={mobile}
+      onInviteViewers={onInviteViewers}
+      focusRequest={focusRequest}
+      onFocusHandled={onFocusHandled}
+    />
+  );
+}
 
 interface EpisodeSelectorProps {
   totalEpisodes: number;
@@ -179,7 +209,6 @@ interface EpisodeSelectorProps {
   detail?: SearchResult | null;
   detailLoading?: boolean;
   videoYear?: string;
-  viewerCount?: number;
   favorited?: boolean;
   favoriteStatus?: 'loading' | 'error';
   onToggleFavorite?: () => void;
@@ -199,14 +228,23 @@ interface EpisodeSelectorProps {
   openReviewsRequest?: number;
   /** 递增时打开弹幕设置面板（竖屏沉浸底部弹幕设置按钮） */
   openDanmakuRequest?: number;
+  /** 递增时切到观影室聊天标签并聚焦输入框（普通页面按聊天快捷键） */
+  openPartyChatRequest?: number;
   /** 处于竖屏沉浸模式（宽屏下仍通过底部面板响应打开请求） */
+  isEpisodeSelectorCollapsed?: boolean;
   immersive?: boolean;
   /** 点击移动端操作行「竖屏播放」按钮进入竖屏沉浸模式 */
   onEnterVertical?: () => void;
   /** 每集观看进度，下标为集索引 */
   episodeProgress?: (EpisodeProgressView | null)[];
-  /** 采集当前播放状态，用于创建私密观影室 */
-  samplePlayback?: () => Omit<PartyPlaybackInput, 'seq'> | null;
+  /** 是否可新建观影室 */
+  canCreateParty?: boolean;
+  /** 是否正在创建观影室 */
+  creatingParty?: boolean;
+  /** 创建私密观影室 */
+  onCreateParty?: () => Promise<boolean> | void;
+  /** 邀请正在看同一作品的人 */
+  onInviteViewers?: () => void;
 }
 
 type MobileSheetKey = 'episodes' | 'sources' | 'danmaku' | 'reviews';
@@ -221,19 +259,35 @@ const MOBILE_EPISODE_STRIP_TARGET_OFFSET = 3;
 export function buildMobileEpisodeStrip(
   totalEpisodes: number,
   value: number,
+  episodeGroups?: EpisodeGroup[],
 ): number[] {
   if (totalEpisodes <= 1) {
     return [];
   }
 
   const current = Math.min(Math.max(1, value), totalEpisodes);
-  const maxStart = Math.max(1, totalEpisodes - MOBILE_EPISODE_STRIP_SIZE + 1);
-  const start = Math.min(
-    Math.max(1, current - MOBILE_EPISODE_STRIP_LEADING),
+  const position = resolveEpisodeGroupPosition(
+    episodeGroups,
+    current - 1,
+    totalEpisodes,
+  );
+  const rangeStart = position ? current - position.episodeOffset : 1;
+  const rangeCount = position ? position.groupCount : totalEpisodes;
+  const localCurrent = current - rangeStart + 1;
+
+  const maxStart = Math.max(1, rangeCount - MOBILE_EPISODE_STRIP_SIZE + 1);
+  const localStart = Math.min(
+    Math.max(1, localCurrent - MOBILE_EPISODE_STRIP_LEADING),
     maxStart,
   );
-  const end = Math.min(totalEpisodes, start + MOBILE_EPISODE_STRIP_SIZE - 1);
-  return Array.from({ length: end - start + 1 }, (_, i) => start + i);
+  const localEnd = Math.min(
+    rangeCount,
+    localStart + MOBILE_EPISODE_STRIP_SIZE - 1,
+  );
+  return Array.from(
+    { length: localEnd - localStart + 1 },
+    (_, i) => rangeStart + localStart + i - 1,
+  );
 }
 
 const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
@@ -256,7 +310,6 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   detail = null,
   detailLoading = false,
   videoYear = '',
-  viewerCount = 0,
   favorited = false,
   favoriteStatus,
   onToggleFavorite,
@@ -272,29 +325,29 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   openEpisodesRequest = 0,
   openReviewsRequest = 0,
   openDanmakuRequest = 0,
+  openPartyChatRequest = 0,
   immersive = false,
+  isEpisodeSelectorCollapsed = false,
   onEnterVertical,
-  samplePlayback,
+  canCreateParty = false,
+  creatingParty = false,
+  onCreateParty,
+  onInviteViewers,
 }) => {
+  const isMobile = useIsMobileViewport();
+  // md 以上对应 split，窄屏对应 phone-landscape；竖屏平板收起后仍显示侧栏。
+  const sideBySide = useViewportQuery(
+    '(orientation: landscape), (min-width: 1280px)',
+  );
+  const desktopVisible =
+    isMobile === false &&
+    !immersive &&
+    (!isEpisodeSelectorCollapsed || sideBySide === false);
   const runtimeConfig = useRuntimeConfig();
   const danmakuEnabled = runtimeConfig.ENABLE_DANMAKU;
-  const watchPartyEnabled = runtimeConfig.ENABLE_WATCH_PARTY;
 
   const { session } = useParty();
   const inParty = usePartyState((state) => state.status === 'joined');
-  const hostedMemberCount = usePartyState((state) =>
-    selectIsHost(state) ? state.members.length : 0,
-  );
-  const canCreateParty =
-    watchPartyEnabled && !detailLoading && Boolean(detail) && !inParty;
-  const [inviteTarget, setInviteTarget] =
-    useState<PartyInviteViewersTarget | null>(null);
-  // 在看人数含本人与同房成员，房外还有人时才能邀请
-  const handleInviteViewers =
-    viewerCount > Math.max(1, hostedMemberCount) &&
-    (canCreateParty || hostedMemberCount > 0)
-      ? () => setInviteTarget(inParty ? 'room' : 'new')
-      : undefined;
 
   const variantSources = useMemo(() => {
     if (!detail) {
@@ -344,6 +397,10 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   const [mobileContentTab, setMobileContentTab] = useState<MobileContentTabKey>(
     () => (session.getState().status === 'joined' ? 'chat' : 'info'),
   );
+  const [chatFocusRequest, setChatFocusRequest] = useState(0);
+  const handleChatFocusHandled = useCallback(() => {
+    setChatFocusRequest(0);
+  }, []);
   const prevInPartyRef = useRef(inParty);
   useEffect(() => {
     const wasInParty = prevInPartyRef.current;
@@ -354,13 +411,28 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
     } else if (wasInParty && !inParty) {
       setDesktopTab('main');
       setMobileContentTab('info');
+      setChatFocusRequest(0);
     }
   }, [inParty]);
+  // 记下已处理的请求，退出后再进房不会重复抢焦点
+  const handledChatRequestRef = useRef(openPartyChatRequest);
+  useEffect(() => {
+    if (openPartyChatRequest === handledChatRequestRef.current || !inParty)
+      return;
+    handledChatRequestRef.current = openPartyChatRequest;
+    setDesktopTab('chat');
+    setMobileContentTab('chat');
+    setMobileSheet(null);
+    setChatFocusRequest(openPartyChatRequest);
+  }, [inParty, openPartyChatRequest]);
+  useEffect(() => {
+    if (desktopTab !== 'chat' || mobileContentTab !== 'chat') {
+      setChatFocusRequest(0);
+    }
+  }, [desktopTab, mobileContentTab]);
 
   const desktopChatUnread = usePartyChatUnread(desktopTab === 'chat');
   const mobileChatUnread = usePartyChatUnread(mobileContentTab === 'chat');
-  const { creating: creatingParty, createParty: handleCreateParty } =
-    useCreateParty(samplePlayback);
   useEffect(() => {
     if (!reviewsRequest) return;
     setDesktopTab('reviews');
@@ -446,23 +518,41 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   const handleReviewEditRequestHandled = useCallback(() => {
     setReviewEditRequested(false);
   }, []);
-  const openMobileReviewEditor = useCallback(() => {
+  const openMobileReviews = useCallback(() => {
+    setReviewEditRequested(false);
     setMobileSheet('reviews');
-    setReviewEditRequested(true);
   }, []);
 
   const stripEpisodes = useMemo(
-    () => buildMobileEpisodeStrip(totalEpisodes, value),
-    [totalEpisodes, value],
+    () => buildMobileEpisodeStrip(totalEpisodes, value, detail?.episode_groups),
+    [detail?.episode_groups, totalEpisodes, value],
+  );
+  const stripItems = useMemo(
+    () =>
+      stripEpisodes.map((episodeNumber) => ({
+        episodeNumber,
+        ...getEpisodeButtonLabel(
+          episodes_titles?.[episodeNumber - 1],
+          episodeNumber - 1,
+          totalEpisodes,
+          detail?.episode_groups,
+        ),
+      })),
+    [detail?.episode_groups, episodes_titles, stripEpisodes, totalEpisodes],
+  );
+  const stripLabelsKey = useMemo(
+    () => stripItems.map((item) => item.label).join('\0'),
+    [stripItems],
   );
   const hasStrip = stripEpisodes.length > 0;
   const stripContainerRef = useRef<HTMLDivElement>(null);
   const stripScrollStateRef = useRef<{
     positioned: boolean;
     windowStart: number | null;
+    labelsKey: string | null;
     lastWidth: number;
-  }>({ positioned: false, windowStart: null, lastWidth: 0 });
-  const latestStripRef = useRef({ stripEpisodes, value });
+  }>({ positioned: false, windowStart: null, labelsKey: null, lastWidth: 0 });
+  const latestStripRef = useRef({ stripEpisodes, stripLabelsKey, value });
 
   const scrollStripToActive = useCallback((forceAuto: boolean) => {
     const container = stripContainerRef.current;
@@ -475,13 +565,19 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
       return;
     }
 
-    const { stripEpisodes: episodes, value: currentEpisode } =
-      latestStripRef.current;
+    const {
+      stripEpisodes: episodes,
+      stripLabelsKey: labelsKey,
+      value: currentEpisode,
+    } = latestStripRef.current;
     const activeIndex = episodes.indexOf(currentEpisode);
     if (activeIndex < 0) return;
 
     // 前 stripEpisodes.length 个直接子元素与 stripEpisodes 一一对应
     const firstButton = container.children[0] as HTMLElement | undefined;
+    const activeButton = container.children[activeIndex] as
+      | HTMLElement
+      | undefined;
     const anchorIndex = Math.max(
       0,
       activeIndex - MOBILE_EPISODE_STRIP_TARGET_OFFSET,
@@ -489,13 +585,20 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
     const anchorButton = container.children[anchorIndex] as
       | HTMLElement
       | undefined;
-    if (!firstButton || !anchorButton) return;
+    if (!firstButton || !activeButton || !anchorButton) return;
 
-    const maxScrollLeft = Math.max(0, container.scrollWidth - width);
-    const left = Math.min(
-      maxScrollLeft,
-      Math.max(0, anchorButton.offsetLeft - firstButton.offsetLeft),
+    const baseLeft = firstButton.offsetLeft;
+    const anchorLeft = anchorButton.offsetLeft - baseLeft;
+    const activeLeft = activeButton.offsetLeft - baseLeft;
+    // 前置按钮较宽时保证当前集不被推出可视区右侧
+    const minLeftForActiveRight =
+      activeButton.offsetLeft + activeButton.offsetWidth - width;
+    const desiredLeft = Math.min(
+      activeLeft,
+      Math.max(anchorLeft, minLeftForActiveRight),
     );
+    const maxScrollLeft = Math.max(0, container.scrollWidth - width);
+    const left = Math.min(maxScrollLeft, Math.max(0, desiredLeft));
     const windowStart = episodes[0] ?? null;
     const reducedMotion =
       typeof window.matchMedia === 'function' &&
@@ -505,6 +608,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
       !state.positioned ||
       state.lastWidth <= 0 ||
       state.windowStart !== windowStart ||
+      state.labelsKey !== labelsKey ||
       reducedMotion;
 
     container.scrollTo({
@@ -513,21 +617,23 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
     });
     state.positioned = true;
     state.windowStart = windowStart;
+    state.labelsKey = labelsKey;
     state.lastWidth = width;
   }, []);
 
   useLayoutEffect(() => {
-    latestStripRef.current = { stripEpisodes, value };
+    latestStripRef.current = { stripEpisodes, stripLabelsKey, value };
     if (!hasStrip) {
       stripScrollStateRef.current = {
         positioned: false,
         windowStart: null,
+        labelsKey: null,
         lastWidth: 0,
       };
       return;
     }
     scrollStripToActive(false);
-  }, [hasStrip, stripEpisodes, value, scrollStripToActive]);
+  }, [hasStrip, stripEpisodes, stripLabelsKey, value, scrollStripToActive]);
 
   useEffect(() => {
     if (!hasStrip || typeof ResizeObserver === 'undefined') return;
@@ -553,11 +659,9 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
 
   const sourceCount = useMemo(
     () =>
-      sourceSearchLoading
-        ? 0
-        : collapseSourcesForDisplay(availableSources, currentSource, currentId)
-            .length,
-    [availableSources, currentId, currentSource, sourceSearchLoading],
+      collapseSourcesForDisplay(availableSources, currentSource, currentId)
+        .length,
+    [availableSources, currentId, currentSource],
   );
 
   const desktopTabs: {
@@ -624,15 +728,13 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
           videoTitle={videoTitle || ''}
           detail={detail}
           videoYear={videoYear}
-          viewerCount={viewerCount}
-          onInviteViewers={handleInviteViewers}
           favorited={favorited}
           onToggleFavorite={onToggleFavorite || (() => {})}
           favoriteStatus={favoriteStatus}
           download={download}
           onCreateWatchParty={
-            layout === 'desktop' && canCreateParty
-              ? handleCreateParty
+            layout === 'desktop' && canCreateParty && onCreateParty
+              ? () => void onCreateParty()
               : undefined
           }
           watchPartyCreating={creatingParty}
@@ -703,41 +805,6 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
     <div className={EPISODE_SELECTOR_ROOT_CLASS}>
       <div className={MOBILE_PANEL_CLASS}>
         <div className={MOBILE_ACTION_ROW_CLASS}>
-          {onToggleFavorite && (
-            <button
-              type='button'
-              aria-label={
-                favoriteStatus === 'loading'
-                  ? '正在读取收藏状态'
-                  : favoriteStatus === 'error'
-                    ? '重试收藏状态'
-                    : favorited
-                      ? '取消收藏'
-                      : '添加收藏'
-              }
-              disabled={favoriteStatus === 'loading'}
-              aria-busy={favoriteStatus === 'loading'}
-              aria-pressed={favorited}
-              className={MOBILE_ICON_BUTTON_CLASS}
-              onClick={onToggleFavorite}
-            >
-              {favoriteStatus ? (
-                favoriteStatus === 'loading' ? (
-                  <Spinner className='h-4 w-4' />
-                ) : (
-                  <Heart className='h-4 w-4 text-gray-500 dark:text-gray-400' />
-                )
-              ) : (
-                <Heart
-                  className={`h-4 w-4 ${
-                    favorited
-                      ? 'fill-red-500 text-red-500'
-                      : 'text-gray-500 dark:text-gray-400'
-                  }`}
-                />
-              )}
-            </button>
-          )}
           {onEnterVertical && (
             <button
               type='button'
@@ -777,21 +844,13 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
               弹幕
             </button>
           )}
-          <button
-            type='button'
-            className={MOBILE_ACTION_BUTTON_CLASS}
-            onClick={() => setMobileSheet('reviews')}
-          >
-            <Star className='h-3.5 w-3.5' />
-            评价
-          </button>
-          {canCreateParty && (
+          {canCreateParty && onCreateParty && (
             <button
               type='button'
               disabled={creatingParty}
               aria-busy={creatingParty}
               className={MOBILE_ACTION_BUTTON_CLASS}
-              onClick={() => void handleCreateParty()}
+              onClick={() => void onCreateParty()}
             >
               {creatingParty ? (
                 <Spinner className='h-3.5 w-3.5' />
@@ -803,21 +862,26 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
           )}
         </div>
 
-        {stripEpisodes.length > 0 && (
+        {stripItems.length > 0 && (
           <div
             ref={stripContainerRef}
             className='scrollbar-hide relative -mx-4 mt-0.5 flex scroll-px-4 gap-2 overflow-x-auto px-4 pb-1 pt-1.5'
           >
-            {stripEpisodes.map((episodeNumber) => {
+            {stripItems.map(({ episodeNumber, label, fullTitle }) => {
               const active = episodeNumber === value;
               const progress = episodeProgress?.[episodeNumber - 1];
               const progressLabel = getEpisodeProgressLabel(progress);
+              const buttonTitle = [fullTitle, progressLabel]
+                .filter(Boolean)
+                .join(' · ');
               return (
                 <button
                   key={episodeNumber}
                   type='button'
                   aria-current={active ? 'true' : undefined}
-                  className={`relative h-10 min-w-[44px] shrink-0 rounded-lg px-2 text-sm font-medium tabular-nums transition-colors ${
+                  aria-label={buttonTitle}
+                  title={buttonTitle}
+                  className={`relative flex h-10 min-w-[44px] max-w-[10rem] shrink-0 items-center justify-center rounded-lg px-2 text-sm font-medium tabular-nums transition-colors ${
                     active
                       ? 'bg-brand-600 text-white'
                       : 'overflow-hidden bg-gray-900/[0.05] text-gray-700 dark:bg-white/[0.06] dark:text-gray-200'
@@ -826,10 +890,9 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                 >
                   <EpisodeProgressMark progress={progress} active={active} />
                   {active && <SeasonEpisodeMark />}
-                  <span className='relative'>{episodeNumber}</span>
-                  {progressLabel && (
-                    <span className='sr-only'>{progressLabel}</span>
-                  )}
+                  <span className='relative block max-w-full truncate'>
+                    {label}
+                  </span>
                 </button>
               );
             })}
@@ -854,17 +917,23 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
               />
               <PlayerPanelContent>
                 {mobileContentTab === 'chat' ? (
-                  <PartyChatPanel
-                    mobile
-                    onInviteViewers={handleInviteViewers}
-                  />
+                  <BackContainerVisible.Provider
+                    value={!immersive && sideBySide === false}
+                  >
+                    <PartyChatSlot
+                      mobile
+                      onInviteViewers={onInviteViewers}
+                      focusRequest={chatFocusRequest}
+                      onFocusHandled={handleChatFocusHandled}
+                    />
+                  </BackContainerVisible.Provider>
                 ) : (
-                  renderInfoTab('mobile', openMobileReviewEditor)
+                  renderInfoTab('mobile', openMobileReviews)
                 )}
               </PlayerPanelContent>
             </>
           ) : (
-            renderInfoTab('mobile', openMobileReviewEditor)
+            renderInfoTab('mobile', openMobileReviews)
           )}
         </div>
 
@@ -915,80 +984,81 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
         </MobileSheet>
       </div>
 
-      <div className={DESKTOP_PANEL_CLASS}>
-        <SeasonPanelDecor />
-        <TabBar
-          tabs={desktopTabs}
-          active={desktopTab}
-          onChange={setDesktopTab}
-        />
+      <BackContainerVisible.Provider value={desktopVisible}>
+        <div className={DESKTOP_PANEL_CLASS}>
+          <SeasonPanelDecor />
+          <TabBar
+            tabs={desktopTabs}
+            active={desktopTab}
+            onChange={setDesktopTab}
+          />
 
-        <PlayerPanelContent>
-          {inParty && desktopTab === 'chat' && (
-            <PartyChatPanel onInviteViewers={handleInviteViewers} />
-          )}
-          {desktopTab === 'main' && (
-            <div
-              ref={detailScrollFade.ref}
-              {...{ [DETAIL_SCROLL_ATTR]: '' }}
-              className={DESKTOP_DETAIL_SCROLL_CLASS}
-              onScroll={detailScrollFade.onScroll}
-              // 只淡出底边：顶部是吸顶的选集标题与分页
-              style={getVerticalScrollMaskStyle(
-                false,
-                detailScrollFade.hasBottomFade,
-              )}
-            >
-              {renderInfoTab('desktop', openDesktopReviewEditor)}
-              {hasEpisodesTab && (
-                <section
-                  aria-label='选集'
-                  className='min-w-0 border-t border-gray-100 dark:border-white/[0.06]'
-                >
-                  <EpisodesTab
-                    flow
-                    title={
-                      <div className={`pt-3 ${PLAYER_PANEL_INSET_CLASS}`}>
-                        <SectionTitle
-                          label='选集'
-                          mark={<SeasonMark className='w-[18px] shrink-0' />}
-                          count={
-                            displayEpisodeCount > 1
-                              ? displayEpisodeCount
-                              : undefined
-                          }
-                        />
-                      </div>
-                    }
-                    loading={detailLoading}
-                    totalEpisodes={totalEpisodes}
-                    episodes_titles={episodes_titles}
-                    episodesPerPage={episodesPerPage}
-                    value={value}
-                    onChange={onChange}
-                    episodeGroups={detail?.episode_groups}
-                    episodeProgress={episodeProgress}
-                    variantSources={variantSources}
-                    currentSource={currentSource}
-                    currentId={currentId}
-                    onSourceChange={onSourceChange}
-                  />
-                </section>
-              )}
-            </div>
-          )}
-          {desktopTab === 'sources' && renderSourcesTab()}
-          {danmakuEnabled &&
-            desktopTab === 'danmaku' &&
-            renderDanmakuTab(false)}
-          {desktopTab === 'reviews' && renderReviewsTab()}
-        </PlayerPanelContent>
-      </div>
-      <PartyInviteViewersDialog
-        target={inviteTarget}
-        onCreate={handleCreateParty}
-        onClose={() => setInviteTarget(null)}
-      />
+          <PlayerPanelContent>
+            {inParty && desktopTab === 'chat' && (
+              <PartyChatSlot
+                onInviteViewers={onInviteViewers}
+                focusRequest={chatFocusRequest}
+                onFocusHandled={handleChatFocusHandled}
+              />
+            )}
+            {desktopTab === 'main' && (
+              <div
+                ref={detailScrollFade.ref}
+                {...{ [DETAIL_SCROLL_ATTR]: '' }}
+                className={DESKTOP_DETAIL_SCROLL_CLASS}
+                onScroll={detailScrollFade.onScroll}
+                // 只淡出底边：顶部是吸顶的选集标题与分页
+                style={getVerticalScrollMaskStyle(
+                  false,
+                  detailScrollFade.hasBottomFade,
+                )}
+              >
+                {renderInfoTab('desktop', openDesktopReviewEditor)}
+                {hasEpisodesTab && (
+                  <section
+                    aria-label='选集'
+                    className='min-w-0 border-t border-gray-100 dark:border-white/[0.06]'
+                  >
+                    <EpisodesTab
+                      flow
+                      title={
+                        <div className={`pt-3 ${PLAYER_PANEL_INSET_CLASS}`}>
+                          <SectionTitle
+                            label='选集'
+                            mark={<SeasonMark className='w-[18px] shrink-0' />}
+                            count={
+                              displayEpisodeCount > 1
+                                ? displayEpisodeCount
+                                : undefined
+                            }
+                          />
+                        </div>
+                      }
+                      loading={detailLoading}
+                      totalEpisodes={totalEpisodes}
+                      episodes_titles={episodes_titles}
+                      episodesPerPage={episodesPerPage}
+                      value={value}
+                      onChange={onChange}
+                      episodeGroups={detail?.episode_groups}
+                      episodeProgress={episodeProgress}
+                      variantSources={variantSources}
+                      currentSource={currentSource}
+                      currentId={currentId}
+                      onSourceChange={onSourceChange}
+                    />
+                  </section>
+                )}
+              </div>
+            )}
+            {desktopTab === 'sources' && renderSourcesTab()}
+            {danmakuEnabled &&
+              desktopTab === 'danmaku' &&
+              renderDanmakuTab(false)}
+            {desktopTab === 'reviews' && renderReviewsTab()}
+          </PlayerPanelContent>
+        </div>
+      </BackContainerVisible.Provider>
     </div>
   );
 };

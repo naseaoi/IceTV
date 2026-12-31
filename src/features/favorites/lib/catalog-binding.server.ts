@@ -7,6 +7,7 @@ import {
 import type { ActiveUserInfo } from '@/lib/api-auth';
 import { isCatalogFavoriteSource } from '@/lib/catalog-favorites';
 import { db } from '@/lib/db';
+import { getDisplayEpisodeCount } from '@/lib/episode-groups';
 import { resolvePlayableSourceForUser } from '@/lib/quick-search.server';
 import { parseSeriesStatus } from '@/lib/series-status';
 import { normalizeWorkTitle, normalizeWorkYear } from '@/lib/source-match';
@@ -108,7 +109,7 @@ export async function bindCatalogFavorite(
       detail.series_status ??
       parseSeriesStatus({
         type_name: detail.type_name,
-        episodeCount: detail.episodes.length,
+        episodeCount: getDisplayEpisodeCount(detail),
       });
     if (status === 'ended') return recordAttempt('skipped');
     if (signal?.aborted) return { status: 'failed', key };
@@ -118,7 +119,7 @@ export async function bindCatalogFavorite(
     } = {
       ...favorite,
       source_name: detail.source_name,
-      total_episodes: detail.episodes.length,
+      total_episodes: getDisplayEpisodeCount(detail),
       cover: detail.poster || favorite.cover,
       origin: 'vod',
       metadata_checked_at: Date.now(),

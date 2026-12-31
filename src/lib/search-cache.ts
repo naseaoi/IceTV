@@ -147,6 +147,21 @@ export function peekCachedSearchAggregate(
   return cached ? { entry: cached.value, fresh: cached.fresh } : null;
 }
 
+export async function readCachedSearchAggregate(
+  params: SearchAggregateCacheParams,
+) {
+  const local = peekCachedSearchAggregate(params);
+  if (local) return local;
+  try {
+    const cached = await SEARCH_AGGREGATE_CACHE.peekShared(
+      makeSearchAggregateCacheKey(params),
+    );
+    return cached ? { entry: cached.value, fresh: cached.fresh } : null;
+  } catch {
+    return null;
+  }
+}
+
 export function setCachedSearchAggregate(
   params: SearchAggregateCacheParams,
   entry: CachedSearchAggregateEntry,

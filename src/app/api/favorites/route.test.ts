@@ -13,6 +13,12 @@ const mockGetAllFavorites = jest.fn();
 const mockGetFavorite = jest.fn();
 const mockSetFavoriteTracking = jest.fn();
 
+const mockGetAvailableApiSites = jest.fn();
+jest.mock('@/lib/config', () => ({
+  getAvailableApiSites: (...args: unknown[]) =>
+    mockGetAvailableApiSites(...args),
+}));
+
 jest.mock('@/lib/api-auth', () => ({
   requireActiveUser: jest
     .fn()
@@ -50,7 +56,115 @@ function createJsonRequest(body: unknown): NextRequest {
 describe('favorites route', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockGetFavorite.mockReset();
+    mockGetAvailableApiSites.mockReset();
     mockSaveFavorite.mockResolvedValue(undefined);
+  });
+
+  it.each(['', '  '])('空源名 %j 只从当前用户可见源补全', async (name) => {
+    mockGetAvailableApiSites.mockResolvedValueOnce([
+      { key: 'giri', name: '动画源' },
+    ]);
+    const response = await POST(
+      createJsonRequest({
+        key: 'giri+42',
+        favorite: {
+          title: '作品',
+          source_name: name,
+          year: 'unknown',
+          cover: '',
+        },
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(mockGetAvailableApiSites).toHaveBeenCalledWith(
+      'demo',
+      undefined,
+      undefined,
+    );
+    expect(mockSaveFavorite.mock.calls[0][3].source_name).toBe('动画源');
+  });
+
+  it('已删除或不可见的源回退到键名', async () => {
+    mockGetAvailableApiSites.mockResolvedValueOnce([]);
+    const response = await POST(
+      createJsonRequest({
+        key: 'hidden+42',
+        favorite: { title: '作品', source_name: '' },
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(mockSaveFavorite.mock.calls[0][3].source_name).toBe('hidden');
+  });
+
+  it.each([{}, { name: null }, { name: 42 }, { name: '  ' }])(
+    '配置源名称无效时回退到键名 %j',
+    async (site) => {
+      mockGetAvailableApiSites.mockResolvedValueOnce([{ key: 'src', ...site }]);
+      const response = await POST(
+        createJsonRequest({
+          key: 'src+42',
+          favorite: { title: '作品', source_name: '' },
+        }),
+      );
+      expect(response.status).toBe(200);
+      expect(mockSaveFavorite.mock.calls[0][3].source_name).toBe('src');
+    },
+  );
+
+  it('重存时空名称保留已有源名称', async () => {
+    mockGetFavorite.mockResolvedValueOnce({ source_name: '原名称' });
+    const response = await POST(
+      createJsonRequest({
+        key: 'src+1',
+        favorite: { title: '作品', source_name: ' ' },
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(mockSaveFavorite.mock.calls[0][3].source_name).toBe('原名称');
+    expect(mockGetAvailableApiSites).not.toHaveBeenCalled();
+  });
+
+  it.each([null, undefined, 1, {}])('拒绝非字符串源名 %j', async (name) => {
+    const response = await POST(
+      createJsonRequest({
+        key: 'src+1',
+        favorite: { title: '作品', source_name: name },
+      }),
+    );
+    expect(response.status).toBe(400);
+    expect(mockSaveFavorite).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['bangumi+42', 'vod', '', 'Bangumi'],
+    ['douban+42', 'vod', '', '豆瓣'],
+    ['channel+42', 'live', '直播源', '直播源'],
+    ['src+42', 'vod', '点播源', '点播源'],
+  ])('保存 %s 时无需查询点播配置', async (key, origin, name, expected) => {
+    const response = await POST(
+      createJsonRequest({
+        key,
+        favorite: { title: '作品', source_name: name, origin },
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(mockSaveFavorite.mock.calls[0][3]).toMatchObject({
+      source_name: expected,
+      origin,
+    });
+    expect(mockGetAvailableApiSites).not.toHaveBeenCalled();
+  });
+
+  it('直播仍要求提供直播源名称', async () => {
+    const response = await POST(
+      createJsonRequest({
+        key: 'channel+42',
+        favorite: { title: '频道', source_name: '', origin: 'live' },
+      }),
+    );
+    expect(response.status).toBe(400);
+    expect(mockGetAvailableApiSites).not.toHaveBeenCalled();
   });
 
   it.each([-1, 1.5, '12', null])('拒绝非法总集数 %j', async (total) => {

@@ -108,7 +108,9 @@ git push origin vX.Y.Z
 - `Build & Push Docker image` 的整个运行成功，**包括最后的 `merge` job**，仅架构构建成功不算镜像发布完成。
 - 正式版的 `Sync GitHub Release` 成功，Release 为非 draft、非 prerelease；dev tag 不要求 Release。
 - 状态检查按本次 tag / 提交筛选，不能把另一轮成功运行当作本次结果。
-- 推送后约 1 分钟仍没有新运行时，先到仓库 Actions 页面确认是否被关闭（API 的 `actions/permissions` 仍可能返回 enabled）；重新开启后删除远端 tag 再推同一 tag 即可触发。
+- 推送后约 1 分钟仍没有新运行时，先到仓库 Actions 页面确认。出现 “Workflows are not currently being run on this fork” 表示 GitHub 因用量暂停了 fork 仓库的工作流，此时 API 的 `actions/permissions` 与各工作流状态仍显示启用，不能作为依据。
+- 上述暂停由维护者在 Actions 页面重新启用；AI 助手执行已获授权的推送或发布时遇到，可直接用已登录的浏览器启用，并在汇报中说明。其他仓库设置仍需单独授权。
+- 暂停期间的推送不会补跑。重新启用后，`dev` 需推送新提交触发 `Quality Gate`；tag 需删除远端 tag 再推同一 tag。
 - `workflow_dispatch` 会把镜像版本写成 `CHANGELOG.md` 顶部的正式版，dev 镜像只通过推送 dev tag 构建。
 - 等待运行的脚本设置上限，超时后输出当前状态。
 

@@ -42,6 +42,7 @@ import {
 } from '@/features/search/lib/search-layout';
 import { normalizeSearchQueryInput } from '@/features/search/lib/searchQuery';
 import { getContentKind } from '@/lib/content-kind';
+import { getDisplayEpisodeCount } from '@/lib/episode-groups';
 import type { SearchFailedSource } from '@/lib/search-failed-sources';
 
 const DEFAULT_FILTER_STATE: FilterState = {
@@ -442,29 +443,34 @@ function AuthenticatedSearchPageClient() {
                 key='search-results-all'
                 items={filteredAllResults}
                 getKey={(item) => `all-${item.source}-${item.id}`}
-                renderItem={(item) => (
-                  <VideoCard
-                    id={item.id}
-                    title={item.title}
-                    poster={item.poster}
-                    episodes={item.episodes.length}
-                    source={item.source}
-                    source_name={item.source_name}
-                    douban_id={item.douban_id}
-                    query={
-                      activeSearchQuery !== item.title ? activeSearchQuery : ''
-                    }
-                    year={item.year}
-                    from='search'
-                    animateEntrance={shouldAnimateEntrance([item])}
-                    portraitHint={
-                      (itemContentKinds.get(item) ?? getContentKind(item)) !==
-                      'film'
-                    }
-                    aggregateGroup={[item]}
-                    type={item.episodes.length > 1 ? 'tv' : 'movie'}
-                  />
-                )}
+                renderItem={(item) => {
+                  const episodeCount = getDisplayEpisodeCount(item);
+                  return (
+                    <VideoCard
+                      id={item.id}
+                      title={item.title}
+                      poster={item.poster}
+                      episodes={episodeCount}
+                      source={item.source}
+                      source_name={item.source_name}
+                      douban_id={item.douban_id}
+                      query={
+                        activeSearchQuery !== item.title
+                          ? activeSearchQuery
+                          : ''
+                      }
+                      year={item.year}
+                      from='search'
+                      animateEntrance={shouldAnimateEntrance([item])}
+                      portraitHint={
+                        (itemContentKinds.get(item) ?? getContentKind(item)) !==
+                        'film'
+                      }
+                      aggregateGroup={[item]}
+                      type={episodeCount > 1 ? 'tv' : 'movie'}
+                    />
+                  );
+                }}
               />
             )}
           </div>

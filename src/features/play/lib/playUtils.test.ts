@@ -195,4 +195,142 @@ describe('filterAdsFromM3U8', () => {
     expect(output).toContain('m5-0.ts');
     expect(output.match(/\.ts$/gm)).toHaveLength(9 * 20);
   });
+
+  it('复用 URL 解析结果时仍能识别编码查询参数中的广告关键词和代理资产分叉', () => {
+    const mainProxy = (index: number) =>
+      `/api/proxy/segment?url=${encodeURIComponent(`https://cdn.example.com/20250101/main/hls/m${index}.ts`)}&sig=ok`;
+    const adProxy = `/api/proxy/segment?url=${encodeURIComponent('https://cdn.example.com/20250101/clip/preroll/a1.ts')}&sig=ok`;
+    const input = createPlaylist([
+      ['#EXTINF:120,', mainProxy(1)],
+      ['#EXT-X-DISCONTINUITY', '#EXTINF:120,', adProxy],
+      ['#EXT-X-DISCONTINUITY', '#EXTINF:120,', mainProxy(2), '#EXT-X-ENDLIST'],
+    ]);
+
+    const output = filterAdsFromM3U8(input);
+    expect(output).not.toContain(adProxy);
+    expect(output).toContain(mainProxy(1));
+    expect(output).toContain(mainProxy(2));
+  });
+});
+
+describe('插播切出的片头和片尾', () => {
+  function block(prefix: string, durations: number[]) {
+    return durations
+      .map((d, i) => `#EXTINF:${d},\n${prefix}${i}.ts`)
+      .join('\n');
+  }
+  function playlist(blocks: string[]) {
+    return `#EXTM3U\n${blocks.join('\n#EXT-X-DISCONTINUITY\n')}\n#EXT-X-ENDLIST`;
+  }
+  const body = block('body', Array(100).fill(4));
+
+  it('保留 mdzy 单片片头、bfzy 短片尾和 zy360 两段插播之间的正片', () => {
+    const head = block('head', [3.6]);
+    const tail = block('tail', Array(24).fill(3));
+    const credits = block('credits', [3.8, ...Array(16).fill(2), 2.8]);
+    const insert = block('/video/adjump/time/', [5, 5, 5, 5, 5, 0.7]);
+    const short = block('https://vod.360zyx.vip/hls/', [5, 5, 5, 2.567]);
+    for (const [original, expected] of [
+      [
+        [head, short, body],
+        [head, body],
+      ],
+      [
+        [body, insert, tail],
+        [body, tail],
+      ],
+      [
+        [body, short, credits, short],
+        [body, credits],
+      ],
+    ]) {
+      expect(filterAdsFromM3U8(playlist(original))).toBe(playlist(expected));
+    }
+  });
+
+  it('yzzy 固定病因保留同目录两次插播之间的 20.93 秒片尾', () => {
+    const main = block(
+      'main',
+      Array(24).fill([3.333333, 3.333333, 6.666667, 3.333333]).flat(),
+    );
+    const first = block('first', [5.933333, 3.333333, 2.8, 5.3, 0.3]);
+    const tail = block('tail', [4.466667, 3.333333, 4.4, 3.3, 5.433333]);
+    const last = block('last', [6.633333, 3.333333, 4.8, 1.7]);
+    expect(filterAdsFromM3U8(playlist([main, first, tail, last]))).toBe(
+      playlist([main, tail]),
+    );
+  });
+
+  it.each([
+    [
+      [4.867, 3.333, 5.6],
+      [2.867, 2.967],
+    ],
+    [
+      [6.033, 3.333],
+      [5.767, 2.233],
+    ],
+    [
+      [5.567, 2.933],
+      [5.7, 3.333, 1.533],
+    ],
+    [
+      [6.667, 2.133],
+      [3.233, 5.433],
+    ],
+  ])('ffzy、dyttzy 识别被断点拆开的完整插播 %j + %j', (a, b) => {
+    const head = block('head', [6.32, 2.6, 4, 4.16, 5.12]);
+    const tail = block('tail', [4.24, 6.56, 3.6, 3.36]);
+    const input = playlist([
+      head,
+      body,
+      block('left', a),
+      block('right', b),
+      body,
+      tail,
+    ]);
+    expect(filterAdsFromM3U8(input)).toBe(playlist([head, body, body, tail]));
+  });
+});
+
+it.each(['#EXTINF:NaN,\n', ''])(
+  '时长缺失的分片不能被忽略后凑成完整插播模板 %s',
+  (tag) => {
+    const input = [
+      '#EXTM3U',
+      '#EXTINF:20,',
+      'a.ts',
+      '#EXT-X-DISCONTINUITY',
+      `${tag}unknown.ts`,
+      '#EXTINF:6.633,',
+      '1.ts',
+      '#EXTINF:3.333,',
+      '2.ts',
+      '#EXTINF:4.8,',
+      '3.ts',
+      '#EXTINF:1.7,',
+      '4.ts',
+      '#EXT-X-DISCONTINUITY',
+      '#EXTINF:20,',
+      'b.ts',
+    ].join('\n');
+    expect(filterAdsFromM3U8(input)).toBe(input);
+  },
+);
+
+it('相邻两块合起来命中模板但没有剩余媒体时保留原文', () => {
+  const input = [
+    '#EXTM3U',
+    '#EXTINF:6.633,',
+    '1.ts',
+    '#EXTINF:3.333,',
+    '2.ts',
+    '#EXT-X-DISCONTINUITY',
+    '#EXTINF:4.8,',
+    '3.ts',
+    '#EXTINF:1.7,',
+    '4.ts',
+    '#EXT-X-ENDLIST',
+  ].join('\n');
+  expect(filterAdsFromM3U8(input)).toBe(input);
 });

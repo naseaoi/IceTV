@@ -5,6 +5,7 @@ interface AdminStatusSwitchProps {
   disabled?: boolean;
   isLoading?: boolean;
   ariaLabel: string;
+  title?: string;
   onToggle: () => void;
 }
 
@@ -13,6 +14,7 @@ export function AdminStatusSwitch({
   isLoading = false,
   disabled = false,
   ariaLabel,
+  title,
   onToggle,
 }: AdminStatusSwitchProps) {
   return (
@@ -28,7 +30,7 @@ export function AdminStatusSwitch({
           ? 'bg-brand-500 dark:bg-brand-600'
           : 'bg-gray-300 dark:bg-gray-600'
       } ${isLoading || disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}`}
-      title={enabled ? '点击禁用' : '点击启用'}
+      title={title ?? (enabled ? '点击禁用' : '点击启用')}
     >
       <span
         aria-hidden='true'

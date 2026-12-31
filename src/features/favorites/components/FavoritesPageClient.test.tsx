@@ -1,7 +1,14 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 
 import { FavoritesPageClient } from '@/features/favorites/components/FavoritesPageClient';
 import type { FavoriteItem } from '@/features/favorites/types';
+import { installCloseWatcherMock } from '@/test-utils/close-watcher';
 
 const mockBatch = jest.fn();
 const mockBind = jest.fn();
@@ -11,6 +18,7 @@ jest.mock('@/components/AuthProvider', () => ({
   }),
 }));
 const mockRetry = jest.fn();
+let mockFirstPageFailed = false;
 let mockRefreshing = false;
 let mockHasMore = false;
 let mockError: string | null = null;
@@ -70,8 +78,10 @@ const items: FavoriteItem[] = ['a', 'b', 'c'].map((id) => ({
 
 jest.mock('@/features/favorites/hooks/useFavoriteLibrary', () => ({
   useFavoriteLibrary: () => ({
-    items,
-    displayPage: { total: 3, libraryTotal: 3, query: '', narrowed: false },
+    items: mockFirstPageFailed ? [] : items,
+    displayPage: mockFirstPageFailed
+      ? null
+      : { total: 3, libraryTotal: 3, query: '', narrowed: false },
     loading: false,
     refreshing: mockRefreshing,
     loadingMore: false,
@@ -79,7 +89,7 @@ jest.mock('@/features/favorites/hooks/useFavoriteLibrary', () => ({
     retry: mockRetry,
     skeletonCount: 3,
     clearFavorites: jest.fn(),
-    canOperate: !mockRefreshing,
+    canOperate: !mockFirstPageFailed && !mockRefreshing,
     counts: {},
     total: 3,
     libraryTotal: 3,
@@ -89,6 +99,7 @@ jest.mock('@/features/favorites/hooks/useFavoriteLibrary', () => ({
 }));
 
 beforeEach(() => {
+  mockFirstPageFailed = false;
   mockRetry.mockReset();
   mockRefreshing = false;
   mockHasMore = false;
@@ -158,6 +169,45 @@ it('全选后按当前筛选提交并带上排除项，移出前先确认', asyn
   );
 });
 
+it('安卓返回先关闭确认弹窗，再退出多选模式，批量操作中保持拒绝', async () => {
+  const back = installCloseWatcherMock();
+  try {
+    let resolveBatch!: (value: { affected: number }) => void;
+    mockBatch.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveBatch = resolve;
+        }),
+    );
+
+    render(<FavoritesPageClient />);
+    fireEvent.click(screen.getByRole('button', { name: '多选' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '作品a' }));
+    fireEvent.click(screen.getByRole('button', { name: '移出' }));
+    expect(await screen.findByText('移出 1 部作品？')).toBeInTheDocument();
+
+    act(() => back.back());
+    expect(
+      screen.getByRole('toolbar', { name: '批量操作' }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '看过' }));
+    act(() => back.back());
+    expect(
+      screen.getByRole('toolbar', { name: '批量操作' }),
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      resolveBatch({ affected: 1 });
+    });
+
+    act(() => back.back());
+    expect(screen.queryByRole('toolbar', { name: '批量操作' })).toBeNull();
+  } finally {
+    back.restore();
+  }
+});
+
 it('批量失败时保留选择并提示', async () => {
   mockBatch.mockRejectedValueOnce(new Error('boom'));
   render(<FavoritesPageClient />);
@@ -201,4 +251,24 @@ it('双维筛选变化清空旧选择，全选仅提交当前交集', async () =
       },
     }),
   );
+});
+
+it('安卓返回在刷新保留旧列表时仍可退出多选，筛选首页失败后释放监听', () => {
+  const back = installCloseWatcherMock();
+  try {
+    const { rerender } = render(<FavoritesPageClient />);
+    fireEvent.click(screen.getByRole('button', { name: '多选' }));
+    mockRefreshing = true;
+    fireEvent.click(screen.getByText('筛看过'));
+    expect(back.instances.filter((w) => !w.destroyed)).toHaveLength(1);
+    mockRefreshing = false;
+    mockFirstPageFailed = true;
+    mockError = '加载失败';
+    rerender(<FavoritesPageClient />);
+    expect(screen.queryByRole('button', { name: '多选' })).toBeNull();
+    expect(screen.queryByRole('toolbar', { name: '批量操作' })).toBeNull();
+    expect(back.instances.every((w) => w.destroyed)).toBe(true);
+  } finally {
+    back.restore();
+  }
 });

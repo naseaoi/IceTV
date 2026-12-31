@@ -53,6 +53,8 @@ type SessionState = {
   buckets: Map<number, { total: number; acknowledged: number }>;
   sample: Sample | null;
   playing: boolean;
+  // 短暂停顿仍保留在看状态（由服务端 150 秒过期），播完/出错/停止/离开立即清除
+  watching: boolean;
   inFlight: boolean;
   queued: boolean;
 };
@@ -74,6 +76,7 @@ type UsePlaybackStatsReporterParams = {
 };
 
 const REPORT_INTERVAL_MS = 60_000;
+const INITIAL_REPORT_WATCH_MS = 5_000;
 const MAX_TICK_MS = 5_000;
 // 暂停或断线后不再收到新人数，过期即隐藏
 const VIEWER_COUNT_TTL_MS = 150_000;
@@ -126,8 +129,19 @@ export function usePlaybackStatsReporter({
   const lastReportAtRef = useRef(0);
   // null 是本页删除墓碑，迟到的成功响应不能覆盖它。
   const historyIdsRef = useRef(new Map<string, string | null>());
+  // 在看登记按页面而非统计会话，切集与进出观影室不会留下旧登记
+  const [presenceId] = useState(createSessionId);
+  // 服务端当前登记本页在看的作品，空串表示未登记
+  const presenceWorkRef = useRef('');
+  const initialReportedWorksRef = useRef(new Set<string>());
+  const initialWatchMsRef = useRef(new Map<string, number>());
   const [viewerCount, setViewerCount] = useState(0);
   const viewerCountAtRef = useRef(0);
+
+  const updateViewerCount = useCallback((count: number) => {
+    viewerCountAtRef.current = performance.now();
+    setViewerCount(Number.isFinite(count) && count > 0 ? Math.floor(count) : 0);
+  }, []);
 
   const getActiveSession = useCallback(() => {
     const state = activeRef.current;
@@ -191,116 +205,161 @@ export function usePlaybackStatsReporter({
     ],
   );
 
-  const flushSession = useCallback(async function flush(state: SessionState) {
-    if (state.inFlight) {
-      state.queued = true;
-      return;
-    }
-    const buckets = Array.from(state.buckets, ([start, value]) => ({
-      start,
-      watch_ms: value.total,
-      acknowledged: value.acknowledged,
-    }))
-      .filter((bucket) => bucket.watch_ms > bucket.acknowledged)
-      .map(({ start, watch_ms }) => ({ start, watch_ms }));
-    if (!buckets.length) {
-      if (activeRef.current !== state)
-        sessionsRef.current.delete(state.session.id);
-      return;
-    }
-
-    state.inFlight = true;
-    state.queued = false;
-    let succeeded = false;
-    try {
-      // 长时间离线后的积压按接口上限拆批，每批仍发送累计值。
-      for (let offset = 0; offset < buckets.length; offset += 100) {
-        const key = workKey(state.session);
-        const historyId = historyIdsRef.current.get(key);
-        // 进出观影室会换新会话，补报旧会话时本人仍在看
+  const flushSession = useCallback(
+    async function flush(state: SessionState) {
+      if (state.inFlight) {
+        state.queued = true;
+        return;
+      }
+      // 进出观影室会换新会话，补报旧会话时本人仍在看
+      const isWatching = ({ session }: SessionState) => {
         const active = activeRef.current;
-        const watching =
-          !!active?.playing &&
-          viewerWorkKey(active.session) === viewerWorkKey(state.session);
-        const mutedPartyHosts =
-          partyInviteRef.current.readMutedPartyHosts?.() ?? [];
-        const report: PlaybackSessionReport = {
-          session: { ...state.session },
-          buckets: buckets.slice(offset, offset + 100),
-          watching,
-          ...(watching && partyInviteRef.current.acceptsPartyInvite?.()
-            ? {
-                acceptPartyInvite: true,
-                ...(mutedPartyHosts.length ? { mutedPartyHosts } : {}),
-              }
-            : {}),
-          ...(state.partyRoomId ? { partyRoomId: state.partyRoomId } : {}),
-          ...(historyId === null
-            ? {}
-            : {
-                history: {
-                  ...state.history,
-                  ...(historyId ? { id: historyId } : {}),
-                },
-              }),
-        };
-        const response = await fetch('/api/playback-stats/session', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(report),
-          keepalive: true,
-        });
-        if (!response.ok) {
-          throw new Error(`Playback stats request failed: ${response.status}`);
+        return (
+          !!active?.watching &&
+          viewerWorkKey(active.session) === viewerWorkKey(session)
+        );
+      };
+      const buckets = Array.from(state.buckets, ([start, value]) => ({
+        start,
+        watch_ms: value.total,
+        acknowledged: value.acknowledged,
+      }))
+        .filter((bucket) => bucket.watch_ms > bucket.acknowledged)
+        .map(({ start, watch_ms }) => ({ start, watch_ms }));
+      const reportedWork = viewerWorkKey(state.session);
+      if (!buckets.length) {
+        // 暂停时已报完时长，离开只撤下在看登记；带上历史会覆盖其他页面的新进度
+        if (presenceWorkRef.current === reportedWork && !isWatching(state)) {
+          presenceWorkRef.current = '';
+          initialReportedWorksRef.current.delete(reportedWork);
+          const report: PlaybackSessionReport = {
+            session: { ...state.session },
+            presenceId,
+            watching: false,
+          };
+          // 失败由服务端过期兜底
+          void fetch('/api/playback-stats/session', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(report),
+            keepalive: true,
+          }).catch(() => undefined);
         }
-        const result: PlaybackSessionReportResponse = await response.json();
-        if (
-          report.watching &&
-          activeRef.current &&
-          viewerWorkKey(activeRef.current.session) ===
-            viewerWorkKey(report.session)
-        ) {
-          viewerCountAtRef.current = performance.now();
-          setViewerCount(result.viewerCount ?? 0);
-          if (result.partyInvite)
-            partyInviteRef.current.onPartyInvite?.(result.partyInvite);
+        if (activeRef.current !== state)
+          sessionsRef.current.delete(state.session.id);
+        return;
+      }
+
+      state.inFlight = true;
+      state.queued = false;
+      let succeeded = false;
+      try {
+        // 长时间离线后的积压按接口上限拆批，每批仍发送累计值。
+        for (let offset = 0; offset < buckets.length; offset += 100) {
+          const key = workKey(state.session);
+          const historyId = historyIdsRef.current.get(key);
+          const watching = isWatching(state);
+          const canAcceptPartyInvite =
+            watching &&
+            document.visibilityState === 'visible' &&
+            partyInviteRef.current.acceptsPartyInvite?.();
+          const mutedPartyHosts =
+            partyInviteRef.current.readMutedPartyHosts?.() ?? [];
+          const reportBuckets = buckets.slice(offset, offset + 100);
+          const report: PlaybackSessionReport = {
+            session: { ...state.session },
+            presenceId,
+            buckets: reportBuckets,
+            watching,
+            ...(canAcceptPartyInvite
+              ? {
+                  acceptPartyInvite: true,
+                  ...(mutedPartyHosts.length ? { mutedPartyHosts } : {}),
+                }
+              : {}),
+            ...(state.partyRoomId ? { partyRoomId: state.partyRoomId } : {}),
+            ...(historyId === null
+              ? {}
+              : {
+                  history: {
+                    ...state.history,
+                    ...(historyId ? { id: historyId } : {}),
+                  },
+                }),
+          };
+          const viewerCountAt = viewerCountAtRef.current;
+          const response = await fetch('/api/playback-stats/session', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(report),
+            keepalive: true,
+          });
+          if (!response.ok) {
+            throw new Error(
+              `Playback stats request failed: ${response.status}`,
+            );
+          }
+          const result: PlaybackSessionReportResponse = await response.json();
+          if (watching) {
+            presenceWorkRef.current = reportedWork;
+            initialReportedWorksRef.current.add(reportedWork);
+            initialWatchMsRef.current.delete(reportedWork);
+          } else {
+            if (presenceWorkRef.current === reportedWork)
+              presenceWorkRef.current = '';
+            // 播完会撤下登记，续播后须尽快重新登记
+            initialReportedWorksRef.current.delete(reportedWork);
+          }
+          if (
+            report.watching &&
+            activeRef.current &&
+            viewerWorkKey(activeRef.current.session) ===
+              viewerWorkKey(report.session)
+          ) {
+            // 等待期间已收到实时推送的人数更新，不用旧响应覆盖
+            if (viewerCountAtRef.current === viewerCountAt)
+              updateViewerCount(result.viewerCount ?? 0);
+            if (result.partyInvite)
+              partyInviteRef.current.onPartyInvite?.(result.partyInvite);
+          }
+          if (isWatchLevel(result.levelUp?.level)) {
+            announceWatchLevelUp(result.levelUp.level);
+          }
+          if (report.history?.id && result.historyId === null) {
+            historyIdsRef.current.set(key, null);
+          } else if (
+            report.history &&
+            typeof result.historyId === 'string' &&
+            historyIdsRef.current.get(key) !== null
+          ) {
+            historyIdsRef.current.set(key, result.historyId);
+          }
+          for (const bucket of reportBuckets) {
+            const value = state.buckets.get(bucket.start);
+            if (value) value.acknowledged = bucket.watch_ms;
+          }
         }
-        if (isWatchLevel(result.levelUp?.level)) {
-          announceWatchLevelUp(result.levelUp.level);
-        }
-        if (report.history?.id && result.historyId === null) {
-          historyIdsRef.current.set(key, null);
+        succeeded = true;
+      } catch (error) {
+        console.warn('播放统计上报失败:', error);
+      } finally {
+        state.inFlight = false;
+        // 失败等待下一次定时或强制上报，避免离线时立即重试形成循环。
+        if (succeeded && state.queued) {
+          void flush(state);
         } else if (
-          report.history &&
-          typeof result.historyId === 'string' &&
-          historyIdsRef.current.get(key) !== null
+          succeeded &&
+          activeRef.current !== state &&
+          Array.from(state.buckets.values()).every(
+            (bucket) => bucket.total === bucket.acknowledged,
+          )
         ) {
-          historyIdsRef.current.set(key, result.historyId);
-        }
-        for (const bucket of report.buckets) {
-          const value = state.buckets.get(bucket.start);
-          if (value) value.acknowledged = bucket.watch_ms;
+          sessionsRef.current.delete(state.session.id);
         }
       }
-      succeeded = true;
-    } catch (error) {
-      console.warn('播放统计上报失败:', error);
-    } finally {
-      state.inFlight = false;
-      // 失败等待下一次定时或强制上报，避免离线时立即重试形成循环。
-      if (succeeded && state.queued) {
-        void flush(state);
-      } else if (
-        succeeded &&
-        activeRef.current !== state &&
-        Array.from(state.buckets.values()).every(
-          (bucket) => bucket.total === bucket.acknowledged,
-        )
-      ) {
-        sessionsRef.current.delete(state.session.id);
-      }
-    }
-  }, []);
+    },
+    [presenceId, updateViewerCount],
+  );
 
   const reportPlaybackStats = useCallback(
     (force = false) => {
@@ -339,6 +398,7 @@ export function usePlaybackStatsReporter({
       buckets: new Map(),
       sample: null,
       playing: false,
+      watching: false,
       inFlight: false,
       queued: false,
     };
@@ -363,6 +423,7 @@ export function usePlaybackStatsReporter({
     if (!previous) return;
     const next = openSession();
     next.playing = previous.playing;
+    next.watching = previous.watching;
     next.sample = previous.sample;
     void flushSession(previous);
   }, [
@@ -377,26 +438,33 @@ export function usePlaybackStatsReporter({
     const existing = getActiveSession();
     if (existing) return;
     const previous = activeRef.current;
+    const wasWatching = previous?.watching ?? false;
     if (previous) {
       previous.playing = false;
+      previous.watching = false;
       previous.sample = null;
-      void flushSession(previous);
-      if (!previous.buckets.size)
-        sessionsRef.current.delete(previous.session.id);
     }
     activeRef.current = null;
     if (
-      !currentSourceRef.current ||
-      !currentIdRef.current ||
-      !videoTitleRef.current
-    )
-      return;
-    const state = openSession();
-    if (
-      previous &&
-      viewerWorkKey(previous.session) !== viewerWorkKey(state.session)
+      currentSourceRef.current &&
+      currentIdRef.current &&
+      videoTitleRef.current
     ) {
-      setViewerCount(0);
+      const state = openSession();
+      if (
+        previous &&
+        viewerWorkKey(previous.session) === viewerWorkKey(state.session)
+      ) {
+        // 同作品切集仍算在看
+        state.watching = wasWatching;
+      } else if (previous) {
+        setViewerCount(0);
+      }
+    }
+    if (previous) {
+      void flushSession(previous);
+      if (!previous.buckets.size)
+        sessionsRef.current.delete(previous.session.id);
     }
   }, [
     getActiveSession,
@@ -412,6 +480,7 @@ export function usePlaybackStatsReporter({
       if (event === 'stop') {
         if (activeRef.current) {
           activeRef.current.playing = false;
+          activeRef.current.watching = false;
           activeRef.current.sample = null;
         }
         reportPlaybackStats(true);
@@ -429,12 +498,17 @@ export function usePlaybackStatsReporter({
           !video.ended &&
           !video.error &&
           video.readyState >= 3;
+        if (state.playing) state.watching = true;
+        else if (!video || video.ended || video.error) state.watching = false;
         state.sample = state.playing ? readSample() : null;
         return;
       }
       if (event !== 'timeupdate') {
         state.playing = false;
         state.sample = null;
+        if (event === 'ended' || event === 'error') {
+          state.watching = false;
+        }
         if (event === 'pause' || event === 'ended' || event === 'error') {
           reportPlaybackStats(true);
         }
@@ -450,11 +524,13 @@ export function usePlaybackStatsReporter({
       ) {
         state.playing = false;
         state.sample = null;
+        if (!video || video.ended || video.error) state.watching = false;
         return;
       }
       // playing 事件触发时数据可能尚未就绪，由后续 timeupdate 补上计时起点
       if (!state.playing) {
         state.playing = true;
+        state.watching = true;
         state.sample = readSample();
         return;
       }
@@ -497,6 +573,18 @@ export function usePlaybackStatsReporter({
         }
         cursor = end;
       }
+      const currentViewerWorkKey = viewerWorkKey(state.session);
+      if (!initialReportedWorksRef.current.has(currentViewerWorkKey)) {
+        const watched =
+          (initialWatchMsRef.current.get(currentViewerWorkKey) ?? 0) + elapsed;
+        if (watched >= INITIAL_REPORT_WATCH_MS) {
+          initialReportedWorksRef.current.add(currentViewerWorkKey);
+          initialWatchMsRef.current.delete(currentViewerWorkKey);
+          reportPlaybackStats(true);
+        } else {
+          initialWatchMsRef.current.set(currentViewerWorkKey, watched);
+        }
+      }
     },
     [
       startPlaybackStatsSession,
@@ -519,6 +607,7 @@ export function usePlaybackStatsReporter({
     const flushOnLeave = () => {
       if (activeRef.current) {
         activeRef.current.playing = false;
+        activeRef.current.watching = false;
         activeRef.current.sample = null;
       }
       flush();
@@ -542,6 +631,7 @@ export function usePlaybackStatsReporter({
 
   return {
     viewerCount,
+    updateViewerCount,
     startPlaybackStatsSession,
     reportPlaybackStats,
     handlePlaybackStatsEvent,

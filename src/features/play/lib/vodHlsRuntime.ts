@@ -7,6 +7,7 @@ import type {
   UseArtPlayerParams,
 } from '@/features/play/hooks/artPlayerTypes';
 import type { PlaybackRequestMode } from '@/features/play/hooks/usePlayPageState';
+import { filterM3U8AdsForSource } from '@/features/play/lib/ad-segment-detector';
 import { resolveSourceSwitchCurrentPlayTime } from '@/features/play/lib/episodeResumePolicy';
 import { FragmentMemoryCacheLoader } from '@/features/play/lib/fragmentMemoryCache';
 import {
@@ -25,6 +26,7 @@ import {
   getVodStartupNow,
   registerStartupStateDescriber,
 } from '@/features/play/lib/playerLoading';
+import { takePreloadedPlaylist } from '@/features/play/lib/preloadedPlaylist';
 import {
   isSourceServerUnavailable,
   rememberRelayFailure,
@@ -44,6 +46,7 @@ import {
   SERVER_ROUTE_FAILURE_THRESHOLD,
 } from '@/features/play/lib/vodAutoRoutePolicy';
 import { createVodBufferBudgetController } from '@/features/play/lib/vodBufferBudgetController';
+import { createVodForwardPrefetchController } from '@/features/play/lib/vodForwardPrefetch';
 import {
   createVodFragmentCacheRecoveryLoader,
   shouldRecoverVodFragmentHttpCache,
@@ -66,14 +69,16 @@ import {
 } from '@/features/play/lib/vodProbeMetrics';
 import { buildVodProxyUrl } from '@/features/play/lib/vodProxyUrl';
 import {
+  buildVodHlsLoadPolicies,
+  getVodForwardPrefetchCount,
   getVodHlsBufferOverrides,
-  getVodHlsLoadingOverrides,
   resolveVodSourceFragmentTimeoutMs,
   resolveVodStartupTimeouts,
 } from '@/features/play/lib/vodSourcePlaybackPolicy';
 import { logHlsError } from '@/lib/hls-error-log';
 import {
   assignManagedVideoCleanup,
+  createHlsLoaderClass,
   destroyManagedHls,
   getManagedVideo,
   isManagedVideoExpectedAbort,
@@ -102,7 +107,6 @@ type HlsLoaderConstructor = new (config: unknown) => {
 
 type CreateVodM3u8LoaderOptions = {
   Hls: any;
-  adBlockingHlsLoader: HlsLoaderConstructor;
   artPlayerRef: MutableRefObject<Artplayer | null>;
   blockAdEnabledRef: MutableRefObject<boolean>;
   detailRef: MutableRefObject<SearchResult | null>;
@@ -231,7 +235,6 @@ export function pauseIfVodRuntimeReleased(video: HTMLVideoElement): boolean {
 
 export function createVodM3u8Loader({
   Hls,
-  adBlockingHlsLoader,
   artPlayerRef,
   blockAdEnabledRef,
   detailRef,
@@ -282,12 +285,51 @@ export function createVodM3u8Loader({
       sourceKey,
       detailRef.current?.id || '',
     );
+    const playbackRoute =
+      playbackRouteRef?.current ?? getSourcePlaybackRoute(sourceKey, url);
+    const buildTargetUrl = (rawUrl: string, useServerProxy: boolean) =>
+      buildVodProxyUrl({
+        rawUrl,
+        useServerProxy,
+        directManifest: playbackRoute.allowAutoFallback
+          ? !useServerProxy
+          : playbackRoute.directManifest,
+        sourceKey,
+        playbackRequestMode: playbackRequestModeRef.current || 'initial',
+      });
+    const routeKey = (server: boolean) => (server ? 'server' : 'browser');
+    const allowAutoFallback = playbackRoute.allowAutoFallback;
+    attempt.allowAutoFallback = allowAutoFallback;
+    const previousRoute = [...attempt.triedRoutes].at(-1);
+    let currentUseServerProxy = previousRoute
+      ? previousRoute === 'server'
+      : playbackRoute.useServerProxy;
+    if (
+      !previousRoute &&
+      allowAutoFallback &&
+      isSourceServerUnavailable(sourceKey, url)
+    )
+      currentUseServerProxy = false;
+    let targetUrl = buildTargetUrl(url, currentUseServerProxy);
+    managedVideo.__icetvUsingServerProxy = currentUseServerProxy;
+    attempt.triedRoutes.add(routeKey(currentUseServerProxy));
+    const hasUntriedRoute = () =>
+      allowAutoFallback &&
+      !!sourceKey &&
+      !attempt.routeSwitched &&
+      (currentUseServerProxy || !isSourceServerUnavailable(sourceKey, url)) &&
+      !attempt.triedRoutes.has(routeKey(!currentUseServerProxy));
+
     const runtimeConfig = getRuntimeConfig();
     const fragmentTimeoutMs = resolveVodSourceFragmentTimeoutMs(
       sourceKey,
       resolveVodFragmentTimeoutMs(runtimeConfig?.VOD_FRAGMENT_TIMEOUT_SECONDS),
     );
     const fragLoadPolicy = buildVodFragLoadPolicy(fragmentTimeoutMs);
+    const controlLoadPolicies = buildVodHlsLoadPolicies(
+      sourceKey,
+      hasUntriedRoute(),
+    );
     const sharedHlsConfig = createHlsConfig({
       preserveManualLevelOnError: true,
     });
@@ -295,7 +337,6 @@ export function createVodM3u8Loader({
       sourceKey,
       sharedHlsConfig,
     );
-    const sourceLoadingOverrides = getVodHlsLoadingOverrides(sourceKey);
     const hlsConfig = {
       ...sharedHlsConfig,
       ...sourceBufferOverrides,
@@ -303,9 +344,23 @@ export function createVodM3u8Loader({
     const useClientAdFilter = blockAdEnabledRef.current;
     const fragmentHttpCacheRecovery =
       shouldRecoverVodFragmentHttpCache(sourceKey);
-    const baseLoader = useClientAdFilter
-      ? adBlockingHlsLoader
-      : (Hls.DefaultConfig.loader as HlsLoaderConstructor);
+    const networkLoader = Hls.DefaultConfig.loader as HlsLoaderConstructor;
+    const takePlaylist = takePreloadedPlaylist(sourceKey, targetUrl);
+    const baseLoader =
+      useClientAdFilter || takePlaylist
+        ? createHlsLoaderClass(networkLoader, {
+            takePlaylist,
+            skipPausedRelayRetry: useClientAdFilter,
+            transformManifestText: useClientAdFilter
+              ? (content, _context, manifestUrl) =>
+                  filterM3U8AdsForSource(
+                    content,
+                    manifestUrl,
+                    detailRef.current?.source,
+                  )
+              : undefined,
+          })
+        : networkLoader;
     const rateLimitLoader = createVodHlsRateLimitLoader(
       createVodFragmentCacheRecoveryLoader(baseLoader, sourceKey),
       { sourceKey, onWaitingChange: onRateLimitWaitingChange },
@@ -325,10 +380,7 @@ export function createVodM3u8Loader({
       hls.config.maxMaxBufferLength = hlsConfig.maxMaxBufferLength;
       hls.config.maxBufferSize = hlsConfig.maxBufferSize;
       hls.config.loader = sourceLoader;
-      hls.config.manifestLoadingTimeOut =
-        sourceLoadingOverrides.manifestLoadingTimeOut ?? 10000;
-      hls.config.levelLoadingTimeOut =
-        sourceLoadingOverrides.levelLoadingTimeOut ?? 10000;
+      Object.assign(hls.config, controlLoadPolicies);
       hls.config.fragLoadPolicy = fragLoadPolicy;
       const oldHandlers = managedVideo.__icetvHlsHandlers;
       if (oldHandlers) {
@@ -351,14 +403,7 @@ export function createVodM3u8Loader({
       destroyManagedHls(managedVideo);
       hls = new Hls({
         ...hlsConfig,
-        manifestLoadingTimeOut:
-          sourceLoadingOverrides.manifestLoadingTimeOut ?? 10000,
-        manifestLoadingMaxRetry: 4,
-        manifestLoadingRetryDelay: 1000,
-        levelLoadingTimeOut:
-          sourceLoadingOverrides.levelLoadingTimeOut ?? 10000,
-        levelLoadingMaxRetry: 4,
-        levelLoadingRetryDelay: 1000,
+        ...controlLoadPolicies,
         fragLoadPolicy,
         loader: sourceLoader as typeof Hls.DefaultConfig.loader,
         // 该类在实例化时才包裹 config.loader，复用实例改写 loader 后仍生效；下一集预载按引用识别它，不要另行包裹
@@ -460,33 +505,6 @@ export function createVodM3u8Loader({
       if (startupProgress) startupProgress.lastProgressAt = getVodStartupNow();
     };
 
-    const playbackRoute =
-      playbackRouteRef?.current ?? getSourcePlaybackRoute(sourceKey, url);
-    const buildTargetUrl = (rawUrl: string, useServerProxy: boolean) =>
-      buildVodProxyUrl({
-        rawUrl,
-        useServerProxy,
-        directManifest: playbackRoute.allowAutoFallback
-          ? !useServerProxy
-          : playbackRoute.directManifest,
-        sourceKey,
-        playbackRequestMode: playbackRequestModeRef.current || 'initial',
-      });
-
-    const allowAutoFallback = playbackRoute.allowAutoFallback;
-    attempt.allowAutoFallback = allowAutoFallback;
-    const previousRoute = [...attempt.triedRoutes].at(-1);
-    let currentUseServerProxy = previousRoute
-      ? previousRoute === 'server'
-      : playbackRoute.useServerProxy;
-    if (
-      !previousRoute &&
-      allowAutoFallback &&
-      isSourceServerUnavailable(sourceKey, url)
-    )
-      currentUseServerProxy = false;
-    let targetUrl = buildTargetUrl(url, currentUseServerProxy);
-    managedVideo.__icetvUsingServerProxy = currentUseServerProxy;
     const failureWindowMs = resolveAutoRouteFailureWindowMs(fragmentTimeoutMs);
     const browserFailureTracker = new ConsecutiveRouteFailureTracker(
       BROWSER_ROUTE_FAILURE_THRESHOLD,
@@ -498,8 +516,19 @@ export function createVodM3u8Loader({
     );
     const recoveryController = createHlsFatalRecoveryController();
     let videoRuntimeCleaned = false;
-    const routeKey = (server: boolean) => (server ? 'server' : 'browser');
-    attempt.triedRoutes.add(routeKey(currentUseServerProxy));
+    let recoveryLoadingVisible = false;
+    const isLoadingOverlayVisible = () =>
+      !loadingSessionRef.current.playbackStartNotified ||
+      recoveryLoadingVisible;
+    const setVideoLoading = (visible: boolean) => {
+      recoveryLoadingVisible =
+        visible && loadingSessionRef.current.playbackStartNotified;
+      setIsVideoLoading(visible);
+    };
+    const updateLoadSpeedText = (text: SetStateAction<string>) => {
+      if (!isLoadingOverlayVisible()) return;
+      setRealtimeLoadSpeed(text);
+    };
     let fallbackAwaitingProgress = attempt.routeSwitched;
     const routeStatReported = {
       browser: { success: false, failure: false },
@@ -525,7 +554,7 @@ export function createVodM3u8Loader({
       );
     };
 
-    setRealtimeLoadSpeed(INITIAL_LOAD_SPEED_TEXT);
+    updateLoadSpeedText(INITIAL_LOAD_SPEED_TEXT);
 
     const speedSamples: number[] = [];
     let sampledSpeed: string | undefined;
@@ -541,7 +570,7 @@ export function createVodM3u8Loader({
         clearTimeout(speedFallbackTimer);
       }
       speedFallbackTimer = setTimeout(() => {
-        setRealtimeLoadSpeed((prev) =>
+        updateLoadSpeedText((prev) =>
           prev === INITIAL_LOAD_SPEED_TEXT ? '0 KB/s' : prev,
         );
       }, 5000);
@@ -555,13 +584,21 @@ export function createVodM3u8Loader({
       hls,
       video,
       artPlayerRef,
-      setRealtimeLoadSpeed,
+      setRealtimeLoadSpeed: updateLoadSpeedText,
     });
     const bufferBudgetController = createVodBufferBudgetController({
       hls,
       video,
       bufferFullErrorDetail: Hls.ErrorDetails?.BUFFER_FULL_ERROR,
     });
+    const forwardPrefetchCount = getVodForwardPrefetchCount(sourceKey);
+    const forwardPrefetchController =
+      forwardPrefetchCount > 0
+        ? createVodForwardPrefetchController({
+            hls,
+            lookahead: forwardPrefetchCount,
+          })
+        : null;
     const failCurrentSource = (reason: string, error?: unknown) => {
       const failureKind = getHlsPlaybackFailureKind(error);
       writeSourcePlaybackFailure(
@@ -578,7 +615,7 @@ export function createVodM3u8Loader({
         hls.stopLoad();
       }
       video.pause();
-      setIsVideoLoading(false);
+      setVideoLoading(false);
       setRealtimeLoadSpeed('');
       setError('当前源加载失败');
     };
@@ -622,13 +659,6 @@ export function createVodM3u8Loader({
       video.addEventListener('play', restoreAutoplay);
     };
 
-    const hasUntriedRoute = () =>
-      allowAutoFallback &&
-      !!sourceKey &&
-      !attempt.routeSwitched &&
-      (currentUseServerProxy || !isSourceServerUnavailable(sourceKey, url)) &&
-      !attempt.triedRoutes.has(routeKey(!currentUseServerProxy));
-
     const switchRoute = (_reason: string) => {
       const nextServer = !currentUseServerProxy;
       if (
@@ -647,6 +677,11 @@ export function createVodM3u8Loader({
       fallbackAwaitingProgress = true;
       targetUrl = buildTargetUrl(url, nextServer);
       managedVideo.__icetvUsingServerProxy = nextServer;
+      Object.assign(
+        hls.config,
+        buildVodHlsLoadPolicies(sourceKey, hasUntriedRoute()),
+      );
+      forwardPrefetchController?.reset();
       recoveryController.cancelPendingRetry();
       speedSamples.length = 0;
       sampledSpeed = undefined;
@@ -654,10 +689,6 @@ export function createVodM3u8Loader({
       reportedQuality = '';
       reportedSpeed = undefined;
       skippedFirstFrag = false;
-      setRealtimeLoadSpeed(
-        nextServer ? '直连失败，切换代理...' : '代理失败，切换直连...',
-      );
-      resetSpeedFallbackTimer();
       const userPaused =
         video.paused && loadingSessionRef.current.playbackStartNotified;
       preservePlaybackPositionBeforeReload();
@@ -665,7 +696,11 @@ export function createVodM3u8Loader({
         // 暂停中不会触发 playing 收起加载层，不开页面加载等待，线路在后台切换
         suppressAutoplayUntilPlay();
       } else {
-        setIsVideoLoading(true);
+        setVideoLoading(true);
+        setRealtimeLoadSpeed(
+          nextServer ? '直连失败，切换代理...' : '代理失败，切换直连...',
+        );
+        resetSpeedFallbackTimer();
         onSourceProxyFallbackStarted?.();
       }
       markManagedVideoExpectedAbort(video);
@@ -796,7 +831,7 @@ export function createVodM3u8Loader({
 
         // 加载已停止时由停止方负责重新拉流：致命错误走恢复控制器，失败源不再拉流
         if (!hls.loadingEnabled) return;
-        setRealtimeLoadSpeed('源站响应较慢，正在继续加载');
+        updateLoadSpeedText('源站响应较慢，正在继续加载');
         if (
           isHlsLoadInProgress() ||
           getBufferedEnd(currentTime) > observedBufferedEnd
@@ -819,7 +854,7 @@ export function createVodM3u8Loader({
       ) {
         return;
       }
-      setIsVideoLoading(true);
+      setVideoLoading(true);
       setRealtimeLoadSpeed('源站限流，稍后自动重试');
     }
 
@@ -851,6 +886,7 @@ export function createVodM3u8Loader({
         (playbackIntentRef && playbackIntentRef.current !== intent)
       )
         return;
+      recoveryLoadingVisible = false;
       reportRouteStat(true);
     };
     const onTimeUpdate = () => {
@@ -909,6 +945,7 @@ export function createVodM3u8Loader({
       vodRuntimeResourceWaits.delete(video);
       clearVodStartupProgress(video);
       rateLimitLoader.dispose();
+      forwardPrefetchController?.dispose();
       qualityController.dispose();
       recoveryController.dispose();
       cancelForbiddenRefresh?.();
@@ -942,7 +979,7 @@ export function createVodM3u8Loader({
       if (onPlaybackResourceDeferred?.()) return;
       runManagedVideoCleanup(video);
       video.pause();
-      setIsVideoLoading(false);
+      setVideoLoading(false);
       setRealtimeLoadSpeed('');
       setError('服务器繁忙，请稍后重试');
     };
@@ -965,7 +1002,7 @@ export function createVodM3u8Loader({
       vodRuntimeResourceWaits.add(video);
       recoveryController.cancelPendingRetry();
       clearStallConfirmation();
-      setIsVideoLoading(true);
+      setVideoLoading(true);
       setRealtimeLoadSpeed('正在重新解析播放地址...');
       hls.stopLoad?.();
 
@@ -1042,7 +1079,7 @@ export function createVodM3u8Loader({
         if (resourceWaitAt !== null) return;
         resourceWaitAt = getVodStartupNow();
         vodRuntimeResourceWaits.add(video);
-        setIsVideoLoading(true);
+        setVideoLoading(true);
         setRealtimeLoadSpeed('服务器繁忙，稍后自动重试');
         clearStallConfirmation();
         hls.stopLoad?.();
@@ -1114,12 +1151,18 @@ export function createVodM3u8Loader({
         isRouteNetworkError && /frag|segment/i.test(errorDetails);
       const isFragOrLevelNetworkError =
         isRouteNetworkError && /frag|segment|level/i.test(errorDetails);
+      const errorStatus = getHlsErrorStatus(data);
+      // 自动模式下分片明确返回 404/410 视为确定性死链，立即走坏档降档/换路/源失败，不等连续三次
+      const isDefiniteDeadFrag =
+        allowAutoFallback &&
+        isFragNetworkError &&
+        (errorStatus === 404 || errorStatus === 410);
       if (isRouteNetworkError) {
         recoveryController.recordNetworkFailure(data.frag);
         const thresholdReached = (
           currentUseServerProxy ? serverFailureTracker : browserFailureTracker
         ).record();
-        if (!isFragNetworkError || thresholdReached) {
+        if (!isFragNetworkError || thresholdReached || isDefiniteDeadFrag) {
           if (
             allowAutoFallback &&
             isFragOrLevelNetworkError &&
@@ -1204,7 +1247,7 @@ export function createVodM3u8Loader({
         data.type === Hls.ErrorTypes.NETWORK_ERROR &&
         /frag|segment|level|manifest/i.test(errorDetails)
       ) {
-        setRealtimeLoadSpeed('源站响应较慢，正在继续加载');
+        updateLoadSpeedText('源站响应较慢，正在继续加载');
       }
     };
 
@@ -1212,6 +1255,7 @@ export function createVodM3u8Loader({
       markStartupProgress();
       bufferBudgetController.handleFragmentLoaded(data?.frag);
       qualityController.handleFragmentLoaded(data?.frag);
+      forwardPrefetchController?.handleFragmentLoaded(data);
       // 恢复时重下的失败位置之前的分片可能命中浏览器缓存，不能当作线路恢复，否则直连失败永远凑不满回退阈值
       if (
         !isVodRuntimeWaitingForResource(video) &&
@@ -1245,10 +1289,10 @@ export function createVodM3u8Loader({
       if (bytesPerSecond === undefined) {
         if (speedSamples.length === 0) {
           skippedFirstFrag = true;
-          setRealtimeLoadSpeed('未知');
+          updateLoadSpeedText('未知');
         }
       } else {
-        setRealtimeLoadSpeed(formatBytesPerSecond(bytesPerSecond));
+        updateLoadSpeedText(formatBytesPerSecond(bytesPerSecond));
         if (speedSamples.length < PLAYER_SPEED_SAMPLE_LIMIT) {
           if (speedSamples.length === 0) {
             // 首个有效样本沿用加载起点；跳过早期样本后只取当前请求的首字节耗时。
@@ -1290,6 +1334,7 @@ export function createVodM3u8Loader({
         : null;
       bufferBudgetController.handleFragmentLoading(data?.frag);
       qualityController.handleFragmentLoading(levelIndex);
+      forwardPrefetchController?.handleFragmentLoading(data);
     };
 
     const onHlsFragBuffered = function () {

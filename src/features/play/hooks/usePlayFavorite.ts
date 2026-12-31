@@ -2,6 +2,7 @@ import { MutableRefObject, useRef } from 'react';
 
 import { useFavoriteSync } from '@/hooks/useFavoriteSync';
 import { deleteFavorite, saveFavorite } from '@/lib/db.client';
+import { getDisplayEpisodeCount } from '@/lib/episode-groups';
 import { SearchResult } from '@/lib/types';
 
 interface UsePlayFavoriteParams {
@@ -65,7 +66,9 @@ export function usePlayFavorite({
           source_name: detailRef.current?.source_name || '',
           year: detailRef.current?.year,
           cover: detailRef.current?.poster || '',
-          total_episodes: detailRef.current?.episodes.length || 1,
+          total_episodes: detailRef.current
+            ? getDisplayEpisodeCount(detailRef.current)
+            : 0,
           save_time: Date.now(),
           search_title: searchTitle,
         });

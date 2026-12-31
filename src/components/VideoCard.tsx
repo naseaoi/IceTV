@@ -55,6 +55,7 @@ import {
   setFavoriteTracking,
   setPlayRecordTracking,
 } from '@/lib/db.client';
+import { getDisplayEpisodeCount } from '@/lib/episode-groups';
 import { isLazyEpisodeUrl } from '@/lib/lazy-episodes';
 import {
   getCurrentNavigationPath,
@@ -219,6 +220,13 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       from === 'search' && isAggregate && !actualSource && !actualId
         ? aggregateGroup?.[0]
         : undefined;
+    const searchDetail = aggregateGroup?.[0];
+    const favoriteEpisodes =
+      from === 'search'
+        ? searchDetail?.episodes.length
+          ? getDisplayEpisodeCount(searchDetail)
+          : 0
+        : (actualEpisodes ?? (origin === 'live' ? 1 : 0));
     const [workFavoriteKey, setWorkFavoriteKey] = useState<string | null>(null);
     const workFavoriteRequestRef = useRef(0);
 
@@ -257,7 +265,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
         source_name: aggregateLead.source_name || '',
         year: actualYear,
         cover: actualPoster || aggregateLead.poster,
-        total_episodes: aggregateLead.episodes.length || actualEpisodes || 1,
+        total_episodes: favoriteEpisodes,
         save_time: Date.now(),
       });
       setWorkFavoriteKey(key);
@@ -270,7 +278,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       actualTitle,
       actualYear,
       actualPoster,
-      actualEpisodes,
+      favoriteEpisodes,
     ]);
 
     const loadFavoriteStatus = useCallback(async () => {
@@ -343,7 +351,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
               source_name: source_name || '',
               year: actualYear || '',
               cover: actualPoster,
-              total_episodes: actualEpisodes ?? 1,
+              total_episodes: favoriteEpisodes,
               save_time: Date.now(),
             });
             if (from === 'search') {
@@ -363,7 +371,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
         source_name,
         actualYear,
         actualPoster,
-        actualEpisodes,
+        favoriteEpisodes,
         searchFavorited,
         showConfirm,
         interactionId,
@@ -872,7 +880,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
                   title: actualTitle,
                   year: actualYear,
                   cover: actualPoster,
-                  totalEpisodes: actualEpisodes,
+                  totalEpisodes: favoriteEpisodes,
                   searchTitle: actualQuery || undefined,
                   doubanId: actualDoubanId,
                 })
@@ -897,7 +905,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       from,
       actualSource,
       actualId,
-      actualEpisodes,
+      favoriteEpisodes,
       visibleFavorited,
       searchFavorited,
       visibleHasUpdate,

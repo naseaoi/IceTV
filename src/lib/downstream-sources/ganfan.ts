@@ -359,7 +359,8 @@ function result(
         : text(image, 2) || text(image, 1)
       : '',
     year: /^\d{4}$/.test(year) ? year : 'unknown',
-    desc: detail ? cleanHtmlTags(text(data, 6)) : '',
+    desc: cleanHtmlTags(text(data, detail ? 6 : 4)),
+    ...(!detail && { class: text(data, 15) }),
     series_status: parseSeriesStatus({ vod_remarks: remarks }),
     episodes: [],
     episodes_titles: [],
@@ -416,6 +417,11 @@ function lazyPath(target: PlayTarget): string | null {
   return parseLazyEpisodeUrl(buildLazyEpisodeUrl('ganfan', path)) ? path : null;
 }
 
+function directMediaUrl(playUrl: string): string | undefined {
+  const url = httpUrl(playUrl);
+  return url && /\.(?:m3u8|mp4)$/i.test(url.pathname) ? url.href : undefined;
+}
+
 export async function getDetailFromGanfan(
   site: ApiSite,
   id: string,
@@ -433,8 +439,17 @@ export async function getDetailFromGanfan(
       string,
       Array<{ title: string; url: string; source: string; direct: boolean }>
     >();
+    const entries = messages(data, 29);
+    // 续播按组内下标定位，混合线路只删懒解析条目会使后续集号前移。
+    const skippedSources = new Set(['yunpan']);
+    for (const entry of entries) {
+      const source = text(entry, 9);
+      if (source !== 'hongguo' && source !== 'duanju') continue;
+      const playUrl = text(entry, 4);
+      if (playUrl && !directMediaUrl(playUrl)) skippedSources.add(source);
+    }
     let invalidEpisode = false;
-    for (const entry of messages(data, 29)) {
+    for (const entry of entries) {
       const title = normalizeInlineText(text(entry, 2));
       const rawUrl = entry.get(4)?.[0];
       const rawSource = entry.get(9)?.[0];
@@ -449,14 +464,10 @@ export async function getDetailFromGanfan(
         invalidEpisode = true;
         continue;
       }
-      if (!playUrl) continue;
-      // 云盘取址只回显不透明标识，客户端二次解析协议尚未接入。
-      if (vodPlayFrom === 'yunpan') continue;
-      const direct = httpUrl(playUrl);
-      let url: string;
-      if (direct && /\.(?:m3u8|mp4)$/i.test(direct.pathname)) {
-        url = direct.href;
-      } else {
+      if (!playUrl || skippedSources.has(vodPlayFrom)) continue;
+      const direct = directMediaUrl(playUrl);
+      let url = direct;
+      if (!url) {
         const target = toPlayTarget(vodPlayFrom, playUrl);
         const path = target && lazyPath(target);
         if (!path) {
@@ -470,7 +481,7 @@ export async function getDetailFromGanfan(
         title,
         url,
         source: vodPlayFrom,
-        direct: url === direct?.href,
+        direct: Boolean(direct),
       });
       groups.set(label, group);
     }
@@ -488,9 +499,7 @@ export async function getDetailFromGanfan(
       priority:
         multiEpisode && episodes.length === 1 && episodes[0].direct
           ? 2
-          : episodes.some(
-                ({ source }) => source === 'hongguo' || source === 'RRSP',
-              )
+          : episodes.some(({ source }) => source === 'RRSP')
             ? 1
             : 0,
     }));

@@ -1,6 +1,8 @@
 import {
   areEpisodeGroupLabelsEquivalent,
+  getContentEpisodeIndex,
   getDisplayEpisodeCount,
+  getEpisodeDisplayNumber,
   getEpisodeGroupKind,
   hasUsableEpisodeGroups,
   remapEpisodeIndexToDetail,
@@ -92,6 +94,76 @@ describe('hasUsableEpisodeGroups', () => {
       false,
     );
     expect(hasUsableEpisodeGroups(undefined, 11)).toBe(false);
+  });
+});
+
+describe('getEpisodeDisplayNumber', () => {
+  it('可用分组按组内序号返回 1-based 集号，无效分组或无分组按全局索引返回', () => {
+    const threeSingleLineGroups: EpisodeGroup[] = [
+      { label: '线路1', count: 1 },
+      { label: '线路2', count: 1 },
+      { label: '线路3', count: 1 },
+    ];
+    expect(getEpisodeDisplayNumber(threeSingleLineGroups, 0, 3)).toBe(1);
+    expect(getEpisodeDisplayNumber(threeSingleLineGroups, 1, 3)).toBe(1);
+    expect(getEpisodeDisplayNumber(threeSingleLineGroups, 2, 3)).toBe(1);
+
+    expect(getEpisodeDisplayNumber(GROUPS_11_11, 11, 22)).toBe(1);
+    expect(getEpisodeDisplayNumber(GROUPS_11_11, 13, 22)).toBe(3);
+
+    // 总数不符、单组、无分组均回退全局集号
+    expect(getEpisodeDisplayNumber(GROUPS_11_11, 13, 24)).toBe(14);
+    expect(getEpisodeDisplayNumber([{ label: '繁中', count: 11 }], 5, 11)).toBe(
+      6,
+    );
+    expect(getEpisodeDisplayNumber(undefined, 5, 11)).toBe(6);
+  });
+});
+
+describe('getContentEpisodeIndex', () => {
+  it('仅 lines 可用分组返回组内偏移，seasons、unknown 与无可用分组保留原全局索引', () => {
+    const episodes = Array.from({ length: 22 }, (_, i) => `u${i}`);
+    expect(
+      getContentEpisodeIndex(
+        {
+          episodes,
+          episode_groups: GROUPS_11_11,
+          episode_group_kind: 'lines',
+        },
+        13,
+      ),
+    ).toBe(2);
+    expect(
+      getContentEpisodeIndex(
+        {
+          episodes,
+          episode_groups: GROUPS_11_11,
+          episode_group_kind: 'seasons',
+        },
+        13,
+      ),
+    ).toBe(13);
+    expect(
+      getContentEpisodeIndex(
+        {
+          episodes,
+          episode_groups: GROUPS_11_11,
+        },
+        13,
+      ),
+    ).toBe(13);
+    // 总数不符或无详情时保留原索引
+    expect(
+      getContentEpisodeIndex(
+        {
+          episodes: episodes.slice(0, 20),
+          episode_groups: GROUPS_11_11,
+          episode_group_kind: 'lines',
+        },
+        13,
+      ),
+    ).toBe(13);
+    expect(getContentEpisodeIndex(null, 5)).toBe(5);
   });
 });
 

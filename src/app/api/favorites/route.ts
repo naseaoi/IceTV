@@ -9,6 +9,7 @@ import {
   isFavoriteWatchStatus,
   isWatchedAt,
 } from '@/lib/catalog-favorites';
+import { getAvailableApiSites } from '@/lib/config';
 import { db } from '@/lib/db';
 import { NO_STORE_HEADERS } from '@/lib/http-cache';
 import { Favorite } from '@/lib/types';
@@ -139,7 +140,7 @@ export async function POST(request: NextRequest) {
       !favorite.title.trim() ||
       favorite.title.length > 500 ||
       typeof favorite.source_name !== 'string' ||
-      !favorite.source_name ||
+      (favorite.origin === 'live' && !favorite.source_name) ||
       (favorite.year !== undefined && typeof favorite.year !== 'string') ||
       (favorite.search_title !== undefined &&
         typeof favorite.search_title !== 'string') ||
@@ -189,6 +190,26 @@ export async function POST(request: NextRequest) {
       save_time: favorite.save_time ?? now,
       metadata_checked_at: now,
     } as Favorite;
+
+    if (!finalFavorite.source_name.trim() && finalFavorite.origin !== 'live') {
+      const existing = await db.getFavorite(
+        guardResult.username,
+        parsed.source,
+        parsed.id,
+      );
+      if (existing?.source_name?.trim()) {
+        finalFavorite.source_name = existing.source_name;
+      } else {
+        const sites = await getAvailableApiSites(
+          guardResult.username,
+          undefined,
+          guardResult.userAccess,
+        );
+        const name = sites.find((site) => site.key === parsed.source)?.name;
+        finalFavorite.source_name =
+          (typeof name === 'string' && name.trim()) || parsed.source;
+      }
+    }
 
     const finalKey = await db.saveFavorite(
       guardResult.username,

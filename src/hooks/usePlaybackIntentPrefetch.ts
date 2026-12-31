@@ -37,6 +37,12 @@ export function usePlaybackIntentPrefetch({
       timer.current = null;
       if (!canUseNetworkPrefetch()) return;
       router.prefetch('/play');
+      void import('@/lib/player-runtime')
+        .then(({ preloadPlayerModules }) => preloadPlayerModules())
+        .catch(() => undefined);
+      void import('@/lib/proxy-modes')
+        .then(({ preloadProxyModes }) => preloadProxyModes())
+        .catch(() => undefined);
       if (source && id) warmupForPlayback(source, id);
       else if (title) warmupSearchForTitle(title);
       onPrefetch?.();

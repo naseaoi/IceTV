@@ -264,7 +264,7 @@ echo '*/5 * * * * root /usr/local/bin/icetv-traffic-export' > /etc/cron.d/icetv-
 
 dev 通道部署只检测并升级到 dev 镜像（GHCR 上最高的 `X.Y.Z-dev.N` 标签），正式版不提示。
 
-单实例 Docker Compose 部署可接入 updater，由站长在版本面板先下载镜像，再确认重启。下载期间原容器继续服务；重启前 IceTV 在线备份 SQLite，备份失败会阻止重启。新容器启动或健康检查失败时自动回退旧镜像，并再次验证旧容器健康状态。
+单实例 Docker Compose 部署可接入 updater，由站长在版本面板先下载镜像，再确认重启，确认时会显示将被关闭的观影室与人数。下载期间原容器继续服务；重启前 IceTV 在线备份 SQLite，备份失败会阻止重启。新容器启动或健康检查失败时自动回退旧镜像，并再次验证旧容器健康状态。
 
 1. 在宿主机 `/opt/icetv` 保存原 `compose.yml` 与以下 `compose.updater.yml`。实际目录不同时，同时替换挂载两侧路径。
 2. 在该目录的 `.env` 中设置至少 32 字符的高熵随机 `UPDATER_TOKEN`，两服务共用同一值，生成方式见 [.env.example](../.env.example)。

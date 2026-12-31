@@ -5,6 +5,7 @@ import {
   parseGirigiriPlaylists,
   parseGirigiriVariantId,
 } from '@/lib/giri';
+import { parseSeriesStatus } from '@/lib/series-status';
 import { ResourceLimitError } from '@/lib/server-resource-errors';
 import type { SearchResult } from '@/lib/types';
 import { cleanHtmlTags, normalizeInlineText } from '@/lib/utils';
@@ -59,6 +60,7 @@ function toSearchResult(site: ApiSite, value: unknown): SearchResult | null {
     year: /^\d{4}$/.test(year) ? year : 'unknown',
     desc: cleanHtmlTags(text(item.vod_content) || text(item.vod_blurb)),
     type_name: '动漫',
+    series_status: parseSeriesStatus({ vod_remarks: item.vod_remarks }),
     douban_id: Number(positiveId(item.vod_douban_id) || 0),
   };
 }
@@ -72,7 +74,7 @@ export async function searchFromGirigiri(
   const payload = object(
     await requestSourceJson(
       'girigiri 搜索',
-      `${API_ORIGIN}/api.php/Vod/get_list?vod_name=${encodeURIComponent(query)}&limit=20&offset=0`,
+      `${API_ORIGIN}/api.php/Vod/get_list?vod_name=${encodeURIComponent(query)}&limit=50&offset=0`,
       { headers: { Accept: 'application/json' }, signal, timeoutMs: 8000 },
     ),
   );

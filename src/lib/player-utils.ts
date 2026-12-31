@@ -144,7 +144,6 @@ export interface HlsConfigOverrides {
   maxMaxBufferLength?: number;
   backBufferLength?: number;
   maxBufferSize?: number;
-  minBufferLength?: number;
   maxBufferHole?: number;
   nudgeOffset?: number;
   nudgeMaxRetry?: number;
@@ -169,13 +168,12 @@ export function createHlsConfig(overrides?: HlsConfigOverrides) {
     maxMaxBufferLength: bufferDefaults.maxMaxBufferLength,
     backBufferLength: bufferDefaults.backBufferLength,
     maxBufferSize: bufferDefaults.maxBufferSize,
-    minBufferLength: 20,
     maxBufferHole: 0.5,
     nudgeOffset: 0.1,
     nudgeMaxRetry: 8,
     startFragPrefetch: true,
-    progressive: true,
-    testBandwidth: true,
+    // 关闭起播带宽探测，避免多码率起播额外拉取并丢弃最低画质首片；起始档由 abrEwmaDefaultEstimate 与 firstAutoLevel 决定
+    testBandwidth: false,
     abrEwmaDefaultEstimate: resolveInitialBandwidthEstimate(),
     // 源站不使用插播；开启时挂载媒体会按 currentTime=0 判定偏离续播点而再次 startLoad，中止在途首片
     enableInterstitialPlayback: false,

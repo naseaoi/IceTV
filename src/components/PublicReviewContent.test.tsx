@@ -10,6 +10,7 @@ import {
   reportVideoReview,
   setReviewLiked,
 } from '@/lib/video-reviews.client';
+import { installCloseWatcherMock } from '@/test-utils/close-watcher';
 
 jest.mock('@/lib/video-reviews.client', () => ({
   setReviewLiked: jest.fn(),
@@ -264,4 +265,46 @@ it('游客视角只显示点赞数，不提供互动入口与他人回复', () =
   expect(screen.getByLabelText('2 人点赞')).toBeInTheDocument();
   expect(screen.queryByRole('button')).toBeNull();
   expect(fetchReviewReplies).not.toHaveBeenCalled();
+});
+
+it('安卓返回关闭评价回复输入框，发送中保持拒绝', async () => {
+  const back = installCloseWatcherMock();
+  try {
+    let resolvePost!: (reply: PublicReviewReply) => void;
+    jest.mocked(postReviewReply).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePost = resolve;
+        }),
+    );
+
+    render(<PublicReviewContent review={review} isMine={false} />);
+    fireEvent.click(screen.getByRole('button', { name: '更多评价操作' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '回复' }));
+
+    const textarea = screen.getByRole('textbox', { name: '回复内容' });
+    fireEvent.change(textarea, { target: { value: '正在发送的回复' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+
+    act(() => back.back());
+    expect(
+      screen.getByRole('textbox', { name: '回复内容' }),
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      resolvePost(bobReply);
+    });
+    expect(screen.queryByRole('textbox', { name: '回复内容' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '更多评价操作' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '回复' }));
+    expect(
+      screen.getByRole('textbox', { name: '回复内容' }),
+    ).toBeInTheDocument();
+
+    act(() => back.back());
+    expect(screen.queryByRole('textbox', { name: '回复内容' })).toBeNull();
+  } finally {
+    back.restore();
+  }
 });

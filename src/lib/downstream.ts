@@ -1,13 +1,10 @@
-import {
-  buildCmsSearchUrl,
-  mapCmsSearchItem,
-  parseCmsSearchPayload,
-  parseVodPlayUrl,
-} from '@/lib/cms-search.server';
+import { parseVodPlayUrl } from '@/lib/cms-search.server';
+import { loadCmsSearchPage } from '@/lib/cms-search-page.server';
 import { waitForSharedLoad } from '@/lib/concurrency';
 import { API_CONFIG, ApiSite, getConfigForRead } from '@/lib/config';
 import {
   type SpecialSourceAdapter,
+  getSourceSearchKeyword,
   getSpecialSourceAdapter,
 } from '@/lib/downstream-sources/registry.server';
 import {
@@ -76,7 +73,6 @@ async function searchWithCache(
   apiSite: ApiSite,
   query: string,
   page: number,
-  url: string,
   timeoutMs = 8000,
   signal?: AbortSignal,
 ): Promise<SearchPageLoadResult> {
@@ -97,7 +93,7 @@ async function searchWithCache(
   const stale = peekCachedSearchPage(cacheSource, query, page);
   if (stale && !stale.fresh) {
     dedupeSearchLoad(cacheSource, query, page, () =>
-      fetchAndCacheSearchPage(apiSite, query, page, url, timeoutMs),
+      fetchAndCacheSearchPage(apiSite, query, page, timeoutMs),
     ).catch(() => {});
     if (stale.entry.status === 'ok') {
       return { results: stale.entry.data, pageCount: stale.entry.pageCount };
@@ -108,7 +104,7 @@ async function searchWithCache(
   return waitForSharedLoad(
     () =>
       dedupeSearchLoad(cacheSource, query, page, () =>
-        fetchAndCacheSearchPage(apiSite, query, page, url, timeoutMs),
+        fetchAndCacheSearchPage(apiSite, query, page, timeoutMs),
       ),
     signal,
   );
@@ -123,16 +119,20 @@ type SearchFailureReason =
   | 'adapter';
 
 function getSearchFailureMessage(error: unknown, reason: SearchFailureReason) {
-  if (error instanceof UrlValidationError) {
+  const validationError =
+    error instanceof Error && error.cause instanceof UrlValidationError
+      ? error.cause
+      : error;
+  if (validationError instanceof UrlValidationError) {
     // URL guard 当前只产生固定原因；白名单保证后续新增原因也不会泄露地址。
-    switch (error.reason) {
+    switch (validationError.reason) {
       case 'Invalid URL':
       case 'Only http/https allowed':
       case 'Blocked destination':
       case 'DNS lookup failed':
       case 'Redirect not allowed':
       case 'Too many redirects':
-        return error.reason;
+        return validationError.reason;
       default:
         return 'URL validation failed';
     }
@@ -168,7 +168,6 @@ async function fetchAndCacheSearchPage(
   apiSite: ApiSite,
   query: string,
   page: number,
-  url: string,
   timeoutMs: number,
   signal?: AbortSignal,
 ): Promise<SearchPageLoadResult> {
@@ -184,61 +183,35 @@ async function fetchAndCacheSearchPage(
   let resourceLimited = false;
 
   try {
-    const response = await fetchUpstream(url, {
-      headers: API_CONFIG.search.headers,
-      signal: abortState.signal,
-    });
-
-    if (!response.ok) {
-      await response.body?.cancel();
-      logSearchFailure(apiSite, page, 'http', startedAt, {
-        status: response.status,
-      });
-      if (response.status === 403) {
+    const data = await loadCmsSearchPage(
+      apiSite,
+      query,
+      page,
+      abortState.signal,
+    );
+    if ('failed' in data) {
+      const { status } = data;
+      logSearchFailure(
+        apiSite,
+        page,
+        status === undefined ? 'invalid-payload' : 'http',
+        startedAt,
+        { status },
+      );
+      if (status === undefined || status === 403) {
         setCachedSearchPage(
           getSourceCacheKey(apiSite),
           query,
           page,
-          'forbidden',
+          status === 403 ? 'forbidden' : 'invalid',
           [],
         );
       }
       return { results: [], failed: true };
     }
-
-    const data = parseCmsSearchPayload(
-      await readJsonLimited<unknown>(response, UPSTREAM_METADATA_MAX_BYTES),
-    );
     latencyMs = Date.now() - startedAt;
-    if (!data) {
-      logSearchFailure(apiSite, page, 'invalid-payload', startedAt);
-      setCachedSearchPage(
-        getSourceCacheKey(apiSite),
-        query,
-        page,
-        'invalid',
-        [],
-      );
-      return { results: [], failed: true };
-    }
-    outcome = data.list.length > 0 ? 'ok' : 'empty';
-    if (data.list.length === 0) {
-      const pageCount = page === 1 ? data.pageCount : undefined;
-      setCachedSearchPage(
-        getSourceCacheKey(apiSite),
-        query,
-        page,
-        'ok',
-        [],
-        pageCount,
-      );
-      return { results: [], pageCount };
-    }
-
-    const results = data.list
-      .map((item) => mapCmsSearchItem(apiSite, item))
-      .filter((result) => result.episodes.length > 0);
-
+    outcome = data.hasItems ? 'ok' : 'empty';
+    const { results } = data;
     const pageCount = page === 1 ? data.pageCount : undefined;
     setCachedSearchPage(
       getSourceCacheKey(apiSite),
@@ -298,14 +271,14 @@ export async function probeSourceSearch(
 ): Promise<void> {
   if (signal?.aborted) return;
 
-  const specialSearch = getSpecialSourceAdapter(apiSite)?.search;
-  if (specialSearch) {
+  const adapter = getSpecialSourceAdapter(apiSite);
+  if (adapter) {
     try {
       // 跳过特殊源共享搜索缓存，直接回源采样
       await searchSpecialSourceWithSample(
         apiSite,
-        query,
-        specialSearch,
+        getSourceSearchKeyword(adapter, query),
+        adapter.search,
         signal,
       );
     } catch (error) {
@@ -321,7 +294,6 @@ export async function probeSourceSearch(
       apiSite,
       query,
       1,
-      buildCmsSearchUrl(apiSite.api, query),
       runtimeParams.SearchRequestTimeoutSeconds * 1000,
       signal,
     );
@@ -407,13 +379,13 @@ function uniqueSearchResults(results: SearchResult[]): SearchResult[] {
 async function searchFromApiQuery(
   apiSite: ApiSite,
   query: string,
-  options: SearchFromApiOptions = {},
+  options: SearchFromApiOptions,
+  specialSearch?: SpecialSourceSearch,
 ): Promise<SearchResult[]> {
   if (options.signal?.aborted) {
     return [];
   }
 
-  const specialSearch = getSpecialSourceAdapter(apiSite)?.search;
   if (specialSearch) {
     return uniqueSearchResults(
       await searchSpecialSource(apiSite, query, specialSearch, options),
@@ -423,14 +395,12 @@ async function searchFromApiQuery(
   try {
     const runtimeParams = await readSearchRuntimeParams();
     const searchTimeoutMs = runtimeParams.SearchRequestTimeoutSeconds * 1000;
-    const apiUrl = buildCmsSearchUrl(apiSite.api, query);
 
     const firstPageResult = options.refreshFirstPage
       ? await fetchAndCacheSearchPage(
           apiSite,
           query,
           1,
-          apiUrl,
           searchTimeoutMs,
           options.signal,
         )
@@ -438,7 +408,6 @@ async function searchFromApiQuery(
           apiSite,
           query,
           1,
-          apiUrl,
           searchTimeoutMs,
           options.signal,
         );
@@ -459,40 +428,40 @@ async function searchFromApiQuery(
     const pagesToFetch = Math.min(pageCount - 1, MAX_SEARCH_PAGES - 1);
 
     if (pagesToFetch > 0) {
-      results = [...results];
-      const additionalPageTasks = [];
-
-      for (let page = 2; page <= pagesToFetch + 1; page++) {
-        const pageUrl = buildCmsSearchUrl(apiSite.api, query, page);
-
-        additionalPageTasks.push(async () => {
-          if (options.signal?.aborted) {
-            return [];
-          }
-
-          const pageResult = await searchWithCache(
-            apiSite,
-            query,
-            page,
-            pageUrl,
-            searchTimeoutMs,
-            options.signal,
-          );
-          return pageResult.results;
-        });
-      }
-
-      const additionalResults = await runWithConcurrency(
-        additionalPageTasks,
-        EXTRA_SEARCH_PAGE_CONCURRENCY,
-        () => !options.signal?.aborted,
+      const wait = createTimedAbortController(
+        options.signal,
+        searchTimeoutMs / 2,
       );
-
-      additionalResults.forEach((pageResults) => {
-        if (pageResults.length > 0) {
-          results.push(...pageResults);
-        }
-      });
+      try {
+        const tasks = Array.from(
+          { length: pagesToFetch },
+          (_, index) => async () => {
+            const page = index + 2;
+            try {
+              const result = await searchWithCache(
+                apiSite,
+                query,
+                page,
+                searchTimeoutMs,
+                wait.signal,
+              );
+              return result.results;
+            } catch {
+              // 单页失败或等待到期只缺该页，已启动的共享加载仍在自身预算内填缓存。
+              return [];
+            }
+          },
+        );
+        const additional = await runWithConcurrency(
+          tasks,
+          EXTRA_SEARCH_PAGE_CONCURRENCY,
+          () => !wait.signal.aborted,
+        );
+        if (options.signal?.aborted) return [];
+        results = results.concat(additional.flat());
+      } finally {
+        wait.cleanup();
+      }
     }
 
     return uniqueSearchResults(results);
@@ -514,21 +483,29 @@ export async function searchFromApi(
 ): Promise<SearchResult[]> {
   if (options.signal?.aborted) return [];
   try {
-    return await searchWithScriptFallback(
-      query,
-      (keyword, isFallback) =>
-        searchFromApiQuery(apiSite, keyword, {
-          ...options,
-          maxSearchPages: isFallback ? 1 : options.maxSearchPages,
-          reportFailure: true,
-        }),
-      (results) =>
-        results.some(
-          options.isMatch ??
-            ((item) => isTitleMatchedSearchQuery(item.title, query)),
+    const adapter = getSpecialSourceAdapter(apiSite);
+    const keyword = getSourceSearchKeyword(adapter, query);
+    const isMatch =
+      options.isMatch ??
+      ((item: SearchResult) => isTitleMatchedSearchQuery(item.title, query));
+    const results = await searchWithScriptFallback(
+      keyword,
+      (requestKeyword, isFallback) =>
+        searchFromApiQuery(
+          apiSite,
+          requestKeyword,
+          {
+            ...options,
+            maxSearchPages: isFallback ? 1 : options.maxSearchPages,
+            reportFailure: true,
+          },
+          adapter?.search,
         ),
+      (items) => items.some(isMatch),
       options.signal,
     );
+    // 共享缓存保留片名下的全部季，只在返回给当前消费者时按完整原词筛选。
+    return keyword === query ? results : results.filter(isMatch);
   } catch (error) {
     if (options.signal?.aborted) return [];
     if (error instanceof ResourceLimitError || options.reportFailure)
@@ -568,6 +545,7 @@ async function getDetailWithPageFallback(
   apiSite: ApiSite,
   id: string,
 ): Promise<SearchResult> {
+  const deadline = Date.now() + 15_000;
   let apiDetail: SearchResult | null = null;
   try {
     apiDetail = await getDetailFromVodApi(apiSite, id);
@@ -578,7 +556,13 @@ async function getDetailWithPageFallback(
     if (error instanceof ResourceLimitError) throw error;
   }
 
-  const pageDetail = await handleSpecialSourceDetail(id, apiSite);
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) throw new Error('详情请求超时');
+  const pageDetail = await handleSpecialSourceDetail(
+    id,
+    apiSite,
+    Math.min(10_000, remaining),
+  );
   if (!apiDetail) {
     return pageDetail;
   }
@@ -596,11 +580,13 @@ async function getDetailFromVodApi(
   apiSite: ApiSite,
   id: string,
 ): Promise<SearchResult> {
-  const detailUrl = `${apiSite.api}${API_CONFIG.detail.path}${id}`;
+  const detailUrl = new URL(apiSite.api);
+  detailUrl.searchParams.set('ac', 'videolist');
+  detailUrl.searchParams.set('ids', id);
 
   const abortState = createTimedAbortController(undefined, 10000);
   try {
-    const response = await fetchUpstream(detailUrl, {
+    const response = await fetchUpstream(detailUrl.href, {
       headers: API_CONFIG.detail.headers,
       signal: abortState.signal,
     });
@@ -623,7 +609,15 @@ async function getDetailFromVodApi(
       throw new Error('获取到的详情内容无效');
     }
 
-    const videoDetail = data.list[0];
+    const first = data.list[0];
+    const videoDetail =
+      first?.vod_id == null
+        ? first
+        : data.list.find(
+            (item: { vod_id?: unknown }) =>
+              item?.vod_id != null && String(item.vod_id) === id,
+          );
+    if (!videoDetail) throw new Error('获取到的详情内容无效');
     const { episodes: parsedEpisodes, titles } = videoDetail.vod_play_url
       ? parseVodPlayUrl(videoDetail.vod_play_url)
       : { episodes: [], titles: [] };
@@ -662,10 +656,11 @@ async function getDetailFromVodApi(
 async function handleSpecialSourceDetail(
   id: string,
   apiSite: ApiSite,
+  timeoutMs: number,
 ): Promise<SearchResult> {
-  const detailUrl = `${apiSite.detail}/index.php/vod/detail/id/${id}.html`;
+  const detailUrl = `${apiSite.detail}/index.php/vod/detail/id/${encodeURIComponent(id)}.html`;
 
-  const abortState = createTimedAbortController(undefined, 10000);
+  const abortState = createTimedAbortController(undefined, timeoutMs);
   let html = '';
   try {
     const response = await fetchUpstream(detailUrl, {

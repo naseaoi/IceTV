@@ -3,6 +3,7 @@ export interface TrackingSqlDialect {
   jsonReal(field: string): string;
   jsonTimestamp(field: string): string;
   trackingEnabled(): string;
+  endedUpdatePending(): string;
 }
 
 export const SQLITE_TRACKING_DIALECT: TrackingSqlDialect = {
@@ -13,6 +14,8 @@ export const SQLITE_TRACKING_DIALECT: TrackingSqlDialect = {
     `CAST(json_extract(record_json, '$.${field}') AS INTEGER)`,
   trackingEnabled: () =>
     `COALESCE(json_extract(record_json, '$.tracking_enabled'), COALESCE(json_extract(record_json, '$.series_status'), '') <> 'ended') <> 0`,
+  endedUpdatePending: () =>
+    `json_type(record_json, '$.tracking_enabled') IS NULL AND json_type(record_json, '$.ended_update_pending') = 'true'`,
 };
 
 export const MYSQL_TRACKING_DIALECT: TrackingSqlDialect = {
@@ -24,6 +27,8 @@ export const MYSQL_TRACKING_DIALECT: TrackingSqlDialect = {
     `CAST(JSON_UNQUOTE(JSON_EXTRACT(record_json, '$.${field}')) AS UNSIGNED)`,
   trackingEnabled: () =>
     `COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(record_json, '$.tracking_enabled')), 'null'), CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(record_json, '$.series_status')) = 'ended' THEN 'false' ELSE 'true' END) <> 'false'`,
+  endedUpdatePending: () =>
+    `JSON_EXTRACT(record_json, '$.tracking_enabled') IS NULL AND JSON_EXTRACT(record_json, '$.ended_update_pending') = CAST('true' AS JSON)`,
 };
 
 export interface TrackingSql {
@@ -67,7 +72,7 @@ END`;
 )`;
 
   const updatedWhere = `
-  ${dialect.trackingEnabled()}
+  (${dialect.trackingEnabled()} OR (${dialect.endedUpdatePending()}))
   AND ${total} > COALESCE(${baseline}, ${total})
   AND ${current} < ${total}
 `;

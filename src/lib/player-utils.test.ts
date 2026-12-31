@@ -49,6 +49,13 @@ describe('createHlsConfig', () => {
   it('关闭插播控制器，避免挂载媒体时重复 startLoad 中止续播首片', () => {
     expect(createHlsConfig().enableInterstitialPlayback).toBe(false);
   });
+
+  it('关闭起播丢弃式测速分片并省略无效或未生效的配置项', () => {
+    const config = createHlsConfig() as Record<string, unknown>;
+    expect(config.testBandwidth).toBe(false);
+    expect('minBufferLength' in config).toBe(false);
+    expect('progressive' in config).toBe(false);
+  });
 });
 
 describe('容器全屏能力与网页全屏入口', () => {

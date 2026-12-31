@@ -16,7 +16,7 @@ import {
 const API_ORIGIN = 'https://api.olelive.com';
 // 实测搜索返回的 upload/vod/... 相对路径在该静态域返回 200 image/jpeg。
 const IMAGE_ORIGIN = 'https://static.olelive.com/';
-const SEARCH_PAGE_SIZE = 12;
+const SEARCH_PAGE_SIZE = 48;
 // 搜索条目只有分类编号，详情才带分类名；按 /v1/pub/vod/list/type 的一级分类映射，
 // 两者共用同一结果。「VIP蓝光影院」是电影分区，按电影处理。
 const TYPE_NAMES: Partial<Record<number, string>> = {
@@ -124,7 +124,7 @@ function toSearchResult(
     year: /^\d{4}$/.test(year) ? year : 'unknown',
     desc: cleanHtmlTags(text(item.content) || text(item.blurb)),
     type_name,
-    class: text(item.class),
+    class: text(item.class) || text(item.typeIdName),
     series_status: parseSeriesStatus({
       vod_remarks: text(item.remarks),
       type_name,
@@ -140,7 +140,6 @@ export async function searchFromOlevod(
   signal?: AbortSignal,
 ): Promise<SearchResult[]> {
   const payload = await requestOlevod(
-    // 上游每页最多返回 12 条，请求更大的值也按 12 截断。
     `/v1/pub/index/search/${encodeURIComponent(query)}/vod/0/1/${SEARCH_PAGE_SIZE}`,
     signal,
   );

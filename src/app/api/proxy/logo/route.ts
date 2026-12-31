@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+import { normalizeLiveLogoUrl } from '@/features/live/lib/liveLogoUrl';
 import { getConfigForRead } from '@/lib/config';
 import { createTimedAbortController } from '@/lib/downstream-sources/shared';
 import { authorizeProxyRequest } from '@/lib/proxy-auth';
@@ -19,20 +20,30 @@ import {
 export const runtime = 'nodejs';
 
 const MAX_LOGO_BYTES = 10 * 1024 * 1024;
-const failedLogos = createSwrCache<boolean>({
+const FAILURE_SECONDS = 120;
+const failedLogos = createSwrCache<number>({
   name: 'failed-live-logos',
   maxSize: 512,
-  freshMs: 120_000,
+  freshMs: FAILURE_SECONDS * 1000,
+  getTtl: (expiresAt) => ({ freshMs: expiresAt - Date.now() }),
   staleMs: 0,
 });
 
-function logoFailure(url: string) {
-  failedLogos.set(url, true);
+function logoFailure(url: string, status?: number) {
+  const maxAge =
+    status === 403 || status === 404 || status === 410
+      ? 2 * 60 * 60
+      : FAILURE_SECONDS;
+  failedLogos.set(url, Date.now() + maxAge * 1000);
+  return failureResponse(maxAge);
+}
+
+function failureResponse(maxAge: number) {
   return NextResponse.json(
     { error: '台标暂时无法加载' },
     {
       status: 502,
-      headers: { 'Cache-Control': 'private, max-age=120' },
+      headers: { 'Cache-Control': `private, max-age=${maxAge}` },
     },
   );
 }
@@ -59,8 +70,9 @@ export async function GET(request: NextRequest) {
   const timeoutMs = runtimeParams.ProxyRequestTimeoutSeconds * 1000;
   const abortState = createTimedAbortController(request.signal, timeoutMs);
   const signal = AbortSignal.any([request.signal, abortState.signal]);
+  let logoUrl = normalizeLiveLogoUrl(imageUrl);
   try {
-    const validation = await validateProxyUrlForRequest(imageUrl, {
+    const validation = await validateProxyUrlForRequest(logoUrl, {
       signal,
       timeoutMs,
     });
@@ -68,18 +80,15 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Invalid URL' }, { status: 403 });
     }
 
-    if (failedLogos.peek(validation.url)) {
-      return NextResponse.json(
-        { error: '台标暂时无法加载' },
-        {
-          status: 502,
-          headers: { 'Cache-Control': 'private, max-age=120' },
-        },
-      );
+    logoUrl = validation.url;
+    const failure = failedLogos.peek(logoUrl);
+    if (failure) {
+      const remaining = Math.floor((failure.value - Date.now()) / 1000);
+      return failureResponse(Math.max(0, remaining));
     }
     const liveSource = config.LiveConfig?.find((s: any) => s.key === source);
     const ua = liveSource?.ua || 'AptvPlayer/1.4.10';
-    const imageResponse = await fetchWithUrlGuard(validation.url, {
+    const imageResponse = await fetchWithUrlGuard(logoUrl, {
       useProxyPool: true,
       cache: 'no-cache',
       redirect: 'follow',
@@ -93,10 +102,28 @@ export async function GET(request: NextRequest) {
     });
     abortState.cleanup();
 
-    const response = await buildLogoResponse(imageResponse);
-    if (response.status !== 200) return logoFailure(validation.url);
-    failedLogos.invalidate(validation.url);
-    return response;
+    const contentType = imageResponse.headers.get('content-type');
+    const imageData = imageResponse.ok
+      ? await readArrayBufferLimited(imageResponse, MAX_LOGO_BYTES)
+      : null;
+    if (!imageData || !contentType?.toLowerCase().startsWith('image/')) {
+      if (!imageResponse.ok) await imageResponse.body?.cancel().catch(() => {});
+      console.warn('台标代理回源失败', {
+        hostname: new URL(logoUrl).hostname,
+        status: imageResponse.status,
+        contentType,
+        source,
+      });
+      return logoFailure(logoUrl, imageResponse.status);
+    }
+    failedLogos.invalidate(logoUrl);
+    return new Response(bufferToArrayBuffer(imageData), {
+      status: 200,
+      headers: {
+        'Content-Type': contentType,
+        'Cache-Control': 'private, max-age=86400',
+      },
+    });
   } catch (error) {
     const busy = resourceLimitResponse(error);
     if (busy) return busy;
@@ -111,45 +138,10 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: '请求已取消' }, { status: 499 });
     }
     console.warn('台标代理回源失败', error);
-    return logoFailure(imageUrl);
+    return logoFailure(logoUrl);
   } finally {
     abortState.cleanup();
   }
-}
-
-async function buildLogoResponse(imageResponse: Response) {
-  if (!imageResponse.ok) {
-    await imageResponse.body?.cancel().catch(() => {});
-    return NextResponse.json(
-      { error: imageResponse.statusText },
-      { status: imageResponse.status },
-    );
-  }
-
-  const imageData = await readArrayBufferLimited(imageResponse, MAX_LOGO_BYTES);
-  return buildLogoBufferResponse(imageData, imageResponse.headers);
-}
-
-function buildLogoBufferResponse(
-  imageData: ArrayBuffer | Buffer,
-  sourceHeaders: Headers,
-) {
-  const contentType = sourceHeaders.get('content-type');
-  if (!contentType?.toLowerCase().startsWith('image/')) {
-    return NextResponse.json(
-      { error: 'Invalid image response' },
-      { status: 415 },
-    );
-  }
-
-  const headers = new Headers();
-  headers.set('Content-Type', contentType);
-  headers.set('Cache-Control', 'private, max-age=86400');
-
-  return new Response(bufferToArrayBuffer(imageData), {
-    status: 200,
-    headers,
-  });
 }
 
 function bufferToArrayBuffer(buffer: ArrayBuffer | Buffer): ArrayBuffer {

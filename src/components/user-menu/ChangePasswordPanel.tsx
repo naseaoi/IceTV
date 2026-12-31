@@ -51,7 +51,7 @@ export function ChangePasswordPanel({
   const [open, requestClose] = useDeferredClose(onClose);
   const [status, setStatus] = useState<PasswordStatus | null>(null);
 
-  // 密码状态决定是否有「当前密码」一行，读到后再打开弹窗，避免打开后行数变化
+  // 密码状态决定是否有「当前密码」一行，读到后再挂载表单，避免面板显示后行数变化；期间用 pending 保持遮罩与关闭交互
   useEffect(() => {
     const controller = new AbortController();
     void fetch('/api/change-password', { signal: controller.signal })
@@ -69,7 +69,8 @@ export function ChangePasswordPanel({
 
   return (
     <ModalShell
-      isOpen={open && status !== null}
+      isOpen={open}
+      pending={status === null}
       onClose={requestClose}
       panelClassName='max-w-sm overflow-hidden'
     >

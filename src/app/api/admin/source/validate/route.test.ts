@@ -6,6 +6,11 @@ import { installStreamPolyfills } from '@/app/api/test-utils/stream-polyfills';
 import { ResourceLimitError } from '@/lib/server-resource-errors';
 
 installStreamPolyfills();
+const playable = {
+  vod_id: 1,
+  vod_name: 'test movie',
+  vod_play_url: '1$https://example.com/1.mp4',
+};
 const mockFetch = jest.fn();
 const mockConfig = jest.fn();
 const mockRecord = jest.fn();
@@ -85,10 +90,7 @@ it('失败源取消正文，成功源输出结果和完成事件', async () => {
   const cancel = jest.fn().mockRejectedValue(new Error('cancel failed'));
   mockFetch.mockResolvedValueOnce({ ok: false, status: 503, body: { cancel } });
   mockFetch.mockImplementation(
-    async () =>
-      new Response(
-        JSON.stringify({ list: [{ vod_id: 1, vod_name: 'test movie' }] }),
-      ),
+    async () => new Response(JSON.stringify({ list: [playable] })),
   );
   const text = await (await GET(request())).text();
   expect(cancel).toHaveBeenCalledTimes(1);
@@ -134,14 +136,11 @@ it('空源列表正常结束 SSE', async () => {
 });
 
 it.each([
-  ['有效结果', { list: [{ vod_id: 1, vod_name: 'test movie' }] }, 'ok'],
+  ['有效结果', { list: [playable] }, 'ok'],
+  ['无剧集', { list: [{ vod_id: 1, vod_name: 'test' }] }, 'empty'],
   ['空结果', { list: [] }, 'empty'],
   ['无匹配标题', { list: [{ vod_id: 1, vod_name: 'other' }] }, 'empty'],
-  [
-    '混合脏条目',
-    { list: [null, { vod_name: 'test' }, { vod_id: 1, vod_name: 'test' }] },
-    'ok',
-  ],
+  ['混合脏条目', { list: [null, { vod_name: 'test' }, playable] }, 'ok'],
   ['全部脏条目', { list: [null, { vod_name: 'test' }] }, 'error'],
   ['无效结构', { list: null }, 'error'],
   ['搜索未开放', { code: 1002, list: [] }, 'error'],

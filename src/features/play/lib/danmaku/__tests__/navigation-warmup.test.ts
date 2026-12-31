@@ -56,6 +56,17 @@ function buildContext(suffix: string): DanmakuLoadContext {
     source: `source-${suffix}`,
     videoId: `video-${suffix}`,
     episodeIndex: 0,
+    matchEpisodeIndex: 0,
+    searchTitle: `标题-${suffix}`,
+    searchYear: '2026',
+  };
+}
+
+function buildNavigationContext(suffix: string) {
+  return {
+    source: `source-${suffix}`,
+    videoId: `video-${suffix}`,
+    episodeIndex: 0,
     searchTitle: `标题-${suffix}`,
     searchYear: '2026',
   };
@@ -85,14 +96,18 @@ describe('danmaku navigation warmup', () => {
     (readDetailSnapshot as jest.Mock).mockReturnValueOnce({
       class: '短剧,古装仙侠',
     });
-    await warmupDanmakuForNavigation(buildContext('short-navigation'));
+    await warmupDanmakuForNavigation(
+      buildNavigationContext('short-navigation'),
+    );
     expect(mockGetPersistedEpisodeId).not.toHaveBeenCalled();
     expect(mockSearchCandidates).not.toHaveBeenCalled();
   });
 
   it('固定源导航在详情未知时照常预热', async () => {
     (readDetailSnapshot as jest.Mock).mockReturnValueOnce(null);
-    await warmupDanmakuForNavigation(buildContext('unknown-navigation'));
+    await warmupDanmakuForNavigation(
+      buildNavigationContext('unknown-navigation'),
+    );
     expect(mockSearchCandidates).toHaveBeenCalled();
   });
 
@@ -162,7 +177,7 @@ describe('danmaku navigation warmup', () => {
   it('账号关闭时不触发数据请求', async () => {
     updateDanmakuWarmupPreference(false);
 
-    await warmupDanmakuForNavigation(buildContext('disabled'));
+    await warmupDanmakuForNavigation(buildNavigationContext('disabled'));
 
     expect(mockGetPersistedEpisodeId).not.toHaveBeenCalled();
     expect(mockSearchCandidates).not.toHaveBeenCalled();
@@ -193,5 +208,59 @@ describe('danmaku navigation warmup', () => {
     await warmupDanmakuData(buildContext('retry'));
 
     expect(hasDanmakuNavigationWarmup('标题-retry')).toBe(false);
+  });
+
+  it('导航预热按本地详情快照语义推导匹配索引：lines 用组内偏移，seasons 保留全局索引', async () => {
+    const candidates = [
+      { episodeId: 91001, animeTitle: 'A', episodeTitle: '第2集' },
+    ];
+    mockSearchCandidates.mockResolvedValue(candidates);
+    mockRankCandidates.mockReturnValue(candidates);
+    mockFetchComments.mockResolvedValue([
+      { text: 'ok', time: 1, mode: 0, color: '#fff' },
+    ]);
+
+    (readDetailSnapshot as jest.Mock).mockReturnValueOnce({
+      episodes: ['a1', 'a2', 'a3', 'b1', 'b2', 'b3'],
+      episode_group_kind: 'lines',
+      episode_groups: [
+        { label: '线路1', count: 3 },
+        { label: '线路2', count: 3 },
+      ],
+    });
+    await warmupDanmakuForNavigation({
+      ...buildNavigationContext('lines-nav'),
+      episodeIndex: 4,
+    });
+    expect(mockGetPersistedEpisodeId).toHaveBeenCalledWith(
+      'source-lines-nav',
+      'video-lines-nav',
+      4,
+    );
+    expect(mockRankCandidates).toHaveBeenLastCalledWith(
+      candidates,
+      1,
+      '标题-lines-nav',
+      '2026',
+    );
+
+    (readDetailSnapshot as jest.Mock).mockReturnValueOnce({
+      episodes: ['s1e1', 's1e2', 's1e3', 's2e1', 's2e2', 's2e3'],
+      episode_group_kind: 'seasons',
+      episode_groups: [
+        { label: '第一季', count: 3 },
+        { label: '第二季', count: 3 },
+      ],
+    });
+    await warmupDanmakuForNavigation({
+      ...buildNavigationContext('seasons-nav'),
+      episodeIndex: 4,
+    });
+    expect(mockRankCandidates).toHaveBeenLastCalledWith(
+      candidates,
+      4,
+      '标题-seasons-nav',
+      '2026',
+    );
   });
 });

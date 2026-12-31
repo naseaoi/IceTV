@@ -3,15 +3,26 @@ import { act, renderHook } from '@testing-library/react';
 import type { UseArtPlayerParams } from '@/features/play/hooks/artPlayerTypes';
 import { useArtPlayer } from '@/features/play/hooks/useArtPlayer';
 import { initializeArtPlayer } from '@/features/play/hooks/useArtPlayer.init';
-import { reloadDanmaku } from '@/features/play/lib/danmaku/attach';
-import { scheduleNextEpisodePreload } from '@/features/play/lib/nextEpisodePreload';
+import {
+  createDanmakuPluginIfEnabled,
+  reloadDanmaku,
+} from '@/features/play/lib/danmaku/attach';
+import {
+  preloadEpisodeFragments,
+  scheduleNextEpisodePreload,
+} from '@/features/play/lib/nextEpisodePreload';
 import {
   getSnapshot,
   resetProbes,
   writePlayerInfo,
 } from '@/features/play/lib/sourceProbeStore';
+import { isVodRuntimeWaitingForResource } from '@/features/play/lib/vodHlsRuntime';
 import { createVodPlaybackIntent } from '@/features/play/lib/vodPlaybackIntent';
-import { getManagedVideo, runManagedVideoCleanup } from '@/lib/player-runtime';
+import {
+  getManagedVideo,
+  prefetchM3U8,
+  runManagedVideoCleanup,
+} from '@/lib/player-runtime';
 import { HLS_FATAL_MEDIA_RECOVERY_LIMIT } from '@/lib/player-utils';
 import { resolveSourcePlaybackRoute } from '@/lib/proxy-modes';
 import {
@@ -23,6 +34,7 @@ import type { SearchResult } from '@/lib/types';
 type Listener = (...args: unknown[]) => void;
 
 class MockLoader {
+  stats = { loading: {}, parsing: {} };
   callbacks?: { onSuccess: (...args: unknown[]) => unknown };
   load = jest.fn((_context: unknown, _config: unknown, callbacks: unknown) => {
     this.callbacks = callbacks as MockLoader['callbacks'];
@@ -94,6 +106,7 @@ type MockArtplayerOption = {
   type?: string;
   moreVideoAttr?: { crossOrigin?: string | null; preload?: string };
   customType: { m3u8: (video: HTMLVideoElement, url: string) => void };
+  plugins?: ((player: MockArtplayer) => unknown)[];
 };
 
 class MockArtplayer {
@@ -133,6 +146,7 @@ class MockArtplayer {
       this.video.removeAttribute('crossorigin');
     }
     MockArtplayer.instances.push(this);
+    option.plugins?.forEach((plugin) => plugin(this));
   }
 
   off = jest.fn((event: string) => {
@@ -181,7 +195,7 @@ jest.mock('@/features/play/lib/artPlayerSettings', () => ({
 
 jest.mock('@/features/play/lib/danmaku/attach', () => ({
   bindDanmakuSettingPersistence: jest.fn(),
-  createDanmakuPluginIfEnabled: () => Promise.resolve(null),
+  createDanmakuPluginIfEnabled: jest.fn(() => Promise.resolve(null)),
   isDanmakuFeatureEnabled: () => false,
   reloadDanmaku: jest.fn(() => Promise.resolve()),
 }));
@@ -197,9 +211,7 @@ jest.mock('@/features/play/lib/danmaku/slider-drag', () => ({
 }));
 
 jest.mock('@/features/play/lib/nextEpisodePreload', () => ({
-  getForwardBufferSeconds: jest.requireActual(
-    '@/features/play/lib/nextEpisodePreload',
-  ).getForwardBufferSeconds,
+  ...jest.requireActual('@/features/play/lib/nextEpisodePreload'),
   scheduleNextEpisodePreload: jest.fn(),
 }));
 
@@ -294,6 +306,7 @@ async function setupPlayer(params = createParams()) {
     autoAdvancedRef: { current: false },
     playerMediaKindRef: { current: null },
     sessionEpisodeIndexRef: { current: null },
+    sessionMatchEpisodeIndexRef: { current: null },
     playbackRouteRef: { current: null },
     resumePromptHandledRef: { current: false },
     endPromptsRef: { current: null },
@@ -1471,6 +1484,43 @@ describe('initializeArtPlayer 拉流控制', () => {
     expect(params.onPlaybackStarted).toHaveBeenCalledTimes(1);
   });
 
+  it('分片排队期间起播，排队结束后补报一次线路成功', async () => {
+    jest.mocked(reportSourceRouteStat).mockClear();
+    const params = createParams();
+    params.detail = params.detailRef.current = { ...DETAIL, source: 'xigua' };
+    params.onPlaybackStarted = jest.fn();
+    const { player, video, hls } = await setupPlayer(params);
+    Object.defineProperty(video, 'paused', { value: false, writable: true });
+    const Loader = hls.config.loader as new (
+      config: unknown,
+    ) => MockLoader & { abort: () => void };
+    const loaders = [new Loader({}), new Loader({})];
+    loaders.forEach((loader, sn) => {
+      loader.load(
+        { url: `https://xgct-video.bzcdn.net/${sn}.ts` },
+        { loadPolicy: { errorRetry: null } },
+        {},
+      );
+    });
+    const successes = () =>
+      jest
+        .mocked(reportSourceRouteStat)
+        .mock.calls.filter(([, , success]) => success);
+
+    expect(isVodRuntimeWaitingForResource(video)).toBe(true);
+    emitPlaying(player);
+    expect(params.onPlaybackStarted).toHaveBeenCalledTimes(1);
+    expect(successes()).toHaveLength(0);
+
+    loaders.forEach((loader) => loader.abort());
+    expect(isVodRuntimeWaitingForResource(video)).toBe(false);
+    emitPlaying(player);
+    emitPlaying(player);
+    expect(successes()).toHaveLength(1);
+    expect(params.onPlaybackStarted).toHaveBeenCalledTimes(1);
+    runManagedVideoCleanup(video);
+  });
+
   it.each(['hls', 'native'])(
     '%s 播放中回落开启加载，恢复只结束等待而不重复通知起播',
     async (kind) => {
@@ -1556,6 +1606,77 @@ describe('initializeArtPlayer 拉流控制', () => {
     expect(params.onPlaybackStarted).not.toHaveBeenCalled();
     expect(params.setIsVideoLoading).not.toHaveBeenCalledWith(false);
   });
+
+  it.each([true, false])(
+    '预载主子清单只交付一次，按起播时开关过滤：%s',
+    async (filterAds) => {
+      const params = createParams();
+      params.detailRef.current = { ...DETAIL, source: 'rycj' };
+      params.blockAdEnabledRef.current = filterAds;
+      params.playbackRequestModeRef.current = 'episode';
+      const master = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=250000\nlevel.m3u8';
+      const media = [
+        '#EXTM3U',
+        ...Array.from({ length: 8 }, (_, block) => [
+          '#EXT-X-DISCONTINUITY',
+          ...Array.from(
+            { length: 5 },
+            (_, fragment) => `#EXTINF:5,\nmain-${block}-${fragment}.ts`,
+          ),
+        ]).flat(),
+        '#EXT-X-ENDLIST',
+      ].join('\n');
+      const final = 'https://redirect.example/video/';
+      const level = final + 'level.m3u8';
+      await preloadEpisodeFragments({
+        sourceKey: 'rycj',
+        episodeUrl: EPISODE_1,
+        targetBitrate: null,
+        startOffsetSeconds: 0,
+        filterAds: !filterAds,
+        signal: new AbortController().signal,
+        fetcher: async (url) => ({
+          ok: url.endsWith('m3u8') || url.includes('/api/proxy/'),
+          status: 200,
+          url: final + (url === level ? 'final.m3u8' : 'master.m3u8'),
+          text: async () => (url === level ? media : master),
+          arrayBuffer: async () => new ArrayBuffer(0),
+        }),
+      });
+      jest.mocked(prefetchM3U8).mockClear();
+      const { hls } = await setupPlayer(params);
+      expect(prefetchM3U8).not.toHaveBeenCalled();
+      const Loader = hls.config.loader as new (config: unknown) => MockLoader;
+      const load = (type: string, url: string) => {
+        const loader = new Loader({});
+        const onSuccess = jest.fn();
+        loader.load(
+          { type, url },
+          { loadPolicy: { errorRetry: null } },
+          { onSuccess },
+        );
+        expect(onSuccess).not.toHaveBeenCalled();
+        return { loader, onSuccess };
+      };
+      const url = hls.loadSource.mock.calls[0][0];
+      const first = load('manifest', url);
+      expect(first.loader.callbacks).toBeUndefined();
+      await Promise.resolve();
+      expect(first.onSuccess.mock.calls[0][0]).toMatchObject({
+        url: final + 'master.m3u8',
+        data: master,
+      });
+      const second = load('level', level);
+      expect(second.loader.callbacks).toBeUndefined();
+      await Promise.resolve();
+      const [response, stats] = second.onSuccess.mock.calls[0];
+      expect(response.url).toBe(final + 'final.m3u8');
+      expect(response.data.includes('#EXT-X-DISCONTINUITY')).toBe(!filterAds);
+      expect(stats.loaded).toBe(media.length);
+      expect(load('manifest', url).loader.callbacks).toBeDefined();
+      expect(load('level', level).loader.callbacks).toBeDefined();
+    },
+  );
 
   it('复用加载器按当前源选择规则，rycj 遵守去广告开关', async () => {
     const { params, player, video } = await setupPlayer();
@@ -1783,11 +1904,138 @@ describe('initializeArtPlayer 拉流控制', () => {
       await act(flushMicrotasks);
       expect(MockArtplayer.instances).toHaveLength(1);
       expect(player.switchUrl).toHaveBeenCalledWith(EPISODE_2);
+      expect(reloadDanmaku).toHaveBeenCalledTimes(1);
       expect(reloadDanmaku).toHaveBeenCalledWith(
         player,
-        expect.objectContaining({ episodeIndex: 1 }),
+        expect.objectContaining({ episodeIndex: 1, matchEpisodeIndex: 1 }),
         params.danmakuEnabledRef,
       );
+    });
+
+    it('初始化 await 期间集索引变化时原地整包刷新弹幕上下文，挂载时同步读到最新 matchEpisodeIndex', async () => {
+      const groupedDetail: SearchResult = {
+        ...DETAIL,
+        episodes: [
+          EPISODE_1,
+          EPISODE_2,
+          'https://cdn.example/line2-ep1/index.m3u8',
+          'https://cdn.example/line2-ep2/index.m3u8',
+        ],
+        episodes_titles: ['第1集', '第2集', '第1集', '第2集'],
+        episode_group_kind: 'lines',
+        episode_groups: [
+          { label: '线路1', count: 2 },
+          { label: '线路2', count: 2 },
+        ],
+      };
+      jest.mocked(createDanmakuPluginIfEnabled).mockClear();
+      let resolvePlugin!: () => void;
+      let mountedContext: Record<string, unknown> | null = null;
+      jest
+        .mocked(createDanmakuPluginIfEnabled)
+        .mockImplementationOnce((context) => {
+          return new Promise((resolve) => {
+            resolvePlugin = () =>
+              resolve((() => {
+                mountedContext = { ...context };
+              }) as unknown as NonNullable<
+                Awaited<ReturnType<typeof createDanmakuPluginIfEnabled>>
+              >);
+          });
+        });
+
+      const params = createParams();
+      params.detail = groupedDetail;
+      params.detailRef.current = groupedDetail;
+      params.totalEpisodes = 4;
+      params.currentEpisodeIndex = 1;
+      params.currentEpisodeIndexRef.current = 1;
+      params.videoUrl = groupedDetail.episodes[1];
+      const container = document.createElement('div');
+      params.artRef.current = container;
+
+      const sessionMatchEpisodeIndexRef = { current: null as number | null };
+      const initPromise = initializeArtPlayer(params, {
+        loadingSessionRef: {
+          current: {
+            pendingInitialResumeTarget: null,
+            playbackStartNotified: false,
+          },
+        },
+        autoAdvanceArmedRef: { current: false },
+        autoAdvancedRef: { current: false },
+        playerMediaKindRef: { current: null },
+        sessionEpisodeIndexRef: { current: null },
+        sessionMatchEpisodeIndexRef,
+        playbackRouteRef: { current: null },
+        resumePromptHandledRef: { current: false },
+        endPromptsRef: { current: null },
+        isCancelled: () => false,
+      });
+
+      await flushMicrotasks();
+      expect(createDanmakuPluginIfEnabled).toHaveBeenCalledTimes(1);
+
+      // await createDanmakuPluginIfEnabled 期间集索引切到线路 2 第 1 集（全局索引 2）
+      params.currentEpisodeIndexRef.current = 2;
+      resolvePlugin();
+      await initPromise;
+
+      expect(createDanmakuPluginIfEnabled).toHaveBeenCalledTimes(1);
+      expect(mountedContext).toMatchObject({
+        episodeIndex: 2,
+        matchEpisodeIndex: 0,
+      });
+      expect(sessionMatchEpisodeIndexRef.current).toBe(0);
+      if (params.artPlayerRef.current?.video) {
+        runManagedVideoCleanup(params.artPlayerRef.current.video);
+      }
+    });
+
+    it('详情晚到补齐 lines 分组改变 matchEpisodeIndex 时触发一次弹幕重载', async () => {
+      const ungroupedDetail: SearchResult = {
+        ...DETAIL,
+        episodes: [
+          EPISODE_1,
+          EPISODE_2,
+          'https://cdn.example/line2-ep1/index.m3u8',
+          'https://cdn.example/line2-ep2/index.m3u8',
+        ],
+        episodes_titles: ['第1集', '第2集', '第1集', '第2集'],
+      };
+      const baseParams = createParams();
+      baseParams.detail = ungroupedDetail;
+      baseParams.detailRef.current = ungroupedDetail;
+      baseParams.totalEpisodes = 4;
+      baseParams.currentEpisodeIndex = 2;
+      baseParams.currentEpisodeIndexRef.current = 2;
+      baseParams.videoUrl = ungroupedDetail.episodes[2];
+      const { params, player, rerender } = await mountHook(baseParams);
+      jest.mocked(reloadDanmaku).mockClear();
+
+      const enriched: SearchResult = {
+        ...ungroupedDetail,
+        episode_group_kind: 'lines',
+        episode_groups: [
+          { label: '线路1', count: 2 },
+          { label: '线路2', count: 2 },
+        ],
+      };
+      params.detailRef.current = enriched;
+      rerender({ ...params, detail: enriched });
+      await act(flushMicrotasks);
+
+      expect(reloadDanmaku).toHaveBeenCalledTimes(1);
+      expect(reloadDanmaku).toHaveBeenCalledWith(
+        player,
+        expect.objectContaining({ episodeIndex: 2, matchEpisodeIndex: 0 }),
+        params.danmakuEnabledRef,
+      );
+
+      // 再次以同一详情重渲染不重复重载
+      rerender({ ...params, detail: enriched });
+      await act(flushMicrotasks);
+      expect(reloadDanmaku).toHaveBeenCalledTimes(1);
     });
 
     it('WebKit 下 HLS 换集复用播放器与 video，ManagedMediaSource 同步更新 option.url 并驱动起播与续集连播', async () => {
@@ -2366,4 +2614,180 @@ it('原生 MP4 播放在 loadedmetadata 后回写真实分辨率并沿用已有�
   );
   runManagedVideoCleanup(second.video);
   resetProbes();
+});
+
+it('复用换集 B（有续播点）元数据未到就切到 C 时，C 不会被跳到 B 的进度', async () => {
+  jest.mocked(resolveSourcePlaybackRoute).mockResolvedValue({
+    useServerProxy: false,
+    directManifest: true,
+    allowAutoFallback: false,
+  });
+  const EPISODE_3 = 'https://cdn.example/ep3/index.m3u8';
+  const detail3: SearchResult = {
+    ...DETAIL,
+    episodes: [EPISODE_1, EPISODE_2, EPISODE_3],
+    episodes_titles: ['第1集', '第2集', '第3集'],
+  };
+  const params = createParams();
+  params.detail = detail3;
+  params.detailRef.current = detail3;
+  params.totalEpisodes = 3;
+
+  const loadingSessionRef = {
+    current: {
+      pendingInitialResumeTarget: null as number | null,
+      playbackStartNotified: false,
+    },
+  };
+  const sharedState = {
+    loadingSessionRef,
+    autoAdvanceArmedRef: { current: false },
+    autoAdvancedRef: { current: false },
+    playerMediaKindRef: { current: null as 'hls' | 'native' | null },
+    sessionEpisodeIndexRef: { current: null as number | null },
+    sessionMatchEpisodeIndexRef: { current: null as number | null },
+    playbackRouteRef: { current: null },
+    resumePromptHandledRef: { current: false },
+    endPromptsRef: { current: null },
+  };
+
+  // A 集建好播放器
+  let activeUrl = EPISODE_1;
+  await initializeArtPlayer(params, {
+    ...sharedState,
+    isCancelled: () => activeUrl !== EPISODE_1,
+  });
+  const player = MockArtplayer.instances[MockArtplayer.instances.length - 1];
+  createdVideos.push(player.video);
+  player.video.pause = jest.fn();
+  player.option.customType.m3u8(player.video, EPISODE_1);
+
+  // 切到 B 集（有续播点 180 秒），但 B 集元数据尚未到达
+  activeUrl = EPISODE_2;
+  params.videoUrl = EPISODE_2;
+  params.currentEpisodeIndex = 1;
+  params.currentEpisodeIndexRef.current = 1;
+  params.resumeTimeRef.current = 180;
+  params.resumeModeRef.current = 'forced';
+  await initializeArtPlayer(params, {
+    ...sharedState,
+    isCancelled: () => activeUrl !== EPISODE_2,
+  });
+
+  // 元数据未到就切到 C 集（从头播放）
+  activeUrl = EPISODE_3;
+  params.videoUrl = EPISODE_3;
+  params.currentEpisodeIndex = 2;
+  params.currentEpisodeIndexRef.current = 2;
+  params.resumeTimeRef.current = null;
+  params.resumeModeRef.current = null;
+  await initializeArtPlayer(params, {
+    ...sharedState,
+    isCancelled: () => activeUrl !== EPISODE_3,
+  });
+
+  player.currentTime = 0;
+  player.duration = 600;
+  player.emit('video:loadedmetadata');
+
+  expect(player.currentTime).toBe(0);
+  expect(loadingSessionRef.current.pendingInitialResumeTarget).toBeNull();
+  runManagedVideoCleanup(player.video);
+});
+
+it('canplay 内的延时恢复在播放器失效或运行时释放后不再修改旧实例', async () => {
+  jest.mocked(resolveSourcePlaybackRoute).mockResolvedValue({
+    useServerProxy: false,
+    directManifest: true,
+    allowAutoFallback: false,
+  });
+  jest.useFakeTimers();
+  try {
+    const params = createParams();
+    params.lastVolumeRef.current = 0.3;
+    params.lastPlaybackRateRef.current = 1.5;
+    const { player, video } = await setupPlayer(params);
+    player.volume = 0.7;
+    player.playbackRate = 1;
+    player.notice.show = '保留提示';
+
+    player.emit('video:canplay');
+    // 下一帧回调执行前，运行时已释放（换源/卸载）
+    runManagedVideoCleanup(video);
+    jest.advanceTimersByTime(10);
+
+    expect(player.volume).toBe(0.7);
+    expect(player.playbackRate).toBe(1);
+    expect(player.notice.show).toBe('保留提示');
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('已起播且无恢复等待时，后续分片缓冲与 progress 不再重复 setState 或派发起播事件', async () => {
+  jest.mocked(resolveSourcePlaybackRoute).mockResolvedValue({
+    useServerProxy: false,
+    directManifest: true,
+    allowAutoFallback: true,
+  });
+  const params = createParams();
+  const { player, video, hls } = await setupPlayer(params);
+  Object.defineProperty(video, 'paused', {
+    configurable: true,
+    get: () => false,
+  });
+  makeFirstFrameReady(video, 0, 20);
+  const routeStartedSpy = jest.fn();
+  video.addEventListener('icetv:vod-route-started', routeStartedSpy);
+
+  // 首次起播完成
+  player.emit('video:playing');
+  expect(params.setIsVideoLoading).toHaveBeenLastCalledWith(false);
+  expect(params.setRealtimeLoadSpeed).toHaveBeenLastCalledWith('');
+  expect(routeStartedSpy).toHaveBeenCalledTimes(1);
+
+  jest.mocked(params.setIsVideoLoading).mockClear();
+  jest.mocked(params.setRealtimeLoadSpeed).mockClear();
+  routeStartedSpy.mockClear();
+
+  // 正常播放期间反复分片加载、缓冲与 progress：零 setState、零事件派发
+  hls.emit(MockHls.Events.FRAG_LOADED, {
+    frag: {
+      sn: 2,
+      type: 'main',
+      level: 0,
+      stats: {
+        loaded: 2 * 1024 * 1024,
+        total: 2 * 1024 * 1024,
+        loading: { start: 100, first: 120, end: 1120 },
+      },
+    },
+  });
+  hls.emit(MockHls.Events.FRAG_BUFFERED, {});
+  player.emit('video:progress');
+  player.emit('video:loadeddata');
+
+  expect(params.setIsVideoLoading).not.toHaveBeenCalled();
+  expect(params.setRealtimeLoadSpeed).not.toHaveBeenCalled();
+  expect(routeStartedSpy).not.toHaveBeenCalled();
+
+  // 线路回落进入恢复等待后，恢复完成会收起加载层并补报一次新线路成功
+  hls.emit(MockHls.Events.ERROR, {
+    type: MockHls.ErrorTypes.NETWORK_ERROR,
+    details: 'manifestLoadError',
+    fatal: true,
+    response: { code: 502 },
+  });
+  expect(params.setIsVideoLoading).toHaveBeenLastCalledWith(true);
+  jest.mocked(params.setIsVideoLoading).mockClear();
+  jest.mocked(params.setRealtimeLoadSpeed).mockClear();
+
+  hls.emit(MockHls.Events.FRAG_BUFFERED, {});
+  expect(params.setIsVideoLoading).toHaveBeenCalledTimes(1);
+  expect(params.setIsVideoLoading).toHaveBeenCalledWith(false);
+  expect(params.setRealtimeLoadSpeed).toHaveBeenCalledTimes(1);
+  expect(params.setRealtimeLoadSpeed).toHaveBeenCalledWith('');
+  expect(routeStartedSpy).toHaveBeenCalledTimes(1);
+
+  runManagedVideoCleanup(video);
 });

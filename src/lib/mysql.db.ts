@@ -27,6 +27,7 @@ import {
   favoriteReadStatement,
   favoriteTrackingSql,
   favoriteTrackingStatement,
+  resetFavoriteBaselineStatement,
 } from '@/features/favorites/lib/favorite-tracking';
 import {
   applyFavoriteStatus,
@@ -986,6 +987,7 @@ export class MySqlStorage implements IStorage {
       'source' | 'video_id' | 'title' | 'year' | 'episode_index'
     >,
     reachedAt: number,
+    history?: Pick<WatchHistoryWrite, 'group_index' | 'group_total'>,
   ): Promise<WatchLevelUp> {
     if (delta <= 0) return null;
     const before = await this.lockWatchLevel(connection, username);
@@ -996,7 +998,7 @@ export class MySqlStorage implements IStorage {
     for (const { level } of newlyReachedLevels(before, before + delta))
       await connection.execute(
         WATCH_LEVEL_EVENT_INSERT + ' ON DUPLICATE KEY UPDATE level = level',
-        levelEventValues(username, level, reachedAt, session),
+        levelEventValues(username, level, reachedAt, session, history),
       );
     return levelUpForDelta(before, delta);
   }
@@ -1456,43 +1458,45 @@ export class MySqlStorage implements IStorage {
   }
 
   async deletePlayRecord(userName: string, key: string): Promise<void> {
-    await this.ensureInitialized();
-    const username = normalizeUsername(userName);
-    await this.pool.execute(
-      'DELETE FROM play_records WHERE username = ? AND record_key = ?',
-      [username, key],
-    );
+    return this.deletePlayRecords(userName, [key]);
   }
 
   async deletePlayRecords(userName: string, keys: string[]): Promise<void> {
     if (!keys.length) return;
-    await this.ensureInitialized();
-    await this.deletePlayRecordKeys(
-      normalizeUsername(userName),
-      keys,
-      this.pool,
+    const username = normalizeUsername(userName);
+    await this.withTransaction((connection) =>
+      this.deletePlayRecordKeys(username, keys, connection),
     );
   }
 
   private async deletePlayRecordKeys(
     username: string,
     keys: string[],
-    executor: Pick<PoolConnection, 'execute'>,
+    connection: PoolConnection,
   ): Promise<void> {
     if (!keys.length) return;
     const uniqueKeys = [...new Set(keys)];
-    await executor.execute(
+    const params = [username, ...uniqueKeys];
+    await connection.execute(
+      resetFavoriteBaselineStatement('mysql', uniqueKeys.length),
+      params,
+    );
+    await connection.execute(
       `DELETE FROM play_records WHERE username = ? AND record_key IN (${uniqueKeys.map(() => '?').join(', ')})`,
-      [username, ...uniqueKeys],
+      params,
     );
   }
 
   async deleteAllPlayRecords(userName: string): Promise<void> {
-    await this.ensureInitialized();
     const username = normalizeUsername(userName);
-    await this.pool.execute('DELETE FROM play_records WHERE username = ?', [
-      username,
-    ]);
+    await this.withTransaction(async (connection) => {
+      await connection.execute(resetFavoriteBaselineStatement('mysql'), [
+        username,
+      ]);
+      await connection.execute('DELETE FROM play_records WHERE username = ?', [
+        username,
+      ]);
+    });
   }
 
   async getFavoriteUpdateMessagePage(
@@ -1623,7 +1627,7 @@ export class MySqlStorage implements IStorage {
       const sql = mergeSelection(username, key, favorite);
       const [rows] = await connection.query<
         (RowDataPacket & { favorite_key: string; favorite_json: string })[]
-      >(`${sql.sql} FOR UPDATE`, sql.params);
+      >(`${sql.sql} FOR UPDATE OF f`, sql.params);
       const merged = mergeFavorite(key, favorite, rows);
       const json = JSON.stringify(merged.favorite);
       await connection.execute(
@@ -1667,7 +1671,7 @@ export class MySqlStorage implements IStorage {
         [username],
       );
       const [rows] = await connection.query<(LibraryRow & RowDataPacket)[]>(
-        `${sql.sql} FOR UPDATE`,
+        `${sql.sql} FOR UPDATE OF f`,
         sql.params,
       );
       const now = Date.now();
@@ -3860,6 +3864,7 @@ export class MySqlStorage implements IStorage {
         delta,
         session,
         session.ended_at,
+        history,
       );
       const [totals] = await connection.query<RowDataPacket[]>(
         'SELECT COALESCE(SUM(watch_ms), 0) AS total FROM playback_watch_buckets WHERE username = ? AND session_id = ?',

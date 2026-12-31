@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import {
   PlaybackHistoryGridSkeleton,
@@ -12,6 +12,7 @@ import {
   usePlayHistorySession,
 } from '@/features/playback-stats/hooks/usePlaybackHistory';
 import type { WatchHistoryEntry } from '@/lib/types';
+import { installCloseWatcherMock } from '@/test-utils/close-watcher';
 
 jest.mock('@/features/playback-stats/hooks/usePlaybackHistory', () => ({
   usePlaybackHistoryPlaceholder: jest.fn(),
@@ -103,4 +104,45 @@ it('无快照时按计数占位', () => {
     .mockReturnValue({ count: 7, snapshot: null });
   const { container } = render(<PlaybackHistoryGridSkeleton />);
   expect(container.querySelectorAll('.aspect-\\[2\\/3\\]')).toHaveLength(7);
+});
+
+it('安卓返回退出观看历史批量编辑模式', () => {
+  const back = installCloseWatcherMock();
+  try {
+    jest.mocked(usePlaybackHistoryPlaceholder).mockReturnValue({
+      count: sessions.length,
+      snapshot: null,
+    });
+    jest.mocked(usePlaybackHistory).mockReturnValue({
+      error: null,
+      retry: jest.fn(),
+      items: sessions,
+      loading: false,
+      loadingMore: false,
+      refreshing: false,
+      pageSize: 24,
+      searchText: '',
+      setSearchText: jest.fn(),
+      searchKeyword: '',
+      hasMore: false,
+      loadMore: jest.fn(),
+      removeEntries: jest.fn(),
+    });
+    jest.mocked(usePlayHistorySession).mockReturnValue({
+      playHistoryItem: jest.fn(),
+      prefetchPlayPage: jest.fn(),
+      pendingEntryId: null,
+    });
+    render(<PlaybackHistoryLibrary />);
+    expect(back.instances).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole('button', { name: '编辑' }));
+    expect(screen.getByRole('button', { name: '完成' })).toBeInTheDocument();
+
+    act(() => back.back());
+    expect(screen.queryByRole('button', { name: '完成' })).toBeNull();
+    expect(screen.getByRole('button', { name: '编辑' })).toBeInTheDocument();
+  } finally {
+    back.restore();
+  }
 });

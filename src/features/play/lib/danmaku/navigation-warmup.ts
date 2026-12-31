@@ -6,14 +6,18 @@ import {
   searchDanmakuCandidates,
 } from '@/features/play/lib/danmaku/client';
 import {
+  type DanmakuLoadContext,
+  type DanmakuNavigationWarmupContext,
+} from '@/features/play/lib/danmaku/context';
+import {
   getDanmakuMappingRevision,
   getPersistedEpisodeId,
 } from '@/features/play/lib/danmaku/episode-storage';
 import { usesSiteDanmakuOnly } from '@/features/play/lib/danmaku/external-policy';
-import type { DanmakuLoadContext } from '@/features/play/lib/danmaku/resolve';
 import { DanmakuEpisodeNotFoundError } from '@/features/play/lib/danmaku/types';
 import { readDetailSnapshot } from '@/features/play/lib/detailSnapshot';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth.client';
+import { getContentEpisodeIndex } from '@/lib/episode-groups';
 import {
   buildDanmakuScopeKey,
   readDanmakuEpisodeSearchTitle,
@@ -86,6 +90,7 @@ function buildWarmupKey(context: DanmakuLoadContext): string {
     context.source.trim(),
     context.videoId.trim(),
     context.episodeIndex,
+    context.matchEpisodeIndex,
     context.searchTitle.trim(),
     context.searchYear.trim(),
   ]);
@@ -125,7 +130,7 @@ async function runWarmup(context: DanmakuLoadContext): Promise<void> {
   const candidates = await warmupDanmakuTitleSearch(searchTitle);
   const ranked = rankCandidatesByEpisode(
     candidates,
-    context.episodeIndex,
+    context.matchEpisodeIndex,
     searchTitle,
     context.searchYear,
   )
@@ -239,15 +244,18 @@ export function updateDanmakuWarmupPreference(enabled: boolean): void {
 }
 
 export async function warmupDanmakuForNavigation(
-  context: DanmakuLoadContext,
+  context: DanmakuNavigationWarmupContext,
 ): Promise<void> {
   if (context.externalDanmakuEnabled === false) return;
+  const snapshot = readDetailSnapshot(context.source, context.videoId);
   // 入口通常还没有详情；只有快照已确认是短剧或漫剧时才跳过
-  if (usesSiteDanmakuOnly(readDetailSnapshot(context.source, context.videoId)))
-    return;
+  if (usesSiteDanmakuOnly(snapshot)) return;
   if (!(await canWarmupForCurrentAccount())) return;
 
-  await warmupDanmakuData(context);
+  await warmupDanmakuData({
+    ...context,
+    matchEpisodeIndex: getContentEpisodeIndex(snapshot, context.episodeIndex),
+  });
 }
 
 export async function warmupDanmakuSearchForNavigation(

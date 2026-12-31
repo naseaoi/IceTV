@@ -164,4 +164,33 @@ describe('useEpisodeSwitch 每集续播', () => {
     act(() => previous.switchEpisode(0));
     expect(previous.save).toHaveBeenCalledWith(true, false);
   });
+
+  it('上一集在线路组首不跨线，在季分组可跨回上一季末集，组内正常回退', () => {
+    const { refs, save, handlePreviousEpisode } = setup({}, 2);
+    const grouped: SearchResult = {
+      ...detail,
+      episodes_titles: ['第1集', '第2集', '第1集', '第2集'],
+      episode_group_kind: 'lines',
+      episode_groups: [
+        { label: '甲', count: 2 },
+        { label: '乙', count: 2 },
+      ],
+    };
+    refs.detailRef.current = grouped;
+
+    // 线路 2 组首不可退回线路 1 末集
+    act(() => handlePreviousEpisode());
+    expect(save).not.toHaveBeenCalled();
+    expect(refs.currentEpisodeIndexRef.current).toBe(2);
+
+    // 线路 2 组内可正常退回
+    refs.currentEpisodeIndexRef.current = 3;
+    act(() => handlePreviousEpisode());
+    expect(refs.currentEpisodeIndexRef.current).toBe(2);
+
+    // 季分组第 2 季组首可跨回第 1 季末集
+    refs.detailRef.current = { ...grouped, episode_group_kind: 'seasons' };
+    act(() => handlePreviousEpisode());
+    expect(refs.currentEpisodeIndexRef.current).toBe(1);
+  });
 });

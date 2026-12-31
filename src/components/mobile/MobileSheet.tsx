@@ -5,7 +5,7 @@ import { ReactNode, useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 
 import { useBodyScrollLock } from '@/components/user-menu/useBodyScrollLock';
-import { useCloseOnBack } from '@/hooks/useCloseOnBack';
+import { BackContainerVisible, useCloseOnBack } from '@/hooks/useCloseOnBack';
 import { usePresence } from '@/hooks/usePresence';
 
 interface MobileSheetProps {
@@ -141,32 +141,34 @@ export default function MobileSheet({
         }`}
         style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
       >
-        <div className='mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-gray-300 dark:bg-gray-600' />
-        <div className='flex shrink-0 items-center justify-between px-4 py-3'>
-          <h3
-            id={titleId}
-            className='text-base font-semibold text-gray-900 dark:text-gray-100'
-          >
-            {snapshot.current.title}
-          </h3>
-          <button
-            ref={closeButtonRef}
-            type='button'
-            aria-label='关闭'
-            className='flex h-10 w-10 items-center justify-center rounded-full text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800'
-            onClick={onClose}
-          >
-            <X className='h-5 w-5' />
-          </button>
-        </div>
-        <div className='min-h-0 flex-1 overflow-y-auto px-4 pb-4'>
-          {snapshot.current.children}
-        </div>
-        {snapshot.current.footer && (
-          <div className='shrink-0 border-t border-gray-200 px-4 py-3 dark:border-gray-700'>
-            {snapshot.current.footer}
+        <BackContainerVisible.Provider value={open}>
+          <div className='mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-gray-300 dark:bg-gray-600' />
+          <div className='flex shrink-0 items-center justify-between px-4 py-3'>
+            <h3
+              id={titleId}
+              className='text-base font-semibold text-gray-900 dark:text-gray-100'
+            >
+              {snapshot.current.title}
+            </h3>
+            <button
+              ref={closeButtonRef}
+              type='button'
+              aria-label='关闭'
+              className='flex h-10 w-10 items-center justify-center rounded-full text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800'
+              onClick={onClose}
+            >
+              <X className='h-5 w-5' />
+            </button>
           </div>
-        )}
+          <div className='min-h-0 flex-1 overflow-y-auto px-4 pb-4'>
+            {snapshot.current.children}
+          </div>
+          {snapshot.current.footer && (
+            <div className='shrink-0 border-t border-gray-200 px-4 py-3 dark:border-gray-700'>
+              {snapshot.current.footer}
+            </div>
+          )}
+        </BackContainerVisible.Provider>
       </div>
     </div>,
     document.body,

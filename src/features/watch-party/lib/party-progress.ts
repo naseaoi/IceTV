@@ -56,6 +56,7 @@ export class PartyProgressGuard {
   private relation: 'loading' | 'behind' | 'ahead' | 'merged' = 'loading';
   private watchedSeconds = 0;
   private last: { index: number; time: number } | null = null;
+  private left = false;
   private disposed = false;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -65,13 +66,25 @@ export class PartyProgressGuard {
   enter(work: Work, live?: PersonalProgress | null): void {
     this.disposed = false;
     const key = JSON.stringify([work.title, work.year]);
-    if (key === this.key) return;
+    if (key === this.key && !this.left) return;
+    this.left = false;
+    if (key === this.key && this.isHeld()) {
+      // 仍受保护时，画面可能停在上个房间的位置，不能拿它当个人进度。
+      this.watchedSeconds = 0;
+      this.last = null;
+      if (this.baseline) this.relation = 'loading';
+      return;
+    }
     this.release();
     this.key = key;
     this.relation = 'loading';
     this.watchedSeconds = 0;
     if (live) this.settle(live);
     else this.read(work, key, 0);
+  }
+
+  leave(): void {
+    this.left = true;
   }
 
   release(): void {
@@ -113,7 +126,7 @@ export class PartyProgressGuard {
     // 从更早的集直接跳到下一集，个人记录所在的那一集并没有看
     const reachedOwn =
       last?.index === ownIndex &&
-      last.time >= baseline.time - CONTIGUOUS_SECONDS;
+      Math.abs(last.time - baseline.time) <= CONTIGUOUS_SECONDS;
     const contiguous =
       episodeIndex === ownIndex
         ? time <= baseline.time + CONTIGUOUS_SECONDS

@@ -56,44 +56,6 @@ describe('InfoTab', () => {
     expect(screen.getByTestId('detail-cover')).toBeInTheDocument();
   });
 
-  it('至少两人同时在看时才显示人数', () => {
-    const props = {
-      videoTitle: '测试影片',
-      detail: null,
-      videoYear: '2026',
-      favorited: false,
-      onToggleFavorite: jest.fn(),
-      videoCover: '/poster.webp',
-      videoDoubanId: 0,
-    };
-    const { rerender } = render(<InfoTab {...props} viewerCount={1} />);
-    expect(screen.queryByText(/人在看/)).toBeNull();
-    rerender(<InfoTab {...props} viewerCount={2} />);
-    expect(screen.getByText('2人在看')).toBeInTheDocument();
-  });
-
-  it('可以邀请时在看人数可点击，否则只展示', () => {
-    const onInviteViewers = jest.fn();
-    const props = {
-      videoTitle: '测试影片',
-      detail: null,
-      videoYear: '2026',
-      favorited: false,
-      onToggleFavorite: jest.fn(),
-      videoCover: '/poster.webp',
-      videoDoubanId: 0,
-      viewerCount: 2,
-    };
-    const { rerender } = render(
-      <InfoTab {...props} onInviteViewers={onInviteViewers} />,
-    );
-    fireEvent.click(screen.getByRole('button', { name: /2人在看/ }));
-    expect(onInviteViewers).toHaveBeenCalledTimes(1);
-    rerender(<InfoTab {...props} />);
-    expect(screen.queryByRole('button', { name: /2人在看/ })).toBeNull();
-    expect(screen.getByText('2人在看')).toBeInTheDocument();
-  });
-
   it('头部按站内、豆瓣、暂无的顺序展示评分', () => {
     const props = {
       videoTitle: '测试影片',
@@ -246,11 +208,107 @@ describe('InfoTab', () => {
       expect(
         container.querySelector('[data-play-detail-cover]'),
       ).not.toContainElement(favorite);
-      expect(favorite.parentElement).toContainElement(
-        screen.getByRole('button', { name: '写评价' }),
-      );
+      const reviewButton = screen.getByRole('button', {
+        name: layout === 'desktop' ? '写评价' : '评价',
+      });
+      expect(favorite.parentElement).toContainElement(reviewButton);
+      expect(reviewButton).toHaveTextContent('评价');
     },
   );
+
+  it('评价按钮在不同端和评价状态下保持一致的文案与无障碍标签', () => {
+    const baseReview = {
+      title_norm: '测试影片',
+      year: '2026',
+      title: '测试影片',
+      cover: '',
+      douban_id: 123,
+      rating: null as number | null,
+      content: '不错',
+      is_public: false,
+      source_key: 'a+1',
+      created_at: 1,
+      updated_at: 1,
+    };
+
+    const { rerender } = render(
+      <InfoTab
+        {...baseProps}
+        detail={null}
+        layout='mobile'
+        myReview={null}
+        onOpenReview={jest.fn()}
+      />,
+    );
+    let btn = screen.getByRole('button', { name: '评价' });
+    expect(btn).toHaveAttribute('title', '评价');
+    expect(btn).toHaveTextContent('评价');
+
+    rerender(
+      <InfoTab
+        {...baseProps}
+        detail={null}
+        layout='mobile'
+        myReview={baseReview}
+        onOpenReview={jest.fn()}
+      />,
+    );
+    btn = screen.getByRole('button', { name: '我的评价' });
+    expect(btn).toHaveAttribute('title', '我的评价');
+    expect(btn).toHaveTextContent('已评价');
+
+    rerender(
+      <InfoTab
+        {...baseProps}
+        detail={null}
+        layout='mobile'
+        myReview={{ ...baseReview, rating: 8.5 }}
+        onOpenReview={jest.fn()}
+      />,
+    );
+    btn = screen.getByRole('button', { name: '我的评价' });
+    expect(btn).toHaveAttribute('title', '我的评价');
+    expect(btn).toHaveTextContent('我的 8.5');
+
+    rerender(
+      <InfoTab
+        {...baseProps}
+        detail={null}
+        layout='desktop'
+        myReview={null}
+        onOpenReview={jest.fn()}
+      />,
+    );
+    btn = screen.getByRole('button', { name: '写评价' });
+    expect(btn).toHaveAttribute('title', '写评价');
+    expect(btn).toHaveTextContent('评价');
+
+    rerender(
+      <InfoTab
+        {...baseProps}
+        detail={null}
+        layout='desktop'
+        myReview={baseReview}
+        onOpenReview={jest.fn()}
+      />,
+    );
+    btn = screen.getByRole('button', { name: '编辑我的评价' });
+    expect(btn).toHaveAttribute('title', '编辑我的评价');
+    expect(btn).toHaveTextContent('已评价');
+
+    rerender(
+      <InfoTab
+        {...baseProps}
+        detail={null}
+        layout='desktop'
+        myReview={{ ...baseReview, rating: 8.5 }}
+        onOpenReview={jest.fn()}
+      />,
+    );
+    btn = screen.getByRole('button', { name: '编辑我的评价' });
+    expect(btn).toHaveAttribute('title', '编辑我的评价');
+    expect(btn).toHaveTextContent('我的 8.5');
+  });
 
   it('标题折行后豆瓣评分可点击跳转，其他评分状态保留独立的豆瓣入口', () => {
     mockTitleLines(2);

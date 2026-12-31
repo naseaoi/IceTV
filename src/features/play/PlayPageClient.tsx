@@ -49,6 +49,7 @@ import {
   preloadDanmakuPluginIfEnabled,
   reloadDanmaku,
 } from '@/features/play/lib/danmaku/attach';
+import { buildDanmakuLoadContext } from '@/features/play/lib/danmaku/context';
 import { ExternalDanmakuContext } from '@/features/play/lib/danmaku/external-context';
 import { usesSiteDanmakuOnly } from '@/features/play/lib/danmaku/external-policy';
 import { getEpisodeProgressView } from '@/features/play/lib/episodeProgress';
@@ -58,10 +59,14 @@ import {
   resolveLazyEpisodeUrl,
 } from '@/features/play/lib/lazyEpisode';
 import { cancelNextEpisodePreload } from '@/features/play/lib/nextEpisodePreload';
-import { getNextPlaybackEpisode } from '@/features/play/lib/playbackStartPolicy';
+import {
+  getNextPlaybackEpisode,
+  getPreviousPlaybackEpisode,
+} from '@/features/play/lib/playbackStartPolicy';
 import { getVodStartupNow } from '@/features/play/lib/playerLoading';
 import { clearMatchingPlaybackCheckpoint } from '@/features/play/lib/playProgressRestore';
 import { hasStartupSource } from '@/features/play/lib/playStartup';
+import { clearPreloadedPlaylist } from '@/features/play/lib/preloadedPlaylist';
 import {
   holdBackgroundSourceProbes,
   releaseBackgroundSourceProbes,
@@ -85,12 +90,21 @@ import {
 import { usePartyState } from '@/features/watch-party/hooks/party-context';
 import { usePartyInvite } from '@/features/watch-party/hooks/usePartyInvite';
 import { usePartyPlayback } from '@/features/watch-party/hooks/usePartyPlayback';
+import { useWatchingChannel } from '@/features/watch-party/hooks/useWatchingChannel';
 import { useBackNavigation } from '@/hooks/useBackNavigation';
 import { usePlayerKeyboard } from '@/hooks/usePlayerKeyboard';
 import { deduplicatePlayRecords, generateStorageKey } from '@/lib/db.client';
 import { toDisplayText } from '@/lib/display-text';
+import {
+  getDisplayEpisodeCount,
+  getEpisodeDisplayNumber,
+} from '@/lib/episode-groups';
 import { isLazyEpisodeUrl } from '@/lib/lazy-episodes';
-import { readBlockAdEnabled } from '@/lib/local-preferences';
+import {
+  readBlockAdEnabled,
+  readPartyBubbleEnabled,
+  writePartyBubbleEnabled,
+} from '@/lib/local-preferences';
 import { PLAYER_EXIT_EVENT } from '@/lib/navigation-return';
 import {
   destroyManagedHls,
@@ -475,9 +489,11 @@ function AuthenticatedPlayPageClient({
     workKey: `${videoTitle}\n${videoYear}`,
     sampleOwnPosition,
     saveProgress: () => doSaveCurrentProgress(true),
+    artPlayerRef,
   });
   const {
     viewerCount,
+    updateViewerCount,
     startPlaybackStatsSession,
     reportPlaybackStats,
     handlePlaybackStatsEvent,
@@ -493,6 +509,16 @@ function AuthenticatedPlayPageClient({
     acceptsPartyInvite: partyInvite.acceptsInvite,
     readMutedPartyHosts: partyInvite.readMutedHosts,
     onPartyInvite: partyInvite.receive,
+  });
+  useWatchingChannel({
+    enabled: !loading && Boolean(detail),
+    title: videoTitle || detail?.title || '',
+    year: detail?.year || videoYear || '',
+    source: detail?.source || currentSource,
+    accept: partyInvite.inviteEnabled,
+    mutedHosts: partyInvite.mutedHosts,
+    onViewers: updateViewerCount,
+    onInvite: partyInvite.receive,
   });
 
   const { handleEpisodeChange, handlePreviousEpisode, handleNextEpisode } =
@@ -517,14 +543,23 @@ function AuthenticatedPlayPageClient({
       setCurrentEpisodeIndex,
     });
 
+  const displayEpisodeCount = detail
+    ? getDisplayEpisodeCount(detail)
+    : totalEpisodes;
+  const currentEpisodeDisplayNumber = getEpisodeDisplayNumber(
+    detail?.episode_groups,
+    currentEpisodeIndex,
+    totalEpisodes,
+  );
+
   const download = useVodDownload({
     videoUrl,
     sourceKey: currentSource,
     fileBaseName:
-      totalEpisodes > 1
+      displayEpisodeCount > 1
         ? `${videoTitle} ${
             detail?.episodes_titles?.[currentEpisodeIndex] ||
-            `第${currentEpisodeIndex + 1}集`
+            `第${currentEpisodeDisplayNumber}集`
           }`
         : videoTitle,
   });
@@ -824,12 +859,14 @@ function AuthenticatedPlayPageClient({
     artPlayerRef,
     videoTitle,
     episodeLabel:
-      !loading && totalEpisodes > 1
+      !loading && displayEpisodeCount > 1
         ? detail?.episodes_titles?.[currentEpisodeIndex] ||
-          `第 ${currentEpisodeIndex + 1} 集`
+          `第 ${currentEpisodeDisplayNumber} 集`
         : null,
     videoCover: videoCover || detail?.poster || '',
-    hasPreviousEpisode: !loading && currentEpisodeIndex > 0,
+    hasPreviousEpisode:
+      !loading &&
+      getPreviousPlaybackEpisode(detail, currentEpisodeIndex) !== null,
     hasNextEpisode:
       !loading && getNextPlaybackEpisode(detail, currentEpisodeIndex) !== null,
     onPreviousEpisode: handlePreviousEpisodeRequest,
@@ -838,7 +875,31 @@ function AuthenticatedPlayPageClient({
 
   const inParty = usePartyState((state) => state.status === 'joined');
   const [partyChatOpen, setPartyChatOpen] = useState(false);
-  const openPartyChat = inParty ? () => setPartyChatOpen(true) : undefined;
+  const [openPartyChatRequest, setOpenPartyChatRequest] = useState(0);
+  const [partyBubblesEnabled, setPartyBubblesEnabled] = useState(
+    readPartyBubbleEnabled,
+  );
+  const handleTogglePartyBubbles = useCallback(() => {
+    const next = !partyBubblesEnabled;
+    writePartyBubbleEnabled(next);
+    setPartyBubblesEnabled(next);
+  }, [partyBubblesEnabled]);
+  const openPartyChat = inParty
+    ? () => {
+        const player = artPlayerRef.current;
+        const inOverlayMode = Boolean(
+          player?.fullscreen ||
+          player?.fullscreenWeb ||
+          artRef.current?.closest('[data-immersive="true"]'),
+        );
+        if (inOverlayMode) {
+          setPartyChatOpen(true);
+          return;
+        }
+        setIsEpisodeSelectorCollapsed(false);
+        setOpenPartyChatRequest((value) => value + 1);
+      }
+    : undefined;
   usePlayerKeyboard({
     artPlayerRef,
     episodeHandlers: {
@@ -1057,14 +1118,14 @@ function AuthenticatedPlayPageClient({
   );
 
   const getCurrentDanmakuContext = useCallback(() => {
-    return {
+    return buildDanmakuLoadContext({
+      detail: detailRef.current,
       source: currentSourceRef.current,
       videoId: currentIdRef.current,
       episodeIndex: currentEpisodeIndexRef.current,
-      searchTitle: detailRef.current?.title || videoTitleRef.current || '',
-      searchYear: videoYearRef.current || detailRef.current?.year || '',
-      externalDanmakuEnabled: !usesSiteDanmakuOnly(detailRef.current),
-    };
+      fallbackTitle: videoTitleRef.current || '',
+      year: videoYearRef.current || '',
+    });
   }, [
     currentSourceRef,
     currentIdRef,
@@ -1260,6 +1321,7 @@ function AuthenticatedPlayPageClient({
     return () => {
       cancelNextEpisodePreload();
       fragmentMemoryCache.clear();
+      clearPreloadedPlaylist();
     };
   }, []);
 
@@ -1347,16 +1409,20 @@ function AuthenticatedPlayPageClient({
         onTogglePartyChat={
           inParty ? () => setPartyChatOpen((open) => !open) : undefined
         }
+        openPartyChatRequest={openPartyChatRequest}
+        partyChatViewing={partyChatOpen || partyBubblesEnabled}
       />
       <PartyPlayerLayer
         artPlayer={artPlayer}
         chatOpen={partyChatOpen}
         onChatOpenChange={setPartyChatOpen}
+        bubblesEnabled={partyBubblesEnabled}
+        onToggleBubbles={handleTogglePartyBubbles}
       >
         {partyInvite.offer && (
           <PartyInviteCard
             offer={partyInvite.offer}
-            showEpisode={totalEpisodes > 1}
+            showEpisode={displayEpisodeCount > 1}
             joining={partyInvite.joining}
             onAccept={partyInvite.accept}
             onDismiss={partyInvite.ignore}

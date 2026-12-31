@@ -5,10 +5,13 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react';
-import type { ReactNode } from 'react';
+import { type ReactNode, memo } from 'react';
 
 import { PartyChatPanel } from '@/features/watch-party/components/PartyChatPanel';
-import { PartyContext } from '@/features/watch-party/hooks/party-context';
+import {
+  type PartyChatDraft,
+  PartyContext,
+} from '@/features/watch-party/hooks/party-context';
 import { PartyProgressGuard } from '@/features/watch-party/lib/party-progress';
 import type {
   PartySession,
@@ -24,6 +27,39 @@ import {
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { showToast } from '@/lib/toast';
 import { DisplayableError } from '@/lib/user-facing-error';
+
+let messageListRenderCount = 0;
+let composerRenderCount = 0;
+
+jest.mock('@/features/watch-party/components/PartyMessageList', () => {
+  const actual = jest.requireActual(
+    '@/features/watch-party/components/PartyMessageList',
+  );
+  const Inner = actual.PartyMessageList.type;
+  return {
+    PartyMessageList: memo(function TrackedPartyMessageList(
+      props: Record<string, unknown>,
+    ) {
+      messageListRenderCount += 1;
+      return <Inner {...props} />;
+    }),
+  };
+});
+
+jest.mock('@/features/watch-party/components/PartyChatComposer', () => {
+  const actual = jest.requireActual(
+    '@/features/watch-party/components/PartyChatComposer',
+  );
+  const Inner = actual.PartyChatComposer.type;
+  return {
+    PartyChatComposer: memo(function TrackedPartyChatComposer(
+      props: Record<string, unknown>,
+    ) {
+      composerRenderCount += 1;
+      return <Inner {...props} />;
+    }),
+  };
+});
 
 jest.mock('@/lib/clipboard', () => ({
   copyTextToClipboard: jest.fn().mockResolvedValue(true),
@@ -73,6 +109,7 @@ function createBaseState(overrides: Partial<PartyState> = {}): PartyState {
     hostId: HOST_MEMBER.id,
     members: [HOST_MEMBER, GUEST_MEMBER, OFFLINE_MEMBER],
     messages: [],
+    closedReason: null,
     playback: {
       source: 'giri',
       videoId: '25524',
@@ -125,19 +162,30 @@ function createMockSession(initialState: PartyState) {
   return { session, send, leave, update };
 }
 
-function renderWithSession(ui: ReactNode, session: PartySession) {
-  return render(
-    <PartyContext.Provider
-      value={{
-        session,
-        progressGuard: new PartyProgressGuard(),
-        pageTargetRef: { current: null },
-        remount: jest.fn(),
-      }}
-    >
-      {ui}
-    </PartyContext.Provider>,
-  );
+function renderWithSession(
+  ui: ReactNode,
+  session: PartySession,
+  chatDraftRef: { current: PartyChatDraft } = {
+    current: { roomId: session.getState().roomId, text: '' },
+  },
+) {
+  return {
+    chatDraftRef,
+    ...render(
+      <PartyContext.Provider
+        value={{
+          session,
+          progressGuard: new PartyProgressGuard(),
+          detachedRef: { current: null },
+          pageTargetRef: { current: null },
+          remount: jest.fn(),
+          chatDraftRef,
+        }}
+      >
+        {ui}
+      </PartyContext.Provider>,
+    ),
+  };
 }
 
 const mockProfileCard = jest.fn();
@@ -161,6 +209,8 @@ beforeAll(() => {
 describe('PartyChatPanel', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    messageListRenderCount = 0;
+    composerRenderCount = 0;
     mockCopy.mockResolvedValue(true);
     window.history.replaceState(null, '', '/play/giri/25524?party=K7M2P9QX');
   });
@@ -360,11 +410,79 @@ describe('PartyChatPanel', () => {
     renderWithSession(<PartyChatPanel />, guest.session);
     fireEvent.click(screen.getByRole('button', { name: '观影室更多操作' }));
     expect(screen.queryByRole('menuitem', { name: '重置邀请链接' })).toBeNull();
-    expect(screen.queryByRole('button', { name: '邀请' })).toBeNull();
+    expect(
+      screen.getByRole('button', { name: '复制邀请链接' }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: '关闭观影室' })).toBeNull();
     expect(
       screen.getByRole('menuitem', { name: '退出观影室' }),
     ).toBeInTheDocument();
+  });
+
+  it('全体成员可见房间码与邀请按钮，点击房间码复制并提示，房间码随状态更新', async () => {
+    const guest = createMockSession(
+      createBaseState({ selfId: GUEST_MEMBER.id, password: null }),
+    );
+    renderWithSession(<PartyChatPanel />, guest.session);
+
+    const codeButton = screen.getByRole('button', {
+      name: '复制房间码 K7M2P9QX',
+    });
+    expect(codeButton).toHaveTextContent('K7M2P9QX');
+    fireEvent.click(codeButton);
+    await waitFor(() => expect(mockCopy).toHaveBeenCalledWith('K7M2P9QX'));
+    expect(mockToast).toHaveBeenCalledWith('房间码已复制', 'success');
+
+    const inviteButton = screen.getByRole('button', { name: '复制邀请链接' });
+    expect(inviteButton).toHaveAttribute('title', '复制邀请链接');
+    expect(inviteButton).toHaveTextContent('');
+    fireEvent.click(inviteButton);
+    await waitFor(() =>
+      expect(mockCopy).toHaveBeenLastCalledWith(
+        'http://localhost/party/K7M2P9QX',
+      ),
+    );
+    expect(mockToast).toHaveBeenLastCalledWith('邀请链接已复制', 'success');
+
+    act(() => guest.update({ code: 'N3WC0DE8' }));
+    expect(
+      screen.getByRole('button', { name: '复制房间码 N3WC0DE8' }),
+    ).toHaveTextContent('N3WC0DE8');
+  });
+
+  it('房主成员菜单仅对在线的其他成员显示「设为房主」，确认后移交并留在房内', async () => {
+    const { session, send, leave } = createMockSession(createBaseState());
+    renderWithSession(<PartyChatPanel />, session);
+
+    fireEvent.click(screen.getByRole('button', { name: '观影室成员（3 人）' }));
+
+    // 暂离成员不显示「设为房主」
+    fireEvent.click(
+      screen.getByRole('button', { name: '暂离小李 的更多操作' }),
+    );
+    await screen.findByRole('menuitem', { name: '移出房间' });
+    expect(screen.queryByRole('menuitem', { name: '设为房主' })).toBeNull();
+
+    // 在线成员显示「设为房主」，确认后发送 transferHost 且不退出房间
+    fireEvent.click(
+      screen.getByRole('button', { name: '成员小红 的更多操作' }),
+    );
+    fireEvent.click(await screen.findByRole('menuitem', { name: '设为房主' }));
+    expect(
+      screen.getByText(/确定将房主移交给「成员小红」/),
+    ).toBeInTheDocument();
+    expect(send).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '移交' }));
+    });
+    await waitFor(() =>
+      expect(send).toHaveBeenCalledWith({
+        action: 'transferHost',
+        memberId: GUEST_MEMBER.id,
+      }),
+    );
+    expect(leave).not.toHaveBeenCalled();
   });
 
   it('仅房主菜单可邀请在看的人', () => {
@@ -671,7 +789,7 @@ describe('PartyChatPanel', () => {
     );
 
     act(() => host.update({ hasPassword: true, password: '1234' }));
-    fireEvent.click(screen.getByRole('button', { name: '邀请' }));
+    fireEvent.click(screen.getByRole('button', { name: '复制邀请链接' }));
     await waitFor(() =>
       expect(mockCopy).toHaveBeenCalledWith(
         'http://localhost/party/K7M2P9QX\n密码：1234',
@@ -690,5 +808,202 @@ describe('PartyChatPanel', () => {
         listed: true,
       }),
     );
+  });
+
+  it('接任房主后密码尚未同步时，只改展示不会清除密码', async () => {
+    const host = createMockSession(
+      createBaseState({ hasPassword: true, password: null }),
+    );
+    renderWithSession(<PartyChatPanel />, host.session);
+    fireEvent.click(screen.getByRole('button', { name: '观影室更多操作' }));
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: '观影室设置' }),
+    );
+    await screen.findByRole('form', { name: '观影室设置' });
+    fireEvent.click(screen.getByRole('switch', { name: '在广场展示' }));
+    act(() => host.update({ password: '1234' }));
+    expect(screen.getByLabelText('密码')).toHaveValue('1234');
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    await waitFor(() =>
+      expect(host.send).toHaveBeenCalledWith({
+        action: 'settings',
+        listed: true,
+      }),
+    );
+  });
+
+  it('输入文字时不重渲染消息列表，收到新消息时不重渲染输入区', () => {
+    const { session, update } = createMockSession(
+      createBaseState({
+        messages: [
+          {
+            id: 1,
+            at: Date.now(),
+            authorId: GUEST_MEMBER.id,
+            nickname: GUEST_MEMBER.nickname,
+            kind: 'chat',
+            text: '第一条',
+          },
+        ],
+      }),
+    );
+    renderWithSession(<PartyChatPanel />, session);
+    const input = screen.getByRole('textbox', { name: '发送聊天消息' });
+
+    const listRendersBeforeType = messageListRenderCount;
+    fireEvent.change(input, { target: { value: '你' } });
+    fireEvent.change(input, { target: { value: '你好' } });
+    fireEvent.change(input, { target: { value: '你好呀' } });
+    expect(messageListRenderCount).toBe(listRendersBeforeType);
+
+    const composerRendersBeforeMessage = composerRenderCount;
+    act(() => {
+      update({
+        messages: [
+          ...session.getState().messages,
+          {
+            id: 2,
+            at: Date.now(),
+            authorId: GUEST_MEMBER.id,
+            nickname: GUEST_MEMBER.nickname,
+            kind: 'chat',
+            text: '第二条',
+          },
+        ],
+      });
+    });
+    expect(composerRenderCount).toBe(composerRendersBeforeMessage);
+    expect(messageListRenderCount).toBe(listRendersBeforeType + 1);
+  });
+
+  it('切换标签或跨断点重新挂载时保留同房草稿，换房后清空', () => {
+    const { session, update } = createMockSession(createBaseState());
+    const chatDraftRef = { current: { roomId: 'room-1', text: '' } };
+    const first = renderWithSession(<PartyChatPanel />, session, chatDraftRef);
+    fireEvent.change(screen.getByRole('textbox', { name: '发送聊天消息' }), {
+      target: { value: '还没发出的话' },
+    });
+    first.unmount();
+
+    // 切回聊天或切换移动端重新挂载，草稿保留
+    const second = renderWithSession(
+      <PartyChatPanel mobile />,
+      session,
+      chatDraftRef,
+    );
+    expect(screen.getByRole('textbox', { name: '发送聊天消息' })).toHaveValue(
+      '还没发出的话',
+    );
+
+    // 换房后清空
+    act(() => {
+      update({ roomId: 'room-2' });
+    });
+    expect(screen.getByRole('textbox', { name: '发送聊天消息' })).toHaveValue(
+      '',
+    );
+    second.unmount();
+  });
+
+  it('发送在途卸载后成功会清掉同房已发草稿，换房后迟到成功不影响新房间输入', async () => {
+    const { session, send, update } = createMockSession(createBaseState());
+    const chatDraftRef = { current: { roomId: 'room-1', text: '' } };
+    let finishFirst!: () => void;
+    send.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishFirst = () => resolve({ serverNow: Date.now() });
+        }),
+    );
+
+    const first = renderWithSession(<PartyChatPanel />, session, chatDraftRef);
+    const firstInput = screen.getByRole('textbox', { name: '发送聊天消息' });
+    fireEvent.change(firstInput, { target: { value: '发出去的话' } });
+    fireEvent.keyDown(firstInput, { key: 'Enter' });
+    first.unmount();
+
+    await act(async () => finishFirst());
+    expect(chatDraftRef.current).toEqual({ roomId: 'room-1', text: '' });
+
+    const second = renderWithSession(<PartyChatPanel />, session, chatDraftRef);
+    const secondInput = screen.getByRole('textbox', { name: '发送聊天消息' });
+    expect(secondInput).toHaveValue('');
+
+    let finishSecond!: () => void;
+    send.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishSecond = () => resolve({ serverNow: Date.now() });
+        }),
+    );
+    fireEvent.change(secondInput, { target: { value: '同前缀' } });
+    fireEvent.keyDown(secondInput, { key: 'Enter' });
+
+    act(() => {
+      update({ roomId: 'room-2' });
+    });
+    fireEvent.change(secondInput, { target: { value: '同前缀新消息' } });
+
+    await act(async () => finishSecond());
+    expect(secondInput).toHaveValue('同前缀新消息');
+    expect(chatDraftRef.current).toEqual({
+      roomId: 'room-2',
+      text: '同前缀新消息',
+    });
+    second.unmount();
+  });
+
+  it('收到聚焦请求后聚焦输入框并通知已处理', () => {
+    const { session } = createMockSession(createBaseState());
+    const onFocusHandled = jest.fn();
+    renderWithSession(
+      <PartyChatPanel focusRequest={1} onFocusHandled={onFocusHandled} />,
+      session,
+    );
+    expect(screen.getByRole('textbox', { name: '发送聊天消息' })).toHaveFocus();
+    expect(onFocusHandled).toHaveBeenCalledTimes(1);
+  });
+
+  it('顶栏按房间状态显示广场展示与密码图标，房主点击直接打开设置，成员只看不响应点击', async () => {
+    const host = createMockSession(
+      createBaseState({ listed: false, hasPassword: false }),
+    );
+    const { unmount } = renderWithSession(<PartyChatPanel />, host.session);
+
+    expect(screen.queryByTitle('已在广场展示')).toBeNull();
+    expect(screen.queryByTitle('已设进房密码')).toBeNull();
+
+    act(() => host.update({ listed: true, hasPassword: true }));
+    const listedBtn = screen.getByRole('button', {
+      name: '已在广场展示，打开观影室设置',
+    });
+    const passwordBtn = screen.getByRole('button', {
+      name: '已设进房密码，打开观影室设置',
+    });
+    expect(listedBtn).toHaveAttribute('title', '已在广场展示');
+    expect(passwordBtn).toHaveAttribute('title', '已设进房密码');
+
+    fireEvent.click(listedBtn);
+    expect(
+      await screen.findByRole('form', { name: '观影室设置' }),
+    ).toBeInTheDocument();
+    unmount();
+
+    // 成员只看不可点
+    const guest = createMockSession(
+      createBaseState({
+        selfId: GUEST_MEMBER.id,
+        listed: true,
+        hasPassword: true,
+      }),
+    );
+    renderWithSession(<PartyChatPanel />, guest.session);
+    const guestListed = screen.getByRole('img', { name: '已在广场展示' });
+    const guestPassword = screen.getByRole('img', { name: '已设进房密码' });
+    expect(guestListed).toHaveAttribute('title', '已在广场展示');
+    expect(guestPassword).toHaveAttribute('title', '已设进房密码');
+    expect(screen.queryByRole('button', { name: /打开观影室设置/ })).toBeNull();
+    fireEvent.click(guestListed);
+    expect(screen.queryByRole('form', { name: '观影室设置' })).toBeNull();
   });
 });

@@ -69,9 +69,11 @@ function searchResponse(): ArrayBuffer {
             ]),
           ],
           [3, 90185n],
+          [4, '<p>逐玉简介</p>'],
           [5, '逐玉'],
           [13, '40集全'],
           [14, 2026n],
+          [15, '古装,剧情,情,言情,国产,剧集'],
         ]),
       ],
     ]),
@@ -266,6 +268,8 @@ it('搜索只取第一页，映射数字年份与封面缩略图，复用发布�
     expect.objectContaining({
       id: '90185',
       title: '逐玉',
+      desc: '逐玉简介',
+      class: '古装,剧情,情,言情,国产,剧集',
       year: '2026',
       poster: 'https://img.example/thumb.jpg',
       series_status: 'ended',
@@ -324,6 +328,7 @@ it('详情按 source_cn 分组保留线路和集序，m3u8/mp4 直出，其余�
     desc: '逐玉剧情',
     poster: 'https://img.example/path.jpg',
   });
+  expect(detail.class).toBeUndefined();
   expect(detail.episode_groups).toEqual([
     { label: '超级无敌4k', count: 2 },
     { label: 'B超高清', count: 2 },
@@ -354,6 +359,41 @@ it('详情跳过云盘整条线路，其他线路与分组计数保持一致', a
   expect(detail.episodes).toEqual([buildLazyEpisodeUrl('ganfan', lazyPath)]);
   expect(detail.episodes_titles).toEqual(['1']);
   expect(bytesMock).toHaveBeenCalledTimes(1);
+});
+
+it.each(['hongguo', 'duanju'])(
+  '只有 %s 懒解析条目时报告无可用剧集',
+  async (source) => {
+    bytesMock.mockResolvedValue(
+      detailResponse([episode('1', source, source, 'opaque')]),
+    );
+    const result = adapter.getDetailFromGanfan(site, '90185');
+    await expect(result).rejects.toBeInstanceOf(NoPlayableEpisodesError);
+    await expect(result).rejects.toThrow('干饭暂无可用剧集');
+  },
+);
+
+it.each([
+  ['hongguo', 'duanju'],
+  ['duanju', 'hongguo'],
+])('%s 混合线路整条跳过，%s 纯直链按原集序保留', async (mixed, direct) => {
+  const mp4 = 'https://cdn.example/one.mp4?quality=4k';
+  const hls = 'http://cdn.example/two.m3u8';
+  bytesMock.mockResolvedValue(
+    detailResponse([
+      episode('1', mixed, '混合线路', mp4),
+      episode('2', mixed, '别名', 'https://cdn.example/resolve?id=1'),
+      episode('3', mixed, '混合线路', hls),
+      episode('2', direct, '直链', hls),
+      episode('3', direct, '直链', ''),
+      episode('1', direct, '直链', mp4),
+      episode('1', 'yunpan', 'P蓝光', mp4),
+    ]),
+  );
+  const detail = await adapter.getDetailFromGanfan(site, '90185');
+  expect(detail.episode_groups).toEqual([{ label: '直链', count: 2 }]);
+  expect(detail.episodes).toEqual([hls, mp4]);
+  expect(detail.episodes_titles).toEqual(['2', '1']);
 });
 
 it('仅含云盘或明确空地址时报告无可用剧集', async () => {
@@ -394,7 +434,7 @@ it.each([
   await expect(result).rejects.not.toBeInstanceOf(NoPlayableEpisodesError);
 });
 
-it('可靠线路优先，混合成败线路与单集直链排后，各组内部集序保持原样', async () => {
+it('跳过红果和短剧懒地址，RRSP 与单集直链排后，组内集序保持原样', async () => {
   bytesMock.mockResolvedValue(
     detailResponse([
       episode('1', 'bfzym3u8', 'B超高清', 'https://cdn.example/one.m3u8'),
@@ -403,7 +443,7 @@ it('可靠线路优先，混合成败线路与单集直链排后，各组内部�
       episode('1', 'hongguo', '蓝光原画', 'hongguo-one'),
       episode('1', 'RRSP', '人人', 'rrsp-one'),
       episode('2', 'Ksvideo', '超级无敌4k', 'opaque-two'),
-      episode('2', 'hongguo', '蓝光原画', 'hongguo-two'),
+      episode('2', 'duanju', '短剧', 'duanju-two'),
       episode('9', 'zijianm3u8', '自建', 'self-hosted-nine'),
     ]),
   );
@@ -413,19 +453,9 @@ it('可靠线路优先，混合成败线路与单集直链排后，各组内部�
     { label: '超级无敌4k', count: 2 },
     { label: '自建', count: 1 },
     { label: '人人', count: 2 },
-    { label: '蓝光原画', count: 2 },
     { label: 'B超高清', count: 1 },
   ]);
-  expect(detail.episodes_titles).toEqual([
-    '1',
-    '2',
-    '9',
-    '2',
-    '1',
-    '1',
-    '2',
-    '1',
-  ]);
+  expect(detail.episodes_titles).toEqual(['1', '2', '9', '2', '1', '1']);
   expect(
     detail.episodes.slice(0, -1).map((url) => {
       const path = parseLazyEpisodeUrl(url)!.path;
@@ -438,8 +468,6 @@ it('可靠线路优先，混合成败线路与单集直链排后，各组内部�
     'self-hosted-nine',
     'rrsp-two',
     'rrsp-one',
-    'hongguo-one',
-    'hongguo-two',
   ]);
   expect(detail.episodes.at(-1)).toBe('https://cdn.example/one.m3u8');
 });

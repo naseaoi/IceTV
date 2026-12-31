@@ -1,8 +1,16 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 
 import { createCloseOnBackWatcher } from '@/lib/close-watcher';
+
+export const BackContainerVisible = createContext(true);
+
+// 仅内嵌视图跟随容器；portal 浮层在原容器隐藏后仍可见。
+export function useCloseSubviewOnBack(active: boolean, onClose: () => void) {
+  const visible = useContext(BackContainerVisible);
+  useCloseOnBack(visible && active, onClose);
+}
 
 /**
  * 安卓返回手势 / 返回键先关闭浮层，而不是回退页面。

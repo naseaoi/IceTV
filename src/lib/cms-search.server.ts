@@ -15,7 +15,7 @@ export interface CmsSearchItem {
   vod_total?: number | string;
   vod_play_url?: string;
   vod_class?: string;
-  vod_year?: string;
+  vod_year?: string | number;
   vod_content?: string;
   vod_douban_id?: number;
   type_name?: string;
@@ -44,7 +44,7 @@ export function buildCmsSearchUrl(
 
 export function parseCmsSearchPayload(
   value: unknown,
-): { list: CmsSearchItem[]; pageCount: number } | null {
+): { list: CmsSearchItem[]; pageCount: number; total: number } | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const data = value as Record<string, unknown>;
   // maccms 无结果时返回 list: null 且 total 为 0，属于正常空结果，不能记成源失败
@@ -74,8 +74,13 @@ export function parseCmsSearchPayload(
     typeof data.pagecount === 'number' || typeof data.pagecount === 'string'
       ? Number(data.pagecount)
       : 1;
+  const total =
+    typeof data.total === 'string' || typeof data.total === 'number'
+      ? Number(data.total)
+      : 0;
   return {
     list,
+    total: Number.isSafeInteger(total) && total > 0 ? total : 0,
     pageCount: Number.isSafeInteger(pageCount) && pageCount > 0 ? pageCount : 1,
   };
 }
@@ -121,22 +126,31 @@ export function mapCmsSearchItem(
   apiSite: ApiSite,
   item: CmsSearchItem,
 ): SearchResult {
-  const { episodes, titles } = item.vod_play_url
-    ? parseVodPlayUrl(item.vod_play_url)
-    : { episodes: [], titles: [] };
+  const year =
+    typeof item.vod_year === 'number' ? String(item.vod_year) : item.vod_year;
+  const { episodes, titles } =
+    typeof item.vod_play_url === 'string'
+      ? parseVodPlayUrl(item.vod_play_url)
+      : { episodes: [], titles: [] };
 
   return {
     id: item.vod_id.toString(),
     title: normalizeInlineText(item.vod_name),
-    poster: item.vod_pic,
+    poster: typeof item.vod_pic === 'string' ? item.vod_pic : '',
     episodes,
     episodes_titles: titles,
     source: apiSite.key,
     source_name: apiSite.name,
     class: item.vod_class,
-    year: item.vod_year ? item.vod_year.match(/\d{4}/)?.[0] || '' : 'unknown',
-    desc: cleanHtmlTags(item.vod_content || ''),
-    type_name: item.type_name,
+    year:
+      typeof year === 'string' && year
+        ? year.match(/\d{4}/)?.[0] || ''
+        : 'unknown',
+    desc:
+      typeof item.vod_content === 'string'
+        ? cleanHtmlTags(item.vod_content)
+        : '',
+    type_name: typeof item.type_name === 'string' ? item.type_name : undefined,
     series_status: parseSeriesStatus({
       ...item,
       episodeCount: episodes.length,

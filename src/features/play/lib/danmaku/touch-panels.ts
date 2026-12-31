@@ -1,4 +1,5 @@
 import type { PlayerWithPlugins } from '@/features/play/lib/danmaku/attach';
+import { createCloseOnBackWatcher } from '@/lib/close-watcher';
 
 // 无悬停或粗指针触屏设备无法依赖 :hover 展开/收起弹幕设置与样式面板：
 // iOS 会先应用 :hover 以默认 left:0 显示再派发合成 mouseenter 导致首帧闪烁，且粘滞 :hover 让再次点击无法关闭。
@@ -58,12 +59,29 @@ export function bindDanmakuTouchPanels(player: PlayerWithPlugins | null): void {
   });
   if (entries.length === 0) return;
 
+  let backWatcher: ReturnType<typeof createCloseOnBackWatcher> = null;
+  const syncBackWatcher = () => {
+    const anyOpen = entries.some((entry) =>
+      entry.control.classList.contains(DANMAKU_PANEL_OPEN_CLASS),
+    );
+    if (anyOpen) {
+      backWatcher ??= createCloseOnBackWatcher(() => {
+        backWatcher = null;
+        closePanels();
+      });
+    } else {
+      backWatcher?.destroy();
+      backWatcher = null;
+    }
+  };
+
   const closePanels = (except?: HTMLElement) => {
     for (const entry of entries) {
       if (entry.control !== except) {
         entry.control.classList.remove(DANMAKU_PANEL_OPEN_CLASS);
       }
     }
+    syncBackWatcher();
   };
 
   const boundControls = entries.map((entry) => {
@@ -73,11 +91,13 @@ export function bindDanmakuTouchPanels(player: PlayerWithPlugins | null): void {
       if (target instanceof Node && entry.panel.contains(target)) return;
       if (entry.control.classList.contains(DANMAKU_PANEL_OPEN_CLASS)) {
         entry.control.classList.remove(DANMAKU_PANEL_OPEN_CLASS);
+        syncBackWatcher();
         return;
       }
       closePanels(entry.control);
       positionDanmakuPanel(playerEl, entry.control, entry.panel);
       entry.control.classList.add(DANMAKU_PANEL_OPEN_CLASS);
+      syncBackWatcher();
     };
     entry.control.addEventListener('click', onClick);
     return { control: entry.control, onClick };
@@ -85,6 +105,7 @@ export function bindDanmakuTouchPanels(player: PlayerWithPlugins | null): void {
 
   const handleDocumentPointerDown = (event: PointerEvent) => {
     const target = event.target;
+    let changed = false;
     for (const entry of entries) {
       if (!entry.control.classList.contains(DANMAKU_PANEL_OPEN_CLASS)) continue;
       const insideInner =
@@ -95,7 +116,9 @@ export function bindDanmakuTouchPanels(player: PlayerWithPlugins | null): void {
         !entry.panel.contains(target);
       if (insideInner || onTrigger) continue;
       entry.control.classList.remove(DANMAKU_PANEL_OPEN_CLASS);
+      changed = true;
     }
+    if (changed) syncBackWatcher();
   };
 
   const repositionOpenPanels = () => {

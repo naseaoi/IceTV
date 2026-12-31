@@ -1,5 +1,12 @@
 import { saveDetailSnapshot } from '@/features/play/lib/detailSnapshot';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth.client';
+import {
+  clearPlaybackSearchStreams,
+  normalizePlaybackSearchKey,
+  PLAYBACK_SEARCH_TIMEOUT_MS,
+  sortResultsBySourceOrder,
+  subscribePlaybackSearch,
+} from '@/lib/search-stream.client';
 import { SearchResult } from '@/lib/types';
 
 export const PREFETCH_INTENT_DELAY_MS = 180;
@@ -10,13 +17,6 @@ const prefetchedDetails = new Map<
   { expiresAt: number; task: Promise<SearchResult> }
 >();
 const queuedDetails = new Set<string>();
-const searchTasks = new Map<string, Promise<PlaybackSearchResponse>>();
-
-export interface PlaybackSearchResponse {
-  results: SearchResult[];
-  totalSources?: number;
-  failedSources?: unknown[];
-}
 
 function detailKey(source: string, id: string) {
   return JSON.stringify([
@@ -90,14 +90,6 @@ export function fetchSharedPlaybackDetail(
   return entry.task;
 }
 
-export function getSharedPlaybackSearch(
-  query: string,
-): Promise<PlaybackSearchResponse> | null {
-  const task = searchTasks.get(normalizeSearchWarmupKey(query));
-  if (task) return task;
-  const results = readSearchWarmupResult(query);
-  return results ? Promise.resolve({ results }) : null;
-}
 const PREFETCH_DETAIL_MAX = 200;
 const PREFETCH_DETAIL_CONCURRENCY = 3;
 const PREFETCH_DETAIL_QUEUE_MAX = 20;
@@ -117,8 +109,9 @@ export function clearPlaybackWarmups(): void {
   prefetchedDetails.clear();
   queuedDetails.clear();
   detailPrefetchQueue.length = 0;
-  searchTasks.clear();
+  clearPlaybackSearchStreams();
   warmedSearchQueries.clear();
+  activeSearchWarmups.clear();
   searchWarmupQueue.length = 0;
 }
 
@@ -224,7 +217,7 @@ function trimWarmedSearchQueries() {
 }
 
 function normalizeSearchWarmupKey(query: string): string {
-  return `${getAuthInfoFromBrowserCookie()?.username || ''}:${query.trim().replace(/\s+/g, ' ').toLowerCase()}`;
+  return normalizePlaybackSearchKey(query);
 }
 
 function readSearchWarmupEntries(): SearchWarmupEntry[] {
@@ -291,27 +284,33 @@ function drainSearchWarmupQueue() {
     const task = searchWarmupQueue.shift();
     if (!task) return;
 
+    if (task.key !== normalizeSearchWarmupKey(task.query)) {
+      warmedSearchQueries.delete(task.key);
+      continue;
+    }
     activeSearchWarmups.add(task.key);
-    const promise = fetch(`/api/search?q=${encodeURIComponent(task.query)}`, {
-      credentials: 'same-origin',
-    }).then(async (response) => {
-      if (!response.ok) throw new Error('播放源搜索失败');
-      const data = (await response.json()) as PlaybackSearchResponse;
-      if (
-        data.totalSources &&
-        (data.failedSources?.length || 0) >= data.totalSources &&
-        !data.results?.length
-      )
-        throw new Error('播放源搜索失败');
-      if (task.key === normalizeSearchWarmupKey(task.query))
-        saveSearchWarmupResult(task.query, data.results || []);
-      return data;
-    });
-    searchTasks.set(task.key, promise);
-    void promise
-      .catch(() => warmedSearchQueries.delete(task.key))
+    void subscribePlaybackSearch(task.query, {
+      timeoutMs: PLAYBACK_SEARCH_TIMEOUT_MS,
+    })
+      .then((completion) => {
+        if (completion.truncated) {
+          warmedSearchQueries.delete(task.key);
+          return;
+        }
+        if (task.key === normalizeSearchWarmupKey(task.query)) {
+          saveSearchWarmupResult(
+            task.query,
+            sortResultsBySourceOrder(
+              completion.results,
+              completion.sourceOrder,
+            ),
+          );
+        }
+      })
+      .catch(() => {
+        warmedSearchQueries.delete(task.key);
+      })
       .finally(() => {
-        searchTasks.delete(task.key);
         activeSearchWarmups.delete(task.key);
         drainSearchWarmupQueue();
       });

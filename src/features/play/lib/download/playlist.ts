@@ -79,7 +79,6 @@ export function parseMedia(
   const filtered = filter
     ? filterM3U8AdsForSource(text, base, sourceKey)
     : text;
-  const original = lines(text).filter((line) => !line.startsWith('#'));
   const sequence = BigInt(
     /^#EXT-X-MEDIA-SEQUENCE:\s*(\d+)/m.exec(text)?.[1] ?? 0,
   );
@@ -116,9 +115,7 @@ export function parseMedia(
     } else if (line.startsWith('#EXT-X-BYTERANGE:')) {
       throw new DisplayableError('暂不支持下载字节范围分片');
     } else if (!line.startsWith('#')) {
-      // 去广告可能移除中间片段，隐式 IV 仍取原清单中的序号。
-      index = original.indexOf(line, index);
-      if (index < 0) throw new DisplayableError(invalid);
+      // 源站先加密正片再插入广告，隐式 IV 的序号不含已删除的广告片。
       const key = keyUrl
         ? {
             url: keyUrl,

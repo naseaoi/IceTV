@@ -5,7 +5,11 @@ import {
   type PersonalProgress,
   PartyProgressGuard,
 } from '@/features/watch-party/lib/party-progress';
-import type { PartyState } from '@/features/watch-party/lib/party-session';
+import {
+  type PartyState,
+  PartyError,
+  PartySession,
+} from '@/features/watch-party/lib/party-session';
 import { ServerClock } from '@/features/watch-party/lib/party-sync';
 import type { PartyPlayback } from '@/features/watch-party/types';
 import type { SearchResult } from '@/lib/types';
@@ -96,6 +100,7 @@ function setup({
     hostId: 'host',
     members: [],
     messages: [],
+    closedReason: null,
     playback: { ...room, serverAt: Date.now() },
   };
   const listeners = new Set<() => void>();
@@ -107,7 +112,9 @@ function setup({
       return () => listeners.delete(listener);
     },
     isHost: () => state.status === 'joined' && state.selfId === state.hostId,
-    publish: jest.fn(async () => undefined),
+    publish: jest.fn<Promise<unknown>, Parameters<PartySession['publish']>>(
+      async () => undefined,
+    ),
     resync: jest.fn(),
   };
   const update = (patch: Partial<PartyState>) =>
@@ -120,6 +127,7 @@ function setup({
   const context = {
     session,
     progressGuard,
+    detachedRef: { current: null },
     pageTargetRef: { current: null },
     remount,
   } as unknown as React.ContextType<typeof PartyContext>;
@@ -216,10 +224,163 @@ describe('成员跟随', () => {
     const { video, setRoom, $player } = setup();
     setRoom({ playing: false });
     expect(video.paused).toBe(true);
-    expect($player).toBeEmptyDOMElement();
+    expect($player).toHaveTextContent('房主已暂停');
+    expect($player.querySelector('button')).toBeNull();
     setRoom({ playing: true });
+    expect($player).toBeEmptyDOMElement();
     await act(async () => undefined);
     expect(video.paused).toBe(false);
+  });
+
+  it('校准立即调整位置，不触发播放页重新渲染', () => {
+    const { video, view, setRoom } = setup();
+    const initial = view.result.current;
+    setRoom({ position: 300, revision: 2 });
+    expect(video.currentTime).toBe(300);
+    expect(view.result.current).toBe(initial);
+  });
+
+  it.each([true, false])(
+    '加载时房主停止，画面就绪后只提示一次（缓冲：%s）',
+    (stalled) => {
+      const { view, setRoom, $player, tick } = setup();
+      view.rerender({ loading: false, isVideoLoading: true });
+      setRoom({ playing: false, stalled });
+      tick();
+      expect($player).toBeEmptyDOMElement();
+      view.rerender({ loading: false, isVideoLoading: false });
+      expect($player).toHaveTextContent(stalled ? '房主缓冲中' : '房主已暂停');
+      tick(8000);
+      expect($player).toBeEmptyDOMElement();
+    },
+  );
+
+  it('加载期间换房后不展示旧房间的停止提示', () => {
+    const { view, setRoom, update, $player } = setup();
+    view.rerender({ loading: true, isVideoLoading: true });
+    setRoom({ playing: false });
+    update({ roomId: 'next' });
+    view.rerender({ loading: false, isVideoLoading: false });
+    expect($player).toBeEmptyDOMElement();
+  });
+
+  it('脱离后房主换源仍显示回到同步，点击后按最新目标重挂', () => {
+    const { video, setRoom, $player, remount } = setup();
+    act(() => {
+      video.currentTime = 500;
+    });
+    setRoom({ source: 'b', videoId: '2' });
+    expect($player).toHaveTextContent('已脱离同步');
+    expect($player).toHaveTextContent('回到同步');
+    expect(remount).not.toHaveBeenCalled();
+    act(() => $player.querySelector('button')!.click());
+    expect(remount).toHaveBeenCalledTimes(1);
+  });
+
+  it('成员落到备用源后自己暂停再播放，不重挂回失效的源', () => {
+    const { video, setRoom, $player, remount } = setup();
+    setRoom({ source: 'b', videoId: '2' });
+    act(() => video.pause());
+    act(() => video.resume());
+    expect(remount).not.toHaveBeenCalled();
+    expect($player).toHaveTextContent('无法播放房主的播放源');
+  });
+
+  it('暂停脱离期间房主只切换去广告，再播放时重挂', () => {
+    const { video, setRoom, remount } = setup();
+    act(() => video.pause());
+    setRoom({ blockAd: true });
+    act(() => video.resume());
+    expect(remount).toHaveBeenCalledTimes(1);
+  });
+
+  it('暂停与缓冲切换时更新短提示，同状态校准和每秒跟随不重复提示', () => {
+    const { setRoom, tick, $player } = setup();
+    setRoom({ playing: false, stalled: true });
+    expect($player).toHaveTextContent('房主缓冲中');
+    expect($player.querySelector('button')).toBeNull();
+    setRoom({ stalled: false });
+    expect($player).toHaveTextContent('房主已暂停');
+    tick(8_000);
+    setRoom({ position: 101 });
+    expect($player).toBeEmptyDOMElement();
+  });
+
+  it('房主缓冲时点播放立即暂停并提供单独播放，主动脱离后仅点回到同步才跟随', () => {
+    const { video, setRoom, tick, $player } = setup();
+    setRoom({ playing: false, stalled: true });
+    act(() => video.resume());
+    expect(video.paused).toBe(true);
+    expect($player).toHaveTextContent('房主缓冲中');
+    expect($player).toHaveTextContent('自己继续看');
+    tick(8_000);
+    expect($player).toBeEmptyDOMElement();
+    act(() => video.resume());
+    expect(video.paused).toBe(true);
+    act(() => $player.querySelector('button')!.click());
+    expect(video.paused).toBe(false);
+    expect($player).toHaveTextContent('已脱离同步');
+    setRoom({ playing: true, stalled: false, position: 300 });
+    act(() => video.pause());
+    act(() => video.resume());
+    tick(8_000);
+    expect(video.currentTime).toBe(100);
+    expect($player).toHaveTextContent('回到同步');
+    act(() => $player.querySelector('button')!.click());
+    expect(video.currentTime).toBe(308);
+    expect($player).toBeEmptyDOMElement();
+  });
+
+  it('自己暂停后房主也暂停，再点播放提示可自己继续看', () => {
+    const { video, setRoom, $player } = setup();
+    act(() => video.pause());
+    setRoom({ playing: false });
+    expect($player).toHaveTextContent('已脱离同步');
+    act(() => video.resume());
+    expect(video.paused).toBe(true);
+    expect($player).toHaveTextContent('房主已暂停');
+    expect($player).toHaveTextContent('自己继续看');
+  });
+
+  it('异步同步播放事件晚于房主再次暂停时不误判为成员点播放', () => {
+    const { video, player, setRoom, $player } = setup();
+    setRoom({ playing: false });
+    player.play.mockImplementationOnce(async () => undefined);
+    setRoom({ playing: true });
+    setRoom({ playing: false });
+    act(() => video.resume());
+    expect(video.paused).toBe(true);
+    expect($player.querySelector('button')).toBeNull();
+    act(() => video.resume());
+    expect($player).toHaveTextContent('自己继续看');
+  });
+
+  it.each([{ roomId: 'next' }, { status: 'idle' as const }, { hostId: 'me' }])(
+    '换房、退出或成为房主撤下暂停提示 %j',
+    (patch) => {
+      const { video, setRoom, update, $player } = setup();
+      setRoom({ playing: false });
+      act(() => video.resume());
+      expect($player).toHaveTextContent('自己继续看');
+      update(patch);
+      expect($player).not.toHaveTextContent('房主已暂停');
+      expect($player).not.toHaveTextContent('自己继续看');
+    },
+  );
+
+  it('画面未就绪或播放源不同时点播放不拦截，不遮住换源提示', () => {
+    const { video, view, setRoom, $player } = setup();
+    view.rerender({ loading: false, isVideoLoading: true });
+    setRoom({ playing: false });
+    act(() => video.resume());
+    expect(video.paused).toBe(false);
+    expect($player).toBeEmptyDOMElement();
+    view.rerender({ loading: false, isVideoLoading: false });
+    expect(video.paused).toBe(true);
+    setRoom({ source: 'other' });
+    act(() => video.resume());
+    expect(video.paused).toBe(false);
+    expect($player).toHaveTextContent('无法播放房主的播放源');
   });
 
   it('自己拖动后脱离同步，点「回到同步」追上', () => {
@@ -312,6 +473,16 @@ describe('成员跟随', () => {
     expect(view.result.current.isProgressHeld()).toBe(false);
   });
 
+  it('缓冲期间不累计观看时长，恢复后看满三分钟才写进度', () => {
+    const { view, video, tick } = setup();
+    video.readyState = HTMLMediaElement.HAVE_CURRENT_DATA;
+    tick(180_000);
+    expect(view.result.current.isProgressHeld()).toBe(true);
+    video.readyState = HTMLMediaElement.HAVE_FUTURE_DATA;
+    tick(180_000);
+    expect(view.result.current.isProgressHeld()).toBe(false);
+  });
+
   it('房内看满 3 分钟才写个人进度，退出房间后恢复自己的倍速', () => {
     const { view, video, update, setRoom, tick } = setup();
     expect(view.result.current.isProgressHeld()).toBe(true);
@@ -363,9 +534,14 @@ describe('房主上报', () => {
     expect(session.publish).not.toHaveBeenCalled();
     tick(700);
     expect(session.publish).toHaveBeenLastCalledWith(
-      expect.objectContaining({ playing: false }),
+      expect.objectContaining({ playing: false, stalled: true }),
     );
-    act(() => video.fire('playing'));
+    act(() => video.pause());
+    tick(200);
+    expect(session.publish).toHaveBeenLastCalledWith(
+      expect.objectContaining({ playing: false, stalled: false }),
+    );
+    act(() => video.resume());
     tick(200);
     expect(session.publish).toHaveBeenLastCalledWith(
       expect.objectContaining({ playing: true }),
@@ -483,5 +659,121 @@ describe('房主上报', () => {
     expect(changeEpisode).not.toHaveBeenCalled();
     tick(5_000);
     expect($player.textContent).not.toContain('你原来看到');
+  });
+
+  it('暂停上报挂起时超时后自动重试，成功后停止', async () => {
+    const { video, session, tick } = setup({ selfId: 'host' });
+    tick(200);
+    const transport = new PartySession(jest.fn());
+    const { fetch, EventSource } = globalThis;
+    const send = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({ serverNow: Date.now() }),
+    }));
+    Object.assign(globalThis, {
+      fetch: send,
+      EventSource: class extends EventTarget {
+        close() {}
+      },
+    });
+    try {
+      send.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          sessionId: 's',
+          snapshot: {
+            ...session.getState(),
+            inviteCode: 'K7M2P9QX',
+            serverNow: Date.now(),
+          },
+          serverNow: Date.now(),
+        }),
+      });
+      await transport.join('K7M2P9QX');
+      await act(async () => Promise.resolve());
+      session.publish.mockClear();
+      session.publish.mockImplementation(transport.publish.bind(transport));
+      send.mockImplementationOnce(() => new Promise(() => {}));
+      act(() => video.pause());
+      tick(200);
+      await act(async () => tick(8_000));
+      expect(session.publish).toHaveBeenCalledTimes(1);
+      await act(async () => tick(2_000));
+      expect(session.publish).toHaveBeenCalledTimes(2);
+      expect(session.publish).toHaveBeenLastCalledWith(
+        expect.objectContaining({ playing: false }),
+      );
+      tick(5_000);
+      expect(session.publish).toHaveBeenCalledTimes(2);
+    } finally {
+      transport.dispose();
+      Object.assign(globalThis, { fetch, EventSource });
+    }
+  });
+
+  it('房主上报遇网络、429 或 5xx 失败时约 2 秒后重试最新状态，4xx 不重试', async () => {
+    const { video, session, update, tick } = setup({ selfId: 'host' });
+    tick(200);
+    session.publish.mockClear();
+
+    // 暂停上报连续遇网络与 503 失败，第 3 次成功
+    session.publish
+      .mockRejectedValueOnce(new PartyError('network', 'NETWORK', 0))
+      .mockRejectedValueOnce(new PartyError('busy', 'RATE_LIMIT', 429))
+      .mockRejectedValueOnce(new PartyError('server', '', 503))
+      .mockResolvedValueOnce(undefined);
+
+    act(() => video.pause());
+    tick(200);
+    await act(async () => Promise.resolve());
+    expect(session.publish).toHaveBeenCalledTimes(1);
+
+    // 2 秒前不重发
+    tick(1_999);
+    expect(session.publish).toHaveBeenCalledTimes(1);
+
+    // 重试期间最新状态变化，重试发送最新位置
+    video.advanceTo(250);
+    tick(1);
+    await act(async () => Promise.resolve());
+    expect(session.publish).toHaveBeenCalledTimes(2);
+    expect(session.publish).toHaveBeenLastCalledWith(
+      expect.objectContaining({ playing: false, position: 250 }),
+    );
+
+    tick(2_000);
+    await act(async () => Promise.resolve());
+    expect(session.publish).toHaveBeenCalledTimes(3);
+
+    tick(2_000);
+    await act(async () => Promise.resolve());
+    expect(session.publish).toHaveBeenCalledTimes(4);
+
+    // 成功后不再重试
+    tick(10_000);
+    expect(session.publish).toHaveBeenCalledTimes(4);
+
+    // 400 等非可重试错误不重试
+    session.publish.mockClear();
+    session.publish.mockRejectedValueOnce(
+      new PartyError('bad', 'BAD_REQUEST', 400),
+    );
+    act(() => video.fire('ratechange'));
+    tick(200);
+    await act(async () => Promise.resolve());
+    expect(session.publish).toHaveBeenCalledTimes(1);
+    tick(10_000);
+    expect(session.publish).toHaveBeenCalledTimes(1);
+
+    // 失去房主身份后停止重试
+    session.publish.mockClear();
+    session.publish.mockRejectedValue(new PartyError('server', '', 500));
+    act(() => video.fire('ratechange'));
+    tick(200);
+    await act(async () => Promise.resolve());
+    expect(session.publish).toHaveBeenCalledTimes(1);
+    update({ hostId: 'other' });
+    tick(10_000);
+    expect(session.publish).toHaveBeenCalledTimes(1);
   });
 });

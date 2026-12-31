@@ -1,7 +1,120 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { ReadableStream } from 'node:stream/web';
+import { TextDecoder, TextEncoder } from 'node:util';
+
+if (typeof globalThis.TextDecoder === 'undefined') {
+  Object.assign(globalThis, { TextDecoder, TextEncoder });
+}
+
+const sseEncoder = new TextEncoder();
+
+function buildSseTextFromSearchBody(body: {
+  results?: SearchResult[];
+  totalSources?: number;
+  failedSources?: string[];
+}): string {
+  const results = body.results || [];
+  const failedSources = body.failedSources || [];
+  const sourceKeys = Array.from(
+    new Set([...results.map((item) => item.source), ...failedSources]),
+  );
+  const totalSources =
+    typeof body.totalSources === 'number'
+      ? body.totalSources
+      : sourceKeys.length;
+  const events: Record<string, unknown>[] = [
+    { type: 'start', totalSources, sources: sourceKeys },
+  ];
+  const bySource = new Map<string, SearchResult[]>();
+  for (const item of results) {
+    const list = bySource.get(item.source) ?? [];
+    list.push(item);
+    bySource.set(item.source, list);
+  }
+  bySource.forEach((items, source) => {
+    events.push({ type: 'source_result', source, results: items });
+  });
+  for (const source of failedSources) {
+    events.push({ type: 'source_error', source });
+  }
+  events.push({
+    type: 'complete',
+    totalResults: results.length,
+    completedSources: totalSources,
+  });
+  return events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('');
+}
+
+function searchSseReply(
+  body: {
+    results?: SearchResult[];
+    totalSources?: number;
+    failedSources?: string[];
+  },
+  ok = true,
+): Promise<Response> {
+  if (!ok) {
+    return Promise.resolve({
+      ok: false,
+      status: 500,
+      body: { cancel: async () => undefined },
+    } as unknown as Response);
+  }
+  const text = buildSseTextFromSearchBody(body);
+  return Promise.resolve({
+    ok: true,
+    status: 200,
+    body: null,
+    text: async () => text,
+  } as unknown as Response);
+}
+
+function createControlledSseStream(signal?: AbortSignal) {
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  let closed = false;
+  const body = new ReadableStream<Uint8Array>({
+    start(ctrl) {
+      controller = ctrl;
+      signal?.addEventListener(
+        'abort',
+        () => {
+          if (closed) return;
+          closed = true;
+          try {
+            ctrl.error(new DOMException('aborted', 'AbortError'));
+          } catch {}
+        },
+        { once: true },
+      );
+    },
+    cancel() {
+      closed = true;
+    },
+  });
+  return {
+    response: { ok: true, status: 200, body } as unknown as Response,
+    push(event: Record<string, unknown>) {
+      if (closed) return;
+      controller.enqueue(
+        sseEncoder.encode(`data: ${JSON.stringify(event)}\n\n`),
+      );
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      controller.close();
+    },
+    error(err: Error) {
+      if (closed) return;
+      closed = true;
+      controller.error(err);
+    },
+  };
+}
 
 import { usePlayInit } from '@/features/play/hooks/usePlayInit';
 import type { HistoryRestoreGate } from '@/features/play/hooks/usePlayProgress';
+import { saveDetailSnapshot } from '@/features/play/lib/detailSnapshot';
 import { peekResolvedLazyEpisodeUrl } from '@/features/play/lib/lazyEpisode';
 import {
   getOrProbe,
@@ -151,6 +264,17 @@ function installFetch(
     if (url.pathname === '/api/playrecords' && url.searchParams.has('title'))
       return Promise.resolve({ ok: true, json: async () => ({}) });
     const target = url.searchParams.get('url') || '';
+    if (url.pathname === '/api/search/ws' && '/api/search' in apiResponses) {
+      return apiResponses['/api/search'].then((body) =>
+        searchSseReply(
+          body as {
+            results?: SearchResult[];
+            totalSources?: number;
+            failedSources?: string[];
+          },
+        ),
+      );
+    }
     const apiResponse = apiResponses[url.pathname];
     if (apiResponse) {
       return apiResponse.then((body) => ({
@@ -443,11 +567,8 @@ describe('首次搜索截止时间', () => {
             ? hanging
             : Promise.resolve({ ok: true, json: () => hanging });
         }
-        if (url.pathname === '/api/search')
-          return Promise.resolve({
-            ok: true,
-            json: async () => ({ results: [source] }),
-          });
+        if (url.pathname === '/api/search/ws')
+          return searchSseReply({ results: [source] });
         return Promise.resolve({ ok: true, json: async () => ({}) });
       }) as unknown as typeof fetch;
       const params = setupHook(null);
@@ -456,7 +577,7 @@ describe('首次搜索截止时间', () => {
         jest.advanceTimersByTime(30_000);
       });
       expect(quickSignal?.aborted).toBe(true);
-      expect(apiRequests('/api/search')).toHaveLength(1);
+      expect(apiRequests('/api/search/ws')).toHaveLength(1);
       expect(params.setDetail).toHaveBeenCalledWith(source);
     },
   );
@@ -465,11 +586,13 @@ describe('首次搜索截止时间', () => {
     let searchSignal: AbortSignal | undefined;
     global.fetch = jest.fn((input, init) => {
       const url = new URL(String(input), window.location.origin);
-      if (url.pathname === '/api/search') {
+      if (url.pathname === '/api/search/ws') {
         searchSignal = init?.signal as AbortSignal;
         return Promise.resolve({
           ok: true,
-          json: () => new Promise(() => undefined),
+          status: 200,
+          body: null,
+          text: () => new Promise(() => undefined),
         });
       }
       return Promise.resolve({ ok: true, json: async () => ({}) });
@@ -1286,14 +1409,16 @@ describe('usePlayInit 直达入口读取播放记录', () => {
     );
     const params = setupDirectHook(poor);
     await waitFor(() =>
-      expect(params.setAvailableSources).toHaveBeenCalledWith(
-        expect.any(Function),
-      ),
+      expect(params.setSourceSearchLoading).toHaveBeenLastCalledWith(false),
     );
     const updates = (params.setAvailableSources as jest.Mock).mock.calls
       .map(([update]) => update)
       .filter((update) => typeof update === 'function');
-    const merged = updates.at(-1)([poor]);
+    const merged = updates.reduce(
+      (acc: SearchResult[], update: (prev: SearchResult[]) => SearchResult[]) =>
+        update(acc),
+      [poor],
+    );
     expect(merged.map((item: SearchResult) => item.source)).toEqual([
       'good',
       'poor',
@@ -1357,7 +1482,7 @@ describe('usePlayInit 直达入口读取播放记录', () => {
       `/play/${series.source}/${series.id}`,
     );
     const detailRequestCount = apiRequests('/api/detail').length;
-    const searchRequestCount = apiRequests('/api/search').length;
+    const searchRequestCount = apiRequests('/api/search/ws').length;
 
     window.history.replaceState(
       window.history.state,
@@ -1374,7 +1499,7 @@ describe('usePlayInit 直达入口读取播放记录', () => {
     });
 
     expect(apiRequests('/api/detail')).toHaveLength(detailRequestCount);
-    expect(apiRequests('/api/search')).toHaveLength(searchRequestCount);
+    expect(apiRequests('/api/search/ws')).toHaveLength(searchRequestCount);
     expect(params.setLoading).not.toHaveBeenLastCalledWith(true);
     expect(params.setCurrentSource).toHaveBeenCalledTimes(1);
   });
@@ -1428,7 +1553,9 @@ describe('入口恢复与失效源回退', () => {
       global.fetch = jest.fn((input) =>
         String(input).startsWith('/api/detail')
           ? reply(null, false)
-          : reply({ results: [candidate] }),
+          : String(input).startsWith('/api/search/ws')
+            ? searchSseReply({ results: [candidate] })
+            : reply({}),
       ) as unknown as typeof fetch;
       const notice = jest.fn();
       const params = setupHook(null, {
@@ -1459,7 +1586,7 @@ describe('入口恢复与失效源回退', () => {
   function searchQueries(): string[] {
     return (global.fetch as jest.Mock).mock.calls
       .map(([input]) => new URL(String(input), window.location.origin))
-      .filter((url) => url.pathname === '/api/search')
+      .filter((url) => url.pathname === '/api/search/ws')
       .map((url) => url.searchParams.get('q') || '');
   }
 
@@ -1477,7 +1604,9 @@ describe('入口恢复与失效源回退', () => {
       const url = String(input);
       if (url.startsWith('/api/detail')) return reply(series);
       if (url.startsWith('/api/playrecords')) return reply({});
-      return reply({ results: [] });
+      if (url.startsWith('/api/search/ws'))
+        return searchSseReply({ results: [] });
+      return reply({});
     }) as unknown as typeof fetch;
     const params = setupHook(null, {
       ...shortUrlEntry(),
@@ -1499,7 +1628,9 @@ describe('入口恢复与失效源回退', () => {
           'removed+old': { title: '记录标题', year: '2024', index: 1 },
         });
       }
-      return reply({ results: [candidate] });
+      if (url.startsWith('/api/search/ws'))
+        return searchSseReply({ results: [candidate] });
+      return reply({});
     }) as unknown as typeof fetch;
     const params = setupHook(null, {
       ...shortUrlEntry(),
@@ -1540,7 +1671,9 @@ describe('入口恢复与失效源回退', () => {
       const url = String(input);
       if (url.startsWith('/api/detail')) return reply(null, false);
       if (url.startsWith('/api/playrecords')) return reply(candidateRecords);
-      return reply({ results: [candidate] });
+      if (url.startsWith('/api/search/ws'))
+        return searchSseReply({ results: [candidate] });
+      return reply({});
     }) as unknown as typeof fetch;
     const notice = jest.fn();
     const params = setupHook(null, {
@@ -1560,6 +1693,106 @@ describe('入口恢复与失效源回退', () => {
     ).resolves.toMatchObject(candidateRecords);
   });
 
+  it('原源不可用换到备选源时，按集号对齐、多线路单集电影回第 1 集、备选源缺集回第 1 集', async () => {
+    signIn();
+    // 场景 1：正常按集号对齐（原源记录在第 2 集，目标源首项为特别篇 -> 映射到下标 2）
+    const targetWithSp: SearchResult = {
+      ...createSeries('fallback', 4),
+      episodes_titles: ['特别篇', '第1集', '第2集', '第3集'],
+    };
+    global.fetch = jest.fn((input) => {
+      const url = String(input);
+      if (url.startsWith('/api/detail')) return reply(null, false);
+      if (url.startsWith('/api/playrecords')) {
+        return reply({
+          'removed+old': { title: '测试剧', year: '2024', index: 2 },
+        });
+      }
+      if (url.startsWith('/api/search/ws'))
+        return searchSseReply({ results: [targetWithSp] });
+      return reply({});
+    }) as unknown as typeof fetch;
+
+    const firstParams = setupHook(null, {
+      currentSource: 'removed',
+      currentId: 'old',
+      needPreferRef: { current: false },
+      optimizationEnabled: false,
+      onSourceUnavailable: jest.fn(),
+    });
+    await waitFor(() =>
+      expect(firstParams.setDetail).toHaveBeenCalledWith(targetWithSp),
+    );
+    expect(firstParams.setCurrentEpisodeIndex).toHaveBeenCalledWith(2);
+
+    // 场景 2：多线路单集电影停在线路 2（group_total === 1, index: 2）-> 落到备选源第 1 集（下标 0）
+    cleanup();
+    sessionStorage.clear();
+    const movieFallback = createSeries('fallback2', 3);
+    global.fetch = jest.fn((input) => {
+      const url = String(input);
+      if (url.startsWith('/api/detail')) return reply(null, false);
+      if (url.startsWith('/api/playrecords')) {
+        return reply({
+          'removed+old': {
+            title: '测试剧',
+            year: '2024',
+            index: 2,
+            group_index: 1,
+            group_total: 1,
+          },
+        });
+      }
+      if (url.startsWith('/api/search/ws'))
+        return searchSseReply({ results: [movieFallback] });
+      return reply({});
+    }) as unknown as typeof fetch;
+
+    const secondParams = setupHook(null, {
+      currentSource: 'removed',
+      currentId: 'old',
+      needPreferRef: { current: false },
+      optimizationEnabled: false,
+      onSourceUnavailable: jest.fn(),
+    });
+    await waitFor(() =>
+      expect(secondParams.setDetail).toHaveBeenCalledWith(movieFallback),
+    );
+    expect(secondParams.setCurrentEpisodeIndex).toHaveBeenCalledWith(0);
+
+    // 场景 3：备选源明确缺该集（仅有第 1、2、4、5 集，记录在第 3 集）-> preserveProgress 为 false，回到第 1 集（下标 0）
+    cleanup();
+    sessionStorage.clear();
+    const missingEpTarget: SearchResult = {
+      ...createSeries('fallback3', 4),
+      episodes_titles: ['第1集', '第2集', '第4集', '第5集'],
+    };
+    global.fetch = jest.fn((input) => {
+      const url = String(input);
+      if (url.startsWith('/api/detail')) return reply(null, false);
+      if (url.startsWith('/api/playrecords')) {
+        return reply({
+          'removed+old': { title: '测试剧', year: '2024', index: 3 },
+        });
+      }
+      if (url.startsWith('/api/search/ws'))
+        return searchSseReply({ results: [missingEpTarget] });
+      return reply({});
+    }) as unknown as typeof fetch;
+
+    const thirdParams = setupHook(null, {
+      currentSource: 'removed',
+      currentId: 'old',
+      needPreferRef: { current: false },
+      optimizationEnabled: false,
+      onSourceUnavailable: jest.fn(),
+    });
+    await waitFor(() =>
+      expect(thirdParams.setDetail).toHaveBeenCalledWith(missingEpTarget),
+    );
+    expect(thirdParams.setCurrentEpisodeIndex).toHaveBeenCalledWith(0);
+  });
+
   it.each([
     [
       { results: [], totalSources: 2, failedSources: ['a', 'b'] },
@@ -1576,7 +1809,16 @@ describe('入口恢复与失效源回退', () => {
     global.fetch = jest.fn((input) =>
       String(input).startsWith('/api/playrecords')
         ? reply({})
-        : reply(body, ok as boolean),
+        : String(input).startsWith('/api/search/ws')
+          ? searchSseReply(
+              body as {
+                results?: SearchResult[];
+                totalSources?: number;
+                failedSources?: string[];
+              },
+              ok as boolean,
+            )
+          : reply(body, ok as boolean),
     ) as unknown as typeof fetch;
     const params = setupHook(null, { optimizationEnabled: false });
     await waitFor(() => expect(params.setError).toHaveBeenCalledWith(message));
@@ -1598,7 +1840,9 @@ describe('入口恢复与失效源回退', () => {
         }));
       if (url.startsWith('/api/search/quick')) return reply({ detail: quick });
       if (url.startsWith('/api/detail')) return reply(history);
-      return reply({ results: [history, quick] });
+      if (url.startsWith('/api/search/ws'))
+        return searchSseReply({ results: [history, quick] });
+      return reply({});
     }) as unknown as typeof fetch;
     const params = setupHook(null);
     expect(apiRequests('/api/search/quick')).toHaveLength(1);
@@ -1623,7 +1867,9 @@ describe('入口恢复与失效源回退', () => {
         });
       if (url.startsWith('/api/search/quick')) return reply({ detail: quick });
       if (url.startsWith('/api/detail')) return reply(quick);
-      return reply({ results: [quick] });
+      if (url.startsWith('/api/search/ws'))
+        return searchSseReply({ results: [quick] });
+      return reply({});
     }) as unknown as typeof fetch;
     const params = setupHook(null);
     await act(async () => {
@@ -1707,7 +1953,10 @@ describe('入口恢复与失效源回退', () => {
           if (url.pathname === '/api/detail') {
             return Promise.resolve({ ok: false, status });
           }
-          return reply({ results: [original, backup] });
+          if (url.pathname === '/api/search/ws') {
+            return searchSseReply({ results: [original, backup] });
+          }
+          return reply({});
         }) as unknown as typeof fetch;
 
         const params = setupHook(null, {
@@ -1901,6 +2150,456 @@ describe('入口恢复与失效源回退', () => {
         expect(reportSourcePlayOutcome).not.toHaveBeenCalled();
         expect(readSourceWorkFailures().size).toBe(0);
       },
+    );
+  });
+});
+
+describe('流式增量搜索与提前决策', () => {
+  afterEach(() => {
+    document.cookie = 'auth_meta=; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+  });
+
+  async function flushMicrotasks() {
+    for (let i = 0; i < 25; i += 1) {
+      await Promise.resolve();
+    }
+  }
+
+  function trackAvailableSources(params: UsePlayInitParams) {
+    let current: SearchResult[] = [];
+    (params.setAvailableSources as jest.Mock).mockImplementation((update) => {
+      current = typeof update === 'function' ? update(current) : update;
+    });
+    return () => current;
+  }
+
+  it('标题入口首个匹配到达后留 1500ms 收集更多候选，期满即决策；迟到候选只补充列表且不改已选源', async () => {
+    const fast = createSource('fast');
+    const mid = createSource('mid');
+    const late = createSource('late');
+    let stream!: ReturnType<typeof createControlledSseStream>;
+    global.fetch = jest.fn((input, init) => {
+      const url = new URL(String(input), window.location.origin);
+      if (url.pathname === '/api/search/ws') {
+        stream = createControlledSseStream(init?.signal ?? undefined);
+        return Promise.resolve(stream.response);
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) });
+    }) as unknown as typeof fetch;
+
+    const params = setupHook(null, { optimizationEnabled: false });
+    const getSources = trackAvailableSources(params);
+    await act(async () => {
+      await flushMicrotasks();
+    });
+
+    // start 顺序：late 排最前，其次 mid、fast；但到达顺序相反
+    await act(async () => {
+      stream.push({
+        type: 'start',
+        totalSources: 3,
+        sources: ['late', 'mid', 'fast'],
+      });
+      stream.push({
+        type: 'source_result',
+        source: 'fast',
+        results: [fast],
+      });
+      await flushMicrotasks();
+    });
+
+    // 首批立即写入列表，但未满 1500ms 不决策
+    expect(getSources().map((s) => s.source)).toEqual(['fast']);
+    expect(params.setDetail).not.toHaveBeenCalled();
+
+    // 500ms 后 mid 到达（仍在 1500ms 窗口内），且同档排序中 mid 在 fast 之前
+    await act(async () => {
+      jest.advanceTimersByTime(500);
+      stream.push({
+        type: 'source_result',
+        source: 'mid',
+        results: [mid],
+      });
+      await flushMicrotasks();
+    });
+    // 合并节流：尚未到 200ms 节流期
+    expect(getSources().map((s) => s.source)).toEqual(['fast']);
+
+    await act(async () => {
+      jest.advanceTimersByTime(200);
+      await flushMicrotasks();
+    });
+    expect(getSources().map((s) => s.source)).toEqual(['mid', 'fast']);
+    expect(params.setDetail).not.toHaveBeenCalled();
+
+    // 满 1500ms（再推进 800ms）进入决策：同档按服务端顺序选 mid，而非先到的 fast
+    await act(async () => {
+      jest.advanceTimersByTime(800);
+      await flushMicrotasks();
+    });
+    expect(params.setDetail).toHaveBeenCalledTimes(1);
+    expect(params.setDetail).toHaveBeenCalledWith(mid);
+    expect(params.setCurrentSource).toHaveBeenCalledWith('mid');
+    // 搜索尚未结束，sourceSearchLoading 仍为 true
+    expect(params.setSourceSearchLoading).toHaveBeenLastCalledWith(true);
+
+    // 决策后迟到的 late 到达并完成搜索：补充进 availableSources 且排在最前，但不改已选源
+    await act(async () => {
+      stream.push({
+        type: 'source_result',
+        source: 'late',
+        results: [late],
+      });
+      stream.push({
+        type: 'complete',
+        totalResults: 3,
+        completedSources: 3,
+      });
+      stream.close();
+      await flushMicrotasks();
+    });
+    expect(getSources().map((s) => s.source)).toEqual(['late', 'mid', 'fast']);
+    expect(params.setDetail).toHaveBeenCalledTimes(1);
+    expect(params.setCurrentSource).toHaveBeenCalledTimes(1);
+    expect(params.setSourceSearchLoading).toHaveBeenLastCalledWith(false);
+  });
+
+  it('快照后台核对晚于搜索完成时保留服务端源序和新详情', async () => {
+    const first = createSource('first');
+    const original = createSource('snapshot');
+    const fresh = createSeries('snapshot', 2);
+    saveDetailSnapshot(original.source, original.id, original);
+    let finish!: (detail: SearchResult) => void;
+    installFetch(
+      {},
+      {},
+      {
+        '/api/detail': new Promise<SearchResult>((resolve) => {
+          finish = resolve;
+        }),
+        '/api/search': Promise.resolve({ results: [first, original] }),
+      },
+    );
+    const params = setupHook(null, {
+      currentSource: original.source,
+      currentId: original.id,
+      needPreferRef: { current: false },
+    });
+    const getSources = trackAvailableSources(params);
+    await act(flushMicrotasks);
+    expect(params.setSourceSearchLoading).toHaveBeenLastCalledWith(false);
+    await act(async () => {
+      finish(fresh);
+      await flushMicrotasks();
+    });
+    expect(getSources()).toEqual([first, fresh]);
+  });
+
+  it('决策后拉取完整详情改用合并写入，不丢弃期间迟到的候选', async () => {
+    const emptyFast: SearchResult = {
+      ...createSource('fast'),
+      episodes: [],
+      episodes_titles: [],
+    };
+    const fastDetail = createSeries('fast', 2);
+    const late = createSource('late');
+    let stream!: ReturnType<typeof createControlledSseStream>;
+    let resolveDetail!: (value: SearchResult) => void;
+
+    global.fetch = jest.fn((input, init) => {
+      const url = new URL(String(input), window.location.origin);
+      if (url.pathname === '/api/search/ws') {
+        stream = createControlledSseStream(init?.signal ?? undefined);
+        return Promise.resolve(stream.response);
+      }
+      if (url.pathname === '/api/detail') {
+        return new Promise((resolve) => {
+          resolveDetail = (detail) =>
+            resolve({ ok: true, status: 200, json: async () => detail });
+        });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) });
+    }) as unknown as typeof fetch;
+
+    const params = setupHook(null, { optimizationEnabled: false });
+    const getSources = trackAvailableSources(params);
+    await act(async () => {
+      await flushMicrotasks();
+    });
+
+    await act(async () => {
+      stream.push({
+        type: 'start',
+        totalSources: 2,
+        sources: ['fast', 'late'],
+      });
+      stream.push({
+        type: 'source_result',
+        source: 'fast',
+        results: [emptyFast],
+      });
+      await flushMicrotasks();
+      jest.advanceTimersByTime(1_500);
+      await flushMicrotasks();
+    });
+
+    // 正在等待 fast 详情时 late 到达
+    await act(async () => {
+      stream.push({
+        type: 'source_result',
+        source: 'late',
+        results: [late],
+      });
+      stream.push({ type: 'complete', totalResults: 2, completedSources: 2 });
+      stream.close();
+      await flushMicrotasks();
+    });
+    expect(getSources().map((s) => s.source)).toEqual(['fast', 'late']);
+
+    // fast 详情返回并合并，不能丢掉 late
+    await act(async () => {
+      resolveDetail(fastDetail);
+      await flushMicrotasks();
+    });
+    expect(getSources().map((s) => s.source)).toEqual(['fast', 'late']);
+    expect(getSources()[0].episodes).toHaveLength(2);
+  });
+
+  it.each(['stale', 'empty', 'title'])(
+    '首批候选详情不可用（%s）时等迟到的可用源，等待不消耗换源次数',
+    async (mode) => {
+      const origin = createSource('broken');
+      const backup = createSeries('backup', 3);
+      const records = createPlayRecords(backup, 2);
+      signIn();
+      const stream = createControlledSseStream();
+      global.fetch = jest.fn((input) => {
+        const url = new URL(String(input), window.location.origin);
+        if (url.pathname === '/api/detail') {
+          return Promise.resolve({ ok: false, status: 404 });
+        }
+        if (url.pathname === '/api/search/ws')
+          return Promise.resolve(stream.response);
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () =>
+            url.searchParams
+              .getAll('keys')
+              .includes(generateStorageKey(backup.source, backup.id))
+              ? records
+              : {},
+        });
+      }) as unknown as typeof fetch;
+      const params = setupHook(null, {
+        optimizationEnabled: false,
+        ...(mode === 'title'
+          ? {}
+          : {
+              currentSource: origin.source,
+              currentId: origin.id,
+              needPreferRef: { current: false },
+            }),
+      });
+      await act(async () => {
+        await flushMicrotasks();
+        stream.push({ type: 'start', sources: ['broken', 'backup', 'slow'] });
+        stream.push({
+          type: 'source_result',
+          source: 'broken',
+          results: [
+            mode === 'stale'
+              ? origin
+              : { ...origin, episodes: [], episodes_titles: [] },
+          ],
+        });
+        await flushMicrotasks();
+        jest.advanceTimersByTime(1_500);
+        await flushMicrotasks();
+      });
+      expect(params.setError).not.toHaveBeenCalled();
+      expect(params.playbackIntentRef.current.attempts).toBe(0);
+      await act(async () => {
+        stream.push({
+          type: 'source_result',
+          source: 'backup',
+          results: [backup],
+        });
+        await flushMicrotasks();
+      });
+      expect(params.setDetail).toHaveBeenCalledWith(backup);
+      expect(params.playbackIntentRef.current.attempts).toBe(1);
+      expect(reportSourcePlayOutcome).toHaveBeenCalledTimes(1);
+      expect(params.setSourceSearchLoading).toHaveBeenLastCalledWith(true);
+      await expect(
+        params.historyRestoreGateRef.current.playRecords,
+      ).resolves.toEqual(records);
+      stream.close();
+    },
+  );
+
+  it('指定源详情失败时，快源先到不提前误换源，等到原源结果返回后使用原源', async () => {
+    const original = createSource('origin');
+    const backup = createSource('backup');
+    let stream!: ReturnType<typeof createControlledSseStream>;
+    global.fetch = jest.fn((input, init) => {
+      const url = new URL(String(input), window.location.origin);
+      if (url.pathname === '/api/detail') {
+        return Promise.resolve({ ok: false, status: 504 });
+      }
+      if (url.pathname === '/api/search/ws') {
+        stream = createControlledSseStream(init?.signal ?? undefined);
+        return Promise.resolve(stream.response);
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) });
+    }) as unknown as typeof fetch;
+
+    const notice = jest.fn();
+    const params = setupHook(null, {
+      currentSource: original.source,
+      currentId: original.id,
+      needPreferRef: { current: false },
+      optimizationEnabled: false,
+      onSourceUnavailable: notice,
+    });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+
+    // 快源先到并经过 3000ms（超过 1500ms），但原源尚未返回事件，禁止提前换源
+    await act(async () => {
+      stream.push({
+        type: 'start',
+        totalSources: 2,
+        sources: ['backup', 'origin'],
+      });
+      stream.push({
+        type: 'source_result',
+        source: 'backup',
+        results: [backup],
+      });
+      await flushMicrotasks();
+      jest.advanceTimersByTime(3_000);
+      await flushMicrotasks();
+    });
+    expect(params.setDetail).not.toHaveBeenCalled();
+
+    // 原源返回自身结果后立即采用原源起播，不触发原源不可用提示
+    await act(async () => {
+      stream.push({
+        type: 'source_result',
+        source: 'origin',
+        results: [original],
+      });
+      await flushMicrotasks();
+    });
+    expect(params.setDetail).toHaveBeenCalledWith(original);
+    expect(notice).not.toHaveBeenCalled();
+  });
+
+  it('指定源详情失败时，收到原源失败事件后才切换到备选源', async () => {
+    const backup = createSource('backup');
+    let stream!: ReturnType<typeof createControlledSseStream>;
+    global.fetch = jest.fn((input, init) => {
+      const url = new URL(String(input), window.location.origin);
+      if (url.pathname === '/api/detail') {
+        return Promise.resolve({ ok: false, status: 504 });
+      }
+      if (url.pathname === '/api/search/ws') {
+        stream = createControlledSseStream(init?.signal ?? undefined);
+        return Promise.resolve(stream.response);
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) });
+    }) as unknown as typeof fetch;
+
+    const notice = jest.fn();
+    const params = setupHook(null, {
+      currentSource: 'origin',
+      currentId: 'origin-id',
+      needPreferRef: { current: false },
+      optimizationEnabled: false,
+      onSourceUnavailable: notice,
+    });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+
+    await act(async () => {
+      stream.push({
+        type: 'start',
+        totalSources: 3,
+        sources: ['backup', 'origin', 'slow'],
+      });
+      stream.push({
+        type: 'source_result',
+        source: 'backup',
+        results: [backup],
+      });
+      await flushMicrotasks();
+      jest.advanceTimersByTime(2_000);
+      await flushMicrotasks();
+    });
+    expect(params.setDetail).not.toHaveBeenCalled();
+
+    await act(async () => {
+      stream.push({ type: 'source_error', source: 'origin' });
+      await flushMicrotasks();
+    });
+    expect(params.setDetail).toHaveBeenCalledWith(backup);
+    expect(notice).toHaveBeenCalledTimes(1);
+    expect(params.setSourceSearchLoading).toHaveBeenLastCalledWith(true);
+  });
+
+  it('连接未收到 complete 断流：有匹配结果保留并按结束处理，无结果按搜索失败处理', async () => {
+    const fast = createSource('fast');
+    let stream!: ReturnType<typeof createControlledSseStream>;
+    global.fetch = jest.fn((input, init) => {
+      const url = new URL(String(input), window.location.origin);
+      if (url.pathname === '/api/search/ws') {
+        stream = createControlledSseStream(init?.signal ?? undefined);
+        return Promise.resolve(stream.response);
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) });
+    }) as unknown as typeof fetch;
+
+    // 情况 1：已有结果时断流
+    const withResults = setupHook(null, { optimizationEnabled: false });
+    await act(async () => {
+      await flushMicrotasks();
+      stream.push({
+        type: 'start',
+        totalSources: 2,
+        sources: ['fast', 'slow'],
+      });
+      stream.push({ type: 'source_result', source: 'fast', results: [fast] });
+      stream.close();
+      await flushMicrotasks();
+    });
+    expect(withResults.setDetail).toHaveBeenCalledWith(fast);
+    expect(withResults.setError).not.toHaveBeenCalled();
+    expect(withResults.setSourceSearchError).not.toHaveBeenCalledWith(
+      '播放源搜索失败',
+    );
+    expect(withResults.setSourceSearchLoading).toHaveBeenLastCalledWith(false);
+
+    cleanup();
+
+    // 情况 2：无结果时断流
+    const withoutResults = setupHook(null, { optimizationEnabled: false });
+    await act(async () => {
+      await flushMicrotasks();
+      stream.push({
+        type: 'start',
+        totalSources: 2,
+        sources: ['fast', 'slow'],
+      });
+      stream.error(new TypeError('stream dropped'));
+      await flushMicrotasks();
+    });
+    expect(withoutResults.setDetail).not.toHaveBeenCalled();
+    expect(withoutResults.setError).toHaveBeenCalledWith('播放源搜索失败');
+    expect(withoutResults.setSourceSearchLoading).toHaveBeenLastCalledWith(
+      false,
     );
   });
 });

@@ -8,13 +8,17 @@ import React, {
 } from 'react';
 
 import { PLAYER_PANEL_INSET_CLASS } from '@/components/PlayerPanelTabBar';
+import { getEpisodeButtonLabel } from '@/features/play/components/EpisodeSelector/episodeLabel';
 import {
   EpisodeProgressMark,
   getEpisodeProgressLabel,
 } from '@/features/play/components/EpisodeSelector/EpisodeProgressMark';
 import type { EpisodeProgressView } from '@/features/play/lib/episodeProgress';
 import { SeasonEpisodeMark } from '@/features/season-skin/components/SeasonDecor';
-import { getDisplayEpisodeCount } from '@/lib/episode-groups';
+import {
+  getDisplayEpisodeCount,
+  hasUsableEpisodeGroups,
+} from '@/lib/episode-groups';
 import { getVerticalScrollMaskStyle } from '@/lib/scroll-edge-fade';
 import { EpisodeGroup, SearchResult } from '@/lib/types';
 import { normalizeInlineText } from '@/lib/utils';
@@ -97,15 +101,7 @@ export function buildEpisodePages(
   episodesPerPage: number,
   episodeGroups?: EpisodeGroup[],
 ): EpisodePage[] {
-  const groupTotal = (episodeGroups || []).reduce(
-    (sum, group) => sum + group.count,
-    0,
-  );
-  if (
-    episodeGroups &&
-    episodeGroups.length > 1 &&
-    groupTotal === totalEpisodes
-  ) {
+  if (hasUsableEpisodeGroups(episodeGroups, totalEpisodes)) {
     return buildGroupPages(episodeGroups, episodesPerPage);
   }
   return buildNumericPages(totalEpisodes, episodesPerPage);
@@ -441,16 +437,12 @@ export const EpisodesTab: React.FC<EpisodesTabProps> = ({
           return Array.from({ length: len }, (_, i) => currentStart + i);
         })().map((episodeNumber) => {
           const isActive = episodeNumber === value;
-          const rawTitle = episodes_titles?.[episodeNumber - 1];
-          const match = rawTitle?.match(/(?:第)?(\d+)(?:集|话)/);
-          const displayTitle =
-            totalEpisodes === 1
-              ? '正片'
-              : rawTitle
-                ? match
-                  ? match[1]
-                  : rawTitle
-                : `${episodeNumber}`;
+          const { label: displayTitle, fullTitle } = getEpisodeButtonLabel(
+            episodes_titles?.[episodeNumber - 1],
+            episodeNumber - 1,
+            totalEpisodes,
+            episodeGroups,
+          );
           const estimatedPx = Array.from(displayTitle).reduce(
             (sum, char) =>
               sum +
@@ -488,13 +480,7 @@ export const EpisodesTab: React.FC<EpisodesTabProps> = ({
                       ? 'bg-brand-500 text-white'
                       : 'bg-gray-900/[0.04] text-gray-700 hover:bg-gray-900/[0.08] dark:bg-white/[0.05] dark:text-gray-300 dark:hover:bg-white/[0.1]'
                 }`.trim()}
-              title={[
-                rawTitle ||
-                  (totalEpisodes === 1 ? '正片' : `第 ${episodeNumber} 集`),
-                progressLabel,
-              ]
-                .filter(Boolean)
-                .join(' · ')}
+              title={[fullTitle, progressLabel].filter(Boolean).join(' · ')}
             >
               <EpisodeProgressMark progress={progress} active={isActive} />
               {isActive && !loading && <SeasonEpisodeMark />}

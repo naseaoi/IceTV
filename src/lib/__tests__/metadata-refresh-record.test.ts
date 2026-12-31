@@ -10,6 +10,9 @@ import {
 import {
   hasPlayRecordUpdate,
   hasUnreadPlayRecordMessage,
+  isTrackingEnabled,
+  markPlayRecordMessageRead,
+  markPlayRecordUpdateRead,
   mergePlayRecordUpdateBaseline,
 } from '@/lib/play-records';
 import type { PlayRecord, SearchResult } from '@/lib/types';
@@ -325,6 +328,132 @@ describe('buildRefreshedPlayRecord', () => {
       update_message_read_group_total: 12,
     });
     expect(hasUnreadPlayRecordMessage(next)).toBe(true);
+  });
+
+  describe('最后一集与完结同时到来', () => {
+    const episodes = (count: number) =>
+      Array.from({ length: count }, (_, index) => `ep-${index}`);
+    const plain = (overrides: Partial<PlayRecord> = {}) =>
+      createRecord({
+        index: 12,
+        total_episodes: 12,
+        group_index: undefined,
+        group_total: undefined,
+        group_label: undefined,
+        update_baseline_episodes: 12,
+        series_status: 'ongoing',
+        ...overrides,
+      });
+    const finale = createDetail({
+      episodes: episodes(13),
+      episode_groups: undefined,
+      series_status: 'ended',
+    });
+
+    it.each(['ongoing', undefined] as const)(
+      '原状态 %s 时立即完结并提醒第 13 集，看到最新集清标记',
+      (series_status) => {
+        const updated = buildRefreshedPlayRecord(
+          plain({ series_status }),
+          finale,
+          5000,
+        );
+        expect(updated).toMatchObject({
+          total_episodes: 13,
+          update_detected_at: 5000,
+        });
+        expect(updated.series_status).toBe('ended');
+        expect(updated.ended_update_pending).toBe(true);
+        expect(isTrackingEnabled(updated)).toBe(false);
+        expect(hasUnreadPlayRecordMessage(updated)).toBe(true);
+
+        // 再次刷新、看前面的集都不清掉提醒
+        const again = buildRefreshedPlayRecord(updated, finale, 6000);
+        const rewatched = mergePlayRecordUpdateBaseline(again, {
+          ...again,
+          index: 5,
+          series_status: 'ended',
+        });
+        expect(hasUnreadPlayRecordMessage(rewatched)).toBe(true);
+
+        const watched = mergePlayRecordUpdateBaseline(rewatched, {
+          ...rewatched,
+          index: 13,
+          series_status: undefined,
+        });
+        expect(watched.series_status).toBe('ended');
+        expect(watched.ended_update_pending).toBeUndefined();
+        expect(hasPlayRecordUpdate(watched)).toBe(false);
+      },
+    );
+
+    it('先提醒、后完结时保留更新，消息已读和更新已读独立', () => {
+      const updated = buildRefreshedPlayRecord(
+        plain(),
+        { ...finale, series_status: 'ongoing' },
+        5000,
+      );
+      const ended = buildRefreshedPlayRecord(updated, finale, 6000);
+      expect(hasUnreadPlayRecordMessage(ended)).toBe(true);
+      const messageRead = markPlayRecordMessageRead(ended);
+      expect(hasUnreadPlayRecordMessage(messageRead)).toBe(false);
+      expect(hasPlayRecordUpdate(messageRead)).toBe(true);
+      const read = markPlayRecordUpdateRead(messageRead);
+      expect(read.series_status).toBe('ended');
+      expect(read.ended_update_pending).toBeUndefined();
+      const extra = buildRefreshedPlayRecord(
+        read,
+        { ...finale, episodes: episodes(14) },
+        7000,
+      );
+      expect(hasPlayRecordUpdate(extra)).toBe(false);
+    });
+
+    it('弃看后缺详情、空剧集或缺状态仍保留提醒，增集后部分已读保留，缩至基线清除', () => {
+      const ended = buildRefreshedPlayRecord(plain({ index: 2 }), finale, 5000);
+      for (const detail of [
+        null,
+        { ...finale, episodes: [] },
+        { ...finale, series_status: undefined },
+      ]) {
+        const refreshed = buildRefreshedPlayRecord(ended, detail, 6000);
+        expect(refreshed.series_status).toBe('ended');
+        expect(hasUnreadPlayRecordMessage(refreshed)).toBe(true);
+      }
+      const more = buildRefreshedPlayRecord(
+        ended,
+        { ...finale, episodes: episodes(14) },
+        7000,
+      );
+      const partial = markPlayRecordUpdateRead(more, 13);
+      expect(hasUnreadPlayRecordMessage(partial)).toBe(true);
+      const shrunk = buildRefreshedPlayRecord(partial, finale, 8000);
+      expect(shrunk.ended_update_pending).toBeUndefined();
+      expect(hasPlayRecordUpdate(shrunk)).toBe(false);
+    });
+
+    it('组内刻度同样提醒', () => {
+      const updated = buildRefreshedPlayRecord(
+        createRecord({ series_status: 'ongoing' }),
+        createDetail({ series_status: 'ended' }),
+        5000,
+      );
+      expect(updated).toMatchObject({
+        group_total: 13,
+        series_status: 'ended',
+        ended_update_pending: true,
+      });
+      expect(hasUnreadPlayRecordMessage(updated)).toBe(true);
+    });
+
+    it.each([
+      ['手动关闭追更', plain({ tracking_enabled: false })],
+      ['早已完结', plain({ series_status: 'ended' })],
+    ])('%s的记录不提醒', (_, record) => {
+      const updated = buildRefreshedPlayRecord(record, finale, 5000);
+      expect(updated.series_status).toBe('ended');
+      expect(hasPlayRecordUpdate(updated)).toBe(false);
+    });
   });
 
   it('状态刷新独立于集数变化且保留手动追更', () => {

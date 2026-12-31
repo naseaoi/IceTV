@@ -1,6 +1,10 @@
 import type Artplayer from 'artplayer';
 import { MutableRefObject, useEffect, useRef } from 'react';
 
+import {
+  getNextPlaybackEpisode,
+  getPreviousPlaybackEpisode,
+} from '@/features/play/lib/playbackStartPolicy';
 import { toDisplayText } from '@/lib/display-text';
 import {
   enterPlayerFastForward,
@@ -29,9 +33,13 @@ import {
   VOLUME_STEP,
 } from '@/lib/player-shortcuts';
 import { togglePlayerFullscreen } from '@/lib/player-utils';
+import type { SearchResult } from '@/lib/types';
 
 interface EpisodeHandlers {
-  detailRef: MutableRefObject<{ episodes: unknown[] } | null>;
+  detailRef: MutableRefObject<Pick<
+    SearchResult,
+    'episodes' | 'episode_groups' | 'episode_group_kind'
+  > | null>;
   currentEpisodeIndexRef: MutableRefObject<number>;
   handlePreviousEpisode: () => void;
   handleNextEpisode: () => void;
@@ -54,6 +62,7 @@ const FAST_FORWARD_PLAY_ICON =
 const ACTIVATION_KEYS = new Set(['Enter', ' ']);
 const ACTIVATABLE_CONTROL_SELECTOR =
   'button, a[href], summary, [role="button"], [role="link"], [role="menuitem"], [role="option"], [role="tab"], [role="checkbox"], [role="radio"], [role="switch"]';
+const MODAL_CONTAINER_SELECTOR = '[role="dialog"], [data-modal-shell]';
 
 function isBindingReleased(
   event: KeyboardEvent,
@@ -93,17 +102,22 @@ function mountFastForwardNotice(
   return notice;
 }
 
-// 只让出键盘聚焦（:focus-visible）的控件：鼠标点过的按钮仍保持焦点，
-// 若一律让出，点完选集再按空格会重复点击按钮而不是暂停
+// 指针按过的控件仍保持焦点，按键要交给播放器，否则点完选集再按空格会重复点击按钮。
+// 不能用 :focus-visible 区分：浏览器在派发 keydown 前就会让鼠标聚焦的控件也匹配它
 function isKeyboardActivatingControl(
   event: KeyboardEvent,
   target: HTMLElement,
+  pointerPressedControls: WeakSet<Element>,
 ): boolean {
   if (!ACTIVATION_KEYS.has(event.key) || !(target instanceof Element)) {
     return false;
   }
   const control = target.closest(ACTIVATABLE_CONTROL_SELECTOR);
-  return control !== null && control.matches(':focus-visible');
+  if (!control) return false;
+  return (
+    !pointerPressedControls.has(control) ||
+    control.closest(MODAL_CONTAINER_SELECTOR) !== null
+  );
 }
 
 function clampRate(rate: number): number {
@@ -148,6 +162,31 @@ export function usePlayerKeyboard({
       handler: (visible: boolean) => void;
     } | null = null;
     let seekForwardHold: SeekForwardHoldState | null = null;
+    const pointerPressedControls = new WeakSet<Element>();
+    let isTabbing = false;
+
+    // 点导航链接进入页面时，链接在监听挂载前就已被按下并持续持有焦点
+    const initialControl = document.activeElement?.closest(
+      ACTIVATABLE_CONTROL_SELECTOR,
+    );
+    if (initialControl && !initialControl.matches(':focus-visible')) {
+      pointerPressedControls.add(initialControl);
+    }
+
+    const handlePointerDown = (e: PointerEvent) => {
+      isTabbing = false;
+      if (!(e.target instanceof Element)) return;
+      const control = e.target.closest(ACTIVATABLE_CONTROL_SELECTOR);
+      if (control) pointerPressedControls.add(control);
+    };
+    const trackTabKey = (e: KeyboardEvent) => {
+      isTabbing = e.key === 'Tab';
+    };
+    const handleFocusIn = (e: FocusEvent) => {
+      if (isTabbing && e.target instanceof Element) {
+        pointerPressedControls.delete(e.target);
+      }
+    };
 
     const releaseLoadingSpinnerGuard = () => {
       if (frameStepLoadingTimer !== null) {
@@ -327,14 +366,14 @@ export function usePlayerKeyboard({
       const detail = currentEpisodeHandlers.detailRef.current;
       const index = currentEpisodeHandlers.currentEpisodeIndexRef.current;
       if (direction < 0) {
-        if (detail && index > 0) {
+        if (getPreviousPlaybackEpisode(detail, index) !== null) {
           cancelSeekForwardHold();
           currentEpisodeHandlers.handlePreviousEpisode();
           return true;
         }
         return false;
       }
-      if (detail && index < detail.episodes.length - 1) {
+      if (getNextPlaybackEpisode(detail, index) !== null) {
         cancelSeekForwardHold();
         currentEpisodeHandlers.handleNextEpisode();
         return true;
@@ -471,12 +510,16 @@ export function usePlayerKeyboard({
         cancelSeekForwardHold();
       }
 
+      if (e.defaultPrevented) {
+        return;
+      }
+
       const target = e.target as HTMLElement;
       if (
         target.tagName === 'INPUT' ||
         target.tagName === 'TEXTAREA' ||
         target.isContentEditable ||
-        isKeyboardActivatingControl(e, target)
+        isKeyboardActivatingControl(e, target, pointerPressedControls)
       ) {
         return;
       }
@@ -543,9 +586,15 @@ export function usePlayerKeyboard({
       }
     };
 
+    window.addEventListener('pointerdown', handlePointerDown, true);
+    window.addEventListener('keydown', trackTabKey, true);
+    window.addEventListener('focusin', handleFocusIn, true);
     document.addEventListener('keydown', handleKeyboardShortcuts);
     document.addEventListener('keyup', handleKeyUp);
     return () => {
+      window.removeEventListener('pointerdown', handlePointerDown, true);
+      window.removeEventListener('keydown', trackTabKey, true);
+      window.removeEventListener('focusin', handleFocusIn, true);
       document.removeEventListener('keydown', handleKeyboardShortcuts);
       document.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener(PLAYER_SHORTCUTS_CHANGED_EVENT, syncShortcuts);

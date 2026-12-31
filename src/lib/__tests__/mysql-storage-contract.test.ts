@@ -16,6 +16,7 @@ import {
 import {
   assertBatchDeletePlayRecords,
   assertBatchReadPlayRecords,
+  assertTrackingStatusContract,
   assertUpdatedPlayRecordPage,
 } from '@/lib/__tests__/__fixtures__/play-record-page-contract';
 import {
@@ -39,6 +40,7 @@ import { assertWatchHistoryContract } from '@/lib/__tests__/__fixtures__/watch-h
 import { assertWatchLevelContract } from '@/lib/__tests__/__fixtures__/watch-level-contract';
 import type { AnnouncementRow } from '@/lib/announcement-storage';
 import {
+  getPlayRecordEpisodeDisplay,
   hasPlayRecordUpdate,
   hasUnreadPlayRecordMessage,
   isTrackingEnabled,
@@ -1401,6 +1403,48 @@ function createFakePool() {
       const [username, key, value] = params as [string, string, string];
       upsertJsonRecord(currentState.favorites, username, key, value);
       return [[], []];
+    }
+
+    if (
+      normalized.startsWith(
+        'UPDATE play_records AS p FORCE INDEX (PRIMARY) STRAIGHT_JOIN favorites AS f',
+      )
+    ) {
+      const [username, ...keys] = params as string[];
+      const records = currentState.playRecords.get(username);
+      const favorites = currentState.favorites.get(username);
+      let affectedRows = 0;
+      for (const [key, json] of favorites ?? []) {
+        if (
+          !records?.has(key) ||
+          (keys.length && !keys.includes(key)) ||
+          /^(douban|bangumi)\+/.test(key)
+        )
+          continue;
+        const favorite = JSON.parse(json) as Favorite;
+        if ((favorite.origin ?? 'vod') !== 'vod') continue;
+        const record = JSON.parse(records.get(key)!) as PlayRecord;
+        const { totalEpisodes } = getPlayRecordEpisodeDisplay({
+          ...record,
+          group_index: Number.isInteger(record.group_index)
+            ? record.group_index
+            : undefined,
+          group_total: Number.isInteger(record.group_total)
+            ? record.group_total
+            : undefined,
+        });
+        if (
+          favorite.total_episodes > 0 &&
+          Number.isSafeInteger(totalEpisodes) &&
+          totalEpisodes > favorite.total_episodes
+        )
+          favorite.total_episodes = totalEpisodes;
+        favorite.update_baseline_episodes = favorite.total_episodes;
+        delete favorite.update_message_read_episodes;
+        favorites!.set(key, JSON.stringify(favorite));
+        affectedRows++;
+      }
+      return [{ affectedRows }, []];
     }
 
     if (
@@ -4851,32 +4895,9 @@ describe('mysql storage contract', () => {
 
   // 以下四个未读追更用例走 fake pool，其筛选复用生产的 hasUnreadPlayRecordMessage
   // 断言范围是筛选与排序语义，不覆盖真实 SQL 谓词（MySQL 比 'false' 字符串、SQLite 比数字 0 的分歧测不出来）
-  it('作品状态与显式开关的组合决定追更查询并保留导出字段', async () => {
+  it('作品状态、追更开关与完结更新标记决定更新、未读和追更列表，导出保留字段', async () => {
     const storage = new MySqlStorage('mysql://demo:demo@localhost:3306/icetv');
-    const records: Record<string, PlayRecord> = {};
-    const expected: string[] = [];
-    for (const series_status of [undefined, 'ongoing', 'ended'] as const) {
-      for (const tracking_enabled of [undefined, true, false]) {
-        const key = `source+${series_status}-${tracking_enabled}`;
-        records[key] = {
-          ...playRecord,
-          index: 1,
-          total_episodes: 12,
-          update_baseline_episodes: 10,
-          series_status,
-          tracking_enabled,
-        };
-        if (tracking_enabled ?? series_status !== 'ended') expected.push(key);
-      }
-    }
-    await storage.setPlayRecords('status-contract', records);
-    const page = await storage.getUnreadTrackingPlayRecordPage(
-      'status-contract',
-      20,
-    );
-    expect(Object.keys(page.items).sort()).toEqual(expected.sort());
-    expect(page.total).toBe(expected.length);
-    expect(await storage.getAllPlayRecords('status-contract')).toEqual(records);
+    await assertTrackingStatusContract(storage);
   });
 
   it('只返回未读且未关闭追更的记录', async () => {

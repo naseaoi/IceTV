@@ -56,11 +56,13 @@ export function getWatchHistoryProgressPercent(
   return Math.min(100, Math.max(0, (entry.position / entry.duration) * 100));
 }
 
-// 分组源显示组内集数；单集作品只显示观看位置（迁移来的旧记录总集数可能为 0）
+// 分组源多集显示组内集数，单集分组与单集作品只显示观看位置（迁移来的旧记录总集数可能为 0）
 export function formatWatchHistoryProgress(entry: WatchHistoryEntry): string {
   const position = `看到 ${formatTime(Math.max(0, Math.floor(entry.position)))}`;
   if (isGroupedPlayRecordScale(entry)) {
-    return `第 ${entry.group_index} 集 · ${position}`;
+    return entry.group_total === 1
+      ? position
+      : `第 ${entry.group_index} 集 · ${position}`;
   }
   if (entry.total_episodes > 1 || entry.episode_index > 1) {
     return `第 ${entry.episode_index} 集 · ${position}`;

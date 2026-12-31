@@ -84,6 +84,15 @@ const EMPTY_CATEGORY: CustomCategory = {
 const getCategoryKey = (category: CustomCategory) =>
   `${category.query}:${category.type}`;
 
+function findBoundSource(
+  category: CustomCategory,
+  sourcesByKey: ReadonlyMap<string, AdminConfig['SourceConfig'][number]>,
+) {
+  if (category.type !== 'source') return undefined;
+  const binding = parseSourceCategoryQuery(category.query);
+  return binding ? sourcesByKey.get(binding.sourceKey) : undefined;
+}
+
 const CategoryConfig = ({
   config,
   refreshConfig,
@@ -126,6 +135,13 @@ const CategoryConfig = ({
     setTypeFilter('all');
     setSortMode('manual');
   };
+  const sourcesByKey = useMemo(
+    () =>
+      new Map(
+        (config?.SourceConfig ?? []).map((source) => [source.key, source]),
+      ),
+    [config?.SourceConfig],
+  );
   const visibleRows = useMemo(() => {
     const matched = categories.filter(
       (item) =>
@@ -133,6 +149,7 @@ const CategoryConfig = ({
           item,
           statusFilter,
           categoryHealth.health.get(item.query),
+          !!findBoundSource(item, sourcesByKey)?.disabled,
         ) &&
         (typeFilter === 'all' || item.type === typeFilter) &&
         [item.name, item.query].some((value) =>
@@ -144,6 +161,7 @@ const CategoryConfig = ({
       : matched;
   }, [
     categories,
+    sourcesByKey,
     normalizedQuery,
     statusFilter,
     typeFilter,
@@ -153,13 +171,6 @@ const CategoryConfig = ({
   const visibleKeys = useMemo(
     () => visibleRows.map(getCategoryKey),
     [visibleRows],
-  );
-  const sourceNames = useMemo(
-    () =>
-      new Map(
-        (config?.SourceConfig ?? []).map((source) => [source.key, source.name]),
-      ),
-    [config?.SourceConfig],
   );
   const [form, setForm] = useState<{
     mode: 'add' | 'edit';
@@ -179,6 +190,7 @@ const CategoryConfig = ({
   const [batchTarget, setBatchTarget] = useState<{
     action: BatchAction;
     categories: Pick<CustomCategory, 'type' | 'query'>[];
+    skipped: number;
   } | null>(null);
   const batchPending = isLoading('batchCategory');
   const isSortingLocked =
@@ -187,10 +199,21 @@ const CategoryConfig = ({
     isLoading('saveCategoryOrder') ||
     batchPending;
   const requestBatchOperation = (action: BatchAction) => {
-    const targets = categories.filter((category) =>
+    const selected = categories.filter((category) =>
       selectedCategories.has(getCategoryKey(category)),
     );
-    if (!targets.length || batchPending) return;
+    if (!selected.length || batchPending) return;
+    // 源站停用时界面不显示分类自身的开关，批量启停不能改写它
+    const targets =
+      action === 'batch_delete'
+        ? selected
+        : selected.filter(
+            (category) => !findBoundSource(category, sourcesByKey)?.disabled,
+          );
+    if (!targets.length) {
+      showToast('所选分类的源站均已停用，请先启用源站', 'error');
+      return;
+    }
     if (targets.length > MAX_BATCH_CATEGORIES) {
       showToast(
         `一次最多操作 ${MAX_BATCH_CATEGORIES} 个分类，当前已选 ${targets.length} 个`,
@@ -201,12 +224,16 @@ const CategoryConfig = ({
     setBatchTarget({
       action,
       categories: targets.map(({ type, query }) => ({ type, query })),
+      skipped: selected.length - targets.length,
     });
   };
   const handleConfirmBatch = async () => {
     if (!batchTarget || batchPending) return;
     try {
-      await withLoading('batchCategory', () => callCategoryApi(batchTarget));
+      const { action, categories: targets } = batchTarget;
+      await withLoading('batchCategory', () =>
+        callCategoryApi({ action, categories: targets }),
+      );
       clearSelection();
       showSuccess(`已批量${BATCH_LABELS[batchTarget.action]}分类`);
     } catch (error) {
@@ -530,13 +557,9 @@ const CategoryConfig = ({
                   healthError={!!categoryHealth.error}
                   isChecking={categoryHealth.checking.has(category.query)}
                   onCheck={handleCheck}
-                  sourceName={
-                    category.type === 'source'
-                      ? sourceNames.get(
-                          parseSourceCategoryQuery(category.query)?.sourceKey ??
-                            '',
-                        )
-                      : undefined
+                  sourceName={findBoundSource(category, sourcesByKey)?.name}
+                  sourceDisabled={
+                    !!findBoundSource(category, sourcesByKey)?.disabled
                   }
                   isToggleLoading={isLoading(
                     `toggleCategory_${category.query}_${category.type}`,
@@ -609,7 +632,7 @@ const CategoryConfig = ({
         title='确认操作'
         message={
           batchTarget
-            ? `确定要${BATCH_LABELS[batchTarget.action]}选中的 ${batchTarget.categories.length} 个分类吗？${batchTarget.action === 'batch_delete' ? '此操作不可恢复！' : ''}`
+            ? `确定要${BATCH_LABELS[batchTarget.action]}选中的 ${batchTarget.categories.length} 个分类吗？${batchTarget.action === 'batch_delete' ? '此操作不可恢复！' : ''}${batchTarget.skipped ? `另有 ${batchTarget.skipped} 个分类因源站已停用而跳过。` : ''}`
             : undefined
         }
         onClose={() => setBatchTarget(null)}

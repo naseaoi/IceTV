@@ -33,6 +33,7 @@ export interface PlayRecord {
   update_message_read_group_total?: number;
   update_detected_at?: number;
   tracking_enabled?: boolean;
+  ended_update_pending?: boolean;
   series_status?: 'ongoing' | 'ended';
   search_title?: string; // 搜索时使用的标题
   // 每集进度表，服务端按集身份维护；写入方只通过 episode_key 上报当前集

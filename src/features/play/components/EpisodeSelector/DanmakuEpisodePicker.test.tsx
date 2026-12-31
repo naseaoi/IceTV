@@ -18,6 +18,7 @@ import {
   buildDanmakuScopeKey,
   writeDanmakuEpisodeSearchTitle,
 } from '@/lib/local-preferences';
+import { installCloseWatcherMock } from '@/test-utils/close-watcher';
 
 jest.mock('@/features/play/lib/danmaku/episode-storage', () => ({
   clearPersistedEpisodeId: jest.fn(),
@@ -62,7 +63,8 @@ function scrollList(top: number) {
 async function showSourceList() {
   const onBindingChange = jest.fn();
   render(<DanmakuEpisodePicker {...props} onBindingChange={onBindingChange} />);
-  fireEvent.click(await screen.findByRole('button', { name: '返回源列表' }));
+  // 剧集按钮上百个，按角色轮询要逐个计算名称，机器繁忙时会超过默认时限
+  fireEvent.click(await screen.findByText('返回源列表'));
   return { onBindingChange };
 }
 
@@ -316,4 +318,44 @@ it('StrictMode 双挂载后仍能完成首次搜索并展示候选', async () =>
     await screen.findByRole('button', { name: '返回源列表' }),
   ).toBeInTheDocument();
   expect(screen.queryByText('搜索中')).toBeNull();
+});
+
+it('安卓返回从弹幕选集退回源列表，不在源列表停留多余监听', async () => {
+  const back = installCloseWatcherMock();
+  try {
+    await showSourceList();
+    expect(back.instances.every((watcher) => watcher.destroyed)).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'source-1 番剧 8 集' }));
+    expect(
+      screen.getByRole('button', { name: '返回源列表' }),
+    ).toBeInTheDocument();
+
+    act(() => back.back());
+    expect(screen.queryByRole('button', { name: '返回源列表' })).toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'source-1 番剧 8 集' }),
+    ).toBeInTheDocument();
+    expect(back.instances.every((watcher) => watcher.destroyed)).toBe(true);
+  } finally {
+    back.restore();
+  }
+});
+
+it('安卓返回不拦截已绑定弹幕源的自动展开，重新搜索清除手动选集状态', async () => {
+  const back = installCloseWatcherMock();
+  try {
+    render(<DanmakuEpisodePicker {...props} />);
+    fireEvent.click(await screen.findByText('返回源列表'));
+    expect(back.instances).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'source-1 番剧 8 集' }));
+    expect(back.instances.some((watcher) => !watcher.destroyed)).toBe(true);
+    fireEvent.click(screen.getByText('搜索'));
+    await waitFor(() =>
+      expect(back.instances.every((watcher) => watcher.destroyed)).toBe(true),
+    );
+    expect(await screen.findByText('返回源列表')).toBeInTheDocument();
+  } finally {
+    back.restore();
+  }
 });

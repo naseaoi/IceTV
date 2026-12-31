@@ -293,7 +293,7 @@ function WatchRecordForm({
     source_name: target.sourceName,
     year,
     cover: target.cover,
-    total_episodes: target.totalEpisodes ?? (catalog ? 0 : 1),
+    total_episodes: target.totalEpisodes ?? (target.origin === 'live' ? 1 : 0),
     save_time: Date.now(),
     ...(target.searchTitle ? { search_title: target.searchTitle } : {}),
     ...(target.origin ? { origin: target.origin } : {}),

@@ -13,12 +13,16 @@ import {
   type PartySnapshot,
   PARTY_MESSAGE_LIMIT,
 } from '@/features/watch-party/types';
+import { withAbortableTimeout } from '@/lib/concurrency';
 import { DisplayableError } from '@/lib/user-facing-error';
 
 // 服务端每 20 秒发一次 ping，连续错过两次视为连接已断但浏览器未察觉
 const STREAM_SILENCE_MS = 45_000;
 const WATCHDOG_INTERVAL_MS = 30_000;
 const REJOIN_DELAYS_MS = [1_000, 2_000, 5_000, 10_000, 15_000];
+const LEAVE_DELAYS_MS = [1_000, 3_000, 10_000];
+const ENTRY_TIMEOUT_MS = 15_000;
+const SYNC_TIMEOUT_MS = 8_000;
 const CLOCK_SAMPLE_COUNT = 3;
 
 export type PartyState = {
@@ -35,6 +39,8 @@ export type PartyState = {
   members: PartyMember[];
   messages: PartyMessage[];
   playback: PartyPlayback | null;
+  // 被动离开房间的原因，下次进房时清空
+  closedReason: PartyClosedReason | null;
 };
 
 const IDLE_STATE: PartyState = {
@@ -50,6 +56,7 @@ const IDLE_STATE: PartyState = {
   members: [],
   messages: [],
   playback: null,
+  closedReason: null,
 };
 
 export class PartyError extends DisplayableError {
@@ -65,20 +72,33 @@ export class PartyError extends DisplayableError {
 async function post<T>(
   path: string,
   body: unknown,
-  init?: Pick<RequestInit, 'signal' | 'keepalive'>,
+  options: {
+    signal?: AbortSignal;
+    keepalive?: boolean;
+    timeoutMs?: number;
+  } = {},
 ): Promise<T> {
-  let response: Response;
-  try {
-    response = await fetch(`/api/watch-party${path}`, {
+  const { signal, keepalive, timeoutMs } = options;
+  const request = async (requestSignal?: AbortSignal) => {
+    const response = await fetch(`/api/watch-party${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-      ...init,
+      keepalive,
+      signal: requestSignal,
     });
+    const data = await response.json().catch(() => null);
+    return { response, data };
+  };
+  let result;
+  try {
+    result = timeoutMs
+      ? await withAbortableTimeout(request, timeoutMs, '观影室请求超时', signal)
+      : await request(signal);
   } catch {
     throw new PartyError('网络连接失败，请稍后重试', 'NETWORK', 0);
   }
-  const data = await response.json().catch(() => null);
+  const { response, data } = result;
   if (!response.ok) {
     throw new PartyError(
       typeof data?.error === 'string' ? data.error : '操作失败，请稍后重试',
@@ -87,6 +107,29 @@ async function post<T>(
     );
   }
   return data as T;
+}
+
+// 重试只使用退出时的凭据，不读取随后加入的会话。
+async function leaveRoom(roomId: string, sessionId: string) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await post(
+        '/action',
+        { roomId, sessionId, action: 'leave' },
+        { keepalive: true },
+      );
+      return;
+    } catch (error) {
+      const delay = LEAVE_DELAYS_MS[attempt];
+      if (
+        delay === undefined ||
+        !(error instanceof PartyError) ||
+        (error.status !== 0 && error.status < 500)
+      )
+        return;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
 }
 
 /** 一次观影室会话：接口、事件流、重连与服务端时钟。与播放器无关。 */
@@ -102,7 +145,7 @@ export class PartySession {
   private generation = 0;
   private lastEventAt = 0;
   private rejoinAttempts = 0;
-  private rejoining = false;
+  private rejoining: 'join' | 'stream' | null = null;
   private rejoinTimer: ReturnType<typeof setTimeout> | null = null;
   private entry = new AbortController();
   private watchdog: ReturnType<typeof setInterval> | null = null;
@@ -129,10 +172,10 @@ export class PartySession {
       const result = await post<PartyCreateResult>(
         '',
         { playback: { ...playback, seq: 0 } },
-        { signal: this.entry.signal },
+        { signal: this.entry.signal, timeoutMs: ENTRY_TIMEOUT_MS },
       );
       if (generation !== this.generation) return;
-      this.enter(result.inviteCode, result, sentAt);
+      this.enter(result, sentAt);
     } catch (error) {
       if (generation !== this.generation) return;
       this.dispose();
@@ -148,10 +191,10 @@ export class PartySession {
       const result = await post<PartyJoinResult>(
         '/join',
         { code, password },
-        { signal: this.entry.signal },
+        { signal: this.entry.signal, timeoutMs: ENTRY_TIMEOUT_MS },
       );
       if (generation !== this.generation) return;
-      this.enter(code, result, sentAt);
+      this.enter(result, sentAt);
     } catch (error) {
       if (generation !== this.generation) return;
       this.dispose();
@@ -162,17 +205,24 @@ export class PartySession {
   async send(action: PartyAction): Promise<PartyActionResult> {
     const { roomId } = this.state;
     if (!roomId) throw new PartyError('你已不在观影室中', 'NOT_IN_PARTY', 0);
-    const generation = this.generation;
+    const { generation, sessionId } = this;
     const sentAt = Date.now();
     const result = await post<PartyActionResult>(
       '/action',
       { roomId, sessionId: this.sessionId, ...action },
       // 离开常伴随页面关闭，其余请求不必在页面消失后继续
-      { keepalive: action.action === 'leave' },
+      action.action === 'playback' || action.action === 'sync'
+        ? { signal: this.entry.signal, timeoutMs: SYNC_TIMEOUT_MS }
+        : { keepalive: action.action === 'leave' },
     );
-    if (generation === this.generation) {
+    if (generation === this.generation && sessionId === this.sessionId) {
       this.clock.sample(sentAt, Date.now(), result.serverNow);
-      this.applyHostSecrets(result);
+      if (this.isHost()) {
+        if (result.password !== undefined)
+          this.update({ password: result.password });
+        // 重置后随即复制链接，不能等事件流送达新码
+        if (result.inviteCode) this.update({ code: result.inviteCode });
+      }
       // sync 用于切回前台时立即对齐，比等下一条推送快
       if (result.playback) this.applyPlayback(result.playback);
     }
@@ -189,20 +239,21 @@ export class PartySession {
 
   leave(): void {
     if (this.state.status === 'joined') {
-      void this.send({ action: 'leave' }).catch(() => undefined);
+      void leaveRoom(this.state.roomId, this.sessionId);
     }
     this.dispose();
   }
 
-  dispose(): void {
+  dispose(closedReason: PartyClosedReason | null = null): void {
     this.generation += 1;
     this.closeStream();
     this.entry.abort();
     this.entry = new AbortController();
     this.stopRejoin();
+    this.joinPassword = undefined;
     if (this.watchdog) clearInterval(this.watchdog);
     this.watchdog = null;
-    this.setState(IDLE_STATE);
+    this.setState({ ...IDLE_STATE, closedReason });
   }
 
   // 切回前台时旧时钟样本可能跨过休眠，重采后立即对齐
@@ -221,7 +272,7 @@ export class PartySession {
     return this.generation;
   }
 
-  private enter(code: string, result: PartyJoinResult, sentAt: number): void {
+  private enter(result: PartyJoinResult, sentAt: number): void {
     this.stopRejoin();
     this.sessionId = result.sessionId;
     this.seq = 0;
@@ -229,9 +280,9 @@ export class PartySession {
     this.update({
       status: 'joined',
       roomId: result.snapshot.roomId,
-      code,
+      code: result.snapshot.inviteCode,
+      password: result.password ?? null,
     });
-    this.applyHostSecrets(result);
     this.applySnapshot(result.snapshot);
     this.openStream();
     this.sampleClock();
@@ -242,22 +293,16 @@ export class PartySession {
     }, WATCHDOG_INTERVAL_MS);
   }
 
-  // 邀请码与密码只下发给房主，其余响应不带这两个字段
-  private applyHostSecrets({
-    inviteCode,
-    password,
-  }: Pick<PartyActionResult, 'inviteCode' | 'password'>): void {
-    this.update({
-      ...(inviteCode ? { code: inviteCode } : {}),
-      ...(password !== undefined ? { password } : {}),
-    });
-  }
-
   private sampleClock(count = CLOCK_SAMPLE_COUNT): void {
     const { generation, sessionId } = this;
     void this.send({ action: 'sync' })
       .then(() => {
-        if (count > 1) this.sampleClock(count - 1);
+        if (
+          count > 1 &&
+          generation === this.generation &&
+          sessionId === this.sessionId
+        )
+          this.sampleClock(count - 1);
       })
       .catch((error: unknown) => {
         // 休眠期间会话可能已被服务端回收，此时事件流未必及时报错
@@ -280,11 +325,15 @@ export class PartySession {
 
   // 事件流被拒时浏览器不提供原因，先用接口确认会话状态再决定是否重新加入
   private recoverStream(stream: EventSource): void {
-    const recover = (error?: unknown) => {
-      if (this.stream === stream && !this.handleSessionLost(error))
-        this.rejoin(this.generation);
-    };
-    this.send({ action: 'sync' }).then(() => recover(), recover);
+    this.send({ action: 'sync' }).then(
+      () => {
+        if (this.stream === stream) this.rejoin(this.generation, 'stream');
+      },
+      (error: unknown) => {
+        if (this.stream === stream && !this.handleSessionLost(error))
+          this.rejoin(this.generation, 'stream');
+      },
+    );
   }
 
   private openStream(): void {
@@ -311,17 +360,21 @@ export class PartySession {
     };
     on('snapshot', (snapshot) => {
       this.rejoinAttempts = 0;
-      this.update({ connected: true });
+      const wasHost = this.isHost();
       this.applySnapshot(snapshot);
+      this.update({ connected: true });
+      if (!wasHost && this.isHost()) this.sampleClock(1);
     });
     on('members', ({ members, hostId }) => {
       const wasHost = this.isHost();
       this.update({ members, hostId });
-      // 接任房主后手里的邀请码可能已被前任重置，同步一次取得当前值
+      // 密码只通过房主的接口响应取得。
       if (!wasHost && this.isHost()) this.sampleClock(1);
     });
     on('playback', (playback) => this.applyPlayback(playback));
-    on('settings', (settings) => this.update(settings));
+    on('settings', ({ inviteCode, listed, hasPassword }) =>
+      this.update({ code: inviteCode, listed, hasPassword }),
+    );
     on('message', (message) => this.appendMessage(message));
     on('ping', () => undefined);
     on('closed', ({ reason }) => this.close(reason));
@@ -334,20 +387,24 @@ export class PartySession {
   }
 
   private close(reason: PartyClosedReason): void {
-    this.dispose();
+    this.dispose(reason);
     this.onClosed(reason);
   }
 
   private stopRejoin(): void {
     if (this.rejoinTimer) clearTimeout(this.rejoinTimer);
     this.rejoinTimer = null;
-    this.rejoining = false;
+    this.rejoining = null;
   }
 
   // 同一时刻只允许一次重新加入：后到的加入会顶掉先建立的会话，把自己踢下线
-  private rejoin(generation: number): void {
-    if (this.rejoining) return;
-    this.rejoining = true;
+  private rejoin(generation: number, mode: 'join' | 'stream' = 'join'): void {
+    if (this.rejoining) {
+      // 等待重开期间，前台复验可能发现会话已过期。
+      if (mode === 'join') this.rejoining = 'join';
+      return;
+    }
+    this.rejoining = mode;
     this.closeStream();
     this.update({ connected: false });
     const delay =
@@ -359,19 +416,24 @@ export class PartySession {
       this.rejoinTimer = null;
       const { code } = this.state;
       if (generation !== this.generation || !code) return;
+      if (this.rejoining === 'stream') {
+        this.rejoining = null;
+        this.openStream();
+        return;
+      }
       try {
         const sentAt = Date.now();
         const result = await post<PartyJoinResult>(
           '/join',
           { code, password: this.joinPassword },
-          { signal: this.entry.signal },
+          { signal: this.entry.signal, timeoutMs: ENTRY_TIMEOUT_MS },
         );
-        if (generation === this.generation) this.enter(code, result, sentAt);
+        if (generation === this.generation) this.enter(result, sentAt);
       } catch (error) {
         if (generation !== this.generation) return;
         const status = error instanceof PartyError ? error.status : 0;
         if (status === 0 || status === 429 || status >= 500) {
-          this.rejoining = false;
+          this.rejoining = null;
           this.rejoin(generation);
           return;
         }
@@ -387,13 +449,21 @@ export class PartySession {
 
   private applySnapshot(snapshot: PartySnapshot): void {
     const { selfId, hostId, members, messages, listed, hasPassword } = snapshot;
-    this.update({ selfId, hostId, members, messages, listed, hasPassword });
+    this.update({
+      selfId,
+      hostId,
+      members,
+      messages,
+      listed,
+      hasPassword,
+      code: snapshot.inviteCode,
+    });
     this.applyPlayback(snapshot.playback);
   }
 
   private applyPlayback(playback: PartyPlayback): void {
     const current = this.state.playback;
-    if (current && playback.revision < current.revision) return;
+    if (current && playback.revision <= current.revision) return;
     this.update({ playback });
   }
 
@@ -406,7 +476,12 @@ export class PartySession {
   }
 
   private update(patch: Partial<PartyState>): void {
-    this.setState({ ...this.state, ...patch });
+    const next = { ...this.state, ...patch };
+    if (next.selfId !== next.hostId) {
+      if (this.isHost()) this.joinPassword = undefined;
+      next.password = null;
+    }
+    this.setState(next);
   }
 
   private setState(state: PartyState): void {

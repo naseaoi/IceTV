@@ -113,6 +113,33 @@ describe('ContinueCard', () => {
     });
   });
 
+  it('分组记录收藏和标记评分均传未知集数', async () => {
+    jest.mocked(isFavorited).mockResolvedValueOnce(false);
+    render(
+      <ContinueCard
+        {...baseProps}
+        totalEpisodes={11}
+        resumeGroup={{ label: '简中', index: 3, total: 11 }}
+      />,
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
+    });
+    const actions: CardAction[] = showActionSheet.mock.calls[0][1].actions;
+    await act(async () => {
+      await actions.find(({ id }) => id === 'favorite')?.onClick();
+      actions.find(({ id }) => id === 'watch-record')?.onClick();
+    });
+    expect(saveFavorite).toHaveBeenCalledWith(
+      baseProps.source,
+      baseProps.id,
+      expect.objectContaining({ total_episodes: 0 }),
+    );
+    expect(openWatchRecord).toHaveBeenCalledWith(
+      expect.objectContaining({ totalEpisodes: 0 }),
+    );
+  });
+
   it('无 Provider 时隐藏标记评分', async () => {
     jest.mocked(useOpenWatchRecord).mockReturnValue(null);
     render(<ContinueCard {...baseProps} />);

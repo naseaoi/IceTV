@@ -86,7 +86,8 @@
 - 在播放页等不宜离开的场景查看他人资料用 `ProfileCardPopover`，卡内链接一律在新标签打开。
 - `usePresence` 卸载比 CSS 离场晚约 40ms，避免主线程忙时截断动画。
 - 居中弹窗用 `ModalShell`，标题、关闭与按钮复用 `src/components/modals/modal-styles.ts`。点遮罩关闭须在遮罩按下，面板拖选到外部松开也会在共同父节点触发 click。
-- 同次提交直接切换弹窗可沿用遮罩；切入方须静态导入，懒加载会留下无遮罩空档。
+- 弹窗超出视口由 `ModalShell` 外层滚动，居中容器使用 `min-h-full` 保证溢出时从顶部完整滚动；百分比高度对子元素不再是确定值，固定高度的弹窗在 `panelClassName` 使用确定高度（如 `h-[min(600px,calc(100dvh-2rem))]`）而不使用 `h-full`。
+- 同次提交直接切换弹窗可沿用遮罩；切入方须静态导入，懒加载会留下无遮罩空档。内容须先请求再显示的弹窗传 `pending` 保持遮罩与关闭交互，不延迟 `isOpen`。
 - 常驻弹窗传 `isOpen`，父级条件卸载会丢退场。关闭清空的目标用 `useRetainedValue` 保留稳定引用，每次渲染新建对象会反复 setState。
 - 按需挂载的面板用 `useDeferredClose(onClose)` 的 `open` 和 `requestClose`，所有关闭入口等退场后再通知父级卸载。
 - 内容放在 `ModalShell` 子组件内，每次打开重挂，首帧直接读本地初值，避免副作用补读造成跳动。
@@ -107,8 +108,8 @@
 
 ### 浮层与返回
 
-- 安卓返回先关顶层，子视图先退一级，行为同 Esc 或外部点击。`ModalShell`、`MobileSheet`、`Select`、`MoreMenu` 已接入；自绘层用 `useCloseOnBack`，按打开态而非退场挂载态启用。
-- 仅安卓启用原生 CloseWatcher，避免桌面 Esc 双触发；不支持时保留浏览器返回。禁止 history 占位，会干扰 `replaceState` 与 `PageScrollRestorer` 的 `popstate`。命令式播放器共用监听工厂。
+- 安卓返回只退可见的最上层。浮层按打开态调用 `useCloseOnBack`；手动进入的内嵌视图用 `useCloseSubviewOnBack`，容器通过 `BackContainerVisible` 在隐藏或退场时释放子监听。portal 浮层独立于原容器。
+- 每层独立监听，避免重建打乱顺序。仅安卓启用 `CloseWatcher`，避免桌面 Esc 重复触发；不支持时保留浏览器返回。禁止 history 占位，以免干扰换源和滚动恢复。
 - 下拉用 `src/components/Select.tsx`（表单 `field`、工具栏 `pill`），`AdminSelect` 包装 `field`。捕获阶段拦截 `<label>` 转发，避免点整行空白也展开。
 - `Select` 与操作菜单 `MoreMenu` 挂 `body` 避免滚动容器裁切。长文本折叠用 `src/components/ExpandableText.tsx`。
 

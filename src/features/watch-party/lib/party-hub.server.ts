@@ -3,6 +3,10 @@ import 'server-only';
 import { randomBytes, timingSafeEqual } from 'crypto';
 
 import {
+  subscribeViewers,
+  viewerWorkKey,
+} from '@/features/playback-stats/lib/viewer-presence.server';
+import {
   type PartyActionResult,
   type PartyClosedReason,
   type PartyCreateResult,
@@ -15,6 +19,7 @@ import {
   type PartyPlayback,
   type PartyPlaybackInput,
   type PartySnapshot,
+  type PartyWatchingEvents,
   PARTY_MEMBER_LIMIT,
   PARTY_MESSAGE_LENGTH,
   PARTY_MESSAGE_LIMIT,
@@ -32,9 +37,9 @@ import {
 import { projectPartyPosition } from './party-sync';
 
 const INVITE_DURATION = 3 * 60_000;
-// 一轮邀请到期后才能再发，每轮每人至多领取一次
-const INVITE_COOLDOWN = INVITE_DURATION;
-const OFFER_INTERVAL = 5 * 60_000;
+const INVITE_COOLDOWN = 60_000;
+const OFFER_INTERVAL = 60_000;
+type Watcher = { workKey: string; offer: () => void; close: () => void };
 type Work = Pick<PartyPlayback, 'title' | 'year'>;
 
 type Identity = Pick<PartyMember, 'id' | 'nickname' | 'avatar'>;
@@ -141,7 +146,11 @@ function readCover(value: unknown) {
 function parsePlayback(value: unknown): PartyPlaybackInput {
   const p = partyObject(value);
   const episode = partyObject(p.episode);
-  if (typeof p.playing !== 'boolean' || typeof p.blockAd !== 'boolean')
+  if (
+    typeof p.playing !== 'boolean' ||
+    typeof p.blockAd !== 'boolean' ||
+    (p.stalled !== undefined && typeof p.stalled !== 'boolean')
+  )
     invalid();
   return {
     source: text(p.source, 128),
@@ -166,6 +175,7 @@ function parsePlayback(value: unknown): PartyPlaybackInput {
     },
     position: numeric(p.position, 0, 604800, false),
     playing: p.playing,
+    stalled: p.stalled,
     rate: numeric(p.rate, 0.1, 4, false),
     blockAd: p.blockAd,
     sampledAt: numeric(p.sampledAt, 0, Number.MAX_SAFE_INTEGER, false),
@@ -202,12 +212,14 @@ function later(ms: number, fn: () => void) {
 }
 
 function settings(room: Room) {
-  return { listed: room.listed, hasPassword: room.password !== null };
+  return {
+    inviteCode: room.inviteCode,
+    listed: room.listed,
+    hasPassword: room.password !== null,
+  };
 }
 function secrets(room: Room, id: string) {
-  return room.hostId === id
-    ? { inviteCode: room.inviteCode, password: room.password }
-    : {};
+  return room.hostId === id ? { password: room.password } : {};
 }
 function newCode() {
   // 每个随机字节取低 5 位，恰好对应 32 个字符。
@@ -228,6 +240,7 @@ function readPassword(value: unknown) {
 }
 
 export class PartyHub {
+  private watchers = new Map<string, Set<Watcher>>();
   private openInvites = new Map<Room, number>();
   private recentOffers = new Map<string, { roomId: string; until: number }>();
   private byCode = new Map<string, Room>();
@@ -244,6 +257,7 @@ export class PartyHub {
   private rooms = new Map<string, Room>();
   private failedJoins = new FixedWindowRateLimiter(10, 60_000);
   private chats = new FixedWindowRateLimiter(5, 5000);
+  private stopping = false;
   constructor(
     private now = () => Date.now(),
     private token = () => randomBytes(24).toString('base64url'),
@@ -334,6 +348,7 @@ export class PartyHub {
     work: Work,
     sources: ReadonlySet<string>,
     mutedHosts: ReadonlySet<string> = new Set(),
+    deliver?: (invite: PartyInviteOffer) => boolean,
   ): PartyInviteOffer | undefined {
     const now = this.now();
     // 领取时间有序，每次仅清理已到期的前缀。
@@ -353,18 +368,21 @@ export class PartyHub {
         !candidate.offered.has(id),
     );
     if (!room) return;
+    const invite = {
+      code: room.inviteCode,
+      host: room.sessions.get(room.hostId)!.user,
+      episode: room.playback.episode,
+      position: projectPartyPosition(room.playback, now),
+    };
+    // 断开的标签页写入失败时，其他标签页仍可领取。
+    if (deliver && !deliver(invite)) return;
     room.offered.add(id);
     room.admitted.add(id);
     this.recentOffers.set(id, {
       roomId: room.id,
       until: now + OFFER_INTERVAL,
     });
-    return {
-      code: room.inviteCode,
-      host: room.sessions.get(room.hostId)!.user,
-      episode: room.playback.episode,
-      position: projectPartyPosition(room.playback, now),
-    };
+    return invite;
   }
 
   create(
@@ -372,6 +390,7 @@ export class PartyHub {
     value: unknown,
     sources: ReadonlySet<string>,
   ): PartyCreateResult {
+    this.assertRunning();
     const input = parsePlayback(value);
     checkSource(sources, input.source);
     for (const room of this.rooms.values())
@@ -406,7 +425,6 @@ export class PartyHub {
     return {
       ...this.admit(room, user, input.seq),
       roomId: room.id,
-      inviteCode: room.inviteCode,
     };
   }
 
@@ -556,7 +574,7 @@ export class PartyHub {
         }
         return { serverNow, playback: room.playback };
       }
-      case 'invite':
+      case 'invite': {
         if (
           room.lastInviteAt !== undefined &&
           serverNow - room.lastInviteAt < INVITE_COOLDOWN
@@ -564,15 +582,21 @@ export class PartyHub {
           throw new PartyError(
             429,
             'INVITE_COOLDOWN',
-            '刚邀请过，请 3 分钟后再试',
+            '刚邀请过，请 1 分钟后再试',
           );
         room.lastInviteAt = serverNow;
         room.offered.clear();
         this.openInvites.set(room, serverNow + INVITE_DURATION);
+        const key = viewerWorkKey(room.playback);
+        for (const connections of this.watchers.values())
+          for (const watcher of connections)
+            if (watcher.workKey === key) watcher.offer();
         return { serverNow };
+      }
       case 'resetInvite':
         this.issueCode(room);
-        return { serverNow, ...secrets(room, id) };
+        this.broadcast(room, 'settings', settings(room));
+        return { serverNow, inviteCode: room.inviteCode, ...secrets(room, id) };
       case 'settings': {
         if (body.listed !== undefined && typeof body.listed !== 'boolean')
           invalid();
@@ -593,6 +617,12 @@ export class PartyHub {
       case 'close':
         this.end(room);
         return { serverNow };
+      case 'transferHost': {
+        const target = room.sessions.get(text(body.memberId, 128));
+        if (!target?.send || target === session) invalid();
+        this.transferHost(room, target);
+        return { serverNow };
+      }
       case 'kick': {
         const target = room.sessions.get(text(body.memberId, 128));
         if (!target || target === session) invalid();
@@ -604,6 +634,68 @@ export class PartyHub {
       default:
         invalid();
     }
+  }
+
+  watch(
+    id: string,
+    username: string,
+    params: URLSearchParams,
+    // 本人可用的非成人源
+    sources: ReadonlySet<string>,
+    send: <K extends keyof PartyWatchingEvents>(
+      event: K,
+      data: PartyWatchingEvents[K],
+    ) => boolean,
+    close: () => void,
+  ) {
+    this.assertRunning();
+    const connections = this.watchers.get(id) ?? new Set<Watcher>();
+    if (connections.size >= 8) limited();
+    const work = {
+      title: text(params.get('title'), 300),
+      year: text(params.get('year') ?? '', 32, true),
+    };
+    const source = text(params.get('source'), 191);
+    const workKey = viewerWorkKey(work);
+    const accept = params.get('accept') === '1';
+    const muted = new Set(params.getAll('muted').slice(0, 50));
+    const countable = () => !!workKey && sources.has(source);
+    const offer = () => {
+      if (!accept || !countable() || !this.openInvites.size) return;
+      this.claimInvite(id, work, sources, muted, (invite) =>
+        send('invite', invite),
+      );
+    };
+    const watcher = { workKey, offer, close };
+    connections.add(watcher);
+    this.watchers.set(id, connections);
+    let count = 0;
+    let last: number | undefined;
+    const viewers = (force = false) => {
+      const viewerCount = countable() ? count : 0;
+      if (!force && viewerCount === last) return true;
+      last = viewerCount;
+      return send('viewers', { viewerCount });
+    };
+    const unsubscribe = subscribeViewers(workKey, (users) => {
+      count = users.size + (users.has(username) ? 0 : 1);
+      if (last !== undefined) viewers();
+    });
+    if (viewers()) offer();
+    return {
+      heartbeat() {
+        if (viewers(true)) offer();
+      },
+      refresh(next: ReadonlySet<string>) {
+        sources = next;
+        if (viewers()) offer();
+      },
+      disconnect: () => {
+        unsubscribe();
+        connections.delete(watcher);
+        if (!connections.size) this.watchers.delete(id);
+      },
+    };
   }
 
   connect(id: string, roomId: unknown, sessionId: unknown, send: Send) {
@@ -671,8 +763,39 @@ export class PartyHub {
     };
   }
 
+  activity() {
+    let rooms = 0;
+    let members = 0;
+    for (const room of this.rooms.values()) {
+      let online = 0;
+      for (const session of room.sessions.values()) if (session.send) online++;
+      if (!online) continue;
+      rooms++;
+      members += online;
+    }
+    return { rooms, members };
+  }
+
   disable() {
-    for (const room of this.rooms.values()) this.end(room, 'disabled');
+    this.closeAll('disabled');
+  }
+
+  /** 进程退出前通知房内成员并断开全部事件流，否则服务会等长连接直到被强制结束。 */
+  shutdown() {
+    this.stopping = true;
+    this.closeAll('restarting');
+  }
+
+  // 退出信号到达时仍在鉴权的请求，不能再建立新的长连接
+  private assertRunning() {
+    if (this.stopping)
+      throw new PartyError(503, 'RESTARTING', '服务正在更新，请稍后再试');
+  }
+
+  private closeAll(reason: PartyClosedReason) {
+    for (const connections of this.watchers.values())
+      for (const watcher of connections) watcher.close();
+    for (const room of this.rooms.values()) this.end(room, reason);
   }
   private stop(session: Session, reason: PartyClosedReason) {
     clearTimeout(session.timeout);
@@ -724,12 +847,15 @@ export class PartyHub {
     if (room.hostId === user.id) {
       const next = Array.from(room.sessions.values()).find((s) => s.send);
       if (!next) return this.end(room);
-      room.hostId = next.user.id;
-      // 未领取的邀请会以新房主的名义投递
-      this.openInvites.delete(room);
-      room.attendance.participants.get(next.user.id)!.isHost = true;
-      this.message(room, next.user, 'system', `${next.user.nickname} 成为房主`);
+      return this.transferHost(room, next);
     }
+    this.members(room);
+  }
+  private transferHost(room: Room, next: Session) {
+    room.hostId = next.user.id;
+    this.openInvites.delete(room);
+    room.attendance.participants.get(next.user.id)!.isHost = true;
+    this.message(room, next.user, 'system', `${next.user.nickname} 成为房主`);
     this.members(room);
   }
   private roster(room: Room) {
@@ -756,7 +882,9 @@ export class PartyHub {
     };
   }
   private members(room: Room, except?: Session) {
-    this.broadcast(room, 'members', this.roster(room), except);
+    // 发送可能因积压同步触发掉线和嵌套广播，后续成员须收到最新名单。
+    for (const session of room.sessions.values())
+      if (session !== except) session.send?.('members', this.roster(room));
   }
   private message(
     room: Room,
@@ -780,13 +908,18 @@ export class PartyHub {
     room: Room,
     event: K,
     data: PartyEvents[K],
-    except?: Session,
   ) {
-    for (const session of room.sessions.values())
-      if (session !== except) session.send?.(event, data);
+    for (const session of room.sessions.values()) session.send?.(event, data);
   }
 }
 
 // 各路由独立打包，同一进程内必须共享房间与限流桶。
 const shared = globalThis as typeof globalThis & { watchPartyHub?: PartyHub };
 export const partyHub = (shared.watchPartyHub ??= new PartyHub());
+
+const SHUTDOWN_SIGNALS = ['SIGTERM', 'SIGINT'] as const;
+/** 退出流程由 Next 负责，此处只收尾观影室。 */
+export function registerPartyShutdown() {
+  for (const signal of SHUTDOWN_SIGNALS)
+    process.once(signal, () => partyHub.shutdown());
+}

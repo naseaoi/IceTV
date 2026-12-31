@@ -370,7 +370,9 @@ export async function resolveXingyaEpisodeUrlByPath(
     const episode = episodes(data).find(
       (item) => String(item.id) === episodeId,
     );
-    if (!episode || !text(episode.son_video_url)) return null;
+    if (!episode || typeof episode.son_video_url !== 'string') return null;
+    if (!episode.son_video_url.trim())
+      throw new NoPlayableEpisodesError('星芽暂无可用播放地址');
     // 详情只合并在途回源；到期以本次响应的明确字段为准，不猜测 CDN 签名参数。
     const rawExpiry = episode.video_expiry_time;
     const expiresAt =

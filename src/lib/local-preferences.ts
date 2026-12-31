@@ -41,6 +41,8 @@ export const AUTO_SWITCH_SOURCE_STORAGE_KEY = 'autoSwitchSource';
 export const BLOCK_AD_STORAGE_KEY = 'enable_blockad';
 export const AUTO_PLAY_NEXT_STORAGE_KEY = 'enable_autoplay_next';
 export const PARTY_INVITE_STORAGE_KEY = 'acceptPartyInvite';
+// 同一标签页内的改动不触发 storage 事件
+export const PARTY_INVITE_CHANGE_EVENT = 'partyInviteChange';
 export const PARTY_BUBBLE_STORAGE_KEY = 'partyChatBubble';
 export const PLAYBACK_RATE_STORAGE_KEY = 'playbackRate';
 export const SOURCE_PREFERRED_QUALITY_STORAGE_PREFIX = 'preferredQuality:';
@@ -200,7 +202,9 @@ export function readPartyInviteEnabled(): boolean {
 }
 
 export function writePartyInviteEnabled(value: boolean) {
-  return writeStoredBoolean(PARTY_INVITE_STORAGE_KEY, value);
+  const saved = writeStoredBoolean(PARTY_INVITE_STORAGE_KEY, value);
+  if (saved) window.dispatchEvent(new Event(PARTY_INVITE_CHANGE_EVENT));
+  return saved;
 }
 
 export function readPartyBubbleEnabled(): boolean {

@@ -1,4 +1,5 @@
 import type HlsType from 'hls.js';
+import type { LoaderStats } from 'hls.js';
 
 import { createCloseOnBackWatcher } from '@/lib/close-watcher';
 import type { SourcePlaybackRoute } from '@/lib/proxy-modes';
@@ -10,6 +11,8 @@ type PlayerModules = {
 };
 
 type HlsLoaderInstance = {
+  abort?(): void;
+  destroy?(): void;
   load: (...args: unknown[]) => void;
 };
 
@@ -630,6 +633,15 @@ export function bindPlayerCloseOnBack(
       () => Boolean(art.setting?.show),
       () => {
         if (!art.setting) return;
+        const inSubPanel = Boolean(
+          art.template?.$player?.querySelector(
+            '.art-setting-panel.art-current .art-setting-item-back',
+          ),
+        );
+        if (inSubPanel) {
+          art.setting.render?.();
+          return;
+        }
         art.setting.show = false;
         art.setting.render?.();
       },
@@ -638,9 +650,14 @@ export function bindPlayerCloseOnBack(
 
   function bind(event: string, isOpen: () => boolean, close: () => void) {
     let watcher: ReturnType<typeof createCloseOnBackWatcher> = null;
+    const handleClose = () => {
+      watcher = null;
+      close();
+      if (isOpen()) sync();
+    };
     const sync = () => {
       if (isOpen()) {
-        watcher ??= createCloseOnBackWatcher(close);
+        watcher ??= createCloseOnBackWatcher(handleClose);
       } else {
         watcher?.destroy();
         watcher = null;
@@ -958,6 +975,19 @@ function skipRetryWhenRelayPaused(
 }
 
 type HlsLoaderFactoryOptions = {
+  skipPausedRelayRetry?: boolean;
+  takePlaylist?: (
+    type: string,
+    url: string,
+  ) =>
+    | {
+        url: string;
+        text: string;
+        bytes: number;
+        ttfbMs: number;
+        transferMs: number;
+      }
+    | undefined;
   rewriteContext?: (context: LoaderContext) => void;
   transformManifestText?: (
     content: string,
@@ -974,16 +1004,28 @@ export function createHlsLoaderClass(
   options: HlsLoaderFactoryOptions,
 ): HlsLoaderConstructor {
   return class extends BaseLoader {
+    private cancelled = false;
+
+    abort() {
+      this.cancelled = true;
+      super.abort?.();
+    }
+
+    destroy() {
+      this.cancelled = true;
+      super.destroy?.();
+    }
+
     constructor(config: unknown) {
       super(config);
 
-      const instance = this as unknown as { loader?: unknown };
+      const instance = this as unknown as {
+        loader?: unknown;
+        context: LoaderContext;
+        stats: LoaderStats;
+      };
       const load = this.load.bind(this);
-      this.load = function (
-        context: unknown,
-        loadConfig: unknown,
-        callbacks: unknown,
-      ) {
+      this.load = (context, loadConfig, callbacks) => {
         const loaderContext = context as LoaderContext;
         const loaderCallbacks = callbacks as LoaderCallbacks;
 
@@ -1014,9 +1056,40 @@ export function createHlsLoaderClass(
           };
         }
 
+        const { type, url } = loaderContext;
+        if (
+          (type === 'manifest' || type === 'level') &&
+          url &&
+          loaderCallbacks.onSuccess
+        ) {
+          const hit = options.takePlaylist?.(type, url);
+          if (hit) {
+            instance.context = loaderContext;
+            void Promise.resolve().then(() => {
+              if (this.cancelled) return;
+              const { stats } = instance;
+              const end = performance.now();
+              // ABR 用 level 的传输耗时估算切档成本，保留预载的真实时序。
+              stats.loading.end = end;
+              stats.loading.first = end - hit.transferMs;
+              stats.loading.start = stats.loading.first - hit.ttfbMs;
+              stats.loaded = stats.total = hit.bytes;
+              loaderCallbacks.onSuccess!(
+                { url: hit.url, data: hit.text, code: 200 },
+                stats,
+                context,
+                null,
+              );
+            });
+            return;
+          }
+        }
+
         load(
           context,
-          skipRetryWhenRelayPaused(loadConfig, () => instance.loader),
+          options.skipPausedRelayRetry === false
+            ? loadConfig
+            : skipRetryWhenRelayPaused(loadConfig, () => instance.loader),
           callbacks,
         );
       };

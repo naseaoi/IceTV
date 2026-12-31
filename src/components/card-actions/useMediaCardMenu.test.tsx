@@ -5,7 +5,9 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react';
+import type { NextRequest } from 'next/server';
 
+import { installWebPolyfills } from '@/app/api/test-utils/web-polyfills';
 import type { CardAction } from '@/components/card-actions/actions';
 import {
   type MediaCardMenuTarget,
@@ -42,6 +44,17 @@ jest.mock('@/lib/db.client', () => ({
   saveFavorite: jest.fn(),
 }));
 jest.mock('@/lib/toast', () => ({ showToast: jest.fn() }));
+
+jest.mock('@/lib/api-auth', () => ({
+  requireActiveUser: async () => ({ username: 'demo' }),
+  isGuardFailure: () => false,
+}));
+jest.mock('@/lib/config', () => ({
+  getAvailableApiSites: async () => [{ key: 'src1', name: '测试源' }],
+}));
+jest.mock('@/lib/db', () => ({
+  db: { getFavorite: jest.fn(), saveFavorite: jest.fn() },
+}));
 
 const CARD_HREF = '/play?x=1';
 
@@ -123,4 +136,39 @@ test('目录作品把收藏交给标记评分面板，无法定位的作品只�
   showActionSheet.mockClear();
   const unknown = await openMenu({ title: '无源作品', cover: '' });
   expect(unknown.actions.map((action) => action.id)).toEqual(['play']);
+});
+
+test('无源名的片单菜单提交的收藏通过路由校验', async () => {
+  installWebPolyfills();
+  const { POST } = await import('@/app/api/favorites/route');
+  const { db } = await import('@/lib/db');
+  const { saveFavorite, generateStorageKey } = await import('@/lib/db.client');
+  const { actions } = await openMenu({
+    source: 'src1',
+    id: '42',
+    title: '三体',
+    year: 'unknown',
+    cover: '',
+  });
+  await actions.find((action) => action.id === 'favorite')!.onClick();
+  const [source, id, favorite] = jest.mocked(saveFavorite).mock.calls[0];
+  const body = JSON.stringify({
+    key: generateStorageKey(source, id),
+    favorite,
+  });
+  const response = await POST({
+    json: async () => JSON.parse(body),
+  } as NextRequest);
+  expect(response.status).toBe(200);
+  expect(db.saveFavorite).toHaveBeenCalledWith(
+    'demo',
+    'src1',
+    '42',
+    expect.objectContaining({
+      title: '三体',
+      source_name: '测试源',
+      year: '',
+      cover: '',
+    }),
+  );
 });

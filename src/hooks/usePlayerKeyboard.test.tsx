@@ -1,7 +1,8 @@
-import { act, renderHook } from '@testing-library/react';
+import { act, render, renderHook } from '@testing-library/react';
 import type Artplayer from 'artplayer';
 import type { MutableRefObject } from 'react';
 
+import ModalShell from '@/components/modals/ModalShell';
 import { usePlayerKeyboard } from '@/hooks/usePlayerKeyboard';
 import {
   isPlayerFastForwarding,
@@ -198,6 +199,40 @@ describe('usePlayerKeyboard', () => {
     },
   );
 
+  it('上一集快捷键在线路组首不跨线，在季分组可跨回上一季', () => {
+    const { artPlayerRef } = createPlayerHarness();
+    const handlePreviousEpisode = jest.fn();
+    const detailRef = {
+      current: {
+        episodes: ['e1', 'e2', 'e3', 'e4'],
+        episode_group_kind: 'lines' as 'lines' | 'seasons',
+        episode_groups: [
+          { label: '甲', count: 2 },
+          { label: '乙', count: 2 },
+        ],
+      },
+    };
+    const currentEpisodeIndexRef = { current: 2 };
+    renderHook(() =>
+      usePlayerKeyboard({
+        artPlayerRef,
+        episodeHandlers: {
+          detailRef,
+          currentEpisodeIndexRef,
+          handlePreviousEpisode,
+          handleNextEpisode: jest.fn(),
+        },
+      }),
+    );
+
+    dispatchShortcut('ArrowLeft', { altKey: true });
+    expect(handlePreviousEpisode).not.toHaveBeenCalled();
+
+    detailRef.current = { ...detailRef.current, episode_group_kind: 'seasons' };
+    dispatchShortcut('ArrowLeft', { altKey: true });
+    expect(handlePreviousEpisode).toHaveBeenCalledTimes(1);
+  });
+
   it('观影室聊天快捷键仅在传入回调时接管', () => {
     const { artPlayerRef } = createPlayerHarness();
     const onOpenPartyChat = jest.fn();
@@ -337,40 +372,161 @@ describe('usePlayerKeyboard', () => {
     expect(player.notice.show).toBe('快进 5 秒');
   });
 
-  it('lets a keyboard-focused button handle Enter and Space', () => {
-    const { artPlayerRef, player } = createPlayerHarness();
-    renderHook(() => usePlayerKeyboard({ artPlayerRef }));
-    const button = document.createElement('button');
-    document.body.appendChild(button);
-    const matches = jest
-      .spyOn(button, 'matches')
-      .mockImplementation((selector) => selector === ':focus-visible');
-
-    const dispatchOnButton = (key: string) => {
+  describe('焦点停在页面控件上', () => {
+    const pressKey = (element: Element, key: string) => {
       const event = new KeyboardEvent('keydown', {
         key,
         bubbles: true,
         cancelable: true,
       });
-      act(() => button.dispatchEvent(event));
+      act(() => {
+        element.dispatchEvent(event);
+      });
       return event;
     };
+    const pointerFocus = (element: HTMLElement) => {
+      element.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      element.focus();
+    };
+    const tabFocus = (element: HTMLElement) => {
+      pressKey(document.body, 'Tab');
+      element.focus();
+    };
+    const mountControl = (html: string) => {
+      document.body.innerHTML = html;
+      return document.querySelector<HTMLElement>('[data-control]')!;
+    };
 
-    const enter = dispatchOnButton('Enter');
-    const space = dispatchOnButton(' ');
-    const arrow = dispatchOnButton('ArrowRight');
+    afterEach(() => {
+      document.body.innerHTML = '';
+    });
 
-    expect(enter.defaultPrevented).toBe(false);
-    expect(space.defaultPrevented).toBe(false);
-    expect(player.fullscreen).toBe(false);
-    expect(player.toggle).not.toHaveBeenCalled();
-    expect(arrow.defaultPrevented).toBe(true);
+    it('键盘聚焦的按钮自行处理回车和空格，其余快捷键仍生效', () => {
+      const { artPlayerRef, player } = createPlayerHarness();
+      renderHook(() => usePlayerKeyboard({ artPlayerRef }));
+      const button = mountControl('<button data-control></button>');
+      tabFocus(button);
 
-    // 鼠标点过的按钮不匹配 :focus-visible，空格仍控制播放
-    matches.mockReturnValue(false);
-    dispatchOnButton(' ');
-    expect(player.toggle).toHaveBeenCalledTimes(1);
-    button.remove();
+      expect(pressKey(button, 'Enter').defaultPrevented).toBe(false);
+      expect(pressKey(button, ' ').defaultPrevented).toBe(false);
+      expect(player.toggle).not.toHaveBeenCalled();
+      expect(pressKey(button, 'ArrowRight').defaultPrevented).toBe(true);
+    });
+
+    it('鼠标点过的按钮连续使用快捷键都由播放器处理，即使已匹配 :focus-visible', () => {
+      const { artPlayerRef, player } = createPlayerHarness();
+      renderHook(() => usePlayerKeyboard({ artPlayerRef }));
+      const button = mountControl('<button data-control></button>');
+      const matches = button.matches.bind(button);
+      jest
+        .spyOn(button, 'matches')
+        .mockImplementation(
+          (selector) => selector === ':focus-visible' || matches(selector),
+        );
+      pointerFocus(button);
+
+      expect(pressKey(button, ' ').defaultPrevented).toBe(true);
+      pressKey(button, 'ArrowLeft');
+      expect(pressKey(button, ' ').defaultPrevented).toBe(true);
+      expect(player.toggle).toHaveBeenCalledTimes(2);
+
+      button.blur();
+      tabFocus(button);
+      expect(pressKey(button, ' ').defaultPrevented).toBe(false);
+    });
+
+    it('程序聚焦的控件和弹窗内点过的控件仍可用键盘激活', () => {
+      const { artPlayerRef, player } = createPlayerHarness();
+      renderHook(() => usePlayerKeyboard({ artPlayerRef }));
+
+      const menuItem = mountControl(
+        '<button id="trigger"></button><button data-control></button>',
+      );
+      pointerFocus(document.getElementById('trigger')!);
+      menuItem.focus();
+      expect(pressKey(menuItem, 'Enter').defaultPrevented).toBe(false);
+
+      const dialogButton = mountControl(
+        '<div role="dialog"><button data-control></button></div>',
+      );
+      pointerFocus(dialogButton);
+      expect(pressKey(dialogButton, ' ').defaultPrevented).toBe(false);
+      expect(player.toggle).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { focusVisible: false, toggles: 1 },
+      { focusVisible: true, toggles: 0 },
+    ])(
+      '挂载前已聚焦的导航链接按聚焦方式处理（focusVisible=$focusVisible）',
+      ({ focusVisible, toggles }) => {
+        const { artPlayerRef, player } = createPlayerHarness();
+        const link = mountControl('<a href="/live" data-control></a>');
+        link.focus();
+        jest.spyOn(link, 'matches').mockReturnValue(focusVisible);
+        renderHook(() => usePlayerKeyboard({ artPlayerRef }));
+
+        pressKey(link, ' ');
+        expect(player.toggle).toHaveBeenCalledTimes(toggles);
+      },
+    );
+
+    it('文本框始终保留按键', () => {
+      const { artPlayerRef, player } = createPlayerHarness();
+      renderHook(() => usePlayerKeyboard({ artPlayerRef }));
+      const input = mountControl('<input type="text" data-control />');
+      pointerFocus(input);
+      expect(pressKey(input, ' ').defaultPrevented).toBe(false);
+      expect(player.toggle).not.toHaveBeenCalled();
+    });
+
+    it('ModalShell 弹窗（无 role="dialog"）内点过的按钮按空格由弹窗控件处理', () => {
+      const { artPlayerRef, player } = createPlayerHarness();
+      renderHook(() => usePlayerKeyboard({ artPlayerRef }));
+      const { unmount } = render(
+        <ModalShell isOpen onClose={jest.fn()}>
+          <button type='button' data-control>
+            全选
+          </button>
+        </ModalShell>,
+      );
+      const button = document.querySelector<HTMLElement>('[data-control]')!;
+      pointerFocus(button);
+
+      expect(pressKey(button, ' ').defaultPrevented).toBe(false);
+      expect(player.toggle).not.toHaveBeenCalled();
+      unmount();
+    });
+
+    it('控件先 preventDefault 的方向键不改变播放进度和音量', () => {
+      const { artPlayerRef, player } = createPlayerHarness();
+      renderHook(() => usePlayerKeyboard({ artPlayerRef }));
+      const slider = mountControl(
+        '<div role="slider" tabindex="0" data-control></div>',
+      );
+      slider.addEventListener('keydown', (e) => {
+        if (e.key.startsWith('Arrow')) {
+          e.preventDefault();
+        }
+      });
+      tabFocus(slider);
+
+      pressKey(slider, 'ArrowRight');
+      pressKey(slider, 'ArrowUp');
+
+      expect(player.currentTime).toBe(50);
+      expect(player.volume).toBe(0.5);
+    });
+
+    it('鼠标点过的按钮按回车，播放器切换全屏', () => {
+      const { artPlayerRef, player } = createPlayerHarness();
+      renderHook(() => usePlayerKeyboard({ artPlayerRef }));
+      const button = mountControl('<button data-control></button>');
+      pointerFocus(button);
+
+      expect(pressKey(button, 'Enter').defaultPrevented).toBe(true);
+      expect(player.fullscreenWeb).toBe(true);
+    });
   });
 
   it('toggles mute with M in both modes', () => {

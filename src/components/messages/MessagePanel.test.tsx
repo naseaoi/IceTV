@@ -9,6 +9,7 @@ import {
 
 import MessagePanel from '@/components/messages/MessagePanel';
 import ModalShell from '@/components/modals/ModalShell';
+import { ReviewEditor } from '@/features/reviews/components/ReviewEditor';
 import { UserMessage, UserMessagePage } from '@/lib/message-types';
 import {
   fetchMessageSettings,
@@ -47,6 +48,12 @@ jest.mock('@/components/PublicReviewContent', () => ({
       data-highlight={highlightReplyId ?? ''}
     >
       {review.content}
+      <ReviewEditor
+        initial={null}
+        workTitle='三体'
+        onSubmit={jest.fn()}
+        onCancel={jest.fn()}
+      />
     </div>
   ),
 }));
@@ -115,8 +122,11 @@ function renderPanel(
     onSettingsSaved: jest.fn(),
     ...overrides,
   };
-  render(<MessagePanel {...props} />);
-  return props;
+  const { rerender } = render(<MessagePanel {...props} />);
+  return {
+    ...props,
+    close: () => rerender(<MessagePanel {...props} open={false} />),
+  };
 }
 
 describe('MessagePanel', () => {
@@ -690,6 +700,52 @@ it('安卓返回先关闭叠放弹窗，再退出子视图，最后关闭消息�
     ).toBeInTheDocument();
     act(() => back.back());
     expect(props.onClose).toHaveBeenCalledTimes(1);
+  } finally {
+    back.restore();
+  }
+});
+
+it('子视图独立登记返回监听，退回列表不销毁重建主面板监听', async () => {
+  const back = installCloseWatcherMock();
+  try {
+    jest.mocked(fetchMessageSettings).mockResolvedValue({ mutedKinds: [] });
+    const props = renderPanel();
+    expect(back.instances).toHaveLength(1);
+    const panelWatcher = back.instances[0];
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '通知设置' }));
+    });
+    expect(back.instances).toHaveLength(2);
+    expect(panelWatcher.destroyed).toBe(false);
+
+    act(() => back.back());
+    expect(props.onClose).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole('heading', { name: '我的消息' }),
+    ).toBeInTheDocument();
+    expect(panelWatcher.destroyed).toBe(false);
+    expect(back.instances).toHaveLength(2);
+
+    act(() => back.back());
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+  } finally {
+    back.restore();
+  }
+});
+
+it('安卓返回在消息面板退场前释放内联编辑监听', async () => {
+  const back = installCloseWatcherMock();
+  try {
+    jest.mocked(fetchPublicReview).mockResolvedValue(publicReview);
+    const props = renderPanel({ page: pageOf(followReview) });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /爱丽丝/ }));
+    });
+    expect(back.instances.filter((w) => !w.destroyed)).toHaveLength(3);
+    props.close();
+    expect(screen.getByLabelText('评价内容')).toBeInTheDocument();
+    expect(back.instances.every((w) => w.destroyed)).toBe(true);
   } finally {
     back.restore();
   }

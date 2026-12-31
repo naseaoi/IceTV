@@ -2,6 +2,7 @@ import { isCatalogFavoriteSource } from '@/lib/catalog-favorites';
 import type { MessageCursor } from '@/lib/message-cursor.server';
 import type { TrackingUpdateUserMessage } from '@/lib/message-types';
 import {
+  buildTrackingSql,
   MYSQL_TRACKING_DIALECT,
   SQLITE_TRACKING_DIALECT,
 } from '@/lib/tracking-sql';
@@ -124,6 +125,41 @@ export function favoriteMessageQueries(
       limit,
     ],
   };
+}
+
+export function resetFavoriteBaselineStatement(
+  dialect: 'sqlite' | 'mysql',
+  keyCount?: number,
+) {
+  const { total, trackable } = favoriteTrackingSql(dialect);
+  const keys = keyCount ? ` IN (${Array(keyCount).fill('?').join(', ')})` : '';
+  const valid = `f.library_valid = 1 AND ${trackable} AND ${total} >= 0 AND ${total} = FLOOR(${total}) AND ${total} <= 9007199254740991`;
+  const match = 'p.username = f.username AND p.record_key = f.favorite_key';
+  const primitives =
+    dialect === 'sqlite' ? SQLITE_TRACKING_DIALECT : MYSQL_TRACKING_DIALECT;
+  const recordTotal = buildTrackingSql({
+    ...primitives,
+    jsonNumber: (field) => {
+      const type =
+        dialect === 'sqlite'
+          ? `json_type(record_json, '$.${field}')`
+          : `JSON_TYPE(JSON_EXTRACT(record_json, '$.${field}'))`;
+      return `(CASE WHEN LOWER(${type}) = 'integer' THEN ${primitives.jsonNumber(field)} END)`;
+    },
+  }).total.replaceAll('record_json', 'p.record_json');
+  const value = `CAST(CASE WHEN ${total} = 0 OR NOT JSON_VALID(p.record_json) THEN ${total}
+    WHEN (${recordTotal}) BETWEEN ${total} AND 9007199254740991 THEN ${recordTotal}
+    ELSE ${total} END AS ${dialect === 'mysql' ? 'SIGNED' : 'INTEGER'})`;
+  const reset = `JSON_REMOVE(JSON_SET(f.favorite_json, '$.total_episodes', ${value}, '$.update_baseline_episodes', ${value}), '$.update_message_read_episodes')`;
+  // 与播放记录去重一致，先按主键锁播放记录，再更新对应收藏。
+  if (dialect === 'mysql') {
+    return `UPDATE play_records AS p FORCE INDEX (PRIMARY) STRAIGHT_JOIN favorites AS f ON ${match}
+      SET f.favorite_json = ${reset}
+      WHERE p.username = ?${keys ? ` AND p.record_key${keys}` : ''} AND ${valid}`;
+  }
+  return `UPDATE favorites AS f SET favorite_json = ${reset}
+    FROM play_records AS p WHERE ${match}
+    AND f.username = ?${keys ? ` AND f.favorite_key${keys}` : ''} AND ${valid}`;
 }
 
 export function favoriteTrackingStatement(dialect: 'sqlite' | 'mysql') {

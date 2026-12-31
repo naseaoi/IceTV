@@ -26,8 +26,11 @@ import {
   resolveVerticalSwipeAction,
   resolveVerticalSwipeLock,
 } from '@/features/play/lib/verticalImmersive';
+import { usePartyChatUnread } from '@/features/watch-party/hooks/usePartyChatUnread';
+import { getEpisodeDisplayNumber } from '@/lib/episode-groups';
 import { isPlayerFastForwarding } from '@/lib/player-runtime';
 import { showTimedArtNotice } from '@/lib/player-utils';
+import type { EpisodeGroup } from '@/lib/types';
 import { USER_DANMAKU_MAX_LENGTH } from '@/lib/user-danmaku';
 
 interface VerticalImmersiveOverlayProps {
@@ -35,8 +38,11 @@ interface VerticalImmersiveOverlayProps {
   artPlayerRef?: RefObject<Artplayer | null>;
   videoTitle: string;
   totalEpisodes: number;
+  displayEpisodeCount: number;
   episodesTitles: string[];
+  episodeGroups?: EpisodeGroup[];
   currentEpisodeIndex: number;
+  previousEpisodeIndex: number | null;
   nextEpisodeIndex: number | null;
   favorited: boolean;
   favoriteStatus?: 'loading' | 'error';
@@ -53,6 +59,8 @@ interface VerticalImmersiveOverlayProps {
   onOpenReviews: () => void;
   // 仅在观影室内传入
   onTogglePartyChat?: () => void;
+  // 聊天已打开或已开启消息飘屏时为 true，不记未读
+  partyChatViewing?: boolean;
   onOpenDanmakuSettings?: () => void;
   onBack: () => void;
   onSwitchToNormal: () => void;
@@ -94,13 +102,55 @@ const ACTION_ICON_SHADOW_CLASS = 'drop-shadow-[0_2px_4px_rgba(0,0,0,0.65)]';
 const ACTION_LABEL_CLASS =
   'text-[11px] font-medium tabular-nums text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]';
 
+// 订阅放在叶子组件内，避免新消息到达时触发竖屏层与播放页重渲染
+function VerticalPartyChatButton({
+  viewing,
+  onToggle,
+}: {
+  viewing: boolean;
+  onToggle: () => void;
+}) {
+  const unread = usePartyChatUnread(viewing);
+  return (
+    <button
+      type='button'
+      aria-label='观影室聊天'
+      // 按下不让聊天输入框失焦，否则会先关闭，随后的点击又重新打开
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={(event) => {
+        event.stopPropagation();
+        onToggle();
+      }}
+      className={ACTION_BUTTON_CLASS}
+    >
+      <span className='relative inline-flex'>
+        <MessagesSquare
+          strokeWidth={2.5}
+          className={`h-7 w-7 text-white ${ACTION_ICON_SHADOW_CLASS}`}
+        />
+        {unread && (
+          <span
+            aria-hidden='true'
+            data-party-chat-unread
+            className='absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-red-500'
+          />
+        )}
+      </span>
+      <span className={ACTION_LABEL_CLASS}>聊天</span>
+    </button>
+  );
+}
+
 export function VerticalImmersiveOverlay({
   artRef,
   artPlayerRef,
   videoTitle,
   totalEpisodes,
+  displayEpisodeCount,
   episodesTitles,
+  episodeGroups,
   currentEpisodeIndex,
+  previousEpisodeIndex,
   nextEpisodeIndex,
   favorited,
   favoriteStatus,
@@ -116,6 +166,7 @@ export function VerticalImmersiveOverlay({
   onOpenSources,
   onOpenReviews,
   onTogglePartyChat,
+  partyChatViewing = false,
   onOpenDanmakuSettings,
   onBack,
   onSwitchToNormal,
@@ -143,12 +194,12 @@ export function VerticalImmersiveOverlay({
   }, [video]);
 
   const latestRef = useRef({
-    currentEpisodeIndex,
+    previousEpisodeIndex,
     nextEpisodeIndex,
     onEpisodeChange,
   });
   latestRef.current = {
-    currentEpisodeIndex,
+    previousEpisodeIndex,
     nextEpisodeIndex,
     onEpisodeChange,
   };
@@ -272,9 +323,9 @@ export function VerticalImmersiveOverlay({
       lastY = touch.clientY;
       lastTime = now;
 
-      const { currentEpisodeIndex: epIndex, nextEpisodeIndex: next } =
+      const { previousEpisodeIndex: prev, nextEpisodeIndex: next } =
         latestRef.current;
-      const atBoundary = (dy > 0 && epIndex <= 0) || (dy < 0 && next === null);
+      const atBoundary = (dy > 0 && prev === null) || (dy < 0 && next === null);
       const offsetY = atBoundary ? dy * EDGE_RUBBER_BAND_FACTOR : dy;
 
       artEl.style.transition = 'none';
@@ -306,19 +357,19 @@ export function VerticalImmersiveOverlay({
       }
 
       const {
-        currentEpisodeIndex: epIndex,
+        previousEpisodeIndex: prev,
         nextEpisodeIndex: next,
         onEpisodeChange: switchTo,
       } = latestRef.current;
 
       if (action === 'prev') {
-        if (epIndex <= 0) {
+        if (prev === null) {
           snapBack();
           showTimedArtNotice(artPlayerRef?.current ?? null, '已是第一集');
           return;
         }
         clearTransform();
-        switchTo(epIndex - 1);
+        switchTo(prev);
         return;
       }
 
@@ -369,11 +420,17 @@ export function VerticalImmersiveOverlay({
       : '';
   const currentEpisodeLabel =
     currentEpisodeIndex >= 0 && totalEpisodes > 0
-      ? rawEpisodeTitle && !/^\d+$/.test(rawEpisodeTitle)
-        ? rawEpisodeTitle
-        : `第 ${currentEpisodeIndex + 1} 集`
+      ? rawEpisodeTitle
+        ? /^\d+$/.test(rawEpisodeTitle)
+          ? `第 ${Number(rawEpisodeTitle)} 集`
+          : rawEpisodeTitle
+        : `第 ${getEpisodeDisplayNumber(episodeGroups, currentEpisodeIndex, totalEpisodes)} 集`
       : '';
   const showEpisodesBar = totalEpisodes > 1;
+  const episodesBarLabel =
+    displayEpisodeCount > 1 ? `选集 · 共 ${displayEpisodeCount} 集` : '选集';
+  const episodesBarAriaLabel =
+    displayEpisodeCount > 1 ? `选集，共 ${displayEpisodeCount} 集` : '选集';
   const showCenterPlay = isPaused && !isVideoLoading && !hasBlockingOverlay;
   const canSendDanmaku =
     danmakuEnabled &&
@@ -495,23 +552,10 @@ export function VerticalImmersiveOverlay({
             />
 
             {onTogglePartyChat && (
-              <button
-                type='button'
-                aria-label='观影室聊天'
-                // 按下不让聊天输入框失焦，否则会先关闭，随后的点击又重新打开
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onTogglePartyChat();
-                }}
-                className={ACTION_BUTTON_CLASS}
-              >
-                <MessagesSquare
-                  strokeWidth={2.5}
-                  className={`h-7 w-7 text-white ${ACTION_ICON_SHADOW_CLASS}`}
-                />
-                <span className={ACTION_LABEL_CLASS}>聊天</span>
-              </button>
+              <VerticalPartyChatButton
+                viewing={partyChatViewing}
+                onToggle={onTogglePartyChat}
+              />
             )}
 
             <button
@@ -590,7 +634,7 @@ export function VerticalImmersiveOverlay({
               type='button'
               data-vertical-ignore-gesture
               data-vertical-episodes-bar
-              aria-label={`选集，共 ${totalEpisodes} 集`}
+              aria-label={episodesBarAriaLabel}
               disabled={startupLocked}
               onClick={(event) => {
                 event.stopPropagation();
@@ -600,7 +644,7 @@ export function VerticalImmersiveOverlay({
             >
               <span className='flex min-w-0 items-center gap-1.5 font-medium tabular-nums'>
                 <LayoutGrid className='h-3.5 w-3.5 shrink-0 text-white/80' />
-                <span className='truncate'>选集 · 共 {totalEpisodes} 集</span>
+                <span className='truncate'>{episodesBarLabel}</span>
               </span>
               <ChevronRight className='h-4 w-4 shrink-0 text-white/70' />
             </button>

@@ -7,6 +7,7 @@
 ### 状态与尺寸
 
 - 骨架只在叶子块加 `globals.css` 的 `skeleton`，父子叠加会重复扫光。
+- `skeleton` 禁止用在计算后为 `display: inline` 的行内元素上；`overflow: hidden` 对行内盒不生效，`.skeleton::after` 的扫光会溢出文字块之外。
 - 转圈用 `src/components/Spinner.tsx`，ArtPlayer 缓冲复用 `SPINNER_MARKUP`。禁止手写 `animate-pulse` / `animate-spin`。
 - 整页加载和错误用 `LoadingStatePanel`，列表统一 `src/components/ListState.tsx`。条数未知的首加载用 `ListLoadingState`，结果未知的查找用 `SearchingState`（搜索、后台关键词、换源、弹幕候选）。
 - 已知为 0 用 `ListEmptySkeleton`，确认空后才用 `ListEmptyState`，跨设备旧计数可能误报空。最终隐藏的首页继续观看、搜索历史为 0 时免占位。

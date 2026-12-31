@@ -25,7 +25,7 @@ export default function AdminBatchMenu({
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
-  useCloseOnBack(isOpen, () => setIsOpen(false));
+  useCloseOnBack(isOpen && !disabled, () => setIsOpen(false));
 
   useEffect(() => {
     if (!isOpen) return;
