@@ -7,6 +7,7 @@
 ### 开关与筛选
 
 - `tracking_enabled` 显式值优先，缺省仅 `series_status = 'ended'` 关闭，`ongoing` 与未知开启。卡片、消息与两端查询须一致。播放保存与刷新缺新状态时沿用已有状态。
+- 记录仍有未看更新时，播放保存与刷新都暂不把状态写成完结（`deferEndedStatusUntilSeen()`），看到最新集或标记已读后的下一次写入再落库；直接写入会让缺省追更随之关闭，与完结同时到来的最后一次更新不再提醒。写入前已是完结的记录不受影响。
 - 播放记录的开关只由 `PATCH /api/playrecords` 的 `set-tracking` 修改；进度保存忽略请求携带的开关与基线，否则持有旧数据的客户端会把另一端关闭的追更重新打开。
 - 普通源依次看备注完结词、连载词、明确完结标记、已更新数达到正数总集数。单集还须电影类型或画质线索才判完结；giri / xgcartoon 等无状态时保留未知。
 - SQLite / MySQL 共用 `tracking-sql.ts` 谓词，仅数字、时间与布尔读取分方言。`filter=updated`、初始计数、首页更新数与角标共用 `updatedWhere`（`hasPlayRecordUpdate`）：已开启、总集数超过基线且未看到最新集。

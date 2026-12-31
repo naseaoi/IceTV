@@ -216,6 +216,21 @@ export function hasPlayRecordUpdate(record: PlayRecord): boolean {
   return totalEpisodes > baseline && currentEpisode < totalEpisodes;
 }
 
+/**
+ * 完结会让缺省追更关闭，随完结一起到来的最后一次更新因此无从提醒。
+ * 仍有未看更新时暂留原状态，看到最新集或标记已读后的下一次写入再落为完结。
+ */
+export function deferEndedStatusUntilSeen(
+  record: PlayRecord,
+  previousStatus: PlayRecord['series_status'],
+): PlayRecord {
+  if (record.series_status !== 'ended' || previousStatus === 'ended') {
+    return record;
+  }
+  const pending = { ...record, series_status: previousStatus };
+  return hasPlayRecordUpdate(pending) ? pending : record;
+}
+
 export function getPlayRecordMessageReadThrough(record: PlayRecord): number {
   const value = isGroupedPlayRecordScale(record)
     ? record.update_message_read_group_total
@@ -391,7 +406,7 @@ export function mergePlayRecordUpdateBaseline(
       ? undefined
       : Math.min(totalEpisodes, previousLimit, messageRead);
 
-  return {
+  const merged: PlayRecord = {
     ...next,
     update_message_read_episodes: isGrouped ? undefined : nextMessageRead,
     update_message_read_group_total: isGrouped ? nextMessageRead : undefined,
@@ -402,6 +417,7 @@ export function mergePlayRecordUpdateBaseline(
       ? { update_baseline_group_total: Math.max(0, baseline) }
       : { update_baseline_episodes: Math.max(0, baseline) }),
   };
+  return deferEndedStatusUntilSeen(merged, previous?.series_status);
 }
 
 export const SHELVED_PLAY_RECORD_AGE_MS = 30 * 86_400_000;

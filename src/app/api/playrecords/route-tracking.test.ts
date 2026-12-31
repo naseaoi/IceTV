@@ -121,7 +121,8 @@ describe('进度保存不改写服务端追更状态', () => {
     );
     expect(response.status).toBe(200);
     const saved = await read();
-    expect(saved).toMatchObject({ ...base, series_status: 'ended' });
+    // 仍有未看更新，完结状态暂不落库
+    expect(saved).toMatchObject(base);
     expect(saved.update_baseline_group_total).toBeUndefined();
     expect(saved.update_message_read_group_total).toBeUndefined();
   });
